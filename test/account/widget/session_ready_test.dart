@@ -290,6 +290,45 @@ void main() {
       );
     });
 
+    test('FANBOX signed home lights check and chip together', () {
+      // Phone 2026-12-12: chips said FANBOX signed in and
+      // the page showed followed Posts, but the check stayed
+      // pale. The isLoggedIn marker lives in a meta JSON
+      // payload, so outerHTML serializes it with &quot;.
+      const String signedHome =
+          '<meta id="metadata" content="{&quot;urlContext&quot;:'
+          '{&quot;user&quot;:{&quot;isLoggedIn&quot;:true}}}">'
+          '<body>Posts Following</body>';
+      expect(fanboxPageSignedIn(signedHome), isTrue);
+      expect(
+        pixivFamilyServiceCaptureReady(
+          service: 'fanbox',
+          cookies: const {'FANBOXSESSID': 'fan'},
+          pageHtml: signedHome,
+          pageUrl: fanboxHomeUrl,
+        ),
+        isTrue,
+      );
+      // Guest cookie on a guest page: chip pending, same as
+      // the check — never "signed in" with a pale check.
+      final guest = pixivFamilyCaptureStatus(
+        const {'FANBOXSESSID': 'guest'},
+        service: 'fanbox',
+        pageHtml: '<body>home</body>',
+        pageUrl: fanboxHomeUrl,
+      );
+      expect(guest.fanbox, isFalse);
+      final signed = pixivFamilyCaptureStatus(
+        const {'FANBOXSESSID': 'fan'},
+        service: 'fanbox',
+        pageHtml: signedHome,
+        pageUrl: fanboxHomeUrl,
+      );
+      expect(signed.fanbox, isTrue);
+      // The in-page probe returns the marker normalized.
+      expect(pixivFamilyCaptureProbeScript, contains('isLoggedIn'));
+    });
+
     test('each service counts only its own cookie', () {
       final status = pixivFamilyCaptureStatus(const {
         'PHPSESSID': 'guest',

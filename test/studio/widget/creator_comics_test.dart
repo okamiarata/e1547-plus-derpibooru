@@ -245,26 +245,39 @@ void main() {
     expect(comicViewModeFromName('bogus'), ComicViewMode.grid);
   });
 
-  testWidgets('comic view mode selector offers grid, down and sideways', (
-    tester,
-  ) async {
+  testWidgets('reading modes live in the book button dropdown', (tester) async {
     ComicViewMode? picked;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: ComicViewModeSelector(
-            mode: ComicViewMode.grid,
-            onChanged: (mode) => picked = mode,
+          appBar: AppBar(
+            actions: [
+              ComicViewModeMenuButton(
+                mode: ComicViewMode.lateral,
+                onChanged: (mode) => picked = mode,
+              ),
+            ],
           ),
         ),
       ),
     );
+    // No segmented bar: labels only appear in the dropdown.
+    expect(find.text('Grid'), findsNothing);
+    expect(find.text('Read down'), findsNothing);
+    expect(find.text('Sideways'), findsNothing);
+    await tester.tap(find.byIcon(Icons.auto_stories));
+    await tester.pumpAndSettle();
     expect(find.text('Grid'), findsOneWidget);
     expect(find.text('Read down'), findsOneWidget);
     expect(find.text('Sideways'), findsOneWidget);
-    await tester.tap(find.text('Read down'));
+    final CheckedPopupMenuItem<ComicViewMode> sideways = tester.widget(
+      find.widgetWithText(CheckedPopupMenuItem<ComicViewMode>, 'Sideways'),
+    );
+    expect(sideways.checked, isTrue);
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<ComicViewMode>, 'Read down'),
+    );
+    await tester.pumpAndSettle();
     expect(picked, ComicViewMode.vertical);
-    await tester.tap(find.text('Sideways'));
-    expect(picked, ComicViewMode.lateral);
   });
 }

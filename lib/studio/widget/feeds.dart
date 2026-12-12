@@ -4827,6 +4827,33 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     });
   }
 
+  /// Fixed recommendation cards for one topic, alphabetical.
+  List<Widget> _recommendedCards(FeedTopic topic) {
+    final List<FeedRecommendation> cards =
+        recommendedFeeds.where((r) => r.topic == topic).toList()..sort(
+          (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+        );
+    return [
+      for (final FeedRecommendation recommendation in cards) ...[
+        _RecommendationCard(
+          icon: _feedCategoryIcon(recommendation.category),
+          title: recommendation.name,
+          description: recommendation.description,
+          note: recommendation.note,
+          selected: _selectedSource == 'recommended:${recommendation.url}',
+          onTap: _busy
+              ? null
+              : () => _selectSource(
+                  'recommended:${recommendation.url}',
+                  category: recommendation.category,
+                ),
+        ),
+        if (_selectedSource == 'recommended:${recommendation.url}')
+          _sourceOptions(onAdd: () => _addRecommended(recommendation)),
+      ],
+    ];
+  }
+
   /// The inline form shown directly below the chosen source:
   /// its field (when it needs one), the NSFW mark, the category
   /// (starting at the source's preset) and its Add button.
@@ -4916,6 +4943,12 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     }
     final bool showTailspaceFeedGroup =
         customHostsEnabled && _hasTailspaceIdentity == true;
+    bool hideNsfw = false;
+    try {
+      hideNsfw = context.read<Settings>().hideNsfwPublished.value;
+    } on Object catch (_) {
+      hideNsfw = false;
+    }
     return AlertDialog(
       title: Row(
         children: [
@@ -4944,6 +4977,10 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
           // until the account is signed in. Choosing any source
           // opens its field, NSFW mark, category and Add button
           // directly below that source's card.
+          // Recommended organized by topic (Okami 2026-12-12):
+          // the same categories as Accounts, accent headers,
+          // alphabetical inside each topic.
+          _FeedTopicHeader(FeedTopic.furry),
           _FeedSourceGroup(
             title: 'FurAffinity Feeds',
             icon: Icons.pets,
@@ -5003,6 +5040,72 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
                   ),
               ],
             ),
+          _FeedSourceGroup(
+            title: 'SoFurry Feeds',
+            icon: Icons.pets,
+            initiallyExpanded: _selectedSource?.startsWith('sofurry:') ?? false,
+            children: [
+              for (final SoFurryFeedVariant variant in soFurryFeedVariants) ...[
+                _RecommendationCard(
+                  icon: Icons.pets,
+                  title: variant.title,
+                  description: variant.description,
+                  note:
+                      'Website session required — personalized by your follows',
+                  selected: _selectedSource == 'sofurry:${variant.id}',
+                  onTap: _busy
+                      ? null
+                      : () => _selectSource(
+                          'sofurry:${variant.id}',
+                          category: FeedCategory.general,
+                        ),
+                ),
+                if (_selectedSource == 'sofurry:${variant.id}')
+                  _sourceOptions(
+                    onAdd: () => _subscribeVirtual(
+                      variant.url,
+                      _category,
+                      nsfw: _nsfw,
+                      title: variant.title,
+                    ),
+                  ),
+              ],
+            ],
+          ),
+          ..._recommendedCards(FeedTopic.furry),
+          _FeedTopicHeader(FeedTopic.brony),
+          ..._recommendedCards(FeedTopic.brony),
+          if (!hideNsfw) ...[
+            _FeedTopicHeader(FeedTopic.characters),
+            _RecommendationCard(
+              icon: Icons.forum_outlined,
+              title: 'F-List Groups',
+              description:
+                  'Threads from one F-List group or forum, read with '
+                  'your saved website session.',
+              note: 'Adult directory — marked NSFW',
+              selected: _selectedSource == 'flist-groups',
+              onTap: _busy
+                  ? null
+                  : () => _selectSource(
+                      'flist-groups',
+                      category: FeedCategory.community,
+                    ),
+            ),
+            if (_selectedSource == 'flist-groups')
+              _sourceOptions(
+                field: TextField(
+                  controller: _resolverController,
+                  decoration: const InputDecoration(
+                    labelText: 'Group name or group/forum link',
+                    border: OutlineInputBorder(),
+                  ),
+                  onSubmitted: (_) => _addFListGroups(),
+                ),
+                onAdd: _addFListGroups,
+              ),
+          ],
+          _FeedTopicHeader(FeedTopic.general),
           _FeedSourceGroup(
             title: 'DeviantArt Feeds',
             icon: Icons.auto_stories,
@@ -5475,82 +5578,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
                 ),
             ],
           ),
-          _FeedSourceGroup(
-            title: 'SoFurry Feeds',
-            icon: Icons.pets,
-            initiallyExpanded: _selectedSource?.startsWith('sofurry:') ?? false,
-            children: [
-              for (final SoFurryFeedVariant variant in soFurryFeedVariants) ...[
-                _RecommendationCard(
-                  icon: Icons.pets,
-                  title: variant.title,
-                  description: variant.description,
-                  note:
-                      'Website session required — personalized by your follows',
-                  selected: _selectedSource == 'sofurry:${variant.id}',
-                  onTap: _busy
-                      ? null
-                      : () => _selectSource(
-                          'sofurry:${variant.id}',
-                          category: FeedCategory.general,
-                        ),
-                ),
-                if (_selectedSource == 'sofurry:${variant.id}')
-                  _sourceOptions(
-                    onAdd: () => _subscribeVirtual(
-                      variant.url,
-                      _category,
-                      nsfw: _nsfw,
-                      title: variant.title,
-                    ),
-                  ),
-              ],
-            ],
-          ),
-          _RecommendationCard(
-            icon: Icons.forum_outlined,
-            title: 'F-List Groups',
-            description:
-                'Threads from one F-List group or forum, read with '
-                'your saved website session.',
-            note: 'Adult directory — marked NSFW',
-            selected: _selectedSource == 'flist-groups',
-            onTap: _busy
-                ? null
-                : () => _selectSource(
-                    'flist-groups',
-                    category: FeedCategory.community,
-                  ),
-          ),
-          if (_selectedSource == 'flist-groups')
-            _sourceOptions(
-              field: TextField(
-                controller: _resolverController,
-                decoration: const InputDecoration(
-                  labelText: 'Group name or group/forum link',
-                  border: OutlineInputBorder(),
-                ),
-                onSubmitted: (_) => _addFListGroups(),
-              ),
-              onAdd: _addFListGroups,
-            ),
-          for (final FeedRecommendation recommendation in recommendedFeeds) ...[
-            _RecommendationCard(
-              icon: _feedCategoryIcon(recommendation.category),
-              title: recommendation.name,
-              description: recommendation.description,
-              note: recommendation.note,
-              selected: _selectedSource == 'recommended:${recommendation.url}',
-              onTap: _busy
-                  ? null
-                  : () => _selectSource(
-                      'recommended:${recommendation.url}',
-                      category: recommendation.category,
-                    ),
-            ),
-            if (_selectedSource == 'recommended:${recommendation.url}')
-              _sourceOptions(onAdd: () => _addRecommended(recommendation)),
-          ],
+          ..._recommendedCards(FeedTopic.general),
           const SizedBox(height: 16),
           Text('More sources', style: theme.textTheme.titleSmall),
           const SizedBox(height: 4),
@@ -5644,6 +5672,28 @@ IconData _resolverIcon(FeedResolverKind kind) => switch (kind) {
   FeedResolverKind.soundCloud => Icons.audiotrack,
   FeedResolverKind.reddit => Icons.forum_outlined,
 };
+
+/// Topic header in the add-feed Recommended list, in the
+/// theme accent (Okami 2026-12-12).
+class _FeedTopicHeader extends StatelessWidget {
+  const _FeedTopicHeader(this.topic);
+
+  final FeedTopic topic;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
+      child: Text(
+        topic.label,
+        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+          color: Theme.of(context).colorScheme.primary,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+}
 
 /// One collapsible source group in the add-feed dialog
 /// (FurAffinity / Tailspace / DeviantArt / SoFurry feeds), so

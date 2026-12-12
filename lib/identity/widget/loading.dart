@@ -88,8 +88,7 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     try {
       if (isAnthroArtHost(host) ||
           isFursuitDbHost(host) ||
-          isFurPicHost(host) ||
-          isBoothHost(host)) {
+          isFurPicHost(host)) {
         // Guest-only sources: no username, no API key, and no
         // stale auth header carried over from another source.
         username = null;
@@ -125,18 +124,28 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
             '',
           );
         }
-      } else if (isPixivHost(host)) {
-        // Pixiv sign-in is the website session (PHPSESSID from
-        // the WebView capture), not an API key: keep any stored
-        // session cookies, drop stale auth headers. Guest clears
-        // the session cookie (logout).
+      } else if (isPixivHost(host) || isBoothHost(host) || isFanboxHost(host)) {
+        // Pixiv-family sign-in is the website session (own
+        // cookie from the WebView capture), not an API key:
+        // keep the username the user put (§109 — BOOTH/FANBOX
+        // were forced guest and lost their profile name) and
+        // any stored session cookies. Guest clears only this
+        // service's session cookie (logout).
         headers.remove(HttpHeaders.authorizationHeader);
         headers.remove(philomenaApiKeyHeader);
+        if (username != null) {
+          username = username.trim().replaceFirst('@', '');
+          if (username.isEmpty) username = null;
+        }
         if (username == null) {
-          final Map<String, String> cookies =
-              parseCookieHeader(headers[HttpHeaders.cookieHeader])..removeWhere(
-                (name, value) => pixivSessionCookieNames.contains(name),
-              );
+          final Set<String> ownCookies = isBoothHost(host)
+              ? boothSessionCookieNames
+              : isFanboxHost(host)
+              ? fanboxSessionCookieNames
+              : pixivSessionCookieNames;
+          final Map<String, String> cookies = parseCookieHeader(
+            headers[HttpHeaders.cookieHeader],
+          )..removeWhere((name, value) => ownCookies.contains(name));
           if (cookies.isEmpty) {
             headers.remove(HttpHeaders.cookieHeader);
           } else {

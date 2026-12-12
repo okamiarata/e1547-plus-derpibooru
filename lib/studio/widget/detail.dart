@@ -1,7 +1,11 @@
 import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/studio/studio.dart';
+import 'package:e1547/tag/tag.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 /// The detail page of one character: all of its images, its tags and
@@ -616,6 +620,8 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
             ],
             const SizedBox(height: 16),
             _characterStoriesSection(character),
+            const SizedBox(height: 16),
+            _linkedSection(character),
           ],
           if (_column == 'roleplay' && character.roleplayEnabled) ...[
             const SizedBox(height: 16),
@@ -750,14 +756,10 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                           icon: const Icon(Icons.favorite),
                           label: const Text('Kink compatibility'),
                         ),
-                        if (character.nsfwFetishes.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          const Text(
-                            'Fetishes',
-                            style: TextStyle(fontWeight: FontWeight.bold),
+                        if (character.nsfwFetishes.isNotEmpty)
+                          _KinkTagGroups(
+                            groups: parseKinkGroups(character.nsfwFetishes),
                           ),
-                          Text(character.nsfwFetishes),
-                        ],
                         if (character.nsfwGenitals.isNotEmpty) ...[
                           const SizedBox(height: 12),
                           const Text(
@@ -774,22 +776,20 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                           ),
                           Text(character.nsfwLewdSkills),
                         ],
-                        if (character.nsfwAllowed.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          const Text(
-                            'Allowed',
-                            style: TextStyle(fontWeight: FontWeight.bold),
+                        if (character.nsfwAllowed.isNotEmpty)
+                          _KinkTagGroups(
+                            groups: {
+                              'Allowed': parseKinkNames(character.nsfwAllowed),
+                            },
                           ),
-                          Text(character.nsfwAllowed),
-                        ],
-                        if (character.nsfwNotAllowed.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          const Text(
-                            'Not allowed',
-                            style: TextStyle(fontWeight: FontWeight.bold),
+                        if (character.nsfwNotAllowed.isNotEmpty)
+                          _KinkTagGroups(
+                            groups: {
+                              'Not allowed': parseKinkNames(
+                                character.nsfwNotAllowed,
+                              ),
+                            },
                           ),
-                          Text(character.nsfwNotAllowed),
-                        ],
                         if (character.nsfwBlocks.isNotEmpty) ...[
                           const SizedBox(height: 12),
                           BlockListView(
@@ -907,6 +907,506 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
     );
   }
 
+  StudioRepository get _studioRepository =>
+      StudioRepository(database: context.read<AppStorage>().sqlite);
+
+  /// Linked wikis/files/posts/pools/comics/Creator works
+  /// (Okami 2026-12-12 §115), grid in the profile.
+  Widget _linkedSection(StudioCharacter character) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Linked',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: () => _addLinked(character),
+              icon: const Icon(Icons.add_link),
+              label: const Text('Link'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        FutureBuilder<(List<LoreEntry>, List<StudioWork>)>(
+          future: () async {
+            final List<LoreEntry> lore = await _studioRepository
+                .allLoreEntries();
+            final List<StudioWork> works = await _studioRepository.allWorks();
+            return (
+              lore
+                  .where(
+                    (entry) => entry.linkedEntities.any(
+                      (entity) =>
+                          entity.type == 'character' &&
+                          entity.id == character.id,
+                    ),
+                  )
+                  .toList(),
+              works.where((work) => work.characterId == character.id).toList(),
+            );
+          }(),
+          builder: (context, snapshot) {
+            final List<LoreEntry> wikis = snapshot.data?.$1 ?? const [];
+            final List<StudioWork> works = snapshot.data?.$2 ?? const [];
+            if (wikis.isEmpty &&
+                works.isEmpty &&
+                character.linkedItems.isEmpty) {
+              return const Text(
+                'No wikis, files, posts, pools, comics or Creator '
+                'works linked yet.',
+              );
+            }
+            Widget tile(
+              IconData icon,
+              String title,
+              String kind,
+              VoidCallback onTap,
+            ) => Card(
+              child: InkWell(
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(icon),
+                      const SizedBox(height: 4),
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                      ),
+                      Text(kind, style: Theme.of(context).textTheme.bodySmall),
+                    ],
+                  ),
+                ),
+              ),
+            );
+            return GridView.count(
+              crossAxisCount: 3,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              children: [
+                for (final LoreEntry entry in wikis)
+                  tile(
+                    Icons.menu_book,
+                    entry.title,
+                    'Wiki',
+                    () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) =>
+                            LoreEntryDetailPage(entryId: entry.id!),
+                      ),
+                    ),
+                  ),
+                for (final StudioWork work in works)
+                  tile(
+                    Icons.work,
+                    work.title,
+                    work.kind.label,
+                    () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) => WorkDetailPage(workId: work.id!),
+                      ),
+                    ),
+                  ),
+                for (final CharacterLinkedItem item in character.linkedItems)
+                  tile(
+                    switch (item.kind) {
+                      'file' => Icons.attach_file,
+                      'pool' => Icons.collections,
+                      'comic' => Icons.auto_stories,
+                      _ => Icons.image,
+                    },
+                    item.title.isEmpty ? item.ref : item.title,
+                    item.kind,
+                    () => _openLinked(item),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  void _openLinked(CharacterLinkedItem item) {
+    switch (item.kind) {
+      case 'file':
+        openStoredBook(context, item.ref);
+      case 'comic':
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (context) => const CreatorComicsPage()),
+        );
+      default:
+        // Post/pool link opens in the Gallery viewer route.
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => PostsPage(params: PostParams(tags: item.ref)),
+          ),
+        );
+    }
+  }
+
+  Future<void> _saveLinked(
+    StudioCharacter character,
+    CharacterLinkedItem item,
+  ) async {
+    if (character.linkedItems.contains(item)) return;
+    await _repository.update(
+      character.copyWith(linkedItems: [...character.linkedItems, item]),
+    );
+    _refresh();
+  }
+
+  Future<void> _addLinked(StudioCharacter character) async {
+    final String? choice = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Link to character'),
+        children: [
+          for (final (String value, IconData icon, String label) in const [
+            ('wiki', Icons.menu_book, 'Wiki (existing, create or import)'),
+            ('file', Icons.attach_file, 'File (attach)'),
+            ('post', Icons.image, 'Post (paste link or search by tag)'),
+            ('pool', Icons.collections, 'Pool (paste link)'),
+            ('comic', Icons.auto_stories, 'Comic (Creator / Fiction)'),
+            ('work', Icons.work, 'Creator work'),
+          ])
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop(value),
+              child: ListTile(leading: Icon(icon), title: Text(label)),
+            ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case 'wiki':
+        await _linkWiki(character);
+      case 'file':
+        await _linkFile(character);
+      case 'post':
+      case 'pool':
+        await _linkPostOrPool(character, choice);
+      case 'comic':
+        await _linkComic(character);
+      case 'work':
+        await _linkWork(character);
+    }
+  }
+
+  Future<void> _linkWiki(StudioCharacter character) async {
+    final List<LoreEntry> entries = await _studioRepository.allLoreEntries();
+    if (!mounted) return;
+    final Object? picked = await showDialog<Object>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Link wiki'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.create),
+                title: const Text('Create wiki entry'),
+                onTap: () => Navigator.of(context).pop('create'),
+              ),
+              const Divider(),
+              for (final LoreEntry entry in entries)
+                ListTile(
+                  leading: const Icon(Icons.menu_book),
+                  title: Text(entry.title),
+                  subtitle: Text(entry.source.label),
+                  onTap: () => Navigator.of(context).pop(entry.id),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    if (picked == 'create') {
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (context) => const LoreEntryEditorPage()),
+      );
+      return;
+    }
+    final LoreEntry? entry = await _studioRepository.getLoreEntry(
+      picked as int,
+    );
+    if (entry == null) return;
+    final LoreLinkedEntity entity = LoreLinkedEntity(
+      type: 'character',
+      id: character.id,
+    );
+    if (!entry.linkedEntities.contains(entity)) {
+      await _studioRepository.updateLoreEntry(
+        entry.copyWith(linkedEntities: [...entry.linkedEntities, entity]),
+      );
+    }
+    _refresh();
+  }
+
+  Future<void> _linkFile(StudioCharacter character) async {
+    final FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(withData: true);
+    } on Object catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not pick a file: $error')),
+        );
+      }
+      return;
+    }
+    final PlatformFile? picked = result?.files.firstOrNull;
+    if (picked?.bytes == null) return;
+    final String stored = await storeBookFile(picked!.bytes!, picked.name);
+    await _saveLinked(
+      character,
+      CharacterLinkedItem(kind: 'file', ref: stored, title: picked.name),
+    );
+  }
+
+  Future<void> _linkPostOrPool(StudioCharacter character, String kind) async {
+    final TextEditingController controller = TextEditingController();
+    final String? link = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(kind == 'pool' ? 'Link pool' : 'Link post'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: controller,
+              decoration: const InputDecoration(
+                labelText: 'Post / pool link',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: () => Navigator.of(context).pop('search'),
+              icon: const Icon(Icons.search),
+              label: const Text('Search by character tag'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+            child: const Text('Link'),
+          ),
+        ],
+      ),
+    );
+    if (link == null || link.isEmpty || !mounted) return;
+    if (link == 'search') {
+      final String tag = character.tags.isNotEmpty
+          ? character.tags.first
+          : customHostNormalizeTag(character.name);
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => PostsPage(params: PostParams(tags: tag)),
+        ),
+      );
+      return;
+    }
+    await _saveLinked(
+      character,
+      CharacterLinkedItem(kind: kind, ref: link, title: link),
+    );
+  }
+
+  Future<void> _linkComic(StudioCharacter character) async {
+    final List<CreatorComic> comics = await CreatorComicsStore.all();
+    if (!mounted) return;
+    final String? picked = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Link comic'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.create),
+                title: const Text('Create / import comic'),
+                onTap: () => Navigator.of(context).pop('create'),
+              ),
+              const Divider(),
+              for (final CreatorComic comic in comics)
+                ListTile(
+                  leading: const Icon(Icons.auto_stories),
+                  title: Text(comic.title),
+                  subtitle: Text(comic.scope),
+                  onTap: () => Navigator.of(context).pop(comic.id),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    if (picked == 'create') {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => const CreatorComicsPage(autoAdd: true),
+        ),
+      );
+      return;
+    }
+    final CreatorComic comic = comics.firstWhere((c) => c.id == picked);
+    await _saveLinked(
+      character,
+      CharacterLinkedItem(kind: 'comic', ref: comic.id, title: comic.title),
+    );
+  }
+
+  Future<void> _linkWork(StudioCharacter character) async {
+    final List<StudioWork> works = await _studioRepository.allWorks();
+    if (!mounted) return;
+    final int? picked = await showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Link Creator work'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: works.isEmpty
+              ? const Text('No Creator works yet.')
+              : ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final StudioWork work in works)
+                      ListTile(
+                        leading: const Icon(Icons.work),
+                        title: Text(work.title),
+                        subtitle: Text(work.kind.label),
+                        onTap: () => Navigator.of(context).pop(work.id),
+                      ),
+                  ],
+                ),
+        ),
+      ),
+    );
+    if (picked == null) return;
+    final StudioWork work = works.firstWhere((w) => w.id == picked);
+    if (work.characterId != character.id) {
+      await _studioRepository.updateWork(
+        work.copyWith(characterId: character.id),
+      );
+    }
+    _refresh();
+  }
+
+  /// Add story/fanfic (Okami 2026-12-12 §114): pick an
+  /// existing story/fanfic to link, or create, search or
+  /// import one (the §87 Link/Search import); the result is
+  /// linked to this character's cast with no duplicates
+  /// (`addToCast` is a no-op when already linked).
+  Future<void> _addStory(
+    StudioCharacter character,
+    CharacterStoryKind kind,
+    bool media,
+  ) async {
+    final List<CharacterStory> all = await _repository.allStories();
+    final List<CharacterStory> linked = await _repository.storiesForCharacter(
+      character.id!,
+    );
+    final Set<int?> linkedIds = linked.map((story) => story.id).toSet();
+    final List<CharacterStory> existing = all
+        .where((story) => story.kind == kind && !linkedIds.contains(story.id))
+        .toList();
+    if (!mounted) return;
+    final Object? picked = await showDialog<Object>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(media ? 'Add fanfic' : 'Add story'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.create),
+                title: Text(media ? 'Create fanfic' : 'Create story'),
+                onTap: () => Navigator.of(context).pop('create'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.search),
+                title: Text(media ? 'Search fanfic' : 'Search story'),
+                subtitle: const Text('By title, author or tag'),
+                onTap: () => Navigator.of(context).pop('search'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.download),
+                title: Text(media ? 'Import fanfic' : 'Import story'),
+                subtitle: const Text('From a link'),
+                onTap: () => Navigator.of(context).pop('import'),
+              ),
+              const Divider(),
+              if (existing.isEmpty)
+                ListTile(
+                  title: Text(
+                    media
+                        ? 'No other fanfics created yet.'
+                        : 'No other stories created yet.',
+                  ),
+                )
+              else
+                for (final CharacterStory story in existing)
+                  ListTile(
+                    leading: const Icon(Icons.menu_book),
+                    title: Text(story.title),
+                    subtitle: Text(story.kind.label),
+                    onTap: () => Navigator.of(context).pop(story.id),
+                  ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    int? storyId;
+    switch (picked) {
+      case final int id:
+        storyId = id;
+      case 'create':
+        final CharacterStory? saved = await showStoryEditDialog(
+          context,
+          initialKind: kind,
+        );
+        if (saved == null || !mounted) return;
+        storyId = await _repository.insertStory(saved);
+      case 'search':
+        storyId = await showFanficImportDialog(context, initialSearch: true);
+      case 'import':
+        storyId = await showFanficImportDialog(context);
+    }
+    if (storyId == null || !mounted) return;
+    await _repository.addToCast(storyId, character.id!);
+    _refresh();
+  }
+
   /// Stories for the first three categories, Fanfics for
   /// Media Characters (Okami, 2026-12-07): stories whose
   /// cast includes this character, filtered by kind.
@@ -928,16 +1428,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
               ),
             ),
             FilledButton.tonalIcon(
-              onPressed: () async {
-                final CharacterStory? saved = await showStoryEditDialog(
-                  context,
-                  initialKind: kind,
-                );
-                if (saved == null || !mounted) return;
-                final int storyId = await _repository.insertStory(saved);
-                await _repository.addToCast(storyId, character.id!);
-                _refresh();
-              },
+              onPressed: () => _addStory(character, kind, media),
               icon: const Icon(Icons.add),
               label: Text(media ? 'Add fanfic' : 'Add story'),
             ),
@@ -1001,6 +1492,53 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
     return Padding(
       padding: const EdgeInsets.only(top: 16),
       child: _section(title, body),
+    );
+  }
+}
+
+/// Kinks as tag-style chips grouped Fave/Yes/Maybe/No
+/// (Okami 2026-12-12 §112), imported or manual — never
+/// running text. Tapping a kink searches it: F-List syntax
+/// `custom_fetish:(…)` (About with Block/Subscribe/Save)
+/// on F-List, the normalized tag on other Gallery sources.
+class _KinkTagGroups extends StatelessWidget {
+  const _KinkTagGroups({required this.groups});
+
+  final Map<String, List<String>> groups;
+
+  @override
+  Widget build(BuildContext context) {
+    String host = '';
+    try {
+      host = context.read<Client?>()?.identity.host ?? '';
+    } on Object catch (_) {
+      host = '';
+    }
+    final bool isFList = isFListHost(host);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final MapEntry(key: group, value: kinks) in groups.entries)
+          if (kinks.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(group, style: const TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            Wrap(
+              children: [
+                for (final String kink in kinks)
+                  TagCard(
+                    tag: customHostNormalizeTag(kink),
+                    label: kink,
+                    category: TagCategory.general.name,
+                    searchTag: isFList
+                        ? 'custom_fetish:($kink)'
+                        : customHostNormalizeTag(kink),
+                    aboutOnTap: isFList,
+                  ),
+              ],
+            ),
+          ],
+      ],
     );
   }
 }

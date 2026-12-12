@@ -12,6 +12,7 @@ class TagCard extends StatelessWidget {
     this.icon,
     this.label,
     this.searchTag,
+    this.aboutOnTap = false,
   });
 
   final String tag;
@@ -27,6 +28,13 @@ class TagCard extends StatelessWidget {
   /// spaces included).
   final String? searchTag;
 
+  /// F-List kink/gender/sexuality chips (Okami 2026-12-12,
+  /// §101): tapping opens the tag About — Block, Subscribe
+  /// and Save live there, and the kinks are needed exactly
+  /// for that — instead of searching. The About title still
+  /// searches [searchTag], and Block canonicalizes it.
+  final bool aboutOnTap;
+
   @override
   Widget build(BuildContext context) {
     final Client? client = context.read<Client?>();
@@ -38,31 +46,39 @@ class TagCard extends StatelessWidget {
                 )?.colorFor(Theme.of(context).brightness)
               : null) ??
           Colors.grey,
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(
-          // Philomena tag names hold spaces (`twilight sparkle`);
-          // searches split on whitespace, so the query uses
-          // underscores, which Philomena reads as spaces in tag
-          // names. e621 names never hold spaces, so this is a no-op
-          // there.
-          builder: (context) => client == null
-              ? PostsPage(
-                  params: PostParams(
-                    tags: searchTag ?? tag.replaceAll(' ', '_'),
-                  ),
-                )
-              : Provider<Client>.value(
-                  value: client,
-                  child: PostsPage(
-                    params: PostParams(
-                      tags: searchTag ?? tag.replaceAll(' ', '_'),
-                    ),
-                  ),
-                ),
-        ),
+      onTap: aboutOnTap
+          ? () => showTagSearchPrompt(context: context, tag: searchTag ?? tag)
+          : () => Navigator.of(context).push(
+              MaterialPageRoute(
+                // Philomena tag names hold spaces (`twilight sparkle`);
+                // searches split on whitespace, so the query uses
+                // underscores, which Philomena reads as spaces in tag
+                // names. e621 names never hold spaces, so this is a no-op
+                // there.
+                builder: (context) => client == null
+                    ? PostsPage(
+                        params: PostParams(
+                          tags: searchTag ?? tag.replaceAll(' ', '_'),
+                        ),
+                      )
+                    : Provider<Client>.value(
+                        value: client,
+                        child: PostsPage(
+                          params: PostParams(
+                            tags: searchTag ?? tag.replaceAll(' ', '_'),
+                          ),
+                        ),
+                      ),
+              ),
+            ),
+      onLongPress: () => showTagSearchPrompt(
+        context: context,
+        tag: aboutOnTap ? (searchTag ?? tag) : tag,
       ),
-      onLongPress: () => showTagSearchPrompt(context: context, tag: tag),
-      onSecondaryTap: () => showTagSearchPrompt(context: context, tag: tag),
+      onSecondaryTap: () => showTagSearchPrompt(
+        context: context,
+        tag: aboutOnTap ? (searchTag ?? tag) : tag,
+      ),
       icon: icon,
       child: Text(label ?? tagToTitle(tag), overflow: TextOverflow.ellipsis),
     );

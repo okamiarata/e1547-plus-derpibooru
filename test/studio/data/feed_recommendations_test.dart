@@ -54,6 +54,17 @@ void main() {
       }
     });
 
+    test('topics organize Recommended (§112)', () {
+      final Map<String, FeedTopic> topics = {
+        for (final r in recommendedFeeds) r.name: r.topic,
+      };
+      expect(topics['Furry Refuge'], FeedTopic.furry);
+      expect(topics['Flayrah'], FeedTopic.furry);
+      expect(topics['Equestria Daily'], FeedTopic.brony);
+      expect(topics['PonyLatino'], FeedTopic.brony);
+      expect(topics['Canterlot Comics'], FeedTopic.brony);
+    });
+
     test('no erroring feed card is offered; working ones stay', () {
       final kinds = feedResolverRecommendations.map((r) => r.kind).toSet();
       expect(kinds, isNot(contains(FeedResolverKind.reddit)));

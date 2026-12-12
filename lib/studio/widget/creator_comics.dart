@@ -1609,10 +1609,10 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
                 onPressed: () => setState(() => _chapterId = _parentOf()),
               ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.auto_stories),
-            tooltip: 'Fullscreen image mode',
-            onPressed: pages.isEmpty ? null : () => _openReader(context, 0),
+          ComicViewModeMenuButton(
+            mode: _viewMode,
+            enabled: pages.isNotEmpty,
+            onChanged: _setViewMode,
           ),
           PopupMenuButton<String>(
             tooltip: 'Add',
@@ -1670,7 +1670,6 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
               ],
             ),
           if (_chapterId == null) _relationsBar(context),
-          if (pages.isNotEmpty) _viewModeSelector(context),
           Expanded(
             child: chapters.isEmpty && pages.isEmpty
                 ? const Center(
@@ -1709,11 +1708,6 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
       ),
     );
   }
-
-  Widget _viewModeSelector(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-    child: ComicViewModeSelector(mode: _viewMode, onChanged: _setViewMode),
-  );
 
   /// Continuous downward reading: every page in order at
   /// natural aspect (fit width, never square-cropped), loaded

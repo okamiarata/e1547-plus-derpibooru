@@ -349,7 +349,7 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
 }
 
 /// Pool reader for one Tailspace comic: pages in order, with
-/// the same PoolReaderSwitch (reader/grid) as Derpibooru.
+/// the same book-button reading menu as Derpibooru.
 class TailspacePoolReaderPage extends StatelessWidget {
   const TailspacePoolReaderPage({
     super.key,
@@ -380,6 +380,7 @@ class TailspacePoolReaderPage extends StatelessWidget {
               appBar: DefaultAppBar(
                 title: Text(pool.name),
                 actions: [
+                  const PoolReaderMenuButton(),
                   IconButton(
                     icon: const Icon(Icons.info_outline),
                     tooltip: 'About',
@@ -403,7 +404,6 @@ class TailspacePoolReaderPage extends StatelessWidget {
               endDrawer: ContextDrawer(
                 title: const Text('Pool'),
                 children: [
-                  const PoolReaderSwitch(),
                   if (pool.description.isNotEmpty)
                     ListTile(
                       leading: const Icon(Icons.person),
@@ -465,6 +465,7 @@ class TailspaceCollectionPoolPage extends StatelessWidget {
               appBar: DefaultAppBar(
                 title: Text(pool.title),
                 actions: [
+                  const PoolReaderMenuButton(),
                   IconButton(
                     icon: const Icon(Icons.info_outline),
                     tooltip: 'About',
@@ -485,7 +486,6 @@ class TailspaceCollectionPoolPage extends StatelessWidget {
               endDrawer: ContextDrawer(
                 title: const Text('Pool'),
                 children: [
-                  const PoolReaderSwitch(),
                   ListTile(
                     leading: const Icon(Icons.person),
                     title: Text(pool.artist),
@@ -788,6 +788,7 @@ class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
       appBar: DefaultAppBar(
         title: Text(widget.title),
         actions: [
+          ComicViewModeMenuButton(mode: _mode, onChanged: _setMode),
           IconButton(
             icon: const Icon(Icons.info_outline),
             tooltip: 'About',
@@ -824,13 +825,6 @@ class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
                         )
                 : Column(
                     children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                        child: ComicViewModeSelector(
-                          mode: _mode,
-                          onChanged: _setMode,
-                        ),
-                      ),
                       Expanded(
                         child: PoolPostsView(
                           posts: posts,

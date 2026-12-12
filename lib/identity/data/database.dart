@@ -147,7 +147,7 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
   /// Pixiv identity, so its listing failed on the phone
   /// (2026-12-11) while Pixiv itself was signed in.
   bool _isPixivFamilyIdentityHost(String host) =>
-      isPixivHost(host) || isBoothHost(host);
+      isPixivHost(host) || isBoothHost(host) || isFanboxHost(host);
 
   Future<IdentityRequest> _inheritPixivSession(IdentityRequest item) async {
     if (!_isPixivFamilyIdentityHost(item.host) ||
@@ -208,32 +208,60 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
   /// of reading as a bare guest. No-op when it already has
   /// its own session or no sibling is signed in.
   Future<Identity> healPixivFamilySession(Identity item) async {
-    if (!_isPixivFamilyIdentityHost(item.host) ||
-        hasPixivFamilySession(item.headers, item.host)) {
-      return item;
-    }
+    if (!_isPixivFamilyIdentityHost(item.host)) return item;
     final List<Identity> all = await select(identitiesTable).get();
+    Identity? sibling;
     for (final Identity other in all) {
-      if (other.id == item.id ||
-          !_isPixivFamilyIdentityHost(other.host) ||
-          !hasPixivFamilySession(other.headers, other.host)) {
-        continue;
+      if (other.id != item.id &&
+          _isPixivFamilyIdentityHost(other.host) &&
+          hasPixivFamilySession(other.headers, other.host)) {
+        sibling = other;
+        break;
       }
-      final String? cookie = other.headers?.entries
+    }
+    // Username healing (§109): a BOOTH/FANBOX identity saved
+    // as a bare guest (username forced null) takes the named
+    // family sibling's username, so the profile shows instead
+    // of Anonymous. A duplicate guest row next to an existing
+    // named row for the same host resolves to the named row.
+    String? username = item.username;
+    if ((username == null || username.isEmpty) &&
+        (isBoothHost(item.host) || isFanboxHost(item.host))) {
+      final Identity? named = all
+          .where(
+            (other) =>
+                other.id != item.id &&
+                normalizeHostUrl(other.host) == normalizeHostUrl(item.host) &&
+                (other.username?.isNotEmpty ?? false),
+          )
+          .firstOrNull;
+      if (named != null) {
+        item = named;
+        username = named.username;
+      } else if (sibling?.username?.isNotEmpty ?? false) {
+        username = sibling!.username;
+      }
+    }
+    final bool needsSession =
+        !hasPixivFamilySession(item.headers, item.host) && sibling != null;
+    if (!needsSession && username == item.username) return item;
+    final Map<String, String> headers = Map.of(item.headers ?? const {});
+    if (needsSession) {
+      final String? cookie = sibling.headers?.entries
           .where((entry) => entry.key.toLowerCase() == 'cookie')
           .map((entry) => entry.value)
           .firstOrNull;
-      if (cookie == null) continue;
-      final Map<String, String> headers = Map.of(item.headers ?? const {});
-      headers.removeWhere((key, value) => key.toLowerCase() == 'cookie');
-      headers['Cookie'] = cookie;
-      final Identity healed = item.copyWith(headers: headers);
-      await (update(
-        identitiesTable,
-      )..where((tbl) => tbl.id.equals(item.id))).write(healed.toInsertable());
-      return healed;
+      if (cookie == null && username == item.username) return item;
+      if (cookie != null) {
+        headers.removeWhere((key, value) => key.toLowerCase() == 'cookie');
+        headers['Cookie'] = cookie;
+      }
     }
-    return item;
+    final Identity healed = item.copyWith(username: username, headers: headers);
+    await (update(
+      identitiesTable,
+    )..where((tbl) => tbl.id.equals(item.id))).write(healed.toInsertable());
+    return healed;
   }
 
   Future<void> replace(Identity item) async {

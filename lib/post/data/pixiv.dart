@@ -163,6 +163,36 @@ List<Post> pixivPoolPosts(List<Post> posts) => [
     if (post.relationships.children.isNotEmpty) post,
 ];
 
+/// Gallery queries behind one Pools search (§103, Okami
+/// 2026-12-12): the plain tag search (multi-image works)
+/// plus the same search narrowed to `type:manga`, so a
+/// manga pool tagged レゴシ is found by `legoshi` exactly
+/// like Gallery finds the post — filtering only the first
+/// all-types page left one unrelated pool and missed the
+/// work. An explicit `type:` in the query is respected.
+List<String> pixivPoolSearchQueries(String query) {
+  final String q = query.trim();
+  if (q.isEmpty) return const [];
+  final bool hasType = q
+      .split(RegExp(r'\s+'))
+      .any((token) => token.toLowerCase().startsWith('type:'));
+  return [q, if (!hasType) '$q type:manga'];
+}
+
+/// Merges one fetched page into pool search results:
+/// multi-page works only, deduped by root work id across
+/// the all/manga legs and across pages.
+List<Post> pixivPoolSearchMerge(List<Post> existing, List<Post> page) {
+  final Set<int> seen = {
+    for (final Post post in existing) post.relationships.parentId ?? post.id,
+  };
+  return [
+    ...existing,
+    for (final Post post in pixivPoolPosts(page))
+      if (seen.add(post.relationships.parentId ?? post.id)) post,
+  ];
+}
+
 /// One detail + `/pages` fetch for a Pixiv work: the detail
 /// JSON, the pages list, and the work's `illustType`. Shared
 /// by the manga pool loader and the multi-image grid pool, so

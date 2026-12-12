@@ -59,6 +59,7 @@ class CharacterRepository {
     'tag_updated',
     'profile_source',
     'book_attachments',
+    'linked_items',
     'nicknames',
     'reference_sheet',
     'is_adopt_or_fandom_species',
@@ -115,6 +116,7 @@ class CharacterRepository {
     character.tagUpdated?.toIso8601String(),
     character.profileSource,
     jsonEncode(character.bookAttachments.map((book) => book.toJson()).toList()),
+    jsonEncode(character.linkedItems.map((item) => item.toJson()).toList()),
     jsonEncode(character.nicknames),
     character.referenceSheet == null
         ? null

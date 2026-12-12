@@ -320,6 +320,56 @@ class CharacterBookAttachment {
   Map<String, dynamic> toJson() => {'kind': kind, 'file': file, 'title': title};
 }
 
+/// One item linked to a character (§115): a wiki, file,
+/// post, pool or comic. [kind] is one of those names,
+/// [ref] the lore-entry id / file path / post or pool URL /
+/// comic id, [title] its display name. Creator works link
+/// through `StudioWork.characterId` instead.
+@immutable
+class CharacterLinkedItem {
+  const CharacterLinkedItem({
+    required this.kind,
+    required this.ref,
+    this.title = '',
+  });
+
+  factory CharacterLinkedItem.fromJson(Map<String, dynamic> json) =>
+      CharacterLinkedItem(
+        kind: json['kind'] as String? ?? '',
+        ref: json['ref'] as String? ?? '',
+        title: json['title'] as String? ?? '',
+      );
+
+  final String kind;
+  final String ref;
+  final String title;
+
+  Map<String, dynamic> toJson() => {'kind': kind, 'ref': ref, 'title': title};
+
+  @override
+  bool operator ==(Object other) =>
+      other is CharacterLinkedItem && other.kind == kind && other.ref == ref;
+
+  @override
+  int get hashCode => Object.hash(kind, ref);
+}
+
+List<CharacterLinkedItem> _linkedItemsFromRow(Object? raw) {
+  if (raw is! String || raw.isEmpty) return const [];
+  try {
+    final Object? decoded = jsonDecode(raw);
+    if (decoded is List) {
+      return decoded
+          .whereType<Map<String, dynamic>>()
+          .map(CharacterLinkedItem.fromJson)
+          .toList();
+    }
+  } on FormatException {
+    return const [];
+  }
+  return const [];
+}
+
 /// One of the user's own characters (OC, fursona, ponysona or
 /// roleplay character).
 ///
@@ -354,6 +404,7 @@ class StudioCharacter {
     this.tagUpdated,
     this.profileSource,
     this.bookAttachments = const [],
+    this.linkedItems = const [],
     this.nicknames = const [],
     this.referenceSheet,
     this.isAdoptOrFandomSpecies = false,
@@ -548,6 +599,7 @@ class StudioCharacter {
       tagUpdated: _parseDateOrNull(row['tag_updated']),
       profileSource: row['profile_source'] as String?,
       bookAttachments: bookAttachments,
+      linkedItems: _linkedItemsFromRow(row['linked_items']),
       nicknames: nicknames,
       referenceSheet: referenceSheet,
       isAdoptOrFandomSpecies:
@@ -668,6 +720,7 @@ class StudioCharacter {
 
   /// EPUB/PDF books attached to this character (schema v29).
   final List<CharacterBookAttachment> bookAttachments;
+  final List<CharacterLinkedItem> linkedItems;
 
   /// Nicknames / apodos for this character (schema v30).
   final List<String> nicknames;
@@ -750,6 +803,9 @@ class StudioCharacter {
     'book_attachments': jsonEncode(
       bookAttachments.map((book) => book.toJson()).toList(),
     ),
+    'linked_items': jsonEncode(
+      linkedItems.map((item) => item.toJson()).toList(),
+    ),
     'nicknames': jsonEncode(nicknames),
     'reference_sheet': referenceSheet == null
         ? null
@@ -815,6 +871,7 @@ class StudioCharacter {
     DateTime? tagUpdated,
     String? profileSource,
     List<CharacterBookAttachment>? bookAttachments,
+    List<CharacterLinkedItem>? linkedItems,
     List<String>? nicknames,
     CharacterImage? referenceSheet,
     bool? isAdoptOrFandomSpecies,
@@ -878,6 +935,7 @@ class StudioCharacter {
     tagUpdated: tagUpdated ?? this.tagUpdated,
     profileSource: profileSource ?? this.profileSource,
     bookAttachments: bookAttachments ?? this.bookAttachments,
+    linkedItems: linkedItems ?? this.linkedItems,
     nicknames: nicknames ?? this.nicknames,
     referenceSheet: clearReferenceSheet
         ? null

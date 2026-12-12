@@ -154,6 +154,9 @@ void main() {
       ),
     );
     final Identity healed = await repo.healPixivFamilySession(booth);
+    // §109: the guest row takes the family username, not
+    // Anonymous.
+    expect(healed.username, '1');
     expect(
       pixivFamilyCookieHeader(healed.headers, 'booth.pm'),
       '_plaza_session_nktz7u=z',
@@ -165,10 +168,46 @@ void main() {
     expect(hasPixivFamilySession(booth2.headers, 'booth.pm'), isTrue);
   });
 
-  test('BOOTH is a Gallery preset, guest-only', () {
+  test('BOOTH is a Gallery preset', () {
     final preset = sourcePresets.where((p) => p.name == 'BOOTH').single;
     expect(preset.host, 'https://booth.pm');
     expect(preset.isBooth, isTrue);
+  });
+  test('BOOTH/FANBOX guest heals to the named profile (§109)', () async {
+    final AppDatabase db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final IdentityRepository repo = IdentityRepository(db);
+    const Map<String, String> jar = {
+      'Cookie': 'PHPSESSID=1_x; FANBOXSESSID=y; _plaza_session_nktz7u=z',
+    };
+    await repo.add(
+      const IdentityRequest(
+        host: 'https://www.pixiv.net',
+        username: 'okamiarata',
+        headers: jar,
+      ),
+    );
+    // Guest rows saved before the username field existed.
+    final Identity boothGuest = await repo.add(
+      const IdentityRequest(host: 'https://booth.pm'),
+    );
+    final Identity healedBooth = await repo.healPixivFamilySession(boothGuest);
+    expect(healedBooth.username, 'okamiarata');
+    final Identity fanboxGuest = await repo.add(
+      const IdentityRequest(host: 'https://www.fanbox.cc'),
+    );
+    final Identity healedFanbox = await repo.healPixivFamilySession(
+      fanboxGuest,
+    );
+    expect(healedFanbox.username, 'okamiarata');
+    // Adding BOOTH again as guest resolves to the named row
+    // instead of a second Anonymous identity.
+    final Identity duplicateGuest = await repo.add(
+      const IdentityRequest(host: 'https://booth.pm'),
+    );
+    final Identity resolved = await repo.healPixivFamilySession(duplicateGuest);
+    expect(resolved.username, 'okamiarata');
+    expect(resolved.id, healedBooth.id);
   });
 
   test('adult switch, category, tag and account kinds (HAR)', () {

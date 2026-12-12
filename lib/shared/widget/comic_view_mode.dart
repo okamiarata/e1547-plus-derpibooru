@@ -44,29 +44,42 @@ Future<void> saveComicViewMode(ComicViewMode mode) async {
   }
 }
 
-/// The three-mode selector shown above a comic/pool.
-class ComicViewModeSelector extends StatelessWidget {
-  const ComicViewModeSelector({
+/// The three reading modes as a dropdown on the book
+/// (reading) button in the top bar (Okami, 2026-12-12: not a
+/// segmented bar under the title). The active mode is checked.
+class ComicViewModeMenuButton extends StatelessWidget {
+  const ComicViewModeMenuButton({
     super.key,
     required this.mode,
     required this.onChanged,
+    this.enabled = true,
   });
   final ComicViewMode mode;
   final ValueChanged<ComicViewMode> onChanged;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
-    return SegmentedButton<ComicViewMode>(
-      segments: [
+    return PopupMenuButton<ComicViewMode>(
+      tooltip: 'Reading mode',
+      icon: const Icon(Icons.auto_stories),
+      enabled: enabled,
+      initialValue: mode,
+      onSelected: onChanged,
+      itemBuilder: (context) => [
         for (final ComicViewMode value in ComicViewMode.values)
-          ButtonSegment<ComicViewMode>(
+          CheckedPopupMenuItem<ComicViewMode>(
             value: value,
-            icon: Icon(value.icon),
-            label: Text(value.label),
+            checked: value == mode,
+            child: Row(
+              children: [
+                Icon(value.icon),
+                const SizedBox(width: 12),
+                Text(value.label),
+              ],
+            ),
           ),
       ],
-      selected: {mode},
-      onSelectionChanged: (selection) => onChanged(selection.first),
     );
   }
 }

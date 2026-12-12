@@ -176,7 +176,7 @@ class PhilomenaWebExecutor {
     _pending = pending;
     try {
       await controller.loadRequest(Uri.parse(url));
-      await _waitReady(timeout: const Duration(seconds: 30));
+      await _waitReady(timeout: timeout);
       await controller.runJavaScript(script);
       return await pending.future.timeout(timeout);
     } finally {

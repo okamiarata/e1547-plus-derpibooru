@@ -268,6 +268,21 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   /// null when it cannot be read. `outerHTML` comes back
   /// JSON-encoded on Android (see [_decodeJavaScriptString]).
   Future<String?> _readCapturePageHtml() async {
+    // Pixiv family: small marker probe first — the SPA
+    // outerHTML is heavy and serializes the FANBOX
+    // isLoggedIn meta marker with &quot; quotes, which kept
+    // the save check opaque on the signed-in home.
+    if (isPixivHost(_targetHost) || isBoothHost(_targetHost)) {
+      try {
+        final Object probe = await controller.runJavaScriptReturningResult(
+          pixivFamilyCaptureProbeScript,
+        );
+        final String? text = _decodeJavaScriptString(probe);
+        if (text != null && text.trim().isNotEmpty) return text;
+      } on Object catch (_) {
+        // Fall through to outerHTML.
+      }
+    }
     try {
       final Object result = await controller.runJavaScriptReturningResult(
         'document.documentElement.outerHTML',
@@ -403,12 +418,6 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         }
         byName[cookie.name] = value;
       }
-      if (isPixivHost(host) || isBoothHost(host)) {
-        final status = pixivFamilyCaptureStatus(byName);
-        if (mounted && status != _familyStatus) {
-          setState(() => _familyStatus = status);
-        }
-      }
       String? url = finishedUrl;
       if (url == null) {
         try {
@@ -431,6 +440,19 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         if (!mounted) return;
       }
 
+      if (isPixivHost(host) || isBoothHost(host)) {
+        // Chips and check share one proof for the service
+        // being captured (see pixivFamilyCaptureStatus).
+        final status = pixivFamilyCaptureStatus(
+          byName,
+          service: widget.pixivFamilyService,
+          pageHtml: html,
+          pageUrl: url,
+        );
+        if (mounted && status != _familyStatus) {
+          setState(() => _familyStatus = status);
+        }
+      }
       bool ready = false;
       if (html != null) {
         if (isFurAffinityHost(host)) {

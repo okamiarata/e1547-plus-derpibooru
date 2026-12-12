@@ -22,6 +22,10 @@ class PostPageAppBar extends StatelessWidget implements PreferredSizeWidget {
     return DefaultAppBar(
       title: const _PostPageTitle(),
       actions: [
+        if (context.watch<PostParamsController>().value.hasReaderMenu(
+          context.watch<Client>().identity.host,
+        ))
+          const PoolReaderMenuButton(),
         if (showInfo) const _PostPageInfoButton(),
         ...?actions,
         const ContextDrawerButton(),
@@ -76,6 +80,12 @@ class _PostPageTitle extends StatelessWidget {
         fav == client.identity.username ? 'Favorites' : "$fav's Favorites",
       );
     }
+
+    // A comic folder opened as `user:<name> folder:<id>`
+    // is the pool, not the artist's loose uploads (§105:
+    // the two pages titled alike, so Okami could not tell
+    // which route had no reading modes).
+    if (map['folder'] != null) return const Text('Comic folder');
 
     final uploader = map['user'];
     if (uploader != null) {

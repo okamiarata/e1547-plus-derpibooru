@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notified_preferences/notified_preferences.dart';
 
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+
+import '../../_support/images.dart';
 import '../../_support/posts.dart';
 
 /// SoFurry folders are synthetic pools (Okami, 2026-12-09):
@@ -13,13 +16,19 @@ import '../../_support/posts.dart';
 void main() {
   late Settings settings;
   setUpAll(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'comicViewMode.v1': 'vertical'});
     settings = await Settings.getInstance();
+  });
+  setUp(() {
+    SharedPreferences.setMockInitialValues({'comicViewMode.v1': 'vertical'});
   });
 
   Widget app(Widget child) => MaterialApp(
-    home: Provider<Settings>.value(
-      value: settings,
+    home: MultiProvider(
+      providers: [
+        Provider<Settings>.value(value: settings),
+        Provider<BaseCacheManager>.value(value: const NoImageCacheManager()),
+      ],
       child: Scaffold(body: child),
     ),
   );
@@ -41,8 +50,15 @@ void main() {
           loader: (folder, token) async => (
             folder: folder.copyWith(count: 2),
             posts: [
-              samplePost().copyWith(description: 'Chapter 1'),
-              samplePost(id: 2).copyWith(description: 'Chapter 2'),
+              samplePost(
+                file: 'https://example.com/1.jpg',
+                preview: 'https://example.com/1.jpg',
+              ).copyWith(description: 'Chapter 1'),
+              samplePost(
+                id: 2,
+                file: 'https://example.com/2.jpg',
+                preview: 'https://example.com/2.jpg',
+              ).copyWith(description: 'Chapter 2'),
             ],
           ),
         ),
@@ -50,9 +66,26 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Emily Shaw'), findsWidgets);
-    expect(find.text('Chapter 1'), findsOneWidget);
+    expect(find.textContaining('Chapter 1'), findsOneWidget);
     expect(find.textContaining('magwrites · 2 pages'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.grid_view));
+    // §99/§110: reading modes live in the book button menu in
+    // the top bar, next to About — no thick segmented bar.
+    expect(find.byIcon(Icons.auto_stories), findsOneWidget);
+    expect(find.byIcon(Icons.info_outline), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byIcon(Icons.auto_stories)).dx <
+          tester.getTopLeft(find.byIcon(Icons.info_outline)).dx,
+      isTrue,
+    );
+    expect(find.byType(SegmentedButton<ComicViewMode>), findsNothing);
+    expect(find.text('Read down'), findsNothing);
+    expect(find.text('Sideways'), findsNothing);
+    await tester.tap(find.byIcon(Icons.auto_stories));
+    await tester.pumpAndSettle();
+    expect(find.text('Grid'), findsOneWidget);
+    expect(find.text('Read down'), findsOneWidget);
+    expect(find.text('Sideways'), findsOneWidget);
+    await tester.tap(find.text('Grid'));
     await tester.pumpAndSettle();
     expect(find.byType(GridView), findsOneWidget);
   });
@@ -115,18 +148,33 @@ void main() {
           loader: (folder, token) async => (
             folder: folder.copyWith(count: 3),
             posts: [
-              samplePost().copyWith(description: 'Chapter 1'),
-              samplePost(id: 2).copyWith(description: 'Chapter 2'),
-              samplePost(id: 3).copyWith(description: 'Chapter 3'),
+              samplePost(
+                file: 'https://example.com/1.jpg',
+                preview: 'https://example.com/1.jpg',
+              ).copyWith(description: 'Chapter 1'),
+              samplePost(
+                id: 2,
+                file: 'https://example.com/2.jpg',
+                preview: 'https://example.com/2.jpg',
+              ).copyWith(description: 'Chapter 2'),
+              samplePost(
+                id: 3,
+                file: 'https://example.com/3.jpg',
+                preview: 'https://example.com/3.jpg',
+              ).copyWith(description: 'Chapter 3'),
             ],
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Chapter 2'));
+    await tester.tap(find.textContaining('Chapter 1'));
     await tester.pumpAndSettle();
     expect(find.byType(PageView), findsOneWidget);
+    expect(shownPost(tester), 1);
+    while (tester.takeException() != null) {}
+    await tester.fling(find.byType(PageView), const Offset(-400, 0), 1000);
+    await tester.pumpAndSettle();
     expect(shownPost(tester), 2);
     while (tester.takeException() != null) {}
     await tester.fling(find.byType(PageView), const Offset(400, 0), 1000);

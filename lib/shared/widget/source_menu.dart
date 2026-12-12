@@ -72,6 +72,7 @@ class SourceMenuTile extends StatelessWidget {
     required this.leading,
     required this.title,
     this.subtitle,
+    this.subtitleWidget,
     this.trailing,
     this.selected = false,
     this.onTap,
@@ -80,6 +81,7 @@ class SourceMenuTile extends StatelessWidget {
   final Widget leading;
   final String title;
   final String? subtitle;
+  final Widget? subtitleWidget;
   final Widget? trailing;
   final bool selected;
   final VoidCallback? onTap;
@@ -89,9 +91,11 @@ class SourceMenuTile extends StatelessWidget {
     return ListTile(
       leading: leading,
       title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: subtitle == null
-          ? null
-          : Text(subtitle!, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle:
+          subtitleWidget ??
+          (subtitle == null
+              ? null
+              : Text(subtitle!, maxLines: 2, overflow: TextOverflow.ellipsis)),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

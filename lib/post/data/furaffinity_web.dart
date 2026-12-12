@@ -145,13 +145,24 @@ abstract final class FurAffinityWebExecutor {
           const post = (value) => ${PhilomenaWebExecutor.channelName}.postMessage(value);
           const challenged = () => {
             const html = document.documentElement.innerHTML.toLowerCase();
+            // Real content wins over challenge markers
+            // (§106): a solved Fimfiction search page still
+            // carries the Turnstile/challenge-platform
+            // script, so marker-only polling always burned
+            // the full wait and, when the page reloaded
+            // under the script, never posted at all.
+            if (html.indexOf('story_container') !== -1 ||
+                html.indexOf('browse_form') !== -1 ||
+                html.indexOf('site-search') !== -1) {
+              return false;
+            }
             return html.indexOf('challenge-platform') !== -1 ||
               html.indexOf('cf-challenge') !== -1 ||
               html.indexOf('_cf_chl') !== -1 ||
               document.title.toLowerCase().indexOf('just a moment') !== -1;
           };
           try {
-            for (let i = 0; i < 40 && challenged(); i++) {
+            for (let i = 0; i < 24 && challenged(); i++) {
               await new Promise((resolve) => setTimeout(resolve, 500));
             }
             post('html:' + document.documentElement.outerHTML);
@@ -160,7 +171,11 @@ abstract final class FurAffinityWebExecutor {
           }
         })();
       ''';
-      result = await PhilomenaWebExecutor.navigateAndRun(url, script);
+      result = await PhilomenaWebExecutor.navigateAndRun(
+        url,
+        script,
+        timeout: const Duration(seconds: 20),
+      );
     }
     _logger.debug('Website document read answered', {
       'url': url,

@@ -150,6 +150,117 @@ void main() {
     });
   });
 
+  group('published section visibility (no uploads, §98)', () {
+    bool visible({
+      bool hasVisiblePosts = false,
+      bool hasKnownUploads = false,
+      bool isLoading = false,
+      bool hasLoaded = true,
+      Object? error,
+    }) => publishedSectionVisible(
+      hasVisiblePosts: hasVisiblePosts,
+      hasKnownUploads: hasKnownUploads,
+      isLoading: isLoading,
+      hasLoaded: hasLoaded,
+      error: error,
+    );
+
+    test('Artist Alley profile 404 hides the section silently', () {
+      // Okami 2026-12-12: never uploaded to Artist Alley, so
+      // Creator All showed a 404 section that should not exist.
+      const Object error = CustomHostException(
+        'Artist Alley could not find that post or artist (404).',
+        statusCode: 404,
+      );
+      expect(publishedErrorMeansNoUploads(error), isTrue);
+      expect(visible(error: error), isFalse);
+      // Even with marks elsewhere, a gone profile has no
+      // uploads to list.
+      expect(visible(error: error, hasKnownUploads: true), isFalse);
+    });
+
+    test('empty loaded list and loading hide until uploads detected', () {
+      expect(visible(), isFalse);
+      expect(visible(isLoading: true, hasLoaded: false), isFalse);
+      expect(
+        visible(isLoading: true, hasLoaded: false, hasKnownUploads: true),
+        isTrue,
+      );
+    });
+
+    test('real failures show only for sources with known uploads', () {
+      final Object network = DioException(
+        requestOptions: RequestOptions(path: '/'),
+        type: DioExceptionType.connectionError,
+        message: 'Connection failed',
+      );
+      expect(publishedErrorMeansNoUploads(network), isFalse);
+      expect(visible(error: network), isFalse);
+      expect(visible(error: network, hasKnownUploads: true), isTrue);
+      // An endpoint 404 is a real failure, not an empty profile.
+      const Object endpoint = CustomHostException(
+        'Api endpoint not found.',
+        statusCode: 404,
+      );
+      expect(publishedErrorMeansNoUploads(endpoint), isFalse);
+      expect(visible(error: endpoint), isFalse);
+      expect(visible(error: endpoint, hasKnownUploads: true), isTrue);
+    });
+
+    test('kind pages count only posts marked for that section', () {
+      final Map<int, PublishedWorkMark> artworkOnly = {
+        1: PublishedWorkMark(
+          host: 'artistalley.org',
+          postId: 1,
+          kind: PublishedWorkKind.artwork,
+        ),
+      };
+      // Commissions: no commission-marked posts on this
+      // source, so it must not appear there even though
+      // uploads were detected and another section has marks.
+      expect(
+        publishedHasKnownUploads(
+          filter: PublishedWorkFilter.commission,
+          marks: artworkOnly,
+          sawUploads: true,
+        ),
+        isFalse,
+      );
+      expect(
+        publishedHasKnownUploads(
+          filter: PublishedWorkFilter.artwork,
+          marks: artworkOnly,
+          sawUploads: false,
+        ),
+        isTrue,
+      );
+      expect(
+        publishedHasKnownUploads(
+          filter: PublishedWorkFilter.all,
+          marks: const {},
+          sawUploads: true,
+        ),
+        isTrue,
+      );
+      expect(
+        publishedHasKnownUploads(
+          filter: PublishedWorkFilter.all,
+          marks: const {},
+          sawUploads: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('a source with uploads stays visible', () {
+      expect(visible(hasVisiblePosts: true), isTrue);
+      expect(
+        visible(hasVisiblePosts: true, error: Exception('next page')),
+        isTrue,
+      );
+    });
+  });
+
   group('publishedWorkKindIcon', () {
     test('one distinct icon per kind, bookmark when unmarked', () {
       expect(publishedWorkKindIcon(null), Icons.bookmark_border);

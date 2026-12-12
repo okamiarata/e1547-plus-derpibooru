@@ -2260,6 +2260,11 @@ class FanficClient {
         url,
         options: Options(
           responseType: ResponseType.plain,
+          // Bounded (§106): a plain read with no timeout
+          // plus two WebView attempts plus an order retry
+          // stacked into minutes of spinner on the phone.
+          sendTimeout: const Duration(seconds: 8),
+          receiveTimeout: const Duration(seconds: 8),
           headers: _furAffinityHeaders,
           validateStatus: (status) => status != null && status < 500,
         ),
@@ -2599,9 +2604,10 @@ class FanficClient {
   Future<String?> _fetchHtml(
     String url, {
     Map<String, String>? headers,
+    bool retryChallenge = true,
   }) async =>
       await _fetchPlainHtml(url, headers: headers) ??
-      await _fetchWebViewHtml(url);
+      await _fetchWebViewHtml(url, retryChallenge: retryChallenge);
 
   Future<String?> _fetchPlainHtml(
     String url, {
@@ -2634,7 +2640,10 @@ class FanficClient {
     return null;
   }
 
-  Future<String?> _fetchWebViewHtml(String url) async {
+  Future<String?> _fetchWebViewHtml(
+    String url, {
+    bool retryChallenge = true,
+  }) async {
     final WebsiteDocumentReader? reader = websiteDocumentReader;
     if (reader == null) {
       _lastWebViewOutcome = 'unavailable';
@@ -2642,18 +2651,26 @@ class FanficClient {
     }
     try {
       final Uri uri = Uri.parse(url);
+      // Bounded total (§106): the reader already polls
+      // past a managed challenge before reading, so a
+      // search must resolve to results or an honest
+      // error inside this budget, never spin forever.
       final String html = await reader(
         host: '${uri.scheme}://${uri.host}',
         url: url,
-      );
+      ).timeout(const Duration(seconds: 30));
       if (html.isEmpty || htmlIsBotChallenge(html)) {
+        if (!retryChallenge) {
+          _lastWebViewOutcome = 'challenge';
+          return null;
+        }
         // First navigation may only solve the challenge;
         // the second lands on the real page (the clearance
         // the first one minted is live in the WebView).
         final String retry = await reader(
           host: '${uri.scheme}://${uri.host}',
           url: url,
-        );
+        ).timeout(const Duration(seconds: 30));
         if (retry.isEmpty || htmlIsBotChallenge(retry)) {
           _lastWebViewOutcome = 'challenge';
           return null;
@@ -2663,6 +2680,9 @@ class FanficClient {
       }
       _lastWebViewOutcome = null;
       return html;
+    } on TimeoutException {
+      _lastWebViewOutcome = 'timeout';
+      return null;
     } on Object {
       _lastWebViewOutcome = 'error';
       return null;
@@ -3212,17 +3232,33 @@ class FanficClient {
     for (int current = 1; current <= page; current++) {
       String? html = url == null
           ? null
-          : await _fetchHtml(url, headers: fimfictionNavHeaders(url));
+          : await _fetchHtml(
+              url,
+              headers: fimfictionNavHeaders(url),
+              retryChallenge: false,
+            );
       List<FanficSearchResult> results = html == null
           ? const <FanficSearchResult>[]
           : fimfictionSearchResultsFromHtml(html);
       if (results.isEmpty &&
           !retriedLatest &&
           current == 1 &&
-          (html == null || !fimfictionSearchPageLooksValid(html))) {
+          // A challenge/timeout wall answers the same for
+          // the other order; retrying it only doubled the
+          // spinner (§106). Retry only an answered page
+          // that was not a search page, or a plain refusal
+          // with no WebView wall behind it.
+          (html == null
+              ? _lastWebViewOutcome != 'challenge' &&
+                    _lastWebViewOutcome != 'timeout'
+              : !fimfictionSearchPageLooksValid(html))) {
         retriedLatest = true;
         url = 'https://www.fimfiction.net/stories?order=relevance&q=$encoded';
-        html = await _fetchHtml(url, headers: fimfictionNavHeaders(url));
+        html = await _fetchHtml(
+          url,
+          headers: fimfictionNavHeaders(url),
+          retryChallenge: false,
+        );
         results = html == null
             ? const <FanficSearchResult>[]
             : fimfictionSearchResultsFromHtml(html);
@@ -3230,7 +3266,7 @@ class FanficClient {
       if (html == null ||
           (results.isEmpty && !fimfictionSearchPageLooksValid(html))) {
         throw FanficException(
-          _lastWebViewOutcome == 'challenge'
+          _lastWebViewOutcome == 'challenge' || _lastWebViewOutcome == 'timeout'
               ? 'Fimfiction search is stuck on the Cloudflare '
                     'bot check, in the app transport and in the '
                     'in-app browser too. Import by story link/ID '

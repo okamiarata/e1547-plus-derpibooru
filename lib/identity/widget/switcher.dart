@@ -337,6 +337,29 @@ class GlobalContentSwitches extends StatelessWidget {
 /// a source continues to its add/sign-in/guest form. Custom
 /// Host stays manual (no preset/recommendation).
 Future<void> showAddSourceSheet(BuildContext context) {
+  final Settings settings = context.read<Settings>();
+  final List<SourcePreset> presets = sourcePresets
+      .where(
+        (preset) =>
+            (settings.aiEnabled.value ||
+                (!isAiSourceHost(preset.host) &&
+                    !ContentMarks.instance.isSourceMarked(
+                      preset.host,
+                      ai: true,
+                    ))) &&
+            // Exclusively-NSFW (F-List, Pixiv R-18) and
+            // manually NSFW-marked sources only appear while
+            // NSFW is on (§108/§111).
+            (!sourceHiddenWhenNsfwOff(
+                  preset.host,
+                  manualNsfw: ContentMarks.instance.isSourceMarked(
+                    preset.host,
+                    ai: false,
+                  ),
+                ) ||
+                !settings.hideNsfwPublished.value),
+      )
+      .toList();
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -344,28 +367,61 @@ Future<void> showAddSourceSheet(BuildContext context) {
     builder: (sheetContext) => SourceMenuSheet(
       title: 'Add source',
       children: [
-        for (final SourcePreset preset in sourcePresets.where(
-          (preset) =>
-              (context.read<Settings>().aiEnabled.value ||
-                  !isAiSourceHost(preset.host)) &&
-              // Pixiv R-18 only appears while NSFW is on.
-              (!preset.isPixivR18 ||
-                  !context.read<Settings>().hideNsfwPublished.value),
-        ))
-          SourceMenuTile(
-            leading: SiteFavicon(url: preset.host, size: 32),
-            title: preset.name,
-            subtitle: linkToDisplay(preset.host),
-            onTap: () {
-              Navigator.of(sheetContext).pop();
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => IdentityPage(initialHost: preset.host),
+        // Same categories as Accounts (Okami 2026-12-12), each
+        // source labelled with its default classification:
+        // NSFW, AI or Mixed (§108).
+        for (final SourceCategory category in SourceCategory.values)
+          if (presets.any(
+            (preset) => sourceCategoryForHost(preset.host) == category,
+          )) ...[
+            SourceMenuSection(category.label),
+            for (final SourcePreset preset in presets.where(
+              (preset) => sourceCategoryForHost(preset.host) == category,
+            ))
+              SourceMenuTile(
+                leading: SiteFavicon(url: preset.host, size: 32),
+                title: preset.name,
+                subtitleWidget: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      linkToDisplay(preset.host),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      sourceDefaultClassLabel(
+                        preset.host,
+                        manualNsfw: ContentMarks.instance.isSourceMarked(
+                          preset.host,
+                          ai: false,
+                        ),
+                        manualAi: ContentMarks.instance.isSourceMarked(
+                          preset.host,
+                          ai: true,
+                        ),
+                      ),
+                      style: Theme.of(sheetContext).textTheme.labelSmall
+                          ?.copyWith(
+                            color: Theme.of(sheetContext).colorScheme.primary,
+                            fontWeight: FontWeight.bold,
+                          ),
+                    ),
+                  ],
                 ),
-              );
-            },
-          ),
-        if (context.read<Settings>().customHostsEnabled.value) ...[
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          IdentityPage(initialHost: preset.host),
+                    ),
+                  );
+                },
+              ),
+          ],
+        if (settings.customHostsEnabled.value) ...[
           const Divider(),
           SourceMenuTile(
             leading: const Icon(Icons.language),
@@ -421,68 +477,97 @@ class IdentitySwitcherSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final Settings settings = context.watch<Settings>();
     final Set<String> pins = settings.pinnedIdentities.value.toSet();
-    return SubStream(
-      create: () => context.watch<IdentityClient>().all().stream,
-      builder: (context, snapshot) {
-        final List<Identity>? identities = snapshot.data;
-        return SourceMenuSheet(
-          title: 'Sources',
-          children: [
-            const GlobalContentSwitches(),
-            const Divider(),
-            if (identities == null)
-              const Center(child: HexagonalLoadingIndicator())
-            else if (snapshot.hasError)
-              const IconMessage(
-                icon: Icon(Icons.warning_amber),
-                title: Text('Failed to load identities'),
-              )
-            else
-              ..._sorted(
-                identities
-                    .where(
-                      (identity) =>
-                          (settings.aiEnabled.value ||
-                              !isAiSourceHost(identity.host)) &&
-                          // Pixiv R-18 is not selectable while
-                          // NSFW is off.
-                          (!isPixivR18Host(identity.host) ||
-                              !settings.hideNsfwPublished.value),
-                    )
-                    .toList(),
-                pins,
-              ).map((identity) => _tile(context, settings, pins, identity)),
-            const Divider(),
-            SourceMenuTile(
-              leading: const Icon(Icons.add),
-              title: 'Add source',
-              onTap: () {
-                Navigator.of(context).pop();
-                showAddSourceSheet(parentContext);
-              },
-            ),
-            SourceMenuTile(
-              leading: const Icon(Icons.manage_accounts),
-              title: 'Manage accounts',
-              onTap: () {
-                Navigator.of(context).pop();
-                Navigator.of(parentContext).push(
-                  MaterialPageRoute(
-                    builder: (context) => const IdentitiesPage(),
-                  ),
-                );
-              },
-            ),
-          ],
-        );
-      },
+    return ValueListenableBuilder<int>(
+      valueListenable: ContentMarks.instance.version,
+      builder: (context, _, _) => SubStream(
+        create: () => context.watch<IdentityClient>().all().stream,
+        builder: (context, snapshot) {
+          final List<Identity>? identities = snapshot.data;
+          return SourceMenuSheet(
+            title: 'Sources',
+            children: [
+              const GlobalContentSwitches(),
+              const Divider(),
+              if (identities == null)
+                const Center(child: HexagonalLoadingIndicator())
+              else if (snapshot.hasError)
+                const IconMessage(
+                  icon: Icon(Icons.warning_amber),
+                  title: Text('Failed to load identities'),
+                )
+              else
+                ..._groupedTiles(context, settings, pins, identities),
+              const Divider(),
+              SourceMenuTile(
+                leading: const Icon(Icons.add),
+                title: 'Add source',
+                onTap: () {
+                  Navigator.of(context).pop();
+                  showAddSourceSheet(parentContext);
+                },
+              ),
+              SourceMenuTile(
+                leading: const Icon(Icons.manage_accounts),
+                title: 'Manage accounts',
+                onTap: () {
+                  Navigator.of(context).pop();
+                  Navigator.of(parentContext).push(
+                    MaterialPageRoute(
+                      builder: (context) => const IdentitiesPage(),
+                    ),
+                  );
+                },
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
-  /// Pinned identities first, keeping the stored order inside each
-  /// group; a pinned id left behind by a removed identity is
-  /// simply never matched.
-  List<Identity> _sorted(List<Identity> identities, Set<String> pins) {
+  /// Same category order as Manage accounts (Okami
+  /// 2026-12-12): Furry, Brony, Commissions / Shop,
+  /// Characters, General; pinned first inside each category,
+  /// then alphabetical by source/user. AI sources and Pixiv
+  /// R-18 stay hidden while their switches are off.
+  List<Widget> _groupedTiles(
+    BuildContext context,
+    Settings settings,
+    Set<String> pins,
+    List<Identity> identities,
+  ) {
+    final List<Identity> visible = identities
+        .where(
+          (identity) =>
+              (settings.aiEnabled.value ||
+                  (!isAiSourceHost(identity.host) &&
+                      !ContentMarks.instance.isSourceMarked(
+                        identity.host,
+                        ai: true,
+                      ))) &&
+              (!sourceHiddenWhenNsfwOff(
+                    identity.host,
+                    manualNsfw: ContentMarks.instance.isSourceMarked(
+                      identity.host,
+                      ai: false,
+                    ),
+                  ) ||
+                  !settings.hideNsfwPublished.value),
+        )
+        .toList();
+    final grouped = groupIdentitiesByCategory(visible);
+    return [
+      for (final MapEntry(key: category, value: hosts) in grouped.entries) ...[
+        SourceMenuSection(category.label),
+        for (final Identity identity in _pinnedFirst([
+          for (final group in hosts.values) ...group,
+        ], pins))
+          _tile(context, settings, pins, identity),
+      ],
+    ];
+  }
+
+  List<Identity> _pinnedFirst(List<Identity> identities, Set<String> pins) {
     final List<Identity> pinned = [];
     final List<Identity> rest = [];
     for (final Identity identity in identities) {
@@ -509,7 +594,34 @@ class IdentitySwitcherSheet extends StatelessWidget {
         child: SiteFavicon(url: identity.host, size: 32),
       ),
       title: identitySwitcherLabel(identity),
-      subtitle: linkToDisplay(identity.host),
+      subtitleWidget: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            linkToDisplay(identity.host),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          Text(
+            sourceDefaultClassLabel(
+              identity.host,
+              manualNsfw: ContentMarks.instance.isSourceMarked(
+                identity.host,
+                ai: false,
+              ),
+              manualAi: ContentMarks.instance.isSourceMarked(
+                identity.host,
+                ai: true,
+              ),
+            ),
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: Theme.of(context).colorScheme.primary,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
       selected: selected,
       trailing: IconButton(
         icon: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined),

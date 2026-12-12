@@ -3099,6 +3099,32 @@ void main() {
       expect(pixivPoolPosts(posts).map((post) => post.id), [555012, 555013]);
     });
 
+    test('pools search legs and merge find the legoshi pool', () {
+      // §103 (Okami 2026-12-12): Pools search legoshi must
+      // find the 2-page pool of post #149699011 (tags
+      // R-18/獣人/ケモノ/BEASTARS/レゴシ/レゴジャック) like
+      // Gallery does — all-types leg plus manga leg, merged
+      // without duplicates or single-page works.
+      expect(pixivPoolSearchQueries('legoshi'), [
+        'legoshi',
+        'legoshi type:manga',
+      ]);
+      expect(pixivPoolSearchQueries('legoshi type:manga'), [
+        'legoshi type:manga',
+      ]);
+      final Post pool = pixivPostFromListItem(
+        listItem(id: 149699011, pageCount: 2),
+      )!;
+      final Post single = pixivPostFromListItem(
+        listItem(id: 149699012, pageCount: 1),
+      )!;
+      final List<Post> merged = pixivPoolSearchMerge(
+        pixivPoolSearchMerge(const [], [single]),
+        [pool, pool],
+      );
+      expect(merged.map((post) => post.id), [149699011]);
+    });
+
     test('detail and pages load serves illustType and pages', () async {
       final _FakeAdapter adapter = _FakeAdapter([
         (

@@ -124,6 +124,13 @@ bool isPixivFamilyHost(String host) {
       name.endsWith('.booth.pm');
 }
 
+/// Whether [host] is FANBOX (its own sign-in, same Pixiv
+/// account; the username field applies like BOOTH, §109).
+bool isFanboxHost(String host) {
+  final String name = _bareHostName(host);
+  return name == 'fanbox.cc' || name.endsWith('.fanbox.cc');
+}
+
 /// Session cookie names that may travel to [host]: only the
 /// service's own. pixivision gets none (public reads; no
 /// session cookie name is verified for it, so none is
@@ -199,14 +206,86 @@ bool hasPixivFamilySession(Map<String, String>? headers, String host) {
 /// locked (phone capture 1000115687). Pixiv counts only its
 /// signed shape; FANBOX/BOOTH count their own cookie.
 ({bool pixiv, bool fanbox, bool booth}) pixivFamilyCaptureStatus(
-  Map<String, String> cookies,
-) => (
-  pixiv: isSignedPixivSessionCookieValue(cookies['PHPSESSID']),
-  fanbox: (cookies['FANBOXSESSID'] ?? '').isNotEmpty,
-  booth: boothSessionCookieNames.any(
+  Map<String, String> cookies, {
+  String? service,
+  String? pageHtml,
+  String? pageUrl,
+}) {
+  bool pixiv = isSignedPixivSessionCookieValue(cookies['PHPSESSID']);
+  bool fanbox = (cookies['FANBOXSESSID'] ?? '').isNotEmpty;
+  bool booth = boothSessionCookieNames.any(
     (name) => (cookies[name] ?? '').isNotEmpty,
-  ),
-);
+  );
+  // The service being captured on its OWN page: its chip uses
+  // exactly the proof that lights the save check, so it can
+  // never say "signed in" while the check stays opaque (phone
+  // 2026-12-12: FANBOX chip signed in, check pale — a guest
+  // FANBOXSESSID counted for the chip but not for readiness).
+  final String host = Uri.tryParse(pageUrl ?? '')?.host.toLowerCase() ?? '';
+  final bool onOwnPage = switch (service) {
+    'fanbox' => host == 'fanbox.cc' || host.endsWith('.fanbox.cc'),
+    'booth' => host == 'booth.pm' || host.endsWith('.booth.pm'),
+    'pixiv' => host == 'pixiv.net' || host.endsWith('.pixiv.net'),
+    _ => false,
+  };
+  if (service != null && pageHtml != null && onOwnPage) {
+    final bool ready = pixivFamilyServiceCaptureReady(
+      service: service,
+      cookies: cookies,
+      pageHtml: pageHtml,
+      pageUrl: pageUrl,
+    );
+    switch (service) {
+      case 'pixiv':
+        pixiv = ready;
+      case 'fanbox':
+        fanbox = ready;
+      case 'booth':
+        booth = ready;
+    }
+  }
+  return (pixiv: pixiv, fanbox: fanbox, booth: booth);
+}
+
+/// Whether a FANBOX page says the user is signed in. The
+/// marker lives in a `<meta>` JSON payload (HAR fanbox_home:
+/// `urlContext.user.isLoggedIn`), so the WebView's outerHTML
+/// serializes its quotes as `&quot;` — a plain
+/// `"isLoggedIn":true` contains-check never matched the real
+/// page and the save check stayed opaque on the signed-in
+/// home (phone 2026-12-12).
+bool fanboxPageSignedIn(String pageHtml) => RegExp(
+  r'(?:&quot;|\\"|")isloggedin(?:&quot;|\\"|")\s*:\s*true',
+).hasMatch(pageHtml.toLowerCase());
+
+/// Small in-page probe for a Pixiv-family capture page:
+/// returns only the readiness markers (FANBOX isLoggedIn,
+/// Pixiv self id / signed-in markers, login-form vetoes)
+/// plus visible text and link hrefs. The full outerHTML of
+/// these SPA homes is heavy enough to fail the JS bridge,
+/// and its fallback (innerText + hrefs) loses the script /
+/// meta markers readiness needs.
+const String pixivFamilyCaptureProbeScript = '''
+(function() {
+  var parts = [];
+  var html = document.documentElement ? document.documentElement.innerHTML : '';
+  if (/"isLoggedIn"\s*:\s*true/.test(html) ||
+      /&quot;isLoggedIn&quot;\s*:\s*true/.test(html)) {
+    parts.push('"isLoggedIn":true');
+  }
+  var self = html.match(/"self"\s*:\s*\{[^}]*"(?:pixivId|id)"\s*:\s*"?(\d+)/);
+  if (self) parts.push('"self":{"pixivId":"' + self[1] + '"}');
+  if (document.querySelector('input[type="password"]')) {
+    parts.push('<input type="password">');
+  }
+  if (document.getElementById('login-form')) parts.push('login-form');
+  if (document.getElementById('signup-form')) parts.push('signup-form');
+  var text = document.body ? document.body.innerText.slice(0, 6000) : '';
+  var hrefs = Array.from(document.querySelectorAll('a'))
+      .map(function(a) { return a.href; }).join(' ');
+  return parts.join(' ') + ' ' + text + ' ' + hrefs;
+})()
+''';
 
 /// FANBOX's own home: where its sign-in (with the same Pixiv
 /// account) happens during the family capture.
@@ -643,8 +722,7 @@ bool pixivFamilyServiceCaptureReady({
     'fanbox' =>
       (cookies['FANBOXSESSID'] ?? '').isNotEmpty &&
           (host == 'fanbox.cc' || host.endsWith('.fanbox.cc')) &&
-          (lower.contains('"isloggedin":true') ||
-              lower.contains('"isloggedin": true')),
+          fanboxPageSignedIn(pageHtml),
     'booth' =>
       boothSessionCookieNames.any((name) => (cookies[name] ?? '').isNotEmpty) &&
           (host == 'booth.pm' || host.endsWith('.booth.pm')),

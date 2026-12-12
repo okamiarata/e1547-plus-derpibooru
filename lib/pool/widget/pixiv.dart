@@ -11,7 +11,8 @@ import 'package:flutter/material.dart';
 /// Pixiv Pools: Collections are synthetic pools (Okami,
 /// 2026-12-10). The Pools page is the Collections index
 /// (`/collections`) read with the identity's session/guest
-/// transport; each collection opens as an expandable grid pool.
+/// transport; each collection opens as a pool with the three reading modes
+/// (grid expandable with View more, Read down, Sideways).
 /// The page also carries the Tailspace pools search (Okami
 /// 2026-12-11): search by tags, and the results are the
 /// multi-page works — the manga and multi-image pools — never
@@ -39,6 +40,7 @@ class _PixivCollectionsPageState extends State<PixivCollectionsPage> {
   bool _searchLoading = false;
   String? _searchError;
   int _searchPage = 1;
+  bool _searchExhausted = false;
 
   @override
   void didChangeDependencies() {
@@ -92,17 +94,43 @@ class _PixivCollectionsPageState extends State<PixivCollectionsPage> {
       _searching = true;
       _searchLoading = true;
       _searchError = null;
-      if (reset) _searchPage = 1;
+      if (reset) {
+        _searchPage = 1;
+        _searchExhausted = false;
+        _results = const [];
+      }
     });
     try {
-      final List<Post> page = await context.read<Client>().posts.page(
-        page: _searchPage,
-        query: {'tags': query},
-      );
-      final List<Post> pools = pixivPoolPosts(page);
+      // §103: scan Gallery pages (all-types + manga legs)
+      // until a full batch of pools lands or the search
+      // runs dry — one filtered page is not a pools search.
+      final Client client = context.read<Client>();
+      List<Post> results = reset ? const [] : _results;
+      final int target = results.length + 24;
+      int pageNumber = _searchPage;
+      bool exhausted = false;
+      for (int scanned = 0; scanned < 5; scanned++) {
+        bool anyPosts = false;
+        for (final String leg in pixivPoolSearchQueries(query)) {
+          final List<Post> page = await client.posts.page(
+            page: pageNumber,
+            query: {'tags': leg},
+          );
+          if (page.isNotEmpty) anyPosts = true;
+          results = pixivPoolSearchMerge(results, page);
+        }
+        pageNumber++;
+        if (!anyPosts) {
+          exhausted = true;
+          break;
+        }
+        if (results.length >= target) break;
+      }
       if (!mounted) return;
       setState(() {
-        _results = reset ? pools : [..._results, ...pools];
+        _results = results;
+        _searchPage = pageNumber;
+        _searchExhausted = exhausted;
         _searchLoading = false;
       });
     } on Object catch (error) {
@@ -248,13 +276,10 @@ class _PixivCollectionsPageState extends State<PixivCollectionsPage> {
         if (index == _results.length) {
           return Center(
             child: TextButton(
-              onPressed: _searchLoading
+              onPressed: _searchLoading || _searchExhausted
                   ? null
-                  : () {
-                      _searchPage++;
-                      _search();
-                    },
-              child: const Text('Load more'),
+                  : () => _search(),
+              child: Text(_searchExhausted ? 'No more pools' : 'Load more'),
             ),
           );
         }
@@ -478,8 +503,9 @@ SyntheticChainLoader pixivMangaPoolLoader(Dio dio, int rootId) {
 /// Opens a Pixiv multi-page work as its pool, shared by the
 /// post detail Pools section and the Pools page search (Okami
 /// 2026-12-11): a manga opens as the sliding reader, a
-/// multi-image illustration as the expandable grid with
-/// "Show all". The work stays a normal post everywhere else.
+/// multi-image illustration as its pool. Both carry the
+/// three reading modes in the book-button menu (§102). The
+/// work stays a normal post everywhere else.
 void openPixivMultiPagePool(
   BuildContext context,
   Client client, {
@@ -512,10 +538,9 @@ void openPixivMultiPagePool(
 
 /// A multi-image Pixiv illustration as a pool (Okami
 /// 2026-12-11, e.g. #153082651, 1/4 with "Show all" on the
-/// site): the same expandable grid as a collection — the first
-/// pages with a "Show all" button that only unfolds the grid
-/// and shows the rest, never a viewer change (the sliding
-/// reader is the manga pool's). The work stays a normal post
+/// site): grid unfolds with "Show all", and Read down /
+/// Sideways read the pages in order (§102). The work stays
+/// a normal post
 /// everywhere else. Like state lives on the work itself: the
 /// pages open their post detail with the existing post like,
 /// and the pool About keeps Subscribe, NSFW/AI marks and Send
@@ -545,12 +570,21 @@ class _PixivMultiPageGridPoolPageState
   bool _loading = true;
   Object? _error;
   bool _started = false;
+  ComicViewMode _mode = ComicViewMode.grid;
+
+  void _setMode(ComicViewMode mode) {
+    setState(() => _mode = mode);
+    saveComicViewMode(mode);
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
+    loadComicViewMode().then((mode) {
+      if (mounted) setState(() => _mode = mode);
+    });
     _load();
   }
 
@@ -594,6 +628,9 @@ class _PixivMultiPageGridPoolPageState
       appBar: DefaultAppBar(
         title: Text(widget.title),
         actions: [
+          // §102: book-button reading modes, same menu and
+          // preference as Comics and the other Gallery pools.
+          ComicViewModeMenuButton(mode: _mode, onChanged: _setMode),
           IconButton(
             icon: const Icon(Icons.info_outline),
             tooltip: 'About',
@@ -657,7 +694,18 @@ class _PixivMultiPageGridPoolPageState
                 ),
               )
             : SingleChildScrollView(
-                child: _ExpandablePostGrid(posts: pages, moreLabel: 'Show all'),
+                child: _mode == ComicViewMode.grid
+                    ? _ExpandablePostGrid(posts: pages, moreLabel: 'Show all')
+                    : PoolPostsView(
+                        posts: pages,
+                        mode: _mode,
+                        shrinkWrap: true,
+                        onTapPost: (i) => pushPostListDetailGallery(
+                          context,
+                          posts: pages,
+                          initialIndex: i,
+                        ),
+                      ),
               ),
       ),
     );
@@ -700,12 +748,21 @@ class _PixivCollectionPoolPageState extends State<PixivCollectionPoolPage> {
   bool _loading = true;
   Object? _error;
   bool _started = false;
+  ComicViewMode _mode = ComicViewMode.grid;
+
+  void _setMode(ComicViewMode mode) {
+    setState(() => _mode = mode);
+    saveComicViewMode(mode);
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
+    loadComicViewMode().then((mode) {
+      if (mounted) setState(() => _mode = mode);
+    });
     _load();
   }
 
@@ -743,6 +800,9 @@ class _PixivCollectionPoolPageState extends State<PixivCollectionPoolPage> {
       appBar: DefaultAppBar(
         title: Text(title),
         actions: [
+          // §102: book-button reading modes, same menu and
+          // preference as Comics and the other Gallery pools.
+          ComicViewModeMenuButton(mode: _mode, onChanged: _setMode),
           IconButton(
             icon: const Icon(Icons.info_outline),
             tooltip: 'About',
@@ -810,7 +870,19 @@ class _PixivCollectionPoolPageState extends State<PixivCollectionPoolPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _ExpandablePostGrid(posts: posts, moreLabel: 'View more'),
+                    if (_mode == ComicViewMode.grid)
+                      _ExpandablePostGrid(posts: posts, moreLabel: 'View more')
+                    else
+                      PoolPostsView(
+                        posts: posts,
+                        mode: _mode,
+                        shrinkWrap: true,
+                        onTapPost: (i) => pushPostListDetailGallery(
+                          context,
+                          posts: posts,
+                          initialIndex: i,
+                        ),
+                      ),
                     const Divider(),
                     _collectionInfo(collection, title),
                   ],

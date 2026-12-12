@@ -41,7 +41,9 @@ class PostsPage extends StatelessWidget {
               galleryContentTypeFromTags(params?.tags),
             ),
             child: ChangeNotifierProvider(
-              create: (_) => PostDisplayController(),
+              create: (_) => (params?.isPoolReaderSearch ?? false)
+                  ? PostDisplayController(PostDisplayType.comic, true)
+                  : PostDisplayController(),
               child: PostPageHistoryConnector(
                 child: FollowSeenConnector(
                   child: PostPageQueryBuilder(
@@ -67,7 +69,6 @@ class PostsPage extends StatelessWidget {
                                     .value
                                     .poolId !=
                                 null) ...[
-                              const PoolReaderSwitch(),
                               const PoolOrderSwitch(),
                             ],
                             const DrawerDenySwitch(),

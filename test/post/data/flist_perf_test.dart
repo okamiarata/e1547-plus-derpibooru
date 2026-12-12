@@ -1,0 +1,173 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/pool/pool.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/traits/traits.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// §104 (Okami 2026-12-12: "flist tarda mucho en cargar
+/// ahora"): a Favorites page is 50 bookmarked characters
+/// and used to await every character profile (seven
+/// sequential batches of 8) before the first tile could
+/// paint. The first chunk must return after ~12 profile
+/// reads while the rest verify in the background, with
+/// no thumbnail painting unverified (§85).
+void main() {
+  test(
+    'Favorites first chunk paints without awaiting all 50 profiles',
+    () async {
+      final Completer<void> gate = Completer<void>();
+      int bookmarkRequests = 0;
+      int profileRequests = 0;
+      final _Adapter adapter = _Adapter((options) async {
+        final String path = options.uri.path;
+        if (path.endsWith('getBookmarks.json')) {
+          bookmarkRequests++;
+          return _json({
+            'error': '',
+            'characters': [
+              for (int i = 0; i < 50; i++)
+                {'character_id': '${9000 + i}', 'name': 'Perf104 Char $i'},
+            ],
+          });
+        }
+        if (path.startsWith('/c/')) {
+          profileRequests++;
+          final String name = Uri.decodeComponent(path.split('/')[2]);
+          final int index = int.parse(name.split(' ').last);
+          // Only the first chunk answers; the rest of the
+          // raw page stays in flight behind the gate.
+          if (index >= 12) await gate.future;
+          final String kink = index == 3 ? 'Underage Characters' : 'Anal Sex';
+          return _html(
+            '<table><tr><td id="Character_FetishlistYes">'
+            ' <a class="Character_Fetish">$kink</a>'
+            ' </td></tr></table>',
+          );
+        }
+        return _html('not found', status: 404);
+      });
+      final Dio dio = Dio()..httpClientAdapter = adapter;
+      const Identity identity = Identity(
+        id: 1,
+        host: 'www.f-list.net',
+        username: 'okamiarata',
+        headers: {'Cookie': 'session=abc'},
+      );
+      final PostClient client = PostClient(
+        dio: dio,
+        pools: PoolClient(dio: dio, identity: identity),
+        traits: ValueNotifier(
+          const Traits(
+            id: 1,
+            userId: null,
+            denylist: [],
+            homeTags: '',
+            avatar: null,
+            perPage: null,
+          ),
+        ),
+        identity: identity,
+      );
+
+      // Completes while profiles 12..49 are still gated:
+      // the first paint does not wait for the whole page.
+      final List<Post> first = await client
+          .page(page: 1, query: {'tags': 'fav:okamiarata'})
+          .timeout(const Duration(seconds: 10));
+      expect(first, hasLength(12));
+      // The prohibited character is verified and tagged
+      // before painting, so the §85 PostFilter drops it.
+      expect(
+        first.singleWhere((post) => post.id == -9003).tags['general'],
+        contains('underage_characters'),
+      );
+      expect(
+        first.every((post) => (post.tags['general'] ?? const []).isNotEmpty),
+        isTrue,
+      );
+      expect(bookmarkRequests, 1);
+
+      gate.complete();
+      final List<Post> rest = [];
+      for (int page = 2; page <= 5; page++) {
+        rest.addAll(
+          await client.page(page: page, query: {'tags': 'fav:okamiarata'}),
+        );
+      }
+      // The pending queue drains the same raw page: no
+      // second bookmarks fetch, nobody lost or duplicated.
+      expect(first.length + rest.length, 50);
+      expect({
+        ...first.map((p) => p.id),
+        ...rest.map((p) => p.id),
+      }, hasLength(50));
+      expect(bookmarkRequests, 1);
+      expect(profileRequests, 50);
+    },
+  );
+
+  test('WildDream uploads and comic folders get the reader menu (§105)', () {
+    expect(
+      const PostParams(
+        tags: 'user:furtyart',
+      ).hasReaderMenu('www.wilddream.net'),
+      isTrue,
+    );
+    expect(
+      const PostParams(
+        tags: 'user:furtyart folder:679',
+      ).hasReaderMenu('www.wilddream.net'),
+      isTrue,
+    );
+    expect(
+      const PostParams(tags: 'type:comic').hasReaderMenu('wilddream.net'),
+      isTrue,
+    );
+    // Loose uploads elsewhere keep no reader menu.
+    expect(
+      const PostParams(tags: 'user:furtyart').hasReaderMenu('e621.net'),
+      isFalse,
+    );
+    expect(
+      const PostParams(tags: 'dragon').hasReaderMenu('www.wilddream.net'),
+      isFalse,
+    );
+  });
+}
+
+ResponseBody _json(Object body) => ResponseBody.fromString(
+  jsonEncode(body),
+  200,
+  headers: {
+    Headers.contentTypeHeader: ['application/json'],
+  },
+);
+
+ResponseBody _html(String body, {int status = 200}) => ResponseBody.fromString(
+  body,
+  status,
+  headers: {
+    Headers.contentTypeHeader: ['text/html'],
+  },
+);
+
+class _Adapter implements HttpClientAdapter {
+  _Adapter(this.handler);
+
+  final Future<ResponseBody> Function(RequestOptions) handler;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) => handler(options);
+
+  @override
+  void close({bool force = false}) {}
+}

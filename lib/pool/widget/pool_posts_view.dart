@@ -13,11 +13,17 @@ class PoolPostsView extends StatefulWidget {
     required this.posts,
     required this.mode,
     required this.onTapPost,
+    this.shrinkWrap = false,
   });
 
   final List<Post> posts;
   final ComicViewMode mode;
   final ValueChanged<int> onTapPost;
+
+  /// Inside an outer scroll view (Pixiv collection info below
+  /// the works, §102): grid/vertical size to content and the
+  /// sideways reader takes a fixed page height.
+  final bool shrinkWrap;
 
   @override
   State<PoolPostsView> createState() => _PoolPostsViewState();
@@ -38,6 +44,10 @@ class _PoolPostsViewState extends State<PoolPostsView> {
     final List<Post> posts = widget.posts;
     return switch (widget.mode) {
       ComicViewMode.grid => GridView.builder(
+        shrinkWrap: widget.shrinkWrap,
+        physics: widget.shrinkWrap
+            ? const NeverScrollableScrollPhysics()
+            : null,
         padding: const EdgeInsets.all(12),
         gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
           maxCrossAxisExtent: 220,
@@ -50,6 +60,10 @@ class _PoolPostsViewState extends State<PoolPostsView> {
             PostTile(post: posts[i], onTap: () => widget.onTapPost(i)),
       ),
       ComicViewMode.vertical => ListView.builder(
+        shrinkWrap: widget.shrinkWrap,
+        physics: widget.shrinkWrap
+            ? const NeverScrollableScrollPhysics()
+            : null,
         itemCount: posts.length,
         itemBuilder: (context, i) => InkWell(
           onTap: () => widget.onTapPost(i),
@@ -71,31 +85,34 @@ class _PoolPostsViewState extends State<PoolPostsView> {
           ),
         ),
       ),
-      ComicViewMode.lateral => Stack(
-        children: [
-          PageView.builder(
-            controller: _controller,
-            itemCount: posts.length,
-            onPageChanged: (i) => setState(() => _index = i),
-            itemBuilder: (context, i) => Center(
-              child: SingleChildScrollView(
-                child: PostComicTile(
-                  post: posts[i],
-                  onTap: () => widget.onTapPost(i),
+      ComicViewMode.lateral => SizedBox(
+        height: widget.shrinkWrap ? 560 : null,
+        child: Stack(
+          children: [
+            PageView.builder(
+              controller: _controller,
+              itemCount: posts.length,
+              onPageChanged: (i) => setState(() => _index = i),
+              itemBuilder: (context, i) => Center(
+                child: SingleChildScrollView(
+                  child: PostComicTile(
+                    post: posts[i],
+                    onTap: () => widget.onTapPost(i),
+                  ),
                 ),
               ),
             ),
-          ),
-          Positioned(
-            right: 12,
-            bottom: 12,
-            child: Chip(
-              label: Text(
-                '${_index.clamp(0, posts.length - 1) + 1} / ${posts.length}',
+            Positioned(
+              right: 12,
+              bottom: 12,
+              child: Chip(
+                label: Text(
+                  '${_index.clamp(0, posts.length - 1) + 1} / ${posts.length}',
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     };
   }

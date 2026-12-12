@@ -613,12 +613,12 @@ void main() {
       );
       final WebsiteDocumentReader? previous = websiteDocumentReader;
       int reads = 0;
+      // §106: the reader polls past the challenge inside
+      // the WebView and returns the real page in one
+      // bounded read; search must not stack a second
+      // reader attempt plus an order retry on top.
       websiteDocumentReader = ({required host, required url}) async {
         reads++;
-        if (reads == 1) {
-          return '<html><head><title>Just a moment...</title></head>'
-              '<body>challenge-platform</body></html>';
-        }
         return '<html><body><form id="browse_form"></form>'
             '<article class="story_container" data-story="88">'
             '<a class="story_name" href="/story/88/x">Twilight Web</a>'
@@ -630,6 +630,7 @@ void main() {
       ).search('twilight', sources: {fimfictionSource});
       expect(page.errors, isEmpty);
       expect(page.results.map((r) => r.externalId), ['88']);
+      expect(reads, 1);
     });
 
     test('Fimfiction WebView challenge error says exactly that', () async {
@@ -640,15 +641,22 @@ void main() {
         ),
       );
       final WebsiteDocumentReader? previous = websiteDocumentReader;
-      websiteDocumentReader = ({required host, required url}) async =>
-          '<html><head><title>Just a moment...</title></head>'
-          '<body>challenge-platform</body></html>';
+      int reads = 0;
+      websiteDocumentReader = ({required host, required url}) async {
+        reads++;
+        return '<html><head><title>Just a moment...</title></head>'
+            '<body>challenge-platform</body></html>';
+      };
       addTearDown(() => websiteDocumentReader = previous);
       final FanficSearchPage page = await FanficClient(
         dio: _dio(adapter),
-      ).search('twilight', sources: {fimfictionSource});
+      ).search('love', sources: {fimfictionSource});
       expect(page.results, isEmpty);
       expect(page.errors[fimfictionSource], contains('in-app browser too'));
+      // Bounded (§106): one WebView read, no order retry
+      // against the same wall, no infinite spinner.
+      expect(reads, 1);
+      expect(adapter.requests, hasLength(1));
     });
 
     test('WildDream answered empty index is empty, not an error', () async {

@@ -45,6 +45,7 @@ class PoolPage extends StatelessWidget {
                       child: DefaultAppBar(
                         title: Text(tagToName(pool.name)),
                         actions: [
+                          const PoolReaderMenuButton(),
                           IconButton(
                             icon: const Icon(Icons.info_outline),
                             tooltip: 'Info',
@@ -58,7 +59,6 @@ class PoolPage extends StatelessWidget {
                     endDrawer: ContextDrawer(
                       title: const Text('Pool'),
                       children: [
-                        const PoolReaderSwitch(),
                         const PoolOrderSwitch(),
                         const DrawerDenySwitch(),
                         DrawerTagCounter(
@@ -123,6 +123,7 @@ class PhilomenaPoolPage extends StatelessWidget {
                   child: DefaultAppBar(
                     title: Text(tagToName(title)),
                     actions: [
+                      const PoolReaderMenuButton(),
                       IconButton(
                         icon: const Icon(Icons.info_outline),
                         tooltip: 'About',
@@ -142,7 +143,6 @@ class PhilomenaPoolPage extends StatelessWidget {
                 endDrawer: ContextDrawer(
                   title: const Text('Pool'),
                   children: [
-                    const PoolReaderSwitch(),
                     const PhilomenaPoolOrderSwitch(),
                     const DrawerDenySwitch(),
                     DrawerTagCounter(
@@ -219,35 +219,22 @@ class PoolOrderSwitch extends StatelessWidget {
   }
 }
 
-/// The shared three-mode selector (grid / read down /
-/// sideways) for Gallery pools, remembering the same local
-/// preference as Creator/Fiction Comics.
-class PoolReaderSwitch extends StatelessWidget {
-  const PoolReaderSwitch({super.key});
+/// The three reading modes (grid / read down / sideways) as a
+/// dropdown on the book button in the top bar of a Gallery
+/// pool, remembering the same local preference as
+/// Creator/Fiction Comics.
+class PoolReaderMenuButton extends StatelessWidget {
+  const PoolReaderMenuButton({super.key});
 
   @override
   Widget build(BuildContext context) {
     final display = context.watch<PostDisplayController>();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.auto_stories),
-            title: Text('Pool reader mode'),
-          ),
-          ComicViewModeSelector(
-            mode: display.value.comicViewMode,
-            onChanged: (mode) {
-              display.value = mode.postDisplayType;
-              saveComicViewMode(mode);
-              Scaffold.of(context).closeEndDrawer();
-            },
-          ),
-        ],
-      ),
+    return ComicViewModeMenuButton(
+      mode: display.value.comicViewMode,
+      onChanged: (mode) {
+        display.value = mode.postDisplayType;
+        saveComicViewMode(mode);
+      },
     );
   }
 }

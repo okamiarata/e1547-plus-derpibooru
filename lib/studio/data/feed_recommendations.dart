@@ -12,6 +12,20 @@ import 'package:e1547/studio/data/telegram_feed.dart';
 /// `hidden_files/feed-recommendations-blacklist.md`); a `note`
 /// carries the recency or format caveat the card shows under
 /// the description, so Okami sees it before subscribing.
+/// Topic a feed recommendation belongs to in the add-feed
+/// dialog (Okami 2026-12-12): the same categories as
+/// Accounts/Add source, in display order.
+enum FeedTopic {
+  furry('Furry'),
+  brony('Brony'),
+  commissionsShop('Commissions / Shop'),
+  characters('Characters'),
+  general('General');
+
+  const FeedTopic(this.label);
+  final String label;
+}
+
 class FeedRecommendation {
   const FeedRecommendation({
     required this.name,
@@ -19,6 +33,7 @@ class FeedRecommendation {
     required this.category,
     required this.description,
     this.note,
+    this.topic = FeedTopic.general,
   });
 
   /// Display name on the card.
@@ -36,6 +51,9 @@ class FeedRecommendation {
   /// Recency or format caveat, shown under the description
   /// when present (e.g. "Text-only items — no images").
   final String? note;
+
+  /// Topic section in the add-feed dialog.
+  final FeedTopic topic;
 }
 
 /// The FurAffinity feed: not a URL feed — the virtual
@@ -57,36 +75,42 @@ const FeedRecommendation furAffinityFeedRecommendation = FeedRecommendation(
 const List<FeedRecommendation> recommendedFeeds = [
   FeedRecommendation(
     name: 'Furry Refuge',
+    topic: FeedTopic.furry,
     url: 'https://kill-the-newsletter.com/feeds/3j2ds69kgk1j5q55omb4.xml',
     category: FeedCategory.news,
     description: 'Furry news newsletter, daily.',
   ),
   FeedRecommendation(
     name: 'Equestria Daily',
+    topic: FeedTopic.brony,
     url: 'https://www.equestriadaily.com/feeds/posts/default',
     category: FeedCategory.news,
     description: 'MLP news, art and community posts.',
   ),
   FeedRecommendation(
     name: 'PonyLatino',
+    topic: FeedTopic.brony,
     url: 'https://www.ponylatino.com/feeds/posts/default',
     category: FeedCategory.news,
     description: 'Noticias MLP en español.',
   ),
   FeedRecommendation(
     name: 'Furry Times',
+    topic: FeedTopic.furry,
     url: 'https://furrytimes.net/feed/',
     category: FeedCategory.news,
     description: 'Furry news and con coverage.',
   ),
   FeedRecommendation(
     name: 'InFurNation',
+    topic: FeedTopic.furry,
     url: 'https://www.infurnation.com/feed/',
     category: FeedCategory.news,
     description: 'Furry news and the Good Furry Awards.',
   ),
   FeedRecommendation(
     name: 'Global Furry Television',
+    topic: FeedTopic.furry,
     url: 'https://globalfurrytv.news.blog/feed/',
     category: FeedCategory.news,
     description: 'International furry news and community stories.',
@@ -94,12 +118,14 @@ const List<FeedRecommendation> recommendedFeeds = [
   ),
   FeedRecommendation(
     name: 'Flayrah',
+    topic: FeedTopic.furry,
     url: 'https://www.flayrah.com/rss.xml',
     category: FeedCategory.news,
     description: 'Furry news and culture, very active.',
   ),
   FeedRecommendation(
     name: 'Canterlot Comics',
+    topic: FeedTopic.brony,
     url: 'https://www.canterlotcomics.com/news/rss',
     category: FeedCategory.news,
     description: 'Weekly comics news roundup.',
@@ -107,6 +133,7 @@ const List<FeedRecommendation> recommendedFeeds = [
   ),
   FeedRecommendation(
     name: 'Equestria Gaming',
+    topic: FeedTopic.brony,
     url: 'https://www.equestriagaming.net/feeds/posts/default',
     category: FeedCategory.games,
     description: 'Pony games news.',
@@ -114,6 +141,7 @@ const List<FeedRecommendation> recommendedFeeds = [
   ),
   FeedRecommendation(
     name: 'Furry Writers\u2019 Guild',
+    topic: FeedTopic.furry,
     url: 'https://furrywritersguild.com/feed/',
     category: FeedCategory.community,
     description: 'Furry writing news and open markets.',
@@ -121,6 +149,7 @@ const List<FeedRecommendation> recommendedFeeds = [
   ),
   FeedRecommendation(
     name: 'Horse Music Herald',
+    topic: FeedTopic.brony,
     url: 'https://horsemusicherald.com/feed/',
     category: FeedCategory.music,
     description: 'Pony music videos.',

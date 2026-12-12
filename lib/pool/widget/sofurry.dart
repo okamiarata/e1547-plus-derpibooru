@@ -685,6 +685,7 @@ class _SoFurryFolderPoolPageState extends State<SoFurryFolderPoolPage> {
       appBar: DefaultAppBar(
         title: Text(_folder.title),
         actions: [
+          ComicViewModeMenuButton(mode: _mode, onChanged: _setMode),
           IconButton(
             icon: const Icon(Icons.info_outline),
             tooltip: 'About',
@@ -733,13 +734,6 @@ class _SoFurryFolderPoolPageState extends State<SoFurryFolderPoolPage> {
                       ? const Center(child: Text('This folder is empty.'))
                       : Column(
                           children: [
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                              child: ComicViewModeSelector(
-                                mode: _mode,
-                                onChanged: _setMode,
-                              ),
-                            ),
                             Expanded(
                               child: PoolPostsView(
                                 posts: posts,

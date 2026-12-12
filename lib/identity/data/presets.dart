@@ -204,11 +204,12 @@ SourcePreset? sourcePresetForHost(String host) {
   return null;
 }
 
-/// AI sources hidden when the global AI switch is off.
-bool isAiSourceHost(String host) {
-  final String h = host.toLowerCase();
-  return h.contains('blep.art') || h.contains('tantabus.ai');
-}
+/// AI sources hidden when the global AI switch is off. Only
+/// blep.art and Tantabus are AI automatically (Okami
+/// 2026-12-12 §108); any other source is AI only when the
+/// user marks it manually.
+bool isAiSourceHost(String host) =>
+    const {'blep.art', 'tantabus.ai'}.contains(_bareHost(host));
 
 /// AI tag blacklist applied when the global AI switch is off.
 const List<String> aiTagBlacklist = [
@@ -254,3 +255,171 @@ String? customHostSignInMethod(String input) {
 
 bool isCustomHostOnlySource(String input) =>
     customHostSignInMethod(input) != null;
+
+/// Account/source categories (Okami 2026-12-12), in display
+/// order for Manage accounts and the compact source selector.
+enum SourceCategory {
+  furry('Furry'),
+  brony('Brony'),
+  commissionsShop('Commissions / Shop'),
+  characters('Characters'),
+  general('General');
+
+  const SourceCategory(this.label);
+  final String label;
+}
+
+const Map<String, SourceCategory> _sourceCategoriesByHost = {
+  // Furry
+  'e621.net': SourceCategory.furry,
+  'e926.net': SourceCategory.furry,
+  'blep.art': SourceCategory.furry,
+  'furaffinity.net': SourceCategory.furry,
+  'sofurry.com': SourceCategory.furry,
+  'tailspace.com': SourceCategory.furry,
+  'furpic.net': SourceCategory.furry,
+  'anthro.art': SourceCategory.furry,
+  'yerf.metafur.org': SourceCategory.furry,
+  'wilddream.net': SourceCategory.furry,
+  'db.fursuit.me': SourceCategory.furry,
+  'inkbunny.net': SourceCategory.furry,
+  'weasyl.com': SourceCategory.furry,
+  'furrynetwork.com': SourceCategory.furry,
+  'furrystation.com': SourceCategory.furry,
+  'aryion.com': SourceCategory.furry,
+  'yiff.life': SourceCategory.furry,
+  'snootbooru.com': SourceCategory.furry,
+  // FurTrack is fursuit photos, not commissions (Okami 2026-12-12).
+  'furtrack.com': SourceCategory.furry,
+  'furbooru.org': SourceCategory.furry,
+  // Brony
+  'derpibooru.org': SourceCategory.brony,
+  'derpiboo.ru': SourceCategory.brony,
+  'tantabus.ai': SourceCategory.brony,
+  'ponybooru.org': SourceCategory.brony,
+  // Commissions / Shop (Custom Hosts classified by host only;
+  // this grants no preset or recommendation)
+  'booth.pm': SourceCategory.commissionsShop,
+  'artistalley.org': SourceCategory.commissionsShop,
+  'commissions.gg': SourceCategory.commissionsShop,
+  'ych.art': SourceCategory.commissionsShop,
+  'ych.commishes.com': SourceCategory.commissionsShop,
+  'commiss.io': SourceCategory.commissionsShop,
+  'vgen.co': SourceCategory.commissionsShop,
+  'furforge.com': SourceCategory.commissionsShop,
+  'furych.com': SourceCategory.commissionsShop,
+  // Characters
+  'f-list.net': SourceCategory.characters,
+  'toyhou.se': SourceCategory.characters,
+  // General is the fallback; listed for the documented table.
+  'bsky.app': SourceCategory.general,
+  'deviantart.com': SourceCategory.general,
+  'pixiv.net': SourceCategory.general,
+  'fanbox.cc': SourceCategory.general,
+  'danbooru.donmai.us': SourceCategory.general,
+};
+
+String _bareHost(String host) {
+  String name = host.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) name = uri.host;
+  name = name.split('/').first;
+  if (name.startsWith('www.')) name = name.substring(4);
+  return name;
+}
+
+/// The one category a source belongs to; unknown/custom hosts
+/// fall back to General.
+SourceCategory sourceCategoryForHost(String host) =>
+    _sourceCategoriesByHost[_bareHost(host)] ?? SourceCategory.general;
+
+/// Sources exclusively NSFW, marked automatically (Okami
+/// 2026-12-12 §108): F-List entirely and Pixiv R-18. Sources
+/// with safe + NSFW (e621, Aryion, yiff.life, …) are Mixed
+/// and show NSFW only when the user marks them manually.
+bool isNsfwClassifiedSourceHost(String host) =>
+    isPixivR18Host(host) || _bareHost(host) == 'f-list.net';
+
+/// Hidden from every source list while the global NSFW
+/// switch is off (§111): exclusively-NSFW sources (F-List,
+/// Pixiv R-18) and sources the user marked NSFW manually.
+/// Accounts/subscriptions are kept, only hidden.
+bool sourceHiddenWhenNsfwOff(String host, {bool manualNsfw = false}) =>
+    isNsfwClassifiedSourceHost(host) || manualNsfw;
+
+/// Identities grouped category → host → accounts, categories in
+/// [SourceCategory] order, hosts and accounts alphabetical.
+Map<SourceCategory, Map<String, List<Identity>>> groupIdentitiesByCategory(
+  List<Identity> identities,
+) {
+  final Map<SourceCategory, Map<String, List<Identity>>> grouped = {};
+  for (final Identity identity in identities) {
+    grouped
+        .putIfAbsent(sourceCategoryForHost(identity.host), () => {})
+        .putIfAbsent(identity.host, () => [])
+        .add(identity);
+  }
+  final Map<SourceCategory, Map<String, List<Identity>>> ordered = {};
+  for (final SourceCategory category in SourceCategory.values) {
+    final Map<String, List<Identity>>? hosts = grouped[category];
+    if (hosts == null) continue;
+    final List<String> sortedHosts = hosts.keys.toList()
+      ..sort(
+        (a, b) => linkToDisplay(
+          a,
+        ).toLowerCase().compareTo(linkToDisplay(b).toLowerCase()),
+      );
+    ordered[category] = {
+      for (final String host in sortedHosts)
+        host: hosts[host]!
+          ..sort(
+            (a, b) => a.usernameOrAnon.toLowerCase().compareTo(
+              b.usernameOrAnon.toLowerCase(),
+            ),
+          ),
+    };
+  }
+  return ordered;
+}
+
+/// Marks shown under a source name (Okami 2026-12-12 §108):
+/// `NSFW` for exclusively-NSFW sources (F-List, Pixiv R-18)
+/// or a manual user mark, `AI` for blep.art/Tantabus or a
+/// manual user mark, both when both apply; null otherwise.
+String? sourceMarksLabel(
+  String host, {
+  bool manualNsfw = false,
+  bool manualAi = false,
+}) {
+  final List<String> marks = [
+    if (isNsfwClassifiedSourceHost(host) || manualNsfw) 'NSFW',
+    if (isAiSourceHost(host) || manualAi) 'AI',
+  ];
+  return marks.isEmpty ? null : marks.join(' · ');
+}
+
+/// Default content classification shown when adding a source
+/// (Okami 2026-12-12 §108): NSFW only F-List/Pixiv R-18, AI
+/// only blep.art/Tantabus (plus manual user marks), and
+/// Mixed for everything else — safe + NSFW, artworks and
+/// sometimes AI. There is no Safe class.
+String sourceDefaultClassLabel(
+  String host, {
+  bool manualNsfw = false,
+  bool manualAi = false,
+}) {
+  final String? marks = sourceMarksLabel(
+    host,
+    manualNsfw: manualNsfw,
+    manualAi: manualAi,
+  );
+  // Automatic exclusive/AI marks stand alone; a manual mark on
+  // a Mixed source keeps that classification visible.
+  if (marks != null &&
+      (isNsfwClassifiedSourceHost(host) || isAiSourceHost(host))) {
+    return marks;
+  }
+  // Everything else is Mixed (Okami 2026-12-12 §108): safe +
+  // NSFW, artworks and sometimes AI. No Safe class.
+  return marks == null ? 'Mixed' : '$marks · Mixed';
+}

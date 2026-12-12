@@ -122,24 +122,99 @@ String? fListCanonicalBlockTag(String tag) {
   return normalized.isEmpty ? null : normalized;
 }
 
-/// Normalized kink tags from a character profile page
-/// (`#Character_FetishlistFave/Yes/Maybe/No` cells of
-/// `a.Character_Fetish`, HAR character-open): the same
-/// normalization the detail chips use, so a blocked kink
-/// matches the character's list posts once enriched.
-List<String> fListKinkTagsFromProfileHtml(String html) {
+/// One parse of a character profile page (§104): every
+/// kink, the accepted (Fave/Yes/Maybe) kinks, apparent
+/// age, gender, sexuality and the overview description.
+/// List enrichment used to parse the same large profile
+/// HTML three times per character (signals + detail +
+/// kink list), which on a 50-bookmark Favorites page was
+/// 150 parses before the first tile could paint.
+({
+  List<String> kinkTags,
+  List<String> acceptedKinkTags,
+  String apparentAge,
+  String gender,
+  String sexuality,
+  String description,
+})
+fListProfileEnrichmentFromHtml(String html) {
   final Document doc = parse(html);
-  final List<String> tags = [];
+  final List<String> kinkTags = [];
+  final List<String> acceptedKinkTags = [];
   for (final String key in const ['Fave', 'Yes', 'Maybe', 'No']) {
     final Element? cell = doc.querySelector('#Character_Fetishlist$key');
     if (cell == null) continue;
     for (final Element item in cell.querySelectorAll('a.Character_Fetish')) {
       final String text = item.text.trim().replaceFirst(RegExp(r'^\*'), '');
       final String tag = customHostNormalizeTag(text);
-      if (tag.isNotEmpty && !tags.contains(tag)) tags.add(tag);
+      if (tag.isEmpty) continue;
+      if (!kinkTags.contains(tag)) kinkTags.add(tag);
+      // A kink under "No" is a refusal and never counts
+      // as sexual content (Okami, 2026-12-12).
+      if (key != 'No' && !acceptedKinkTags.contains(tag)) {
+        acceptedKinkTags.add(tag);
+      }
     }
   }
-  return tags;
+  String infoTag(List<String> keys) {
+    for (final Element label in doc.querySelectorAll('span.taglabel')) {
+      final String name = label.text
+          .trim()
+          .replaceAll(RegExp(r':\s*$'), '')
+          .toLowerCase();
+      if (!keys.contains(name)) continue;
+      final String parentText = label.parent?.text.trim() ?? '';
+      final String value = parentText
+          .replaceFirst(RegExp(r'^[^:]*:\s*'), '')
+          .trim();
+      if (value.isNotEmpty) return value;
+    }
+    return '';
+  }
+
+  final Element? block =
+      doc.querySelector('#tabs-1 .FormattedBlock') ??
+      doc.querySelector('.FormattedBlock');
+  return (
+    kinkTags: kinkTags,
+    acceptedKinkTags: acceptedKinkTags,
+    apparentAge: () {
+      final String apparent = infoTag(const ['apparent age']);
+      return apparent.isNotEmpty ? apparent : infoTag(const ['age']);
+    }(),
+    gender: infoTag(const ['gender']),
+    sexuality: infoTag(const ['orientation']),
+    description: (block?.text ?? '').trim(),
+  );
+}
+
+/// Normalized kink tags from a character profile page
+/// (`#Character_FetishlistFave/Yes/Maybe/No` cells of
+/// `a.Character_Fetish`, HAR character-open): the same
+/// normalization the detail chips use, so a blocked kink
+/// matches the character's list posts once enriched.
+List<String> fListKinkTagsFromProfileHtml(String html) =>
+    fListProfileEnrichmentFromHtml(html).kinkTags;
+
+/// Detail fields from a character profile page (Okami
+/// 2026-12-12, §101): every kink as a normalized general
+/// tag, gender and sexuality infotags, and the overview
+/// description. List enrichment attaches these to the post
+/// itself, so the detail shows description, kinks and the
+/// colored gender/sexuality tags even when the deferred
+/// profile read in the detail fails — the partial list post
+/// must never be served as the complete detail. The kinks
+/// are also what Block/Subscribe act on, so they ride on
+/// the post, not only on a deferred chip.
+({List<String> kinkTags, String gender, String sexuality, String description})
+fListProfileDetailFromHtml(String html) {
+  final enrichment = fListProfileEnrichmentFromHtml(html);
+  return (
+    kinkTags: enrichment.kinkTags,
+    gender: enrichment.gender,
+    sexuality: enrichment.sexuality,
+    description: enrichment.description,
+  );
 }
 
 /// Kink tags the character accepts (Fave/Yes/Maybe cells
@@ -149,30 +224,11 @@ List<String> fListKinkTagsFromProfileHtml(String html) {
 ({List<String> kinkTags, String apparentAge}) fListProfileProhibitedSignals(
   String html,
 ) {
-  final Document doc = parse(html);
-  final List<String> tags = [];
-  for (final String key in const ['Fave', 'Yes', 'Maybe']) {
-    final Element? cell = doc.querySelector('#Character_Fetishlist$key');
-    if (cell == null) continue;
-    for (final Element item in cell.querySelectorAll('a.Character_Fetish')) {
-      final String text = item.text.trim().replaceFirst(RegExp(r'^\*'), '');
-      final String tag = customHostNormalizeTag(text);
-      if (tag.isNotEmpty && !tags.contains(tag)) tags.add(tag);
-    }
-  }
-  String apparentAge = '';
-  for (final Element label in doc.querySelectorAll('span.taglabel')) {
-    final String key = label.text
-        .trim()
-        .replaceAll(RegExp(r':\s*$'), '')
-        .toLowerCase();
-    if (key != 'apparent age' && key != 'age') continue;
-    // The value rides after the label in the same parent.
-    final String parentText = label.parent?.text.trim() ?? '';
-    apparentAge = parentText.replaceFirst(RegExp(r'^[^:]*:\s*'), '').trim();
-    if (apparentAge.isNotEmpty) break;
-  }
-  return (kinkTags: tags, apparentAge: apparentAge);
+  final enrichment = fListProfileEnrichmentFromHtml(html);
+  return (
+    kinkTags: enrichment.acceptedKinkTags,
+    apparentAge: enrichment.apparentAge,
+  );
 }
 
 /// The user named by a Gallery Favorites query (`fav:<user>`),

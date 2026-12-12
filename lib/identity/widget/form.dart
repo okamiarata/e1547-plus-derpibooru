@@ -126,6 +126,8 @@ class _AccountFormState extends State<AccountForm> {
         }
         if (isFurAffinityHost(hostController.text) ||
             isPixivHost(hostController.text) ||
+            isBoothHost(hostController.text) ||
+            isFanboxHost(hostController.text) ||
             isRedditHost(hostController.text) ||
             isFListHost(hostController.text) ||
             isWildDreamHost(hostController.text) ||
@@ -142,6 +144,42 @@ class _AccountFormState extends State<AccountForm> {
     super.initState();
     hostController.addListener(_onHostChanged);
     _onHostChanged();
+    _prefillFamilyUsername();
+  }
+
+  /// BOOTH/FANBOX username (§109): prefilled from a named
+  /// Pixiv-family identity when the field is empty, editable
+  /// either way, so the saved identity carries the name
+  /// instead of Anonymous.
+  Future<void> _prefillFamilyUsername() async {
+    if (usernameController.text.trim().isNotEmpty) return;
+    if (!isBoothHost(hostController.text) &&
+        !isFanboxHost(hostController.text)) {
+      return;
+    }
+    try {
+      final List<Identity> all = await context
+          .read<IdentityClient>()
+          .all()
+          .stream
+          .first;
+      if (!mounted || usernameController.text.trim().isNotEmpty) return;
+      for (final Identity other in all) {
+        if (other.id == widget.identity?.id) continue;
+        if ((isPixivHost(other.host) ||
+                isBoothHost(other.host) ||
+                isFanboxHost(other.host)) &&
+            (other.username?.isNotEmpty ?? false)) {
+          setState(() {
+            usernameController.text = other.username!;
+            withAuth = true;
+          });
+          return;
+        }
+      }
+    } on Object {
+      // Prefill is a convenience; the field stays editable.
+    }
   }
 
   /// FurAffinity is login-only: there is no guest mode, so the form
@@ -163,8 +201,7 @@ class _AccountFormState extends State<AccountForm> {
             isYerfHost(hostController.text) ||
             isAnthroArtHost(hostController.text) ||
             isFursuitDbHost(hostController.text) ||
-            isFurPicHost(hostController.text) ||
-            isBoothHost(hostController.text)) &&
+            isFurPicHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
     }
@@ -223,7 +260,10 @@ class _AccountFormState extends State<AccountForm> {
     // here would instead store a Basic header with an empty
     // password.
     final bool furAffinity = isFurAffinityHost(hostController.text);
-    final bool pixiv = isPixivHost(hostController.text);
+    final bool pixiv =
+        isPixivHost(hostController.text) ||
+        isBoothHost(hostController.text) ||
+        isFanboxHost(hostController.text);
     final bool redditHost = isRedditHost(hostController.text);
     final bool customHost =
         isCustomHostGalleryHost(hostController.text) ||
@@ -523,8 +563,7 @@ class _AccountFormState extends State<AccountForm> {
                         !isYerfHost(hostController.text) &&
                         !isAnthroArtHost(hostController.text) &&
                         !isFursuitDbHost(hostController.text) &&
-                        !isFurPicHost(hostController.text) &&
-                        !isBoothHost(hostController.text),
+                        !isFurPicHost(hostController.text),
                     onChanged: (value) => setState(() {
                       withAuth = value;
                       error = null;
@@ -580,6 +619,10 @@ class _AccountFormState extends State<AccountForm> {
                                 ? 'Identifier'
                                 : isPixivHost(hostController.text)
                                 ? 'Pixiv user ID'
+                                : isBoothHost(hostController.text)
+                                ? 'BOOTH username'
+                                : isFanboxHost(hostController.text)
+                                ? 'FANBOX username'
                                 : 'Username',
                             helperText: isSoFurryHost(hostController.text)
                                 ? 'Your SoFurry handle (sofurry.com/u/<handle>).'
@@ -589,6 +632,13 @@ class _AccountFormState extends State<AccountForm> {
                                 : isPixivHost(hostController.text)
                                 ? 'The number in your profile URL '
                                       '(pixiv.net/users/<id>).'
+                                : isBoothHost(hostController.text) ||
+                                      isFanboxHost(hostController.text)
+                                ? 'Your username on that site (same '
+                                      'Pixiv account). The website '
+                                      'session is connected after '
+                                      'adding; no password is entered '
+                                      'here.'
                                 : isRedditHost(hostController.text)
                                 ? 'Your Reddit username, without u/.'
                                 : isWildDreamHost(hostController.text)
@@ -615,6 +665,8 @@ class _AccountFormState extends State<AccountForm> {
                           // after adding. Pixiv and Reddit neither.
                           if (isFurAffinityHost(hostController.text) ||
                               isPixivHost(hostController.text) ||
+                              isBoothHost(hostController.text) ||
+                              isFanboxHost(hostController.text) ||
                               isDeviantArtHost(hostController.text) ||
                               isRedditHost(hostController.text) ||
                               isCustomHostGalleryHost(hostController.text) ||
@@ -745,12 +797,22 @@ class _SourcePresetPicker extends StatelessWidget {
             items: [
               for (final SourcePreset preset in sourcePresets.where(
                 (preset) =>
-                    !preset.isPixivR18 ||
+                    !sourceHiddenWhenNsfwOff(
+                      preset.host,
+                      manualNsfw: ContentMarks.instance.isSourceMarked(
+                        preset.host,
+                        ai: false,
+                      ),
+                    ) ||
                     !context.read<Settings>().hideNsfwPublished.value,
               ))
                 DropdownMenuItem<Object>(
                   value: preset,
-                  child: Text(preset.name),
+                  child: Text(
+                    '${preset.name} · '
+                    '${sourceCategoryForHost(preset.host).label} · '
+                    '${sourceDefaultClassLabel(preset.host, manualNsfw: ContentMarks.instance.isSourceMarked(preset.host, ai: false), manualAi: ContentMarks.instance.isSourceMarked(preset.host, ai: true))}',
+                  ),
                 ),
               const DropdownMenuItem<Object>(
                 value: _customHost,

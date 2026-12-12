@@ -292,6 +292,29 @@ void main() {
       expect(kinks, containsAll(['underage_characters', 'anal_sex', 'scat']));
     });
 
+    test('profile detail carries kinks, gender, sexuality, description', () {
+      // §101 (Okami 2026-12-12): detail #48152194 (In
+      // Full-Bloom) showed only Artist/Character — no
+      // description, kinks or colored gender/sexuality —
+      // because the partial list post was served as the
+      // complete detail and the deferred profile read
+      // failed in silence. Enrichment now attaches this.
+      final detail = fListProfileDetailFromHtml(
+        '<div><span class="taglabel">Gender</span>: Female</div>'
+        '<div><span class="taglabel">Orientation</span>: Bisexual</div>'
+        '<div id="tabs-1"><div class="FormattedBlock">'
+        'A blooming plant girl.</div></div>'
+        '<table><tr><td id="Character_FetishlistFave">'
+        '<a class="Character_Fetish" href="#">Anal Sex</a></td>'
+        '<td id="Character_FetishlistNo">'
+        '<a class="Character_Fetish" href="#">Scat</a></td></tr></table>',
+      );
+      expect(detail.kinkTags, containsAll(['anal_sex', 'scat']));
+      expect(detail.gender, 'Female');
+      expect(detail.sexuality, 'Bisexual');
+      expect(detail.description, 'A blooming plant girl.');
+    });
+
     test('pools search parses characters and builds name query', () {
       // Okami 2026-12-12: Pools search "legoshi" found
       // nothing because it only filtered loaded pools.

@@ -326,7 +326,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
 
   static Iterable<String> _furAffinityThumbSizes(String url) sync* {
     final RegExpMatch? match = RegExp(
-      r'^(https://t\.furaffinity\.net/\d+)@\d+(-\d+\.[a-z]+)$',
+      r'^(https://t\.furaffinity\.net/\d+)@\d+(-\d+\.[a-zA-Z]+(?:\?.*)?)$',
     ).firstMatch(url);
     if (match == null) return;
     for (final int size in const [600, 400, 200]) {

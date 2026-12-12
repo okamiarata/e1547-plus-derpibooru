@@ -513,6 +513,19 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
 
   Future<String?> _readPageHtml(Webview webview) async {
     try {
+      // Pixiv family: same small marker probe as mobile —
+      // outerHTML serializes the FANBOX isLoggedIn meta
+      // marker with &quot; quotes.
+      if (isPixivHost(widget.identity.host) ||
+          isBoothHost(widget.identity.host)) {
+        final Object? probe = await webview.evaluateJavaScript(
+          pixivFamilyCaptureProbeScript,
+        );
+        final String? text = probe is String
+            ? decodeJavaScriptString(probe)?.trim()
+            : null;
+        if (text != null && text.isNotEmpty) return text;
+      }
       final Object? result = await webview.evaluateJavaScript(
         'document.documentElement.outerHTML',
       );

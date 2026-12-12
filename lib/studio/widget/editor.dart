@@ -183,8 +183,33 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
   );
   late final TextEditingController _creditsLinksController =
       TextEditingController(text: widget.character?.creditsLinks ?? '');
-  late final TextEditingController _nsfwFetishesController =
-      TextEditingController(text: widget.character?.nsfwFetishes ?? '');
+  // Kinks entered as tags per level (§112): comma-separated
+  // names in Fave/Yes/Maybe/No (plus a plain Fetishes list),
+  // stored back as the `Level: a, b` lines.
+  late final Map<String, TextEditingController> _kinkControllers = {
+    for (final String group in const ['Fave', 'Yes', 'Maybe', 'No', 'Fetishes'])
+      group: TextEditingController(
+        text:
+            (parseKinkGroups(widget.character?.nsfwFetishes ?? '')[group] ??
+                    const [])
+                .join(', '),
+      ),
+  };
+
+  String get _nsfwFetishesText => formatKinkGroups({
+    for (final MapEntry(key: group, value: controller)
+        in _kinkControllers.entries)
+      group: parseKinkNames(controller.text),
+  });
+
+  void _setKinksFromText(String text) {
+    final Map<String, List<String>> groups = parseKinkGroups(text);
+    for (final MapEntry(key: group, value: controller)
+        in _kinkControllers.entries) {
+      controller.text = (groups[group] ?? const []).join(', ');
+    }
+  }
+
   late final TextEditingController _nsfwGenitalsController =
       TextEditingController(text: widget.character?.nsfwGenitals ?? '');
   late final TextEditingController _nsfwLewdSkillsController =
@@ -522,7 +547,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
           _appearanceController.text = result.appearance;
         }
         if (result.nsfwFetishes.isNotEmpty) {
-          _nsfwFetishesController.text = result.nsfwFetishes;
+          _setKinksFromText(result.nsfwFetishes);
         }
         if (result.nsfwGenitals.isNotEmpty) {
           _nsfwGenitalsController.text = result.nsfwGenitals;
@@ -646,7 +671,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
         voice: _voiceController.text.trim(),
         creditsLinks: _creditsLinksController.text.trim(),
         isNsfw: _isNsfw,
-        nsfwFetishes: _isNsfw ? _nsfwFetishesController.text.trim() : '',
+        nsfwFetishes: _isNsfw ? _nsfwFetishesText : '',
         nsfwGenitals: _isNsfw ? _nsfwGenitalsController.text.trim() : '',
         nsfwLewdSkills: _isNsfw ? _nsfwLewdSkillsController.text.trim() : '',
         nsfwAllowed: _isNsfw ? _nsfwAllowedController.text.trim() : '',
@@ -1315,15 +1340,31 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                     ),
                     if (_isNsfw) ...[
                       const SizedBox(height: 16),
-                      TextField(
-                        controller: _nsfwFetishesController,
-                        decoration: const InputDecoration(
-                          labelText: 'Fetishes',
-                          border: OutlineInputBorder(),
-                        ),
-                        maxLines: 3,
-                        enabled: !_saving,
+                      const Text(
+                        'Kinks (tags, separated by commas)',
+                        style: TextStyle(fontWeight: FontWeight.bold),
                       ),
+                      for (final String group in const [
+                        'Fave',
+                        'Yes',
+                        'Maybe',
+                        'No',
+                        'Fetishes',
+                      ]) ...[
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _kinkControllers[group],
+                          decoration: InputDecoration(
+                            labelText: group == 'Fetishes'
+                                ? 'Fetishes (no level)'
+                                : 'Kinks — $group',
+                            hintText: 'kink one, kink two',
+                            border: const OutlineInputBorder(),
+                          ),
+                          maxLines: 2,
+                          enabled: !_saving,
+                        ),
+                      ],
                       const SizedBox(height: 16),
                       TextField(
                         controller: _nsfwGenitalsController,
@@ -1476,7 +1517,15 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                 // Values are bare hosts (derpibooru.org, …): the tag
                 // sync reports its source the same way.
                 for (final SourcePreset preset in sourcePresets.where(
-                  (preset) => !preset.isPixivR18,
+                  (preset) =>
+                      !sourceHiddenWhenNsfwOff(
+                        preset.host,
+                        manualNsfw: ContentMarks.instance.isSourceMarked(
+                          preset.host,
+                          ai: false,
+                        ),
+                      ) ||
+                      !context.read<Settings>().hideNsfwPublished.value,
                 ))
                   DropdownMenuItem(
                     value: Uri.parse(preset.host).host,
@@ -1733,50 +1782,7 @@ const List<String> kCharacterRelationKinds = [
 /// rest; `'friend'` by default). Returns null when the user
 /// cancels either step. Shared by the character editor and
 /// the character detail page.
-Future<({int relatedId, String relation})?> pickCharacterRelationship(
-  BuildContext context,
-  CharacterRepository repository, {
-  int? excludeId,
-}) async {
-  final List<StudioCharacter> characters = await repository.all();
-  final List<StudioCharacter> others = characters
-      .where((character) => character.id != null && character.id != excludeId)
-      .toList();
-  if (!context.mounted) return null;
-  final int? picked = await showDialog<int>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Add relationship'),
-      content: SizedBox(
-        width: double.maxFinite,
-        child: others.isEmpty
-            ? const Text(
-                'No other characters yet — add one in the Characters '
-                'gallery first.',
-              )
-            : ListView.builder(
-                shrinkWrap: true,
-                itemCount: others.length,
-                itemBuilder: (context, index) {
-                  final StudioCharacter character = others[index];
-                  return ListTile(
-                    leading: const Icon(Icons.pets),
-                    title: Text(character.name),
-                    subtitle: Text(character.type.label),
-                    onTap: () => Navigator.of(context).pop(character.id),
-                  );
-                },
-              ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-      ],
-    ),
-  );
-  if (picked == null || !context.mounted) return null;
+Future<String?> _pickRelationKind(BuildContext context) async {
   final TextEditingController relationController = TextEditingController(
     text: 'friend',
   );
@@ -1826,5 +1832,109 @@ Future<({int relatedId, String relation})?> pickCharacterRelationship(
     ),
   );
   if (relation == null || relation.isEmpty) return null;
-  return (relatedId: picked, relation: relation);
+  return relation;
+}
+
+Future<({int relatedId, String relation})?> pickCharacterRelationship(
+  BuildContext context,
+  CharacterRepository repository, {
+  int? excludeId,
+}) async {
+  final List<StudioCharacter> characters = await repository.all();
+  final List<StudioCharacter> others = characters
+      .where((character) => character.id != null && character.id != excludeId)
+      .toList();
+  if (!context.mounted) return null;
+  // Existing characters, or a new one created / imported /
+  // searched right here (Okami 2026-12-12 §113).
+  final Object? picked = await showDialog<Object>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Add relationship'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.person_add),
+              title: const Text('Create new character'),
+              onTap: () => Navigator.of(context).pop('create'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.download),
+              title: const Text('Import new character'),
+              subtitle: const Text('F-List, D&D Beyond or Kiln profile link'),
+              onTap: () => Navigator.of(context).pop('import'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.search),
+              title: const Text('Search character'),
+              subtitle: const Text(
+                'Find one in Characters sources (F-List), then import it',
+              ),
+              onTap: () => Navigator.of(context).pop('search'),
+            ),
+            const Divider(),
+            if (others.isEmpty)
+              const ListTile(title: Text('No other characters yet.'))
+            else
+              for (final StudioCharacter character in others)
+                ListTile(
+                  leading: const Icon(Icons.pets),
+                  title: Text(character.name),
+                  subtitle: Text(character.type.label),
+                  onTap: () => Navigator.of(context).pop(character.id),
+                ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
+    ),
+  );
+  if (picked == null || !context.mounted) return null;
+  if (picked is int) {
+    final String? relation = await _pickRelationKind(context);
+    if (relation == null) return null;
+    return (relatedId: picked, relation: relation);
+  }
+  // New character: the relation is chosen FIRST, before
+  // creating/importing/searching, and the finished character
+  // is linked with it with no extra steps (§113).
+  final String? relation = await _pickRelationKind(context);
+  if (relation == null || !context.mounted) return null;
+  int? newId;
+  switch (picked) {
+    case 'create':
+      final StudioCharacter? created = await Navigator.of(context)
+          .push<StudioCharacter>(
+            MaterialPageRoute(
+              builder: (context) => const CharacterEditorPage(),
+            ),
+          );
+      newId = created?.id;
+    case 'import':
+    case 'search':
+      final CharacterProfileSyncResult? result = picked == 'import'
+          ? await showCharacterProfileSyncDialog(context)
+          : await showFListSearchPage(context);
+      if (result == null || !context.mounted) return null;
+      newId = await repository.insert(
+        result.applyTo(StudioCharacter(name: result.name)),
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Imported ${result.name} from ${result.source}.'),
+          ),
+        );
+      }
+  }
+  if (newId == null || newId == excludeId) return null;
+  return (relatedId: newId, relation: relation);
 }

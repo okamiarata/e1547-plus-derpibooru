@@ -1,3 +1,4 @@
+import 'dart:async' show Completer, unawaited;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -199,9 +200,52 @@ class PostClient {
   final Map<String, Set<int>> _fListSeenIds = {};
 
   /// Kink tags + prohibited verdict per F-List character
-  /// profile URL (see [_fListEnrichKinks]).
-  final Map<String, ({List<String> kinkTags, List<String> prohibitedTags})>
+  /// profile URL (see [_fListEnrichKinks]). Static (§104):
+  /// Home, Favorites, Pools and search are different
+  /// clients/surfaces over the same characters, and a
+  /// per-client cache made every surface re-read every
+  /// profile before painting. The cached fields are the
+  /// profile's public kinks/description, never session
+  /// state, so sharing them across surfaces is safe.
+  static final Map<
+    String,
+    ({
+      List<String> kinkTags,
+      List<String> prohibitedTags,
+      String gender,
+      String sexuality,
+      String description,
+    })
+  >
   _fListKinkTagsCache = {};
+
+  /// Profile reads already in flight, shared so two
+  /// surfaces asking for the same character at once issue
+  /// one request, not two (§104).
+  static final Map<String, Future<void>> _fListKinkProfileLoads = {};
+
+  /// Bounded concurrency for profile reads across all
+  /// surfaces (§104): at most one chunk wave in flight,
+  /// however many pages ask at once.
+  static int _fListProfileReadsInFlight = 0;
+  static final List<Completer<void>> _fListProfileReadWaiters = [];
+
+  /// Verified-but-not-yet-returned list posts per search
+  /// (§104): a raw page (50 bookmarks, 50 browser thumbs)
+  /// is verified in chunks so the first chunk paints
+  /// after ~12 profile reads instead of all 50; the rest
+  /// verify in the background and the next page call
+  /// drains them before fetching another raw page.
+  final Map<String, List<Post>> _fListPendingPosts = {};
+
+  /// Next raw site page to fetch per search, once the
+  /// pending chunk queue is empty (§104).
+  final Map<String, int> _fListRawPage = {};
+
+  /// Same chunk queue for the Pools page (§104).
+  List<FListCharacterPool> _fListPendingPools = [];
+  int _fListPoolsRawPage = 1;
+  bool _fListPoolsRawHasMore = false;
 
   /// db.fursuit.me posts by id (suits and child photos),
   /// cached when a list or detail page is fetched: the detail
@@ -1440,7 +1484,13 @@ class PostClient {
                       ? 'warning=1'
                       : 'warning=1; $cookie',
                   'Referer': cached.sources.first,
-                  ...fListJsonXhrHeaders,
+                  // Profile HTML is a navigation read; the
+                  // JSON XHR shape (§42) is only for the
+                  // json/ endpoints and can serve a stripped
+                  // page without kinks (§101).
+                  'Accept':
+                      'text/html,application/xhtml+xml,'
+                      'application/xml;q=0.9,*/*;q=0.8',
                 },
               ),
               cancelToken: cancelToken,
@@ -5295,10 +5345,6 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     if (posts.isEmpty) return posts;
-    final Set<String> blocked = {
-      for (final String entry in traits.value.denylist)
-        if (fListCanonicalBlockTag(entry) case final String tag) tag,
-    };
     final Set<String> profiles = {
       for (final Post post in posts)
         if (post.sources.isNotEmpty) post.sources.first,
@@ -5309,22 +5355,45 @@ class PostClient {
         if (post.sources.isNotEmpty &&
             _fListKinkTagsCache[post.sources.first] != null)
           () {
-            final ({List<String> kinkTags, List<String> prohibitedTags}) entry =
-                _fListKinkTagsCache[post.sources.first]!;
+            final entry = _fListKinkTagsCache[post.sources.first]!;
+            // §101 (Okami 2026-12-12): attach the whole
+            // profile detail — every kink, gender, sexuality
+            // and the description — not only blocked/
+            // prohibited kinks. The detail chips are how
+            // Okami blocks or subscribes to a kink, so they
+            // must ride on the post itself; the deferred
+            // profile read only adds the Fave/Yes/Maybe/No
+            // labels. A partial list post served as the
+            // complete detail showed only Artist/Character.
             final List<String> attach = [
-              for (final String tag in entry.kinkTags)
-                if (blocked.contains(tag)) tag,
+              ...entry.kinkTags,
               ...entry.prohibitedTags,
             ];
-            if (attach.isEmpty) return post;
+            final String gender = customHostNormalizeTag(entry.gender);
+            final String sexuality = customHostNormalizeTag(entry.sexuality);
+            if (attach.isEmpty &&
+                gender.isEmpty &&
+                sexuality.isEmpty &&
+                entry.description.isEmpty) {
+              return post;
+            }
+            List<String> merged(String category, List<String> add) => [
+              ...?post.tags[category],
+              for (final String tag in add)
+                if (!(post.tags[category] ?? const []).contains(tag)) tag,
+            ];
             return post.copyWith(
+              description:
+                  post.description.trim().isEmpty &&
+                      entry.description.isNotEmpty
+                  ? entry.description
+                  : post.description,
               tags: {
                 ...post.tags,
-                'general': [
-                  ...?post.tags['general'],
-                  for (final String tag in attach)
-                    if (!(post.tags['general'] ?? const []).contains(tag)) tag,
-                ],
+                if (attach.isNotEmpty) 'general': merged('general', attach),
+                if (gender.isNotEmpty) 'gender': merged('gender', [gender]),
+                if (sexuality.isNotEmpty)
+                  'sexuality': merged('sexuality', [sexuality]),
               },
             );
           }()
@@ -5333,56 +5402,154 @@ class PostClient {
     ];
   }
 
+  /// Distinct character profiles verified before one
+  /// list page returns (§104). A Favorites page is 50
+  /// bookmarked characters and Home is 50 browser thumbs;
+  /// awaiting every profile made the skeleton sit for
+  /// seven sequential batches of 8. One chunk is one
+  /// bounded-concurrency wave; the rest of the raw page
+  /// verifies in the background while Okami looks at the
+  /// first chunk, and no thumbnail paints unverified —
+  /// the §85 check still runs before a post is returned.
+  static const int _fListVerifyChunkProfiles = 12;
+
+  /// Splits [posts] into the first chunk (posts of the
+  /// first [_fListVerifyChunkProfiles] distinct character
+  /// profiles, in order) and the pending rest.
+  ({List<Post> chunk, List<Post> rest}) _fListChunkPosts(List<Post> posts) {
+    final Set<String> profiles = {};
+    final List<Post> chunk = [];
+    final List<Post> rest = [];
+    for (final Post post in posts) {
+      final String? profile = post.sources.firstOrNull;
+      if (profile == null || profiles.contains(profile)) {
+        (rest.isEmpty ? chunk : rest).add(post);
+      } else if (profiles.length < _fListVerifyChunkProfiles) {
+        profiles.add(profile);
+        chunk.add(post);
+      } else {
+        rest.add(post);
+      }
+    }
+    return (chunk: chunk, rest: rest);
+  }
+
+  /// Enriches [chunk] now and starts verifying [rest]'s
+  /// profiles in the background (§104), so the next page
+  /// call usually finds them already cached. Background
+  /// reads are cache fills: no cancel token, bounded by
+  /// the raw page, and a failure just leaves that
+  /// character to retry on its page/detail (§101).
+  Future<List<Post>> _fListEnrichChunk(
+    List<Post> chunk,
+    List<Post> rest, {
+    CancelToken? cancelToken,
+  }) async {
+    // Chunk first: its profiles take the bounded read
+    // slots before the background rest queues behind
+    // them, or the first paint waits on the background.
+    final Future<List<Post>> enriched = _fListEnrichKinks(
+      chunk,
+      cancelToken: cancelToken,
+    );
+    if (rest.isNotEmpty) {
+      unawaited(
+        _fListLoadKinkProfiles({
+          for (final Post post in rest)
+            if (post.sources.isNotEmpty) post.sources.first,
+        }),
+      );
+    }
+    return enriched;
+  }
+
   /// Fills [_fListKinkTagsCache] for [profiles] not yet
-  /// read. Prohibited tags are the accepted (Fave/Yes/
-  /// Maybe) minor-signal kinks, or the `underage` marker
-  /// when only the apparent age is under 18.
+  /// read, with a bounded worker pool instead of
+  /// sequential batches (§104: a batch barrier made the
+  /// slowest profile of each 8 delay the next 8).
+  /// Prohibited tags are the accepted (Fave/Yes/Maybe)
+  /// minor-signal kinks, or the `underage` marker when
+  /// only the apparent age is under 18. Reads are shared
+  /// cache fills, so [cancelToken] is not forwarded: one
+  /// surface closing must not cancel another surface's
+  /// verification of the same character.
   Future<void> _fListLoadKinkProfiles(
     Set<String> profiles, {
     CancelToken? cancelToken,
   }) async {
-    final List<String> missing = [
+    final List<String> queue = [
       for (final String profile in profiles)
-        if (!_fListKinkTagsCache.containsKey(profile)) profile,
+        if (!_fListKinkTagsCache.containsKey(profile) &&
+            !_fListKinkProfileLoads.containsKey(profile))
+          profile,
     ];
-    for (int i = 0; i < missing.length; i += 8) {
+    Future<void> loadOne(String profile) async {
+      if (_fListProfileReadsInFlight >= _fListVerifyChunkProfiles) {
+        final Completer<void> waiter = Completer<void>();
+        _fListProfileReadWaiters.add(waiter);
+        await waiter.future;
+      } else {
+        _fListProfileReadsInFlight++;
+      }
+      try {
+        final Response<dynamic> response = await dio.get<dynamic>(
+          profile,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: _fListHeaders(profile),
+          ),
+        );
+        final enrichment = fListProfileEnrichmentFromHtml(
+          '${response.data ?? ''}',
+        );
+        final bool prohibited = fListProfileIsProhibited(
+          kinkTags: enrichment.acceptedKinkTags,
+          apparentAge: enrichment.apparentAge,
+        );
+        final List<String> prohibitedTags = [
+          for (final String tag in enrichment.acceptedKinkTags)
+            if (hasMinorSignal(tag)) tag,
+        ];
+        _fListKinkTagsCache[profile] = (
+          kinkTags: enrichment.kinkTags,
+          prohibitedTags: prohibited
+              ? (prohibitedTags.isEmpty ? const ['underage'] : prohibitedTags)
+              : const [],
+          gender: enrichment.gender,
+          sexuality: enrichment.sexuality,
+          description: enrichment.description,
+        );
+      } on Object {
+        // A failed profile read must not poison the
+        // cache for the whole client generation: the
+        // post stays unenriched this page, but the
+        // next page/detail retries (§101).
+        _fListKinkTagsCache.remove(profile);
+      } finally {
+        if (_fListProfileReadWaiters.isNotEmpty) {
+          _fListProfileReadWaiters.removeAt(0).complete();
+        } else {
+          _fListProfileReadsInFlight--;
+        }
+      }
+    }
+
+    for (final String profile in queue) {
+      _fListKinkProfileLoads[profile] = loadOne(profile).whenComplete(() {
+        _fListKinkProfileLoads.remove(profile);
+      });
+    }
+    // One wave of the chunk at a time per caller; loads
+    // started by other surfaces are awaited, not repeated.
+    final List<String> wanted = [
+      for (final String profile in profiles)
+        if (_fListKinkProfileLoads.containsKey(profile)) profile,
+    ];
+    for (int i = 0; i < wanted.length; i += _fListVerifyChunkProfiles) {
       await Future.wait([
-        for (final String profile in missing.skip(i).take(8))
-          () async {
-            try {
-              final Response<dynamic> response = await dio.get<dynamic>(
-                profile,
-                options: Options(
-                  responseType: ResponseType.plain,
-                  headers: _fListHeaders(profile),
-                ),
-                cancelToken: cancelToken,
-              );
-              final String html = '${response.data ?? ''}';
-              final signals = fListProfileProhibitedSignals(html);
-              final bool prohibited = fListProfileIsProhibited(
-                kinkTags: signals.kinkTags,
-                apparentAge: signals.apparentAge,
-              );
-              final List<String> prohibitedTags = [
-                for (final String tag in signals.kinkTags)
-                  if (hasMinorSignal(tag)) tag,
-              ];
-              _fListKinkTagsCache[profile] = (
-                kinkTags: fListKinkTagsFromProfileHtml(html),
-                prohibitedTags: prohibited
-                    ? (prohibitedTags.isEmpty
-                          ? const ['underage']
-                          : prohibitedTags)
-                    : const [],
-              );
-            } on Object {
-              _fListKinkTagsCache[profile] = (
-                kinkTags: const [],
-                prohibitedTags: const [],
-              );
-            }
-          }(),
+        for (final String profile
+            in wanted.skip(i).take(_fListVerifyChunkProfiles))
+          _fListKinkProfileLoads[profile]!,
       ]);
     }
   }
@@ -5417,7 +5584,33 @@ class PostClient {
     if (searchQuery == null) return [];
     final int pageNumber = page ?? 1;
     final Set<int> seen = _fListSeenIds.putIfAbsent(searchQuery, () => {});
-    if (pageNumber <= 1) seen.clear();
+    if (pageNumber <= 1) {
+      seen.clear();
+      _fListPendingPosts.remove(searchQuery);
+      _fListRawPage[searchQuery] = 1;
+    }
+    // §104: drain the pending chunk queue of the raw
+    // page already fetched before asking the site for
+    // another one. Their profiles verify in the
+    // background from the first chunk, so this usually
+    // paints from cache.
+    final List<Post> pending = _fListPendingPosts[searchQuery] ?? const [];
+    if (pending.isNotEmpty) {
+      final ({List<Post> chunk, List<Post> rest}) split = _fListChunkPosts(
+        pending,
+      );
+      _fListPendingPosts[searchQuery] = split.rest;
+      final List<Post> posts = await _fListEnrichChunk(
+        split.chunk,
+        split.rest,
+        cancelToken: cancelToken,
+      );
+      for (final Post post in posts) {
+        _fListPosts[post.id] = post;
+      }
+      return posts.where((post) => seen.add(post.id)).toList();
+    }
+    final int rawPageNumber = _fListRawPage[searchQuery] ?? pageNumber;
     final String? cookie = customHostCookieHeader(identity.headers);
     final Map<String, String> headers = {
       HttpHeaders.cookieHeader: cookie == null || cookie.isEmpty
@@ -5433,6 +5626,7 @@ class PostClient {
       ...fListJsonXhrHeaders,
     };
     try {
+      final List<Post> rawPosts;
       if (favoritesUser != null) {
         // Gallery Favorites = bookmarked characters' images.
         // Bookmarks belong to the signed-in account only; a
@@ -5459,7 +5653,7 @@ class PostClient {
           );
         }
         final ({int offset, int amount, int skip, int take}) paging =
-            fListBookmarksPage(pageNumber);
+            fListBookmarksPage(rawPageNumber);
         final Response<dynamic> bookmarks = await dio.get<dynamic>(
           'https://www.f-list.net/json/getBookmarks.json',
           queryParameters: {'offset': paging.offset, 'amount': paging.amount},
@@ -5480,54 +5674,47 @@ class PostClient {
         // profile image as cover). The heart shows filled;
         // un-liking removes the bookmark. No linked-images
         // fetch: the cover is the profile image itself.
-        final List<Post> posts = await _fListEnrichKinks(
-          fListBookmarkRepresentativePosts(characters),
-          cancelToken: cancelToken,
-        );
-        for (final Post post in posts) {
-          _fListPosts[post.id] = post;
-        }
-        return posts.where((post) => seen.add(post.id)).toList();
-      }
-      if (searchQuery.isEmpty) {
+        rawPosts = fListBookmarkRepresentativePosts(characters);
+      } else if (searchQuery.isEmpty) {
         // General image browser: 50 per page by offset.
         final Response<dynamic> browse = await dio.get<dynamic>(
           'https://www.f-list.net/experimental/gallery.php',
-          queryParameters: {'offset': (pageNumber - 1) * 50},
+          queryParameters: {'offset': (rawPageNumber - 1) * 50},
           options: Options(responseType: ResponseType.plain, headers: headers),
           cancelToken: cancelToken,
         );
-        final List<Post> posts = await _fListEnrichKinks(
-          fListGalleryPostsFromBrowseHtml('${browse.data ?? ''}'),
+        rawPosts = fListGalleryPostsFromBrowseHtml('${browse.data ?? ''}');
+      } else {
+        final Response<dynamic> search = await dio.post<dynamic>(
+          'https://www.f-list.net/json/searchCharacters2.json',
+          data: {
+            'offset': '${(rawPageNumber - 1) * 10}',
+            'query': searchQuery,
+            'online_days': 'NaN',
+          },
+          options: Options(
+            contentType: Headers.formUrlEncodedContentType,
+            headers: headers,
+          ),
           cancelToken: cancelToken,
         );
-        for (final Post post in posts) {
-          _fListPosts[post.id] = post;
-        }
-        return posts.where((post) => seen.add(post.id)).toList();
+        final List<String> ids = fListGalleryCharacterIds(search.data);
+        if (ids.isEmpty) return [];
+        final Response<dynamic> images = await dio.get<dynamic>(
+          fListCharacterImagesUrl(ids),
+          options: Options(headers: headers),
+          cancelToken: cancelToken,
+        );
+        rawPosts = fListGalleryPostsFromImages(images.data);
       }
-      final Response<dynamic> search = await dio.post<dynamic>(
-        'https://www.f-list.net/json/searchCharacters2.json',
-        data: {
-          'offset': '${(pageNumber - 1) * 10}',
-          'query': searchQuery,
-          'online_days': 'NaN',
-        },
-        options: Options(
-          contentType: Headers.formUrlEncodedContentType,
-          headers: headers,
-        ),
-        cancelToken: cancelToken,
+      _fListRawPage[searchQuery] = rawPageNumber + 1;
+      final ({List<Post> chunk, List<Post> rest}) split = _fListChunkPosts(
+        rawPosts,
       );
-      final List<String> ids = fListGalleryCharacterIds(search.data);
-      if (ids.isEmpty) return [];
-      final Response<dynamic> images = await dio.get<dynamic>(
-        fListCharacterImagesUrl(ids),
-        options: Options(headers: headers),
-        cancelToken: cancelToken,
-      );
-      final List<Post> posts = await _fListEnrichKinks(
-        fListGalleryPostsFromImages(images.data),
+      _fListPendingPosts[searchQuery] = split.rest;
+      final List<Post> posts = await _fListEnrichChunk(
+        split.chunk,
+        split.rest,
         cancelToken: cancelToken,
       );
       for (final Post post in posts) {
@@ -5654,7 +5841,12 @@ class PostClient {
           ? 'warning=1'
           : 'warning=1; $cookie',
       'Referer': referer,
-      ...fListJsonXhrHeaders,
+      // Profile/forum HTML is a navigation read. The JSON
+      // XHR shape (§42) belongs to the json/ endpoints;
+      // asking a profile page as XHR can serve a stripped
+      // page without the kink cells (§101).
+      'Accept':
+          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     };
   }
 
@@ -5705,10 +5897,42 @@ class PostClient {
         cancelToken: cancelToken,
       );
     }
+    // §104: page 1 used to await the profile of every
+    // bookmarked character (50) plus the browser page
+    // before painting one pool. Verify a chunk, paint,
+    // verify the rest in the background; later pages
+    // drain the queue before fetching more raw pages.
+    // No pool cover paints unverified (§85).
+    if (pageNumber <= 1) {
+      _fListPendingPools = [];
+      _fListPoolsRawPage = 1;
+      _fListPoolsRawHasMore = false;
+    }
+    if (_fListPendingPools.isNotEmpty) {
+      final List<FListCharacterPool> chunk = _fListPendingPools
+          .take(_fListVerifyChunkProfiles)
+          .toList();
+      _fListPendingPools = _fListPendingPools
+          .skip(_fListVerifyChunkProfiles)
+          .toList();
+      if (_fListPendingPools.isNotEmpty) {
+        unawaited(
+          _fListLoadKinkProfiles({
+            for (final FListCharacterPool pool in _fListPendingPools) pool.url,
+          }),
+        );
+      }
+      return (
+        pools: await _fListDropProhibitedPools(chunk, cancelToken: cancelToken),
+        hasMore: _fListPendingPools.isNotEmpty || _fListPoolsRawHasMore,
+        warning: null,
+      );
+    }
+    final int rawPageNumber = _fListPoolsRawPage;
     final Map<String, FListCharacterPool> pools = {};
     String? warning;
     Object? firstError;
-    if (pageNumber == 1 && hasFListSession(identity.headers)) {
+    if (rawPageNumber == 1 && hasFListSession(identity.headers)) {
       try {
         final Response<dynamic> bookmarks = await dio.get<dynamic>(
           'https://www.f-list.net/json/getBookmarks.json',
@@ -5736,7 +5960,7 @@ class PostClient {
     try {
       final Response<dynamic> browse = await dio.get<dynamic>(
         'https://www.f-list.net/experimental/gallery.php',
-        queryParameters: {'offset': (pageNumber - 1) * 50},
+        queryParameters: {'offset': (rawPageNumber - 1) * 50},
         options: Options(
           responseType: ResponseType.plain,
           headers: _fListHeaders(
@@ -5757,17 +5981,28 @@ class PostClient {
         pools.putIfAbsent(pool.name.toLowerCase(), () => pool);
       }
     } on Object catch (error) {
-      if (pageNumber > 1) rethrow;
+      if (rawPageNumber > 1) rethrow;
       firstError ??= error;
       warning ??= 'More character pools could not load: $error';
     }
     if (pools.isEmpty && firstError != null) throw firstError;
+    _fListPoolsRawPage = rawPageNumber + 1;
+    _fListPoolsRawHasMore = hasMore;
+    final List<FListCharacterPool> all = pools.values.toList();
+    final List<FListCharacterPool> chunk = all
+        .take(_fListVerifyChunkProfiles)
+        .toList();
+    _fListPendingPools = all.skip(_fListVerifyChunkProfiles).toList();
+    if (_fListPendingPools.isNotEmpty) {
+      unawaited(
+        _fListLoadKinkProfiles({
+          for (final FListCharacterPool pool in _fListPendingPools) pool.url,
+        }),
+      );
+    }
     return (
-      pools: await _fListDropProhibitedPools(
-        pools.values.toList(),
-        cancelToken: cancelToken,
-      ),
-      hasMore: hasMore,
+      pools: await _fListDropProhibitedPools(chunk, cancelToken: cancelToken),
+      hasMore: _fListPendingPools.isNotEmpty || hasMore,
       warning: warning,
     );
   }

@@ -38,6 +38,37 @@ abstract class PostParams with _$PostParams {
     return null;
   }
 
+  /// Whether this search lists one pool/folder/collection
+  /// (§102): a real `pool:<id>`, or a synthetic folder pool
+  /// opened as a search (WildDream comic folder, DeviantArt
+  /// collection/gallery folder, Tailspace collection/folder).
+  /// Those pages get the book-button reading-mode menu like
+  /// every other pool — never grid-only.
+  bool get isPoolReaderSearch {
+    if (poolId != null) return true;
+    final TagMap map = TagMap(tags);
+    return map['folder'] != null ||
+        map['collection'] != null ||
+        map['galleryfolder'] != null;
+  }
+
+  /// Whether this search gets the book-button
+  /// reading-mode menu on [host] (§105): pool/folder
+  /// searches everywhere, plus WildDream artist uploads
+  /// and comic-type searches — Okami reads a WildDream
+  /// artist's uploads as a sequence (sticker sheets
+  /// #2…#5b in the capture) and asked for the same
+  /// Grid/Read down/Sideways menu there. Loose uploads
+  /// on other sources keep no reader menu, and the
+  /// WildDream uploads page still opens in grid: the
+  /// menu is offered, never forced.
+  bool hasReaderMenu(String host) {
+    if (isPoolReaderSearch) return true;
+    if (!isWildDreamHost(host)) return false;
+    final TagMap map = TagMap(tags);
+    return map['user'] != null || map['type'] == 'comic';
+  }
+
   bool get poolOldestFirst {
     final order = TagMap(tags)['order'];
     return order == null || order == 'pool';

@@ -467,6 +467,7 @@ class _FListCharacterPoolPageState extends State<FListCharacterPoolPage> {
       appBar: DefaultAppBar(
         title: Text(_pool.name),
         actions: [
+          ComicViewModeMenuButton(mode: _mode, onChanged: _setMode),
           IconButton(
             icon: const Icon(Icons.info_outline),
             tooltip: 'About',
@@ -532,13 +533,6 @@ class _FListCharacterPoolPageState extends State<FListCharacterPoolPage> {
                         )
                       : Column(
                           children: [
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                              child: ComicViewModeSelector(
-                                mode: _mode,
-                                onChanged: _setMode,
-                              ),
-                            ),
                             Expanded(
                               child: PoolPostsView(
                                 posts: posts,

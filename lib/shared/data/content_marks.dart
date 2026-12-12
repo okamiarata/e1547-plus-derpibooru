@@ -230,6 +230,26 @@ class ContentMarks {
   Future<void> toggleElementNsfw(String key) =>
       setElementNsfw(key, !isElementNsfw(key));
 
+  /// Manual NSFW/AI mark on a whole source (Okami 2026-12-12
+  /// §108): only exclusively-NSFW sources (F-List, Pixiv R-18)
+  /// and AI sources (blep.art, Tantabus) are marked
+  /// automatically; any other source shows the mark only when
+  /// the user marks it here. Keyed by host, keeping a path
+  /// suffix so Pixiv general and Pixiv R-18 stay distinct.
+  static String sourceMarkKey(String host, {required bool ai}) {
+    final Uri? uri = Uri.tryParse(host.trim().toLowerCase());
+    String path = uri?.path ?? '';
+    if (path == '/') path = '';
+    if (path.endsWith('/')) path = path.substring(0, path.length - 1);
+    return '${ai ? 'source-ai' : 'source'}:${_hostKey(host)}$path';
+  }
+
+  bool isSourceMarked(String host, {required bool ai}) =>
+      isElementNsfw(sourceMarkKey(host, ai: ai));
+
+  Future<void> toggleSourceMark(String host, {required bool ai}) =>
+      toggleElementNsfw(sourceMarkKey(host, ai: ai));
+
   /// Whether a post's tags/artist carry a mark of [ai] kind on
   /// [host].
   bool isPoolMarked({

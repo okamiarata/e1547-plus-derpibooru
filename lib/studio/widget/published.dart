@@ -674,6 +674,22 @@ class _SourceSectionState extends State<_SourceSection> {
 
   Client? _client;
 
+  /// Uploads were detected for this source earlier this
+  /// session, so a later real failure stays visible instead
+  /// of the section silently vanishing (§98).
+  bool _sawUploads = false;
+
+  /// Uploads already known *for this page*: All counts any
+  /// mark and uploads detected this session; a kind page
+  /// (Commissions/Artworks/YCH/Fan Arts/Art Trades/custom)
+  /// counts only posts marked for that section — unmarked
+  /// uploads never make the source appear there (§98).
+  bool get _hasKnownUploads => publishedHasKnownUploads(
+    filter: widget.filter,
+    marks: widget.marks,
+    sawUploads: _sawUploads,
+  );
+
   Future<(TraitsClient, Client)> _createClient() async {
     final (TraitsClient traits, Client client) = await _createClientForIdentity(
       identity: widget.identity,
@@ -715,6 +731,12 @@ class _SourceSectionState extends State<_SourceSection> {
       future: _clientFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
+          // No header until uploads are detected (or already
+          // known from marks/manual works): a source the user
+          // never uploaded to must not appear at all (§98).
+          if (!_hasKnownUploads) {
+            return const SliverMainAxisGroup(slivers: []);
+          }
           return SliverMainAxisGroup(
             slivers: [
               header,
@@ -728,6 +750,11 @@ class _SourceSectionState extends State<_SourceSection> {
           );
         }
         if (snapshot.hasError || !snapshot.hasData) {
+          if (!_hasKnownUploads ||
+              (snapshot.error != null &&
+                  publishedErrorMeansNoUploads(snapshot.error!))) {
+            return const SliverMainAxisGroup(slivers: []);
+          }
           return SliverMainAxisGroup(
             slivers: [
               header,
@@ -793,34 +820,43 @@ class _SourceSectionState extends State<_SourceSection> {
                       isLoading: state.paging.isLoading,
                       hasNextPage: state.paging.hasNextPage,
                     );
-                    // A source with nothing to show hides itself
-                    // (2026-12-04, Okami's rule): once the query
-                    // is fully loaded and error-free with every
-                    // page empty after the kind/medium/NSFW filter,
-                    // the whole section — header and grid —
-                    // disappears instead of showing a header plus
-                    // 'No posts'. The loading state (header +
-                    // spinner) and the error state (header +
-                    // 'Failed to load posts' + Try again) still
-                    // show: an error is not "no uploads".
+                    // A source with no uploads does not appear
+                    // at all (Okami 2026-12-04, sharpened
+                    // 2026-12-12 §98 after Artist Alley 404 in
+                    // Creator All: he never uploaded there, so
+                    // no header, no error, no Try again — the
+                    // section only appears once uploads are
+                    // detected). "No uploads" is an empty
+                    // loaded list or a profile/artist 404.
+                    // A real failure (network, session,
+                    // browser check) only shows when uploads
+                    // are already known for this source —
+                    // detected earlier this session or marked
+                    // for this section — so failures of sources
+                    // with content are not hidden, and
+                    // sources without content stay silent.
                     //
-                    // Note: `hasNextPage` is deliberately NOT part
-                    // of this condition. The success status's
-                    // `hasNextPage` field stays true after an empty
-                    // first page (cached_query computes it from the
-                    // data *before* that page lands, so it reads the
-                    // previous — null — data and reports a next
-                    // page), while the grid itself never fetches a
-                    // next page from an empty list (there is nothing
-                    // to scroll), so nothing reachable is lost by
-                    // hiding on "loaded, no error, all pages empty".
+                    // Note: `hasNextPage` is deliberately NOT
+                    // part of this: it stays true after an
+                    // empty first page (cached_query computes
+                    // it from the data *before* that page
+                    // lands), while the grid never fetches a
+                    // next page from an empty list.
+                    final List<List<Post>>? rawPages = state.paging.pages;
+                    if (rawPages != null &&
+                        rawPages.any((page) => page.isNotEmpty)) {
+                      _sawUploads = true;
+                    }
                     final List<List<Post>>? pages = filtered.pages;
-                    final bool empty =
-                        !filtered.isLoading &&
-                        filtered.error == null &&
-                        pages != null &&
-                        pages.every((page) => page.isEmpty);
-                    if (empty) {
+                    final bool visible = publishedSectionVisible(
+                      hasVisiblePosts:
+                          pages != null && pages.any((page) => page.isNotEmpty),
+                      hasKnownUploads: _hasKnownUploads,
+                      isLoading: filtered.isLoading,
+                      hasLoaded: pages != null,
+                      error: filtered.error,
+                    );
+                    if (!visible) {
                       return const SliverMainAxisGroup(slivers: []);
                     }
                     final Object? sectionError = filtered.error;
@@ -883,6 +919,73 @@ class _SourceSectionState extends State<_SourceSection> {
   }
 }
 
+/// Uploads already known *for this page* (§98): All counts
+/// any mark and uploads detected this session; a kind page
+/// (Commissions/Artworks/YCH/Fan Arts/Art Trades/custom)
+/// counts only posts marked for that section — unmarked
+/// uploads never make the source appear there.
+bool publishedHasKnownUploads({
+  required PublishedWorkFilter filter,
+  required Map<int, PublishedWorkMark> marks,
+  required bool sawUploads,
+}) {
+  final PublishedWorkKind? kind = filter.kind;
+  if (kind == null) return sawUploads || marks.isNotEmpty;
+  return marks.values.any((mark) => mark.kind == kind);
+}
+
+/// Whether [error] means "this profile/artist has no uploads
+/// here" rather than a real failure: a 404 from the source
+/// adapters (Artist Alley / Custom Hosts, anthro.art,
+/// Bluesky, SoFurry) or a profile-not-found message. An
+/// endpoint 404 ("Api endpoint not found") is a real
+/// failure, not an empty profile, so it does not count.
+bool publishedErrorMeansNoUploads(Object error) {
+  final int? status = switch (error) {
+    CustomHostException(:final statusCode) => statusCode,
+    AnthroArtException(:final statusCode) => statusCode,
+    BlueskyException(:final statusCode) => statusCode,
+    SoFurryException(:final statusCode) => statusCode,
+    DioException(:final response) => response?.statusCode,
+    _ => null,
+  };
+  final String message = '$error'.toLowerCase();
+  if (message.contains('endpoint not found')) return false;
+  if (status == 404) return true;
+  return message.contains('could not find that post or artist') ||
+      message.contains('could not find that post or user') ||
+      message.contains('artist not found') ||
+      message.contains('user not found') ||
+      message.contains('profile not found') ||
+      message.contains('account not found') ||
+      message.contains('no such user') ||
+      message.contains('no such artist');
+}
+
+/// Whether one source section of a published-works page
+/// (Creator All / Commissions / Artworks / YCH / Fan Arts /
+/// Comics / Art Trades / custom) is shown at all (§98):
+/// visible posts always show; a no-uploads answer (empty
+/// list, profile 404) never does; loading and real
+/// failures only show when uploads are already known for
+/// the source (detected before, marked, or hand-added).
+bool publishedSectionVisible({
+  required bool hasVisiblePosts,
+  required bool hasKnownUploads,
+  required bool isLoading,
+  required bool hasLoaded,
+  required Object? error,
+}) {
+  if (hasVisiblePosts) return true;
+  if (error != null && publishedErrorMeansNoUploads(error)) {
+    return false;
+  }
+  if (error != null) return hasKnownUploads;
+  if (isLoading) return hasKnownUploads;
+  if (hasLoaded) return false;
+  return hasKnownUploads;
+}
+
 /// Readable published-section error: the adapter's own
 /// message, never a raw `DioException [unknown]:` dump
 /// (phone 2026-12-12, Creator Commissions FurAffinity).
@@ -931,27 +1034,28 @@ class _PublishedGridSliver extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             PostTile(post: post),
-            Positioned(
-              top: 4,
-              right: 4,
-              child: _MarkBadge(
-                mark: mark?.kind,
-                medium: mark?.medium,
-                nsfw: effectivePublishedNsfw(mark: mark, rating: post.rating),
-                onSelected: (kind) => onMark(post, kind),
-                // An unmarked post has no stored flag to flip —
-                // its NSFW state comes from its rating — so the
-                // menu's NSFW row is disabled until it is
-                // categorized.
-                onToggleNsfw: mark == null ? null : () => onToggleNsfw(post),
-                // Same for the medium: an unmarked post has no
-                // stored medium to set.
-                onMediumSelected: mark == null
-                    ? null
-                    : (medium) => onMedium(post, medium),
+            if (!isSkeleton(context))
+              Positioned(
+                top: 4,
+                right: 4,
+                child: _MarkBadge(
+                  mark: mark?.kind,
+                  medium: mark?.medium,
+                  nsfw: effectivePublishedNsfw(mark: mark, rating: post.rating),
+                  onSelected: (kind) => onMark(post, kind),
+                  // An unmarked post has no stored flag to flip —
+                  // its NSFW state comes from its rating — so the
+                  // menu's NSFW row is disabled until it is
+                  // categorized.
+                  onToggleNsfw: mark == null ? null : () => onToggleNsfw(post),
+                  // Same for the medium: an unmarked post has no
+                  // stored medium to set.
+                  onMediumSelected: mark == null
+                      ? null
+                      : (medium) => onMedium(post, medium),
+                ),
               ),
-            ),
-            if (showKindLabel)
+            if (showKindLabel && !isSkeleton(context))
               Positioned(
                 left: 4,
                 bottom: 4,

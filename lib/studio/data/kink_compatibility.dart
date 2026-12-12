@@ -2,6 +2,58 @@ import 'package:e1547/studio/data/character.dart';
 
 enum KinkLevel { fave, yes, maybe, no }
 
+/// Kinks grouped for tag-style display (§112): Fave/Yes/
+/// Maybe/No from the imported/manual `Level: a, b` lines,
+/// plus a plain manual list under `Fetishes`. Original
+/// names preserved; duplicates across groups keep the
+/// strongest (first) group.
+Map<String, List<String>> parseKinkGroups(String fetishes) {
+  final Map<String, List<String>> groups = {};
+  final Set<String> seen = {};
+  void add(String group, String names) {
+    for (final String raw in names.split(RegExp(r'[,;\n]'))) {
+      final String name = raw.trim();
+      if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
+      (groups[group] ??= []).add(name);
+    }
+  }
+
+  const Map<String, String> levels = {
+    'fave': 'Fave',
+    'yes': 'Yes',
+    'maybe': 'Maybe',
+    'no': 'No',
+  };
+  for (final String line in fetishes.split('\n')) {
+    final int colon = line.indexOf(':');
+    final String? group = colon > 0
+        ? levels[line.substring(0, colon).trim().toLowerCase()]
+        : null;
+    if (group != null) {
+      add(group, line.substring(colon + 1));
+    } else {
+      add('Fetishes', line);
+    }
+  }
+  return groups;
+}
+
+/// The stored `Level: a, b` text for [groups] (manual tag
+/// entry in the character editor, §112).
+String formatKinkGroups(Map<String, List<String>> groups) => [
+  for (final String group in const ['Fave', 'Yes', 'Maybe', 'No'])
+    if ((groups[group] ?? const []).isNotEmpty)
+      '$group: ${groups[group]!.join(', ')}',
+  if ((groups['Fetishes'] ?? const []).isNotEmpty)
+    groups['Fetishes']!.join(', '),
+].join('\n');
+
+/// A comma-separated manual kink list as names.
+List<String> parseKinkNames(String text) => [
+  for (final String raw in text.split(RegExp(r'[,;\n]')))
+    if (raw.trim().isNotEmpty) raw.trim(),
+];
+
 Map<String, KinkLevel> parseKinks(StudioCharacter character) {
   final Map<String, KinkLevel> result = {};
   void add(String names, KinkLevel level) {

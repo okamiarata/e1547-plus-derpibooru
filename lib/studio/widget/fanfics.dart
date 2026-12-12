@@ -335,26 +335,35 @@ Future<int?> showFanficImportDialog(
   BuildContext context, {
   FanficClient? client,
   String initialInput = '',
+  bool initialSearch = false,
 }) {
   return showDialog<int>(
     context: context,
-    builder: (context) =>
-        _FanficImportDialog(client: client, initialInput: initialInput),
+    builder: (context) => _FanficImportDialog(
+      client: client,
+      initialInput: initialInput,
+      initialSearch: initialSearch,
+    ),
   );
 }
 
 class _FanficImportDialog extends StatefulWidget {
-  const _FanficImportDialog({this.client, this.initialInput = ''});
+  const _FanficImportDialog({
+    this.client,
+    this.initialInput = '',
+    this.initialSearch = false,
+  });
 
   final FanficClient? client;
   final String initialInput;
+  final bool initialSearch;
 
   @override
   State<_FanficImportDialog> createState() => _FanficImportDialogState();
 }
 
 class _FanficImportDialogState extends State<_FanficImportDialog> {
-  bool _searchMode = false;
+  late bool _searchMode = widget.initialSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -896,6 +905,12 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
 
   bool _busy = false;
 
+  /// Search generation (§106): closing the dialog or
+  /// starting a new search invalidates the in-flight
+  /// one, whose late answer must not repaint or strand
+  /// the spinner.
+  int _searchGeneration = 0;
+
   FanficSearchPage? _page;
   int _searchPage = 1;
   String _searchQuery = '';
@@ -960,6 +975,7 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
 
   @override
   void dispose() {
+    _searchGeneration++;
     _scrollController?.removeListener(_maybeLoadMoreOnScroll);
     _controller.dispose();
     super.dispose();
@@ -991,19 +1007,31 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
       _searchQuery = query;
       _searchSourceFilter = _sourceFilter;
     });
+    final int generation = ++_searchGeneration;
     try {
       final FanficClient client = await _clientFuture;
-      final FanficSearchPage page = await client.search(
-        query,
-        sources: _searchSources,
-      );
-      if (!mounted) return;
+      // Bounded total (§106): never an infinite spinner.
+      // Per-source reads are bounded in the client; this
+      // is the backstop that resolves to an honest error.
+      final FanficSearchPage page = await client
+          .search(query, sources: _searchSources)
+          .timeout(const Duration(seconds: 75));
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
         _page = page;
         _busy = false;
       });
+    } on TimeoutException {
+      if (!mounted || generation != _searchGeneration) return;
+      setState(() {
+        _error =
+            'Fanfic search took too long and was stopped. '
+            'A source (often Fimfiction behind Cloudflare) '
+            'did not answer; try again or import by link.';
+        _busy = false;
+      });
     } on Object catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
         _error = error.toString();
         _busy = false;

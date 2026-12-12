@@ -287,6 +287,7 @@ CharacterProfileSyncResult parseFListCharacterHtml(
   String html,
   String name, {
   List<CharacterImage> extraImages = const [],
+  bool requireImportableFields = true,
 }) {
   final Document doc = parse(html);
   final String title = doc.querySelector('title')?.text.trim() ?? '';
@@ -572,7 +573,7 @@ CharacterProfileSyncResult parseFListCharacterHtml(
     source: 'f-list.net',
     link: fListProfileUrl(name),
   );
-  if (!result.hasImportableFields) {
+  if (requireImportableFields && !result.hasImportableFields) {
     throw CharacterProfileSyncException(
       'The F-List profile of "$name" has no fields to import.',
     );
@@ -795,6 +796,13 @@ Future<String> _fetchFListProfileHtml(Dio client, String name) async {
               : cookie.isEmpty
               ? 'warning=1'
               : 'warning=1; $cookie',
+          // Navigation shape (§101): a bare/XHR-shaped read
+          // can serve a stripped page without the kink
+          // cells, and the detail then showed no tags.
+          'Accept':
+              'text/html,application/xhtml+xml,'
+              'application/xml;q=0.9,*/*;q=0.8',
+          'Referer': fListProfileUrl(name),
         },
       ),
     );
@@ -814,8 +822,30 @@ Future<CharacterProfileSyncResult> fetchFListCharacterProfile(
   Dio? dio,
 }) async {
   final String name = _fListProfileName(link);
-  final String html = await _fetchFListProfileHtml(_fListProfileDio(dio), name);
-  return parseFListCharacterHtml(html, name);
+  // §101: one retry — a transient stripped/warning page
+  // used to swallow the whole detail (no description, no
+  // kinks, no gender/sexuality) in silence. The prohibited
+  // verdict is never retried into visibility: it rethrows.
+  Object? lastError;
+  for (int attempt = 0; attempt < 2; attempt++) {
+    try {
+      final String html = await _fetchFListProfileHtml(
+        _fListProfileDio(dio),
+        name,
+      );
+      return parseFListCharacterHtml(
+        html,
+        name,
+        requireImportableFields: false,
+      );
+    } on CharacterProfileSyncException catch (e) {
+      if (e.message == prohibitedContentMessage) rethrow;
+      lastError = e;
+    } on Object catch (e) {
+      lastError = e;
+    }
+  }
+  Error.throwWithStackTrace(lastError!, StackTrace.current);
 }
 
 final Map<String, Future<CharacterProfileSyncResult?>>

@@ -723,6 +723,12 @@ ALTER TABLE characters_table ADD COLUMN is_nsfw INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE characters_table ADD COLUMN nsfw_blocks TEXT NOT NULL DEFAULT '[]';
 ''';
 
+/// Character linked items (schema v34, §115): JSON list of
+/// wikis/files/posts/pools/comics linked to a character.
+const String characterLinkedItemsV34Sql = '''
+ALTER TABLE characters_table ADD COLUMN linked_items TEXT NOT NULL DEFAULT '[]';
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -741,7 +747,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 33;
+  int get schemaVersion => 34;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -771,6 +777,7 @@ class AppDatabase extends $AppDatabase {
         await customStatement(characterExtrasV30Sql);
         await customStatement(characterRoleplayV31Sql);
         await customStatement(characterColumnsV32Sql);
+        await customStatement(characterLinkedItemsV34Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -940,6 +947,15 @@ CREATE TABLE IF NOT EXISTS feeds (
 ''');
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
+        }
+      }
+      if (from < 34) {
+        final List<QueryRow> columns = await customSelect(
+          'PRAGMA table_info(characters_table)',
+        ).get();
+        if (columns.isNotEmpty &&
+            !columns.any((row) => row.read<String>('name') == 'linked_items')) {
+          await customStatement(characterLinkedItemsV34Sql);
         }
       }
       if (from < 33) {

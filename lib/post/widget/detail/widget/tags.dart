@@ -15,12 +15,14 @@ class _DetailTag {
     required this.category,
     this.label,
     this.searchTag,
+    this.aboutOnTap = false,
   });
 
   final String tag;
   final String category;
   final String? label;
   final String? searchTag;
+  final bool aboutOnTap;
 }
 
 class TagDisplay extends StatefulWidget {
@@ -105,24 +107,52 @@ class _TagDisplayState extends State<TagDisplay> {
     final Set<String> seen = {};
     void add(_DetailTag tag) {
       if (tag.tag.isEmpty) return;
-      if (!seen.add('${tag.category}:${tag.tag.toLowerCase()}')) return;
+      if (!seen.add('${tag.category}:${tag.tag.toLowerCase()}')) {
+        // §101: the enriched post already carries the kink/
+        // gender/sexuality tag; the deferred profile read
+        // upgrades it in place with its Fave/Yes/Maybe/No
+        // (or original-case) label instead of being deduped
+        // away.
+        if (tag.label == null) return;
+        final List<_DetailTag>? list = byCategory[tag.category];
+        if (list == null) return;
+        final int index = list.indexWhere(
+          (e) => e.tag.toLowerCase() == tag.tag.toLowerCase(),
+        );
+        if (index >= 0) list[index] = tag;
+        return;
+      }
       (byCategory[tag.category] ??= []).add(tag);
     }
 
+    final bool isFList = isFListHost(host);
     for (final MapEntry<String, List<String>> entry in post.tags.entries) {
       for (final String tag in entry.value) {
+        // §101: enriched F-List kink/gender/sexuality tags
+        // open their About on tap (Block/Subscribe/Save),
+        // with the searchable field form as the About tag.
+        final bool fListProfileTag =
+            isFList &&
+            (entry.key == TagCategory.general.name ||
+                entry.key == TagCategory.gender.name ||
+                entry.key == TagCategory.sexuality.name);
         add(
           _DetailTag(
             tag: tag,
             category: entry.key,
             label: isWildDream ? wildDreamTagLabel(tag) : null,
-            searchTag: isWildDream
+            searchTag: fListProfileTag
+                ? entry.key == TagCategory.general.name
+                      ? 'custom_fetish:($tag)'
+                      : '${entry.key}:$tag'
+                : isWildDream
                 ? tag
                 : isFurPic
                 ? furPicTagSearchTag(entry.key, tag)
                 : isCustomHost
                 ? customHostTagSearchTag(entry.key, tag)
                 : null,
+            aboutOnTap: fListProfileTag,
           ),
         );
       }
@@ -138,6 +168,7 @@ class _TagDisplayState extends State<TagDisplay> {
             category: TagCategory.gender.name,
             label: gender,
             searchTag: 'gender:$tag',
+            aboutOnTap: true,
           ),
         );
       }
@@ -150,6 +181,7 @@ class _TagDisplayState extends State<TagDisplay> {
             category: TagCategory.sexuality.name,
             label: sexuality,
             searchTag: 'sexuality:$tag',
+            aboutOnTap: true,
           ),
         );
       }
@@ -157,11 +189,7 @@ class _TagDisplayState extends State<TagDisplay> {
       // Fave/Yes/Maybe/No distinction stays on the chip label
       // instead of inventing Gallery categories. Strongest
       // list wins when a kink repeats across lists.
-      final Set<String> seenKinks = {
-        for (final _DetailTag tag
-            in byCategory[TagCategory.general.name] ?? const <_DetailTag>[])
-          tag.tag.toLowerCase(),
-      };
+      final Set<String> seenKinks = {};
       for (final String list in const ['Fave', 'Yes', 'Maybe', 'No']) {
         for (final String kink in profile.kinks[list] ?? const <String>[]) {
           final String tag = customHostNormalizeTag(kink);
@@ -172,6 +200,7 @@ class _TagDisplayState extends State<TagDisplay> {
               category: TagCategory.general.name,
               label: '$list: $kink',
               searchTag: 'custom_fetish:($kink)',
+              aboutOnTap: true,
             ),
           );
         }
@@ -186,6 +215,7 @@ class _TagDisplayState extends State<TagDisplay> {
               tag: tag.tag,
               label: tag.label,
               searchTag: tag.searchTag,
+              aboutOnTap: tag.aboutOnTap,
               category: category,
               icon: denylist.contains(tag.tag)
                   ? Icons.block
