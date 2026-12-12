@@ -197,7 +197,15 @@ class PostFilter extends FilterController<Post>
             ai: true,
           ));
 
+  /// Hard prohibited category (Okami, 2026-12-12): sexual
+  /// content indicating a minor on Pixiv/F-List is always
+  /// hidden — NSFW switch, the denying toggle, allowed
+  /// posts/entries and Favorites cannot bring it back.
+  bool prohibited(PostSummary post) =>
+      postIsProhibited(host: client.identity.host, post: post);
+
   bool denies(PostSummary post) {
+    if (prohibited(post)) return true;
     if (nsfwHidden(post) || aiHidden(post)) return true;
     if (allowedPosts.contains(post.id)) return false;
     return blocks(post);
@@ -218,6 +226,7 @@ class FavoritePostFilter extends PostFilter {
 
   @override
   bool allows(PostSummary post) {
+    if (prohibited(post)) return false;
     if (nsfwHidden(post) || aiHidden(post)) return false;
     if (post.isFavorited) return true;
     return super.allows(post);

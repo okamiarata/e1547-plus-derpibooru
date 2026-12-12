@@ -76,6 +76,40 @@ Future<void> reconnectFanboxSession(BuildContext context) async {
   );
 }
 
+/// Opens the Pixiv website-session capture itself for the
+/// saved Pixiv identity (feed bot check, phone 2026-12-12:
+/// the error button must go straight to capture, not the
+/// generic Add source dialog).
+Future<void> reconnectPixivSession(BuildContext context) async {
+  final NavigatorState navigator = Navigator.of(context);
+  final List<Identity> identities = await context.read<IdentityClient>().all();
+  Identity? target;
+  for (final Identity e in identities) {
+    if (isPixivHost(e.host) && e.username != null) {
+      target = e;
+      break;
+    }
+  }
+  if (!context.mounted) return;
+  if (target == null) {
+    await navigator.push(
+      MaterialPageRoute(
+        builder: (context) =>
+            const IdentityPage(initialHost: 'https://www.pixiv.net'),
+      ),
+    );
+    return;
+  }
+  final Identity shown = target;
+  await navigator.push(
+    MaterialPageRoute(
+      builder: (context) => philomenaDesktopWebView
+          ? PixivDesktopSessionCapturePage(identity: shown, service: 'pixiv')
+          : pixivWebSessionCapturePage(context, shown, service: 'pixiv'),
+    ),
+  );
+}
+
 /// Saved F-List headers for Groups threads: prefer a named
 /// identity carrying the website session, like the Feeds
 /// subscription load. Only the Cookie header travels, only to
@@ -1690,6 +1724,7 @@ class _FeedsPageState extends State<FeedsPage> {
               if (pixivFeedVariantForUrl(feed.url) != null) {
                 final IdentityClient identityClient = context
                     .read<IdentityClient>();
+                final AppStorage storage = context.read<AppStorage>();
                 try {
                   final List<Identity> identities = await identityClient.all();
                   Identity? identity;
@@ -1717,11 +1752,35 @@ class _FeedsPageState extends State<FeedsPage> {
                   final Dio? dio = identity == null
                       ? null
                       : createDefaultDio(identity);
+                  // Block is one local denylist shared by Pixiv
+                  // general and R-18: union both variants' rows
+                  // (syncing them) so a blocked user stays out
+                  // of the feed whichever variant saved the block.
+                  final Set<int> blockedUserIds = {};
+                  try {
+                    final TraitsRepository traitsRepository = TraitsRepository(
+                      storage.sqlite,
+                    );
+                    for (final Identity e in identities) {
+                      if (!isPixivHost(e.host)) continue;
+                      final Traits? traits =
+                          await traitsRepository.syncPixivDenylist(e.id) ??
+                          await traitsRepository.getOrNull(e.id);
+                      if (traits != null) {
+                        blockedUserIds.addAll(
+                          pixivBlockedUserIds(traits.denylist),
+                        );
+                      }
+                    }
+                  } on Object {
+                    // No traits readable: feed still loads.
+                  }
                   try {
                     final List<FeedItem> items = await fetchPixivFeed(
                       headers: identity?.headers,
                       dio: dio,
                       variant: pixivFeedVariantForUrl(feed.url)!,
+                      blockedUserIds: blockedUserIds,
                     );
                     return _FeedLoad(feed: feed, items: items);
                   } finally {
@@ -2921,6 +2980,8 @@ class _FeedsPageState extends State<FeedsPage> {
         : cleanError;
     final bool fanboxSessionError =
         sessionError && isFanboxFeedUrl(load.feed.url);
+    final bool pixivSessionError =
+        sessionError && pixivFeedVariantForUrl(load.feed.url) != null;
     final String? initialSource = load.feed.url == tailspaceFeedUrl
         ? 'tailspace'
         : load.feed.url == furAffinityFeedUrl
@@ -2962,6 +3023,8 @@ class _FeedsPageState extends State<FeedsPage> {
                 label: Text(
                   fanboxSessionError
                       ? 'Reconnect FANBOX session'
+                      : pixivSessionError
+                      ? 'Reconnect Pixiv session'
                       : 'Add source',
                 ),
               ),
@@ -2995,6 +3058,13 @@ class _FeedsPageState extends State<FeedsPage> {
     if (isFanboxFeedUrl(load.feed.url)) {
       () async {
         await reconnectFanboxSession(context);
+        if (mounted) _refresh();
+      }();
+      return;
+    }
+    if (pixivFeedVariantForUrl(load.feed.url) != null) {
+      () async {
+        await reconnectPixivSession(context);
         if (mounted) _refresh();
       }();
       return;
@@ -4770,7 +4840,29 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (field != null) ...[field, const SizedBox(height: 4)],
+          // Bounded field height: inside the scrollable
+          // dialog + ExpansionTile the FANBOX creator field
+          // stretched into a huge grey blank covering the
+          // screen (phone 2026-12-12). Every source field
+          // is one line; cap it for all of them.
+          if (field != null) ...[
+            // Unique key: unkeyed, the field's EditableText
+            // restored its scroll offset from the enclosing
+            // ExpansionTile's PageStorage entry (a bool) and
+            // threw building — in release that paints the
+            // huge grey ErrorWidget blank under the card
+            // (phone 2026-12-12, pixivFANBOX selected).
+            SizedBox(
+              height: 56,
+              child: KeyedSubtree(
+                key: ValueKey<String>(
+                  'feed-source-field-${_selectedSource ?? ''}',
+                ),
+                child: field,
+              ),
+            ),
+            const SizedBox(height: 4),
+          ],
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
@@ -5579,7 +5671,11 @@ class _FeedSourceGroup extends StatelessWidget {
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ExpansionTile(
-        key: PageStorageKey<String>('feed-source-group:$title'),
+        // No PageStorageKey: its stored bool expanded-state
+        // poisoned descendant TextFields' scroll restoration
+        // (bool cast to double, grey ErrorWidget blank on
+        // the phone). Element identity keeps expansion.
+        key: ValueKey<String>('feed-source-group:$title'),
         leading: Icon(icon),
         title: Text(title),
         initiallyExpanded: initiallyExpanded,

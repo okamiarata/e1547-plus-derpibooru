@@ -76,7 +76,42 @@ class PostList extends StatelessWidget {
                 ),
               ),
             ),
-          if (state.error is CustomHostException &&
+          if (state.error is BoothException &&
+              isBoothHost(context.read<IdentityClient>().identity.host))
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(_readablePostError(state.error)!),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: () async {
+                            final Identity identity = context
+                                .read<IdentityClient>()
+                                .identity;
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (context) =>
+                                    hostSessionCapturePage(context, identity),
+                              ),
+                            );
+                            await query.invalidate();
+                          },
+                          icon: const Icon(Icons.add),
+                          label: const Text('Reconnect BOOTH session'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else if (state.error is CustomHostException &&
               isFurTrackHost(context.read<IdentityClient>().identity.host))
             SliverToBoxAdapter(
               child: Padding(
@@ -415,6 +450,10 @@ class SliverPostList extends StatelessWidget {
           state: paging,
           fetchNextPage: query.getNextPage,
         ),
+        PostDisplayType.lateral => PostLateralSliver(
+          state: paging,
+          fetchNextPage: query.getNextPage,
+        ),
         PostDisplayType.timeline => PostTimelineSliver(
           state: paging,
           fetchNextPage: query.getNextPage,
@@ -534,6 +573,97 @@ class PostComicSliver extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Sideways pool reading: one post page at a time, swipe
+/// order, counter, fetching the next pool page near the end.
+/// The third mode beside grid and downward comic reading
+/// (Okami, 2026-12-12).
+class PostLateralSliver extends StatelessWidget {
+  const PostLateralSliver({
+    super.key,
+    required this.state,
+    required this.fetchNextPage,
+  });
+
+  final PagingState<int, Post> state;
+  final VoidCallback fetchNextPage;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Post> posts = state.pages?.expand((page) => page).toList() ?? [];
+    if (posts.isEmpty) {
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: Center(
+          child: state.isLoading
+              ? const HexagonalLoadingIndicator()
+              : const Text('No posts'),
+        ),
+      );
+    }
+    return SliverFillRemaining(
+      hasScrollBody: false,
+      child: _PostLateralReader(
+        posts: posts,
+        hasNextPage: state.hasNextPage,
+        fetchNextPage: fetchNextPage,
+      ),
+    );
+  }
+}
+
+class _PostLateralReader extends StatefulWidget {
+  const _PostLateralReader({
+    required this.posts,
+    required this.hasNextPage,
+    required this.fetchNextPage,
+  });
+  final List<Post> posts;
+  final bool hasNextPage;
+  final VoidCallback fetchNextPage;
+  @override
+  State<_PostLateralReader> createState() => _PostLateralReaderState();
+}
+
+class _PostLateralReaderState extends State<_PostLateralReader> {
+  final PageController _controller = PageController();
+  int _index = 0;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final int index = _index.clamp(0, widget.posts.length - 1);
+    return Stack(
+      children: [
+        PageView.builder(
+          controller: _controller,
+          itemCount: widget.posts.length,
+          onPageChanged: (i) {
+            setState(() => _index = i);
+            if (widget.hasNextPage && i >= widget.posts.length - 3) {
+              widget.fetchNextPage();
+            }
+          },
+          itemBuilder: (context, i) => Center(
+            child: SingleChildScrollView(
+              child: PostComicTile(post: widget.posts[i]),
+            ),
+          ),
+        ),
+        Positioned(
+          right: 12,
+          bottom: 12,
+          child: Chip(label: Text('${index + 1} / ${widget.posts.length}')),
+        ),
+      ],
     );
   }
 }

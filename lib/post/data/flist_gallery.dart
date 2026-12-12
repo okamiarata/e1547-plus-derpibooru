@@ -88,7 +88,7 @@ String? fListGallerySearchQuery(String tags) {
     return '($field: (${_escapeFListName(words)}))';
   }
   final RegExpMatch? kink = RegExp(
-    r'^(?:kink|custom_fetish):\s*\(?(.+?)\)?$',
+    r'^(?:kink|custom[ _]fetish):\s*\(?(.+?)\)?$',
     caseSensitive: false,
   ).firstMatch(joined);
   if (kink != null) {
@@ -101,6 +101,79 @@ String? fListGallerySearchQuery(String tags) {
 
 String _escapeFListName(String name) =>
     name.replaceAllMapped(RegExp(r'[:()]'), (match) => '\\${match.group(0)}');
+
+/// Canonical local Block tag for an F-List kink search tag,
+/// or null for anything else: `custom_fetish:(Underage,
+/// Characters)` / `kink:underage_characters` both become
+/// the normalized `underage_characters` the detail chips
+/// and enriched list posts carry. The raw search form has
+/// a space and comma inside parentheses, which a denylist
+/// line used to split into two half-tags that never
+/// matched, so Block did nothing (Okami 2026-12-12). The
+/// block stays in the app's local denylist, never on the
+/// F-List account.
+String? fListCanonicalBlockTag(String tag) {
+  final RegExpMatch? match = RegExp(
+    r'^(?:kink|custom[ _]fetish):\s*\(?(.+?)\)?$',
+    caseSensitive: false,
+  ).firstMatch(tag.trim());
+  if (match == null) return null;
+  final String normalized = customHostNormalizeTag(match.group(1)!);
+  return normalized.isEmpty ? null : normalized;
+}
+
+/// Normalized kink tags from a character profile page
+/// (`#Character_FetishlistFave/Yes/Maybe/No` cells of
+/// `a.Character_Fetish`, HAR character-open): the same
+/// normalization the detail chips use, so a blocked kink
+/// matches the character's list posts once enriched.
+List<String> fListKinkTagsFromProfileHtml(String html) {
+  final Document doc = parse(html);
+  final List<String> tags = [];
+  for (final String key in const ['Fave', 'Yes', 'Maybe', 'No']) {
+    final Element? cell = doc.querySelector('#Character_Fetishlist$key');
+    if (cell == null) continue;
+    for (final Element item in cell.querySelectorAll('a.Character_Fetish')) {
+      final String text = item.text.trim().replaceFirst(RegExp(r'^\*'), '');
+      final String tag = customHostNormalizeTag(text);
+      if (tag.isNotEmpty && !tags.contains(tag)) tags.add(tag);
+    }
+  }
+  return tags;
+}
+
+/// Kink tags the character accepts (Fave/Yes/Maybe cells
+/// only) plus the stated apparent age, for the hard
+/// prohibited category: a kink under "No" is a refusal and
+/// never counts as sexual content (Okami, 2026-12-12).
+({List<String> kinkTags, String apparentAge}) fListProfileProhibitedSignals(
+  String html,
+) {
+  final Document doc = parse(html);
+  final List<String> tags = [];
+  for (final String key in const ['Fave', 'Yes', 'Maybe']) {
+    final Element? cell = doc.querySelector('#Character_Fetishlist$key');
+    if (cell == null) continue;
+    for (final Element item in cell.querySelectorAll('a.Character_Fetish')) {
+      final String text = item.text.trim().replaceFirst(RegExp(r'^\*'), '');
+      final String tag = customHostNormalizeTag(text);
+      if (tag.isNotEmpty && !tags.contains(tag)) tags.add(tag);
+    }
+  }
+  String apparentAge = '';
+  for (final Element label in doc.querySelectorAll('span.taglabel')) {
+    final String key = label.text
+        .trim()
+        .replaceAll(RegExp(r':\s*$'), '')
+        .toLowerCase();
+    if (key != 'apparent age' && key != 'age') continue;
+    // The value rides after the label in the same parent.
+    final String parentText = label.parent?.text.trim() ?? '';
+    apparentAge = parentText.replaceFirst(RegExp(r'^[^:]*:\s*'), '').trim();
+    if (apparentAge.isNotEmpty) break;
+  }
+  return (kinkTags: tags, apparentAge: apparentAge);
+}
 
 /// The user named by a Gallery Favorites query (`fav:<user>`),
 /// or null for any other query. F-List favorites are bookmarked
@@ -555,6 +628,70 @@ List<FListCharacterPool> fListCharacterPoolsFromPosts(List<Post> posts) {
     pools.putIfAbsent(name.toLowerCase(), () => FListCharacterPool(name: name));
   }
   return pools.values.toList();
+}
+
+/// Character pools from one searchCharacters2.json
+/// response (Pools search, Okami 2026-12-12: searching
+/// "legoshi" only filtered already-loaded pools and found
+/// nothing). Each listing entry is a character with its
+/// exact id; the pool cover is the profile image, and
+/// total is the site's match count for offset paging.
+/// Names in [bookmarkedNames] (lowercase) are marked, not
+/// duplicated.
+({List<FListCharacterPool> pools, int total}) fListCharacterPoolsFromSearch(
+  Object? rawData, {
+  Set<String> bookmarkedNames = const {},
+}) {
+  final Object? data = fListDecodeJson(rawData);
+  if (data is! Map) {
+    throw UnsupportedError(
+      'F-List character search answered unreadably. '
+      'Reconnect the F-List website session in Characters '
+      'sources and try again.',
+    );
+  }
+  final String error = '${data['error'] ?? ''}'.trim();
+  if (error.isNotEmpty) {
+    throw UnsupportedError('F-List search failed: $error');
+  }
+  final Object? rawListing = data['listing'];
+  final List<dynamic> listing = rawListing is List
+      ? rawListing
+      : rawListing is Map
+      ? rawListing.values.toList()
+      : const [];
+  final Map<String, FListCharacterPool> pools = {};
+  for (final dynamic entry in listing) {
+    if (entry is! Map) continue;
+    final String name = '${entry['name'] ?? ''}'.trim();
+    if (name.isEmpty) continue;
+    final String id = '${entry['id'] ?? ''}'.trim();
+    pools.putIfAbsent(
+      name.toLowerCase(),
+      () => FListCharacterPool(
+        name: name,
+        characterId: id.isEmpty ? null : id,
+        bookmarked: bookmarkedNames.contains(name.toLowerCase()),
+      ),
+    );
+  }
+  final int total =
+      int.tryParse('${data['total'] ?? ''}'.trim()) ?? pools.length;
+  return (pools: pools.values.toList(), total: total);
+}
+
+/// The searchCharacters2 query for a Pools name search: a
+/// plain name goes to the site's Name field exactly like
+/// search.php builds it; advanced syntax (a field colon or
+/// grouping parentheses) passes through unchanged, so kink
+/// searches keep working from Pools too.
+String fListPoolsSearchQuery(String query) {
+  final String trimmed = query.trim();
+  if (trimmed.contains(':') || trimmed.contains('(')) return trimmed;
+  return fListGallerySearchQuery(
+        'user:${trimmed.replaceAll(RegExp(r'\s+'), '_')}',
+      ) ??
+      trimmed;
 }
 
 /// Only [name]'s own linked images from a

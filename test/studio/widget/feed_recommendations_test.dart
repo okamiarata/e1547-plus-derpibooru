@@ -125,6 +125,34 @@ void main() {
     expect(find.textContaining('Last post May 2026'), findsOneWidget);
   });
 
+  testWidgets('FANBOX form is bounded on a narrow phone', (tester) async {
+    // Phone 2026-12-12: selecting pixivFANBOX left a huge
+    // grey blank under the card, form unreachable.
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await resetFeeds();
+    await tester.pumpWidget(wrap(const FeedsManagePage()));
+    await tester.pumpAndSettle();
+    await openAddDialog(tester);
+    await tester.ensureVisible(find.text('Pixiv Feeds'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pixiv Feeds'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('pixivFANBOX'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('pixivFANBOX'));
+    await tester.pumpAndSettle();
+    final Finder field = find.byType(TextField);
+    expect(field, findsOneWidget);
+    expect(tester.getSize(field).height, lessThanOrEqualTo(64));
+    expect(find.text('Creator URL, @creator or creatorId'), findsOneWidget);
+    await tester.ensureVisible(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
+  });
+
   testWidgets('choosing a fixed card expands inline, then subscribes', (
     tester,
   ) async {

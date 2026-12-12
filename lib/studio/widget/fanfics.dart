@@ -492,7 +492,7 @@ class _FanficsTabState extends State<FanficsTab> {
       ).padding.add(defaultActionListPadding),
       children: [
         const Text(
-          'Search fanfics by title, or paste a Fimfiction, '
+          'Search fanfics by title, author or tag, or paste a Fimfiction, '
           'DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, MLP Fictions or Furry Search '
           'Engine link. Chapter text and tags '
           'import when the source serves them; DeviantArt and '
@@ -1111,8 +1111,8 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
         TextField(
           controller: _controller,
           decoration: const InputDecoration(
-            labelText: 'Search fanfics by title',
-            hintText: 'Dragon Pal',
+            labelText: 'Search title, author or tag',
+            hintText: 'furry, tag:dragon, author:name',
             border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.search),
           ),
@@ -1183,7 +1183,11 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
             const Card(
               child: ListTile(
                 title: Text('No fanfics found'),
-                subtitle: Text('Try another title or source.'),
+                subtitle: Text(
+                  'Try another title, author, tag or source. '
+                  'WildDream keywords are verbatim and its tags '
+                  'are mostly Chinese.',
+                ),
               ),
             ),
           ],

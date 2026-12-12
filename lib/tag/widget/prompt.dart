@@ -103,7 +103,10 @@ class TagSearchInfo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    List<String> tags = TagMap(tag).toString().split(' ');
+    // Parenthesized values stay one tag: an F-List kink
+    // `custom_fetish:(Underage, Characters)` must not split
+    // at the space inside the parentheses (Okami 2026-12-12).
+    List<String> tags = splitTagTokens(TagMap(tag).toString());
 
     if (tags.length > 1) {
       return Column(

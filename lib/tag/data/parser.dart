@@ -53,9 +53,19 @@ class TagMapParserDefinition extends GrammarDefinition<List<TagNode>> {
 
   Parser<String> token() => whitespace().neg().plus().flatten();
 
-  Parser<String> value() => [ref0(quoteValue), ref0(rawValue)].toChoiceParser();
+  Parser<String> value() =>
+      [ref0(quoteValue), ref0(parenValue), ref0(rawValue)].toChoiceParser();
 
   Parser<String> rawValue() => ref0(token);
+
+  /// A parenthesized value keeps its inner spaces/commas:
+  /// `custom_fetish:(Underage, Characters)` is one tag
+  /// (F-List kink, Okami 2026-12-12), not two.
+  Parser<String> parenValue() => (
+    char('('),
+    char(')').neg().star().flatten(),
+    char(')'),
+  ).toSequenceParser().map((rec) => '(${rec.$2})');
 
   Parser<String> quoteValue() => (
     char('"'),

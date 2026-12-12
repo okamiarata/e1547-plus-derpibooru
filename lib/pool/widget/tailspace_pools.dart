@@ -374,7 +374,7 @@ class TailspacePoolReaderPage extends StatelessWidget {
           canSearch: false,
         ),
         child: ChangeNotifierProvider(
-          create: (_) => PostDisplayController(PostDisplayType.comic),
+          create: (_) => PostDisplayController(PostDisplayType.comic, true),
           child: PostPageQueryBuilder(
             builder: (context, state, query) => AdaptiveScaffold(
               appBar: DefaultAppBar(
@@ -459,7 +459,7 @@ class TailspaceCollectionPoolPage extends StatelessWidget {
           canSearch: false,
         ),
         child: ChangeNotifierProvider(
-          create: (_) => PostDisplayController(PostDisplayType.comic),
+          create: (_) => PostDisplayController(PostDisplayType.comic, true),
           child: PostPageQueryBuilder(
             builder: (context, state, query) => AdaptiveScaffold(
               appBar: DefaultAppBar(
@@ -568,13 +568,25 @@ class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
   bool _paused = false;
   bool _stopped = false;
   Object? _error;
-  bool _reader = true;
+  ComicViewMode _mode = ComicViewMode.vertical;
+
+  Future<void> _loadMode() async {
+    final ComicViewMode mode = await loadComicViewMode();
+    if (mounted) setState(() => _mode = mode);
+  }
+
+  void _setMode(ComicViewMode mode) {
+    setState(() => _mode = mode);
+    saveComicViewMode(mode);
+  }
+
   CancelToken? _cancelToken;
   int _generation = 0;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _loadMode();
     if (_started) return;
     _started = true;
     _next = widget.rootId;
@@ -789,11 +801,6 @@ class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
               pages: posts.isEmpty ? null : posts,
             ),
           ),
-          IconButton(
-            icon: Icon(_reader ? Icons.grid_view : Icons.auto_stories),
-            tooltip: _reader ? 'Grid' : 'Pool reader',
-            onPressed: () => setState(() => _reader = !_reader),
-          ),
         ],
       ),
       body: Column(
@@ -815,77 +822,27 @@ class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
                             ),
                           ),
                         )
-                : _reader
-                ? ListView.builder(
-                    itemCount: posts.length,
-                    itemBuilder: (context, i) {
-                      final String? url =
-                          posts[i].sample ?? posts[i].file ?? posts[i].preview;
-                      if (url == null) {
-                        return ListTile(
-                          leading: Icon(mediaKindIcon(postMediaKind(posts[i]))),
-                          title: Text(posts[i].description),
-                          onTap: () => pushPostListDetailGallery(
+                : Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                        child: ComicViewModeSelector(
+                          mode: _mode,
+                          onChanged: _setMode,
+                        ),
+                      ),
+                      Expanded(
+                        child: PoolPostsView(
+                          posts: posts,
+                          mode: _mode,
+                          onTapPost: (i) => pushPostListDetailGallery(
                             context,
                             posts: posts,
                             initialIndex: i,
                           ),
-                        );
-                      }
-                      return InkWell(
-                        onTap: () => pushPostListDetailGallery(
-                          context,
-                          posts: posts,
-                          initialIndex: i,
                         ),
-                        child: MediaKindOverlay(
-                          kind: postMediaKind(posts[i]),
-                          prominentVideo: true,
-                          child: Image.network(
-                            url,
-                            fit: BoxFit.contain,
-                            headers: mediaHttpHeaders(url),
-                            errorBuilder: (_, _, _) => Icon(
-                              mediaKindIcon(postMediaKind(posts[i])),
-                              size: 64,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  )
-                : GridView.builder(
-                    padding: const EdgeInsets.all(12),
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 220,
-                          childAspectRatio: 0.8,
-                          crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
-                        ),
-                    itemCount: posts.length,
-                    itemBuilder: (context, i) => posts[i].preview == null
-                        ? Card(
-                            child: Icon(mediaKindIcon(postMediaKind(posts[i]))),
-                          )
-                        : InkWell(
-                            onTap: () => pushPostListDetailGallery(
-                              context,
-                              posts: posts,
-                              initialIndex: i,
-                            ),
-                            child: MediaKindOverlay(
-                              kind: postMediaKind(posts[i]),
-                              child: Image.network(
-                                posts[i].preview!,
-                                fit: BoxFit.cover,
-                                headers: mediaHttpHeaders(posts[i].preview!),
-                                errorBuilder: (_, _, _) => Icon(
-                                  mediaKindIcon(postMediaKind(posts[i])),
-                                ),
-                              ),
-                            ),
-                          ),
+                      ),
+                    ],
                   ),
           ),
         ],

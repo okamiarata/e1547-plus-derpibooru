@@ -221,7 +221,7 @@ void main() {
     );
     await env.settle(tester, animating: true);
     await tester.enterText(
-      find.widgetWithText(TextField, 'Search fanfics by title'),
+      find.widgetWithText(TextField, 'Search title, author or tag'),
       'Summer Island',
     );
     await tester.tap(find.text('Search'));

@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:e1547/post/data/furaffinity.dart';
 import 'package:e1547/post/data/pixiv.dart';
 import 'package:e1547/post/data/post.dart';
+import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:e1547/post/data/sofurry.dart';
 import 'package:e1547/post/data/wilddream.dart';
 import 'package:e1547/settings/settings.dart';
@@ -381,6 +382,99 @@ class FanficSearchPage {
   /// Source key → readable error for that source only.
   final Map<String, String> errors;
   final bool hasMore;
+}
+
+/// Translates one fanfic search box query into [source]'s own
+/// search shape (Okami, 2026-12-12: search must work by tags,
+/// not only title). The box accepts plain terms plus
+/// `tag:<tag>`, `#<tag>` and `author:<name>` (also `user:` /
+/// `uploader:` / `artist:` / `by:`):
+///
+/// - Fimfiction: its `q` already searches
+///   Title / Author / Description / #Tags (HAR placeholder),
+///   so a tag term becomes `#<slug>`.
+/// - DeviantArt: free-text `q` (tags included); an author
+///   becomes the `user:` scope its translator understands.
+///   A raw `tag:` token used to be dropped as a metatag.
+/// - SoFurry / WildDream: the keyword/`q` term itself (a
+///   WildDream tag click is exactly `keyword=<tag>`, HAR
+///   wilddream-open-tags `keyword=furry`); prefix stripped,
+///   text verbatim (WildDream tags are mostly Chinese).
+/// - FurAffinity: a tag/plain term is an `@keywords` keyword
+///   (its keyword/tag search); an author is `uploader:`.
+/// - Furry Search Engine: native syntax (`tag:`, `author:`)
+///   passes through untouched.
+/// - MLP Fictions: static archive index, title/author only —
+///   a `tag:` term is reported honestly by the search, never
+///   silently searched as a title.
+String fanficSearchQueryForSource(String source, String query) {
+  final String text = query.trim();
+  if (source == furrySearchEngineSource) return text;
+  final List<String> terms = [];
+  for (final String token in text.split(RegExp(r'\s+'))) {
+    if (token.isEmpty) continue;
+    final RegExpMatch? scoped = RegExp(
+      r'^(tag|tags|author|user|uploader|artist|by):(.+)$',
+      caseSensitive: false,
+    ).firstMatch(token);
+    final bool isTag =
+        scoped != null &&
+        (scoped.group(1)!.toLowerCase() == 'tag' ||
+            scoped.group(1)!.toLowerCase() == 'tags');
+    final bool isAuthor = scoped != null && !isTag;
+    String body = scoped?.group(2) ?? token;
+    if (body.startsWith('#') && body.length > 1) {
+      body = body.substring(1);
+      terms.add(
+        source == fimfictionSource
+            ? '#${body.replaceAll('_', '-')}'
+            : body.replaceAll('_', ' '),
+      );
+      continue;
+    }
+    if (isAuthor) {
+      terms.add(switch (source) {
+        deviantArtSource => 'user:$body',
+        furAffinitySource => 'uploader:$body',
+        _ => body.replaceAll('_', ' '),
+      });
+    } else if (isTag) {
+      terms.add(switch (source) {
+        fimfictionSource => '#${body.replaceAll('_', '-')}',
+        // FA keywords and WildDream keywords keep the tag's
+        // own spelling; free-text sources read words.
+        furAffinitySource || wildDreamSource => body,
+        _ => body.replaceAll('_', ' '),
+      });
+    } else {
+      terms.add(source == wildDreamSource ? body : body.replaceAll('_', ' '));
+    }
+  }
+  return terms.join(' ');
+}
+
+/// Whether [result] is prohibited sexual-minor content
+/// (§85) in a fanfic search: a minor signal in its tags,
+/// title or synopsis plus a sexual context (adult rating,
+/// NSFW flag, or a sexual tag/title/synopsis signal). Safe
+/// results with a minor character and no sexual context
+/// stay, exactly as on Pixiv/F-List.
+bool fanficResultIsProhibited(FanficSearchResult result) {
+  final bool minor =
+      result.tags.any(hasMinorSignal) ||
+      hasMinorSignal(result.title, prose: true) ||
+      hasMinorSignal(result.synopsis, prose: true);
+  if (!minor) return false;
+  final String rating = result.rating.toLowerCase();
+  if (result.nsfw ||
+      rating.contains('adult') ||
+      rating.contains('explicit') ||
+      rating == 'e') {
+    return true;
+  }
+  return result.tags.any(hasSexualSignal) ||
+      hasSexualSignal(result.title) ||
+      hasSexualSignal(result.synopsis);
 }
 
 /// Normalises remote tag labels to Stories' space-free tags,
@@ -1078,12 +1172,43 @@ List<FanficSearchResult> wildDreamArticleResultsFromHtml(String html) {
       }
     }
     if (title.isEmpty || byId.containsKey(id)) continue;
+    // Best-effort card metadata: author link, cover and tag
+    // links (a tag click is keyword=<tag>) near the anchor.
+    String author = '';
+    String? coverUrl;
+    final List<String> tags = [];
+    dom.Element? card = anchor.parent;
+    for (int depth = 0; card != null && depth < 3; depth++) {
+      for (final dom.Element link in card.querySelectorAll('a[href]')) {
+        final String href = link.attributes['href'] ?? '';
+        final RegExpMatch? user = RegExp(
+          r'/(?:user|art/userpage/gallery/userpagename)/([^/?#]+)',
+        ).firstMatch(href);
+        if (user != null && author.isEmpty) {
+          author = Uri.decodeComponent(user.group(1)!);
+        }
+        final String? keyword = Uri.tryParse(
+          href.replaceAll('&amp;', '&'),
+        )?.queryParameters['keyword'];
+        if (keyword != null && keyword.trim().isNotEmpty) {
+          tags.add(keyword.trim());
+        }
+      }
+      coverUrl ??= card.querySelector('img')?.attributes['src']?.trim();
+      if (author.isNotEmpty && coverUrl != null) break;
+      card = card.parent;
+    }
     byId[id] = FanficSearchResult(
       source: wildDreamSource,
       externalId: id,
       url: 'https://www.wilddream.net/journal/view/$id',
       title: title,
+      author: author,
+      coverUrl: coverUrl == null || coverUrl.isEmpty
+          ? null
+          : wildDreamMediaUrl(coverUrl),
       rating: 'General',
+      tags: normalizeFanficTags(tags),
     );
   }
   return byId.values.toList();
@@ -2048,6 +2173,11 @@ class FanficClient {
   final Dio _dio;
   final FanficSessions sessions;
 
+  /// Last WebView read outcome for honest errors:
+  /// 'challenge' when the browser also stayed on the bot
+  /// check, 'unavailable' when no reader is mounted.
+  String? _lastWebViewOutcome;
+
   String? get _wildDreamCookie =>
       wildDreamCookieHeader(sessions.wildDreamHeaders);
 
@@ -2506,7 +2636,10 @@ class FanficClient {
 
   Future<String?> _fetchWebViewHtml(String url) async {
     final WebsiteDocumentReader? reader = websiteDocumentReader;
-    if (reader == null) return null;
+    if (reader == null) {
+      _lastWebViewOutcome = 'unavailable';
+      return null;
+    }
     try {
       final Uri uri = Uri.parse(url);
       final String html = await reader(
@@ -2521,11 +2654,17 @@ class FanficClient {
           host: '${uri.scheme}://${uri.host}',
           url: url,
         );
-        if (retry.isEmpty || htmlIsBotChallenge(retry)) return null;
+        if (retry.isEmpty || htmlIsBotChallenge(retry)) {
+          _lastWebViewOutcome = 'challenge';
+          return null;
+        }
+        _lastWebViewOutcome = null;
         return retry;
       }
+      _lastWebViewOutcome = null;
       return html;
     } on Object {
+      _lastWebViewOutcome = 'error';
       return null;
     }
   }
@@ -2951,8 +3090,11 @@ class FanficClient {
     );
   }
 
-  /// Searches fanfics by title/text across [sources] (default
-  /// all three). Each source answers or fails independently.
+  /// Searches fanfics by title, author or tag across
+  /// [sources]. Each source answers or fails independently;
+  /// the query is translated per source
+  /// ([fanficSearchQueryForSource]) and prohibited
+  /// sexual-minor results (§85) never surface.
   ///
   /// - Fimfiction: public search HTML (guest; no session is
   ///   created). Cloudflare refusal is reported per source.
@@ -3000,16 +3142,33 @@ class FanficClient {
       }
     }
 
-    await run(fimfictionSource, () => _searchFimfiction(text, page));
-    await run(deviantArtSource, () => _searchDeviantArt(text, page));
-    await run(soFurrySource, () => _searchSoFurry(text, page));
-    await run(furAffinitySource, () => _searchFurAffinity(text, page));
-    await run(wildDreamSource, () => _searchWildDream(text, page));
+    String forSource(String source) => fanficSearchQueryForSource(source, text);
+    await run(
+      fimfictionSource,
+      () => _searchFimfiction(forSource(fimfictionSource), page),
+    );
+    await run(
+      deviantArtSource,
+      () => _searchDeviantArt(forSource(deviantArtSource), page),
+    );
+    await run(
+      soFurrySource,
+      () => _searchSoFurry(forSource(soFurrySource), page),
+    );
+    await run(
+      furAffinitySource,
+      () => _searchFurAffinity(forSource(furAffinitySource), page),
+    );
+    await run(
+      wildDreamSource,
+      () => _searchWildDream(forSource(wildDreamSource), page),
+    );
     await run(
       furrySearchEngineSource,
-      () => _searchFurrySearchEngine(text, page),
+      () => _searchFurrySearchEngine(forSource(furrySearchEngineSource), page),
     );
     await run(mlpFictionsSource, () => _searchMlpFictions(text, page));
+    results.removeWhere(fanficResultIsProhibited);
     // FSE and SoFurry can return the same submission: keep
     // the SoFurry result (cover/rating) and drop the dupe.
     final Set<String> soFurryIds = {
@@ -3070,11 +3229,17 @@ class FanficClient {
       }
       if (html == null ||
           (results.isEmpty && !fimfictionSearchPageLooksValid(html))) {
-        throw const FanficException(
-          'Fimfiction search did not answer with results '
-          '(Cloudflare may refuse the app transport). Import by '
-          'story link/ID still works; no Fimfiction session is '
-          'needed for that.',
+        throw FanficException(
+          _lastWebViewOutcome == 'challenge'
+              ? 'Fimfiction search is stuck on the Cloudflare '
+                    'bot check, in the app transport and in the '
+                    'in-app browser too. Import by story link/ID '
+                    'still works; no Fimfiction session is '
+                    'needed for that.'
+              : 'Fimfiction search did not answer with results '
+                    '(Cloudflare may refuse the app transport). '
+                    'Import by story link/ID still works; no '
+                    'Fimfiction session is needed for that.',
         );
       }
       final String? next = fimfictionSearchNextUrl(html);
@@ -3554,6 +3719,17 @@ class FanficClient {
     String query,
     int page,
   ) async {
+    // The static archive index carries title/author only, no
+    // tags: a tag search is said honestly, never run as a
+    // title search that answers a bare empty.
+    if (RegExp(r'(^|\s)(tag|tags):|#\S').hasMatch(query.trim())) {
+      throw const FanficException(
+        'MLP Fictions is a static archive whose index only '
+        'searches title and author, not tags. Import by story '
+        'link still works.',
+      );
+    }
+    final String terms = fanficSearchQueryForSource(mlpFictionsSource, query);
     final List<FanficSearchResult> results = [];
     for (int indexPage = 1; indexPage <= 10; indexPage++) {
       final String url = indexPage == 1
@@ -3561,13 +3737,20 @@ class FanficClient {
           : 'https://mlpfictions.com/Stories/index/page_$indexPage.html';
       final String? html = await _fetchHtml(url);
       if (html == null) break;
-      results.addAll(mlpFictionsSearchResultsFromHtml(html, query));
+      final Set<String> seen = results.map((r) => r.externalId).toSet();
+      results.addAll(
+        mlpFictionsSearchResultsFromHtml(
+          html,
+          terms,
+        ).where((result) => seen.add(result.externalId)),
+      );
       if (results.length >= 20) break;
     }
     if (results.isEmpty) {
       throw const FanficException(
-        'MLP Fictions search found nothing in its static '
-        'archive index. Import by story link still works.',
+        'MLP Fictions search found nothing by title or author '
+        'in its static archive index (it has no tag search). '
+        'Import by story link still works.',
       );
     }
     return (results: results, hasMore: false);
@@ -3597,9 +3780,16 @@ List<FanficSearchResult> mlpFictionsSearchResultsFromHtml(
     if (card == null) continue;
     final String title = card.group(1)!.trim();
     final String author = card.group(2)!.trim();
+    // Every word must match title or author, with
+    // space/underscore/hyphen folded so `author:quiet_one`
+    // and a two-word title both work.
+    String fold(String value) =>
+        value.toLowerCase().replaceAll(RegExp(r'[\s_-]+'), '');
+    final String haystack = fold('$title $author');
     if (needle.isNotEmpty &&
-        !title.toLowerCase().contains(needle) &&
-        !author.toLowerCase().contains(needle)) {
+        !needle
+            .split(RegExp(r'\s+'))
+            .every((word) => haystack.contains(fold(word)))) {
       continue;
     }
     String? coverUrl;
@@ -3724,6 +3914,26 @@ List<FanficSearchResult> fimfictionSearchResultsFromHtml(String html) {
             .replaceAll(RegExp(r'\s+'), ' ')
             .trim() ??
         '';
+    // Card tag anchors (/tag/<slug>, HAR) and the
+    // content-rating class ride along, so a tag search shows
+    // its tags and the \u00a785 filter can see them.
+    final List<String> tags = normalizeFanficTags([
+      for (final dom.Element anchor in card.querySelectorAll('a[href]'))
+        if ((anchor.attributes['href'] ?? '').contains('/tag/'))
+          anchor.text.trim(),
+    ]);
+    final String ratingClass =
+        card.querySelector('[class*="content-rating-"]')?.attributes['class'] ??
+        '';
+    final String rating = switch (RegExp(
+      r'content-rating-(\w+)',
+    ).firstMatch(ratingClass)?.group(1)) {
+      'everyone' => 'Everyone',
+      'teen' => 'Teen',
+      'mature' => 'Mature',
+      'adult' => 'Adult',
+      _ => '',
+    };
     byId[id] = FanficSearchResult(
       source: fimfictionSource,
       externalId: id,
@@ -3731,6 +3941,9 @@ List<FanficSearchResult> fimfictionSearchResultsFromHtml(String html) {
       title: title,
       author: authorLink?.text.trim() ?? '',
       synopsis: synopsis,
+      rating: rating,
+      nsfw: rating == 'Mature' || rating == 'Adult',
+      tags: tags,
       coverUrl:
           cover?.attributes['data-src']?.trim() ??
           cover?.attributes['src']?.trim(),
@@ -3886,6 +4099,11 @@ List<FanficSearchResult> deviantArtSearchResultsFromApi(
         coverUrl: cover,
         rating: mature ? 'mature' : 'nonadult',
         nsfw: mature,
+        tags: normalizeFanficTags(
+          deviation['tags'] is List
+              ? deviation['tags'] as List<dynamic>
+              : const [],
+        ),
         synopsis: _htmlToPlainText(deviation['excerpt']?.toString()),
       ),
     );
@@ -4037,6 +4255,13 @@ List<FanficSearchResult> deviantArtSearchResultsFromRss(String rss) {
         coverUrl: thumb,
         rating: rating,
         nsfw: rating == 'adult' || rating == 'mature',
+        // Tags ride in media:keywords when the feed carries
+        // them (the Gallery RSS parser reads the same field).
+        tags: normalizeFanficTags(
+          [
+            (tag(item, 'media:keywords') ?? '').split(','),
+          ].expand((part) => part),
+        ),
         synopsis: synopsis,
       ),
     );

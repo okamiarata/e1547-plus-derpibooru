@@ -49,10 +49,19 @@ class PhilomenaWebViewHost extends StatelessWidget {
     return ValueListenableBuilder<DrawerMode>(
       valueListenable: context.read<Settings>().drawerMode,
       builder: (context, mode, _) {
+        // Creator too: published-works sections read every
+        // configured source through its own client, and the
+        // FurAffinity section's WebView fallback (live
+        // cf_clearance bridge, same as Gallery) needs the
+        // hidden browser mounted even when the active
+        // Gallery source is not FurAffinity (phone
+        // 2026-12-12: Creator Commissions FA section fell
+        // into the browser check while Gallery FA worked).
         final bool mount =
             sourceHost ||
             mode == DrawerMode.characters ||
-            mode == DrawerMode.feeds;
+            mode == DrawerMode.feeds ||
+            mode == DrawerMode.creator;
         return Stack(
           children: [
             child,

@@ -233,6 +233,20 @@ const String pixivSessionHelp =
     'That needs a Pixiv sign-in. Open this account, tap Edit, '
     'then "Website session", and sign in on the website.';
 
+/// White socks tag Okami pointed at on Pixiv (2026-12-12).
+/// It is NOT a minor signal by itself and never a hard
+/// prohibited entry: safe works keep showing. It is seeded
+/// as an editable local Pixiv denylist entry scoped to
+/// non-safe ratings (`-rating:s`, same form as e621's
+/// `young -rating:s`), so sexual/R-18 works carrying it
+/// are hidden by the personal denylist, and a sexual work
+/// that also carries a real minor signal is already hard
+/// prohibited. Deleting the entry in Settings → Blacklist
+/// removes it for good; nothing is written to the Pixiv
+/// account.
+const String pixivWhiteSocksTag = '白袜';
+const String pixivWhiteSocksDenylistEntry = '白袜 -rating:s';
+
 /// Whether [host] (a full URL or bare hostname) is Pixiv.
 bool isPixivHost(String host) => _normalizedHostName(host) == 'pixiv.net';
 
@@ -620,9 +634,17 @@ bool pixivFamilyServiceCaptureReady({
     return false;
   }
   return switch (service) {
+    // A guest FANBOXSESSID is minted on landing, before any
+    // sign-in: cookie presence alone lit the check, saved a
+    // guest session, and Follows kept asking to sign in
+    // after reconnecting (phone 2026-12-12). The page's own
+    // metadata must say signed in (HAR fanbox_home:
+    // urlContext.user.isLoggedIn true, context.user.userId).
     'fanbox' =>
       (cookies['FANBOXSESSID'] ?? '').isNotEmpty &&
-          (host == 'fanbox.cc' || host.endsWith('.fanbox.cc')),
+          (host == 'fanbox.cc' || host.endsWith('.fanbox.cc')) &&
+          (lower.contains('"isloggedin":true') ||
+              lower.contains('"isloggedin": true')),
     'booth' =>
       boothSessionCookieNames.any((name) => (cookies[name] ?? '').isNotEmpty) &&
           (host == 'booth.pm' || host.endsWith('.booth.pm')),

@@ -147,7 +147,26 @@ abstract class PostParams with _$PostParams {
   );
 }
 
-enum PostDisplayType { grid, comic, timeline }
+enum PostDisplayType { grid, comic, timeline, lateral }
+
+/// Gallery pool display for a [ComicViewMode]: downward
+/// reading is the comic list, sideways is page-by-page.
+extension ComicViewModeDisplay on ComicViewMode {
+  PostDisplayType get postDisplayType => switch (this) {
+    ComicViewMode.grid => PostDisplayType.grid,
+    ComicViewMode.vertical => PostDisplayType.comic,
+    ComicViewMode.lateral => PostDisplayType.lateral,
+  };
+}
+
+extension PostDisplayTypeMode on PostDisplayType {
+  ComicViewMode get comicViewMode => switch (this) {
+    PostDisplayType.grid => ComicViewMode.grid,
+    PostDisplayType.comic => ComicViewMode.vertical,
+    PostDisplayType.lateral => ComicViewMode.lateral,
+    PostDisplayType.timeline => ComicViewMode.vertical,
+  };
+}
 
 /// The content-type chip a persisted search already asks for.
 ///
@@ -215,8 +234,12 @@ class GalleryContentTypeController extends ValueNotifier<GalleryContentType> {
 }
 
 class PostDisplayController extends ValueNotifier<PostDisplayType> {
-  PostDisplayController([PostDisplayType? initial])
-    : super(initial ?? PostDisplayType.grid);
+  PostDisplayController([PostDisplayType? initial, bool poolPreference = false])
+    : super(initial ?? PostDisplayType.grid) {
+    if (poolPreference) {
+      loadComicViewMode().then((mode) => value = mode.postDisplayType);
+    }
+  }
 }
 
 class PostParamsController extends ValueNotifier<PostParams> {

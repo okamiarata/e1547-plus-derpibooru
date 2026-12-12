@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:dio/dio.dart';
+
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
@@ -254,13 +256,14 @@ Future<(TraitsClient traits, Client client)> _createClientForIdentity({
 /// option — a manual entry always has a kind) and the delete
 /// button removes the row and its local file.
 class PublishedWorksPage extends StatefulWidget {
-  const PublishedWorksPage({
-    super.key,
-    required this.kind,
-    this.autoAdd = false,
-  });
+  const PublishedWorksPage({super.key, this.kind, this.autoAdd = false});
 
-  final PublishedWorkKind kind;
+  /// Null = the Creator All section (Okami 2026-12-12):
+  /// every work of Commissions, Artworks, YCH, Fan Arts,
+  /// Comics and Art Trades (custom work categories too),
+  /// manual first, then each Gallery source's profile
+  /// uploads with their assigned section or "Unmarked".
+  final PublishedWorkKind? kind;
 
   /// Open the manual add/import dialog on arrival (Creator Home).
   final bool autoAdd;
@@ -277,7 +280,9 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
   /// The page is scoped to its kind by the drawer entry that
   /// opened it, so there are no kind chips: the filter is always
   /// the page's own kind (the drawer is the kind picker).
-  PublishedWorkFilter get _filter => PublishedWorkFilter.fromKind(widget.kind);
+  PublishedWorkFilter get _filter => widget.kind == null
+      ? PublishedWorkFilter.all
+      : PublishedWorkFilter.fromKind(widget.kind!);
 
   /// Medium chip filter (null = All); applies across all
   /// sections and to the manual group, like [_filter].
@@ -412,7 +417,7 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
         await showDialog<ManualWorkPendingSource>(
           context: context,
           builder: (context) => _AddManualDialog(
-            initialKind: widget.kind,
+            initialKind: widget.kind ?? PublishedWorkKind.artwork,
             repository: _repository,
             resolvePost: _resolveManualPost,
           ),
@@ -425,7 +430,7 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
           comicLinkOptions: creatorComicLinkCallbacks(_repository).options,
           onComicLinkSaved: creatorComicLinkCallbacks(_repository).apply,
           source: source,
-          initialKind: widget.kind,
+          initialKind: widget.kind ?? PublishedWorkKind.artwork,
         ),
       ),
     );
@@ -434,21 +439,23 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
   @override
   Widget build(BuildContext context) {
     final String title = switch (widget.kind) {
+      null => 'All',
       PublishedWorkKind.commission => 'Commissions',
       PublishedWorkKind.artwork => 'Artworks',
       PublishedWorkKind.artTrade => 'Art Trades',
       PublishedWorkKind.fanArt => 'Fan Arts',
       PublishedWorkKind.ych => 'YCH',
-      _ => widget.kind.label,
+      _ => widget.kind!.label,
     };
     return AdaptiveScaffold(
       appBar: DefaultAppBar(
         title: Text(title),
         actions: [
-          SectionFoldersButton(
-            section: publishedFolderSection(widget.kind),
-            label: title,
-          ),
+          if (widget.kind != null)
+            SectionFoldersButton(
+              section: publishedFolderSection(widget.kind!),
+              label: title,
+            ),
           IconButton(
             icon: const Icon(Icons.add),
             tooltip: 'Add manually',
@@ -573,6 +580,7 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                           entries: manual,
                           repository: _repository,
                         ),
+                      if (widget.kind == null) const _AllComicsSection(),
                       for (final Identity identity in data.sections)
                         _SourceSection(
                           key: ValueKey(identity.id),
@@ -597,6 +605,7 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                             post,
                             medium,
                           ),
+                          showKindLabel: widget.kind == null,
                         ),
                     ],
                   ),
@@ -628,6 +637,7 @@ class _SourceSection extends StatefulWidget {
     required this.onMark,
     required this.onToggleNsfw,
     required this.onMedium,
+    this.showKindLabel = false,
   });
 
   final Identity identity;
@@ -648,6 +658,10 @@ class _SourceSection extends StatefulWidget {
   final void Function(Post post) onToggleNsfw;
 
   final void Function(Post post, StudioMedium? medium) onMedium;
+
+  /// All section: each upload labels its assigned section,
+  /// or "Unmarked" until one is picked from the badge menu.
+  final bool showKindLabel;
 
   @override
   State<_SourceSection> createState() => _SourceSectionState();
@@ -809,15 +823,48 @@ class _SourceSectionState extends State<_SourceSection> {
                     if (empty) {
                       return const SliverMainAxisGroup(slivers: []);
                     }
+                    final Object? sectionError = filtered.error;
+                    final bool faSessionError =
+                        isFurAffinityHost(widget.identity.host) &&
+                        (sectionError is FurAffinityChallengeException ||
+                            sectionError is FurAffinitySignedOutException);
                     return SliverMainAxisGroup(
                       slivers: [
                         header,
+                        if (faSessionError)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: FilledButton.icon(
+                                  onPressed: () async {
+                                    await Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (context) =>
+                                            furAffinityWebSessionCapturePage(
+                                              context,
+                                              widget.identity,
+                                            ),
+                                      ),
+                                    );
+                                    query.invalidate();
+                                  },
+                                  icon: const Icon(Icons.add),
+                                  label: const Text(
+                                    'Reconnect FurAffinity session',
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         SliverPadding(
                           padding: defaultActionListPadding,
                           sliver: _PublishedGridSliver(
                             state: filtered,
                             fetchNextPage: query.getNextPage,
                             marks: marks,
+                            showKindLabel: widget.showKindLabel,
                             onMark: widget.onMark,
                             onToggleNsfw: widget.onToggleNsfw,
                             onMedium: widget.onMedium,
@@ -836,6 +883,17 @@ class _SourceSectionState extends State<_SourceSection> {
   }
 }
 
+/// Readable published-section error: the adapter's own
+/// message, never a raw `DioException [unknown]:` dump
+/// (phone 2026-12-12, Creator Commissions FurAffinity).
+String publishedErrorText(Object error) => switch (error) {
+  FurAffinityChallengeException() => furAffinityChallengeHelp,
+  FurAffinitySignedOutException() => '$error',
+  DioException(:final message) when message != null && message.isNotEmpty =>
+    message,
+  _ => '$error',
+};
+
 /// The user's posts grid, mirroring `PostGridSliver` but with a
 /// mark badge on every tile (tap it to pick the post's mark).
 class _PublishedGridSliver extends StatelessWidget {
@@ -843,6 +901,7 @@ class _PublishedGridSliver extends StatelessWidget {
     required this.state,
     required this.fetchNextPage,
     required this.marks,
+    this.showKindLabel = false,
     required this.onMark,
     required this.onToggleNsfw,
     required this.onMedium,
@@ -853,6 +912,8 @@ class _PublishedGridSliver extends StatelessWidget {
   final VoidCallback fetchNextPage;
 
   final Map<int, PublishedWorkMark> marks;
+
+  final bool showKindLabel;
 
   final void Function(Post post, PublishedWorkKind? kind) onMark;
 
@@ -890,6 +951,18 @@ class _PublishedGridSliver extends StatelessWidget {
                     : (medium) => onMedium(post, medium),
               ),
             ),
+            if (showKindLabel)
+              Positioned(
+                left: 4,
+                bottom: 4,
+                child: Chip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(
+                    mark?.kind.label ?? 'Unmarked',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                ),
+              ),
           ],
         ),
       );
@@ -908,7 +981,10 @@ class _PublishedGridSliver extends StatelessWidget {
         builderDelegate: defaultPagedChildBuilderDelegate<Post>(
           onRetry: fetchNextPage,
           onEmpty: const Text('No posts'),
-          onError: Text('Failed to load posts\n${state.error ?? ''}'),
+          onError: Text(
+            'Failed to load posts'
+            '${state.error == null ? '' : '\n${publishedErrorText(state.error!)}'}',
+          ),
           onEnd: const Text('No more posts'),
           itemBuilder: itemBuilder,
         ),
@@ -1178,6 +1254,93 @@ class _MarkMenuRow extends StatelessWidget {
 /// It renders first on the page, above the source sections
 /// (Okami's rule, 2026-12-05: manually added works are the
 /// priority and must appear at the top).
+/// Creator Comics inside All (Okami 2026-12-12): the same
+/// comics, opening the same reader; hidden when none.
+class _AllComicsSection extends StatelessWidget {
+  const _AllComicsSection();
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: CreatorComicsStore.version,
+      builder: (context, _, _) => FutureBuilder<List<CreatorComic>>(
+        future: CreatorComicsStore.all(scope: 'creator'),
+        builder: (context, snapshot) {
+          final List<CreatorComic> comics = (snapshot.data ?? const [])
+              .where((c) => !(nsfwHiddenSwitch.value && c.nsfw))
+              .toList();
+          if (comics.isEmpty) {
+            return const SliverToBoxAdapter(child: SizedBox.shrink());
+          }
+          return SliverMainAxisGroup(
+            slivers: [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+                  child: Text(
+                    'Comics (${comics.length})',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: defaultActionListPadding,
+                sliver: SliverGrid(
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    final CreatorComic comic = comics[index];
+                    return Card(
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                CreatorComicReaderPage(comic: comic),
+                          ),
+                        ),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (comic.cover != null)
+                              CoverImage(
+                                image: comic.cover!,
+                                interactive: false,
+                              )
+                            else
+                              const Center(
+                                child: Icon(Icons.auto_stories, size: 40),
+                              ),
+                            Positioned(
+                              left: 4,
+                              bottom: 4,
+                              child: Chip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(
+                                  comic.title,
+                                  style: const TextStyle(fontSize: 11),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }, childCount: comics.length),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: TileLayout.of(context).crossAxisCount,
+                    childAspectRatio:
+                        1 / TileLayout.of(context).tileHeightFactor,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
 class _ManualSection extends StatelessWidget {
   const _ManualSection({required this.entries, required this.repository});
 

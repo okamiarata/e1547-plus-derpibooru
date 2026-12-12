@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
+import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:e1547/shared/data/dio.dart';
 import 'package:e1547/shared/data/sha256.dart';
 import 'package:e1547/studio/data/character.dart';
@@ -496,6 +497,20 @@ CharacterProfileSyncResult parseFListCharacterHtml(
   }
 
   final Map<String, List<String>> kinks = _fListKinks(doc);
+  // Hard prohibited category (Okami, 2026-12-12): a
+  // character whose accepted kinks or apparent age
+  // indicate a minor in a sexual context cannot be
+  // imported at all. A kink under "No" is a refusal.
+  if (fListProfileIsProhibited(
+    kinkTags: [
+      ...(kinks['Fave'] ?? const []),
+      ...(kinks['Yes'] ?? const []),
+      ...(kinks['Maybe'] ?? const []),
+    ],
+    apparentAge: info['apparent age'] ?? info['age'] ?? '',
+  )) {
+    throw const CharacterProfileSyncException(prohibitedContentMessage);
+  }
   String kinkLine(String key) =>
       (kinks[key] ?? const []).isEmpty ? '' : '$key: ${kinks[key]!.join(', ')}';
   final String fetishes = [

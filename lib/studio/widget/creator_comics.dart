@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
-import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/studio/data/manual_published.dart';
 import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/studio_repository.dart';
@@ -16,6 +16,8 @@ import 'package:e1547/studio/widget/materials.dart'
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:notified_preferences/notified_preferences.dart';
+
+export 'package:e1547/shared/widget/comic_view_mode.dart';
 
 /// Creator Comics: a comic is a folder of posts/pages of the
 /// same comic. Pages come from a local file, a direct image
@@ -1425,12 +1427,16 @@ class CreatorComicReaderPage extends StatefulWidget {
 class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
   late CreatorComic _comic = backfillCreatorComic(widget.comic);
   String? _chapterId;
+  ComicViewMode _viewMode = ComicViewMode.grid;
+  int _lateralIndex = 0;
+  PageController? _lateralController;
   bool _resolving = false;
   String? _resolveError;
 
   @override
   void initState() {
     super.initState();
+    _loadViewMode();
     WidgetsBinding.instance.addPostFrameCallback((_) => _resolveMissing());
   }
 
@@ -1573,6 +1579,22 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
     );
   }
 
+  Future<void> _loadViewMode() async {
+    final ComicViewMode mode = await loadComicViewMode();
+    if (mounted && mode != _viewMode) setState(() => _viewMode = mode);
+  }
+
+  Future<void> _setViewMode(ComicViewMode mode) async {
+    setState(() => _viewMode = mode);
+    await saveComicViewMode(mode);
+  }
+
+  @override
+  void dispose() {
+    _lateralController?.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final List<CreatorComicChapter> chapters = _chapters;
@@ -1648,6 +1670,7 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
               ],
             ),
           if (_chapterId == null) _relationsBar(context),
+          if (pages.isNotEmpty) _viewModeSelector(context),
           Expanded(
             child: chapters.isEmpty && pages.isEmpty
                 ? const Center(
@@ -1656,29 +1679,153 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
                       'or a post link, or add a chapter.',
                     ),
                   )
-                : GridView.builder(
-                    padding: const EdgeInsets.all(12),
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 220,
-                          childAspectRatio: 0.72,
-                          crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
-                        ),
-                    itemCount: chapters.length + pages.length,
-                    // Pages first; subfolders/chapters at the bottom.
-                    itemBuilder: (context, i) => i < pages.length
-                        ? _pageCard(context, pages[i], i)
-                        : _chapterCard(
-                            context,
-                            chapters[i - pages.length],
-                            i - pages.length,
+                : (switch (_viewMode) {
+                    ComicViewMode.vertical when pages.isNotEmpty =>
+                      _verticalReader(context, pages, chapters),
+                    ComicViewMode.lateral when pages.isNotEmpty =>
+                      _lateralReader(context, pages),
+                    _ => GridView.builder(
+                      padding: const EdgeInsets.all(12),
+                      gridDelegate:
+                          const SliverGridDelegateWithMaxCrossAxisExtent(
+                            maxCrossAxisExtent: 220,
+                            childAspectRatio: 0.72,
+                            crossAxisSpacing: 12,
+                            mainAxisSpacing: 12,
                           ),
-                  ),
+                      itemCount: chapters.length + pages.length,
+                      // Pages first; subfolders/chapters at the bottom.
+                      itemBuilder: (context, i) => i < pages.length
+                          ? _pageCard(context, pages[i], i)
+                          : _chapterCard(
+                              context,
+                              chapters[i - pages.length],
+                              i - pages.length,
+                            ),
+                    ),
+                  }),
           ),
         ],
       ),
     );
+  }
+
+  Widget _viewModeSelector(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+    child: ComicViewModeSelector(mode: _viewMode, onChanged: _setViewMode),
+  );
+
+  /// Continuous downward reading: every page in order at
+  /// natural aspect (fit width, never square-cropped), loaded
+  /// progressively by the list; chapters follow the pages,
+  /// like the grid. Tapping a page opens it sideways.
+  Widget _verticalReader(
+    BuildContext context,
+    List<CreatorComicPage> pages,
+    List<CreatorComicChapter> chapters,
+  ) {
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      itemCount: pages.length + chapters.length,
+      itemBuilder: (context, i) {
+        if (i >= pages.length) {
+          final CreatorComicChapter chapter = chapters[i - pages.length];
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+            child: SizedBox(
+              height: 220,
+              child: _chapterCard(context, chapter, i - pages.length),
+            ),
+          );
+        }
+        final CreatorComicPage page = pages[i];
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: InkWell(
+            onTap: () => _openReader(context, i),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _verticalPageImage(page),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                  child: Text(
+                    '${i + 1} / ${pages.length} · ${page.title}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _verticalPageImage(CreatorComicPage page) {
+    if (page.fileName != null) {
+      return _LocalComicImage(fileName: page.fileName!, fit: BoxFit.fitWidth);
+    }
+    final String? url =
+        page.fullUrl ?? page.sampleUrl ?? page.imageUrl ?? page.previewUrl;
+    if (url != null) {
+      return _ReaderNetworkImage(url: url, fit: BoxFit.fitWidth);
+    }
+    if (page.postUrl != null) {
+      // Unresolved post link: the shared resolver cover in a
+      // page-shaped box until the grid resolution persists
+      // real media tiers for this page.
+      return AspectRatio(
+        aspectRatio: 0.75,
+        child: CoverImage(
+          image: NoteImage.post(page.postUrl!),
+          interactive: false,
+        ),
+      );
+    }
+    return const SizedBox(
+      height: 200,
+      child: Center(child: Icon(Icons.image_not_supported, size: 48)),
+    );
+  }
+
+  /// Sideways reading inline: one page at a time with the
+  /// same counter as the fullscreen reader.
+  Widget _lateralReader(BuildContext context, List<CreatorComicPage> pages) {
+    final int index = _lateralIndex.clamp(0, pages.length - 1);
+    _lateralController ??= PageController(initialPage: index);
+    return Stack(
+      children: [
+        PageView.builder(
+          controller: _lateralController,
+          itemCount: pages.length,
+          onPageChanged: (i) => setState(() => _lateralIndex = i),
+          itemBuilder: (context, i) => InkWell(
+            onTap: () => _openReader(context, i),
+            child: Center(child: _readerPageImage(pages[i])),
+          ),
+        ),
+        Positioned(
+          right: 12,
+          bottom: 12,
+          child: Chip(label: Text('${index + 1} / ${pages.length}')),
+        ),
+      ],
+    );
+  }
+
+  Widget _readerPageImage(CreatorComicPage page) {
+    if (page.fileName != null) {
+      return _LocalComicImage(fileName: page.fileName!);
+    }
+    final String? url =
+        page.fullUrl ?? page.sampleUrl ?? page.imageUrl ?? page.previewUrl;
+    if (url != null) return _ReaderNetworkImage(url: url);
+    if (page.postUrl != null) {
+      return CoverImage(image: NoteImage.post(page.postUrl!));
+    }
+    return const Icon(Icons.image_not_supported, size: 48);
   }
 
   String? _parentOf() {
@@ -2414,8 +2561,9 @@ class _ComicPoolReaderPageState extends State<_ComicPoolReaderPage> {
 }
 
 class _LocalComicImage extends StatefulWidget {
-  const _LocalComicImage({required this.fileName});
+  const _LocalComicImage({required this.fileName, this.fit = BoxFit.contain});
   final String fileName;
+  final BoxFit fit;
   @override
   State<_LocalComicImage> createState() => _LocalComicImageState();
 }
@@ -2440,7 +2588,8 @@ class _LocalComicImageState extends State<_LocalComicImage> {
         }
         return Image.file(
           file,
-          fit: BoxFit.contain,
+          width: widget.fit == BoxFit.fitWidth ? double.infinity : null,
+          fit: widget.fit,
           errorBuilder: (context, error, stackTrace) =>
               const Icon(Icons.image_not_supported, color: Colors.white),
         );
@@ -2450,8 +2599,9 @@ class _LocalComicImageState extends State<_LocalComicImage> {
 }
 
 class _ReaderNetworkImage extends StatefulWidget {
-  const _ReaderNetworkImage({required this.url});
+  const _ReaderNetworkImage({required this.url, this.fit = BoxFit.contain});
   final String url;
+  final BoxFit fit;
   @override
   State<_ReaderNetworkImage> createState() => _ReaderNetworkImageState();
 }
@@ -2463,7 +2613,8 @@ class _ReaderNetworkImageState extends State<_ReaderNetworkImage> {
     return Image.network(
       widget.url,
       key: ValueKey('${widget.url}#$_attempt'),
-      fit: BoxFit.contain,
+      width: widget.fit == BoxFit.fitWidth ? double.infinity : null,
+      fit: widget.fit,
       loadingBuilder: (context, child, progress) => progress == null
           ? child
           : const Center(child: CircularProgressIndicator(color: Colors.white)),

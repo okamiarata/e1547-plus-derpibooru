@@ -4,6 +4,42 @@ import 'package:collection/collection.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:petitparser/petitparser.dart';
 
+/// Splits a tag query / denylist line into tokens on
+/// whitespace, keeping parenthesized values together: an
+/// F-List kink tag `custom_fetish:(Underage, Characters)`
+/// is ONE tag, comma and space inside the parentheses
+/// included (Okami 2026-12-12: the tag About split it into
+/// `custom fetish:(Underage` + `Characters)`). Quoted
+/// stretches stay together too; an unbalanced parenthesis
+/// keeps the rest of the line in the last token.
+List<String> splitTagTokens(String input) {
+  final List<String> tokens = [];
+  final StringBuffer current = StringBuffer();
+  int depth = 0;
+  bool quoted = false;
+  void flush() {
+    final String token = current.toString().trim();
+    if (token.isNotEmpty) tokens.add(token);
+    current.clear();
+  }
+
+  for (int i = 0; i < input.length; i++) {
+    final String char = input[i];
+    if (char == '"') quoted = !quoted;
+    if (!quoted) {
+      if (char == '(') depth++;
+      if (char == ')' && depth > 0) depth--;
+      if (depth == 0 && (char == ' ' || char == '\t')) {
+        flush();
+        continue;
+      }
+    }
+    current.write(char);
+  }
+  flush();
+  return tokens;
+}
+
 class TagMap extends MapBase<String, String> {
   factory TagMap([String? tags]) => TagMap._(_parser.parse(tags ?? '').value);
 

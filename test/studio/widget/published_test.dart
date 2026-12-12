@@ -463,22 +463,23 @@ void main() {
       }
     });
 
-    Widget wrapPage() => env.app(
-      const PublishedWorksPage(kind: PublishedWorkKind.commission),
-      providers: [
-        ChangeNotifierProvider<RouterDrawerController>.value(
-          value: drawerController,
-        ),
-        ChangeNotifierProvider<IdentityClient>.value(value: identities),
-        Provider<AppStorage>.value(value: storage),
-        // The sections build their own client per identity: point
-        // it at the fake server while the identity keeps its
-        // real host, so the section exists and searches the fake.
-        Provider<ClientFactory>.value(
-          value: _FakeHostClientFactory(env.fake.url),
-        ),
-      ],
-    );
+    Widget wrapPage({PublishedWorkKind? kind = PublishedWorkKind.commission}) =>
+        env.app(
+          PublishedWorksPage(kind: kind),
+          providers: [
+            ChangeNotifierProvider<RouterDrawerController>.value(
+              value: drawerController,
+            ),
+            ChangeNotifierProvider<IdentityClient>.value(value: identities),
+            Provider<AppStorage>.value(value: storage),
+            // The sections build their own client per identity: point
+            // it at the fake server while the identity keeps its
+            // real host, so the section exists and searches the fake.
+            Provider<ClientFactory>.value(
+              value: _FakeHostClientFactory(env.fake.url),
+            ),
+          ],
+        );
 
     Widget wrapTile(
       ManualPublishedWork entry, {
@@ -961,6 +962,32 @@ void main() {
       expect(find.text('e926.net — user_34'), findsOneWidget);
       expect(find.byType(PostTile), findsOneWidget);
       await disposePage(tester);
+    });
+
+    testWidgets('All shows profile uploads labelled Unmarked', (tester) async {
+      // Okami 2026-12-12: All = every section's works plus
+      // Gallery profile uploads; unassigned say Unmarked.
+      final List<Identity> existing =
+          await tester.runAsync(() => identities.all()) ?? <Identity>[];
+      if (!existing.any((e) => e.username == 'user_34')) {
+        await identities.add(
+          const IdentityRequest(host: 'https://e926.net', username: 'user_34'),
+        );
+      }
+      env.fake.state.posts[0]['uploader_id'] = 3044;
+      await repository.clearMark('e926.net', 1000);
+      await tester.pumpWidget(wrapPage(kind: null));
+      await env.settle(tester, animating: true);
+      await settleSections(
+        tester,
+        () => find.text('Unmarked').evaluate().isNotEmpty,
+      );
+      expect(find.text('All'), findsWidgets);
+      expect(find.byType(PostTile), findsWidgets);
+      expect(find.text('Unmarked'), findsOneWidget);
+      await disposePage(tester);
+      // Restore the shared fixture mark for later tests.
+      await repository.setMark('e926.net', 1000, PublishedWorkKind.commission);
     });
 
     testWidgets('manual works list above the source sections', (tester) async {

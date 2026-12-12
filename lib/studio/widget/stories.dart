@@ -155,14 +155,32 @@ class _StoriesPageState extends State<StoriesPage> {
     }
     final String query = _query.trim().toLowerCase();
     if (query.isEmpty) return true;
-    final String haystack = [
-      story.title,
-      story.author ?? '',
-      story.synopsis,
-      story.tags.join(' '),
-      fanficSourceLabel(story.source),
-    ].join(' ').toLowerCase();
-    return query.split(RegExp(r'\s+')).every((word) => haystack.contains(word));
+    // Title, author and saved tags, with space/underscore/
+    // hyphen folded and tag:/author: prefixes accepted, so
+    // `tag:anthro_characters` finds the stored tag.
+    String fold(String value) =>
+        value.toLowerCase().replaceAll(RegExp(r'[\s_-]+'), ' ');
+    final String haystack = fold(
+      [
+        story.title,
+        story.author ?? '',
+        story.synopsis,
+        story.tags.join(' '),
+        fanficSourceLabel(story.source),
+      ].join(' '),
+    );
+    return query
+        .split(RegExp(r'\s+'))
+        .map(
+          (word) => fold(
+            word.replaceFirst(
+              RegExp(r'^(tag|tags|author|user|uploader|artist|by):'),
+              '',
+            ),
+          ),
+        )
+        .where((word) => word.isNotEmpty)
+        .every(haystack.contains);
   }
 
   Future<void> _editStory([CharacterStory? story]) async {

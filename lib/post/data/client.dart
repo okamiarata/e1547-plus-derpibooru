@@ -198,6 +198,11 @@ class PostClient {
   final Map<int, Post> _fListPosts = {};
   final Map<String, Set<int>> _fListSeenIds = {};
 
+  /// Kink tags + prohibited verdict per F-List character
+  /// profile URL (see [_fListEnrichKinks]).
+  final Map<String, ({List<String> kinkTags, List<String> prohibitedTags})>
+  _fListKinkTagsCache = {};
+
   /// db.fursuit.me posts by id (suits and child photos),
   /// cached when a list or detail page is fetched: the detail
   /// fetch merges onto the list card (its main photo and
@@ -1412,6 +1417,10 @@ class PostClient {
   Future<Post> get({required int id, CancelToken? cancelToken}) async {
     if (_isFList) {
       final Post? cached = _fListPosts[id];
+      if (cached != null &&
+          postIsProhibited(host: identity.host, post: cached)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
       if (cached != null) {
         // The list post cannot know the bookmark state (a
         // search result reads unfavorited even when the
@@ -1436,6 +1445,15 @@ class PostClient {
               ),
               cancelToken: cancelToken,
             );
+            final signals = fListProfileProhibitedSignals(
+              '${profile.data ?? ''}',
+            );
+            if (fListProfileIsProhibited(
+              kinkTags: signals.kinkTags,
+              apparentAge: signals.apparentAge,
+            )) {
+              throw UnsupportedError(prohibitedContentMessage);
+            }
             final bool? bookmarked = fListBookmarkActionFromProfileHtml(
               '${profile.data ?? ''}',
             ).isBookmarked;
@@ -1444,6 +1462,8 @@ class PostClient {
               _fListPosts[id] = updated;
               return updated;
             }
+          } on UnsupportedError {
+            rethrow;
           } on Object {
             // Keep the cached post; the toggle re-reads anyway.
           }
@@ -1483,7 +1503,11 @@ class PostClient {
       return _getReddit(id, cancelToken: cancelToken);
     }
     if (_isPixiv) {
-      return _getPixiv(id, cancelToken: cancelToken);
+      final Post post = await _getPixiv(id, cancelToken: cancelToken);
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
     }
     if (_isBluesky) {
       return _getBluesky(id, cancelToken: cancelToken);
@@ -5255,6 +5279,125 @@ class PostClient {
   // F-List Gallery
   // ----------------------------------------------------------------
 
+  /// Reads each distinct character profile once (cached
+  /// per client, batches of 8) and attaches to list posts
+  /// the kink tags that must hide them: user-blocked kinks
+  /// (Okami 2026-12-12: blocking a kink tag did nothing)
+  /// and prohibited sexual-minor kinks/apparent age (hard
+  /// category, always on). List posts only carry the
+  /// character name; kinks live on the profile. Only those
+  /// tags are attached — detail chips keep their
+  /// Fave/Yes/Maybe/No labels for the rest. A profile that
+  /// fails leaves its posts unchanged (honest limit: the
+  /// check runs again on the next client/refresh).
+  Future<List<Post>> _fListEnrichKinks(
+    List<Post> posts, {
+    CancelToken? cancelToken,
+  }) async {
+    if (posts.isEmpty) return posts;
+    final Set<String> blocked = {
+      for (final String entry in traits.value.denylist)
+        if (fListCanonicalBlockTag(entry) case final String tag) tag,
+    };
+    final Set<String> profiles = {
+      for (final Post post in posts)
+        if (post.sources.isNotEmpty) post.sources.first,
+    };
+    await _fListLoadKinkProfiles(profiles, cancelToken: cancelToken);
+    return [
+      for (final Post post in posts)
+        if (post.sources.isNotEmpty &&
+            _fListKinkTagsCache[post.sources.first] != null)
+          () {
+            final ({List<String> kinkTags, List<String> prohibitedTags}) entry =
+                _fListKinkTagsCache[post.sources.first]!;
+            final List<String> attach = [
+              for (final String tag in entry.kinkTags)
+                if (blocked.contains(tag)) tag,
+              ...entry.prohibitedTags,
+            ];
+            if (attach.isEmpty) return post;
+            return post.copyWith(
+              tags: {
+                ...post.tags,
+                'general': [
+                  ...?post.tags['general'],
+                  for (final String tag in attach)
+                    if (!(post.tags['general'] ?? const []).contains(tag)) tag,
+                ],
+              },
+            );
+          }()
+        else
+          post,
+    ];
+  }
+
+  /// Fills [_fListKinkTagsCache] for [profiles] not yet
+  /// read. Prohibited tags are the accepted (Fave/Yes/
+  /// Maybe) minor-signal kinks, or the `underage` marker
+  /// when only the apparent age is under 18.
+  Future<void> _fListLoadKinkProfiles(
+    Set<String> profiles, {
+    CancelToken? cancelToken,
+  }) async {
+    final List<String> missing = [
+      for (final String profile in profiles)
+        if (!_fListKinkTagsCache.containsKey(profile)) profile,
+    ];
+    for (int i = 0; i < missing.length; i += 8) {
+      await Future.wait([
+        for (final String profile in missing.skip(i).take(8))
+          () async {
+            try {
+              final Response<dynamic> response = await dio.get<dynamic>(
+                profile,
+                options: Options(
+                  responseType: ResponseType.plain,
+                  headers: _fListHeaders(profile),
+                ),
+                cancelToken: cancelToken,
+              );
+              final String html = '${response.data ?? ''}';
+              final signals = fListProfileProhibitedSignals(html);
+              final bool prohibited = fListProfileIsProhibited(
+                kinkTags: signals.kinkTags,
+                apparentAge: signals.apparentAge,
+              );
+              final List<String> prohibitedTags = [
+                for (final String tag in signals.kinkTags)
+                  if (hasMinorSignal(tag)) tag,
+              ];
+              _fListKinkTagsCache[profile] = (
+                kinkTags: fListKinkTagsFromProfileHtml(html),
+                prohibitedTags: prohibited
+                    ? (prohibitedTags.isEmpty
+                          ? const ['underage']
+                          : prohibitedTags)
+                    : const [],
+              );
+            } on Object {
+              _fListKinkTagsCache[profile] = (
+                kinkTags: const [],
+                prohibitedTags: const [],
+              );
+            }
+          }(),
+      ]);
+    }
+  }
+
+  /// Whether an F-List character profile is prohibited
+  /// sexual-minor content (cached profile read).
+  Future<bool> _fListProfileProhibited(
+    String profileUrl, {
+    CancelToken? cancelToken,
+  }) async {
+    await _fListLoadKinkProfiles({profileUrl}, cancelToken: cancelToken);
+    return (_fListKinkTagsCache[profileUrl]?.prohibitedTags ?? const [])
+        .isNotEmpty;
+  }
+
   /// F-List image search (HAR 2026-12-10): one Gallery page is
   /// one character-search page (10 characters, offset paging)
   /// plus every image of those characters. The saved website
@@ -5337,7 +5480,10 @@ class PostClient {
         // profile image as cover). The heart shows filled;
         // un-liking removes the bookmark. No linked-images
         // fetch: the cover is the profile image itself.
-        final List<Post> posts = fListBookmarkRepresentativePosts(characters);
+        final List<Post> posts = await _fListEnrichKinks(
+          fListBookmarkRepresentativePosts(characters),
+          cancelToken: cancelToken,
+        );
         for (final Post post in posts) {
           _fListPosts[post.id] = post;
         }
@@ -5351,8 +5497,9 @@ class PostClient {
           options: Options(responseType: ResponseType.plain, headers: headers),
           cancelToken: cancelToken,
         );
-        final List<Post> posts = fListGalleryPostsFromBrowseHtml(
-          '${browse.data ?? ''}',
+        final List<Post> posts = await _fListEnrichKinks(
+          fListGalleryPostsFromBrowseHtml('${browse.data ?? ''}'),
+          cancelToken: cancelToken,
         );
         for (final Post post in posts) {
           _fListPosts[post.id] = post;
@@ -5379,7 +5526,10 @@ class PostClient {
         options: Options(headers: headers),
         cancelToken: cancelToken,
       );
-      final List<Post> posts = fListGalleryPostsFromImages(images.data);
+      final List<Post> posts = await _fListEnrichKinks(
+        fListGalleryPostsFromImages(images.data),
+        cancelToken: cancelToken,
+      );
       for (final Post post in posts) {
         _fListPosts[post.id] = post;
       }
@@ -5508,6 +5658,24 @@ class PostClient {
     };
   }
 
+  /// Drops prohibited sexual-minor character pools (hard
+  /// category, Okami 2026-12-12): their avatar cover must
+  /// not paint in Pools or search results either.
+  Future<List<FListCharacterPool>> _fListDropProhibitedPools(
+    List<FListCharacterPool> pools, {
+    CancelToken? cancelToken,
+  }) async {
+    if (pools.isEmpty) return pools;
+    await _fListLoadKinkProfiles({
+      for (final FListCharacterPool pool in pools) pool.url,
+    }, cancelToken: cancelToken);
+    return [
+      for (final FListCharacterPool pool in pools)
+        if ((_fListKinkTagsCache[pool.url]?.prohibitedTags ?? const []).isEmpty)
+          pool,
+    ];
+  }
+
   /// Pools page discovery for F-List (Okami, 2026-12-11):
   /// each character's linked images are that character's
   /// pool. Page 1 is bookmarked characters first (exact
@@ -5521,11 +5689,22 @@ class PostClient {
   /// failure is surfaced as a warning instead of silently
   /// dropping the bookmarks; both failing is honest.
   Future<({List<FListCharacterPool> pools, bool hasMore, String? warning})>
-  fListPools({int page = 1, CancelToken? cancelToken}) async {
+  fListPools({
+    int page = 1,
+    String query = '',
+    CancelToken? cancelToken,
+  }) async {
     if (!_isFList) {
       throw UnsupportedError('Character pools are only on F-List.');
     }
     final int pageNumber = page < 1 ? 1 : page;
+    if (query.trim().isNotEmpty) {
+      return _fListPoolsSearch(
+        page: pageNumber,
+        query: query.trim(),
+        cancelToken: cancelToken,
+      );
+    }
     final Map<String, FListCharacterPool> pools = {};
     String? warning;
     Object? firstError;
@@ -5583,7 +5762,88 @@ class PostClient {
       warning ??= 'More character pools could not load: $error';
     }
     if (pools.isEmpty && firstError != null) throw firstError;
-    return (pools: pools.values.toList(), hasMore: hasMore, warning: warning);
+    return (
+      pools: await _fListDropProhibitedPools(
+        pools.values.toList(),
+        cancelToken: cancelToken,
+      ),
+      hasMore: hasMore,
+      warning: warning,
+    );
+  }
+
+  /// Pools search (Okami, 2026-12-12: searching "legoshi"
+  /// found nothing because the field only filtered pools
+  /// already loaded). A real character search through the
+  /// site's searchCharacters2.json — the same endpoint Add
+  /// character uses — offset-paged 10 at a time against the
+  /// site's total; bookmarked matches are marked, never
+  /// duplicated, and an empty answer is the site's own.
+  Future<({List<FListCharacterPool> pools, bool hasMore, String? warning})>
+  _fListPoolsSearch({
+    required int page,
+    required String query,
+    CancelToken? cancelToken,
+  }) async {
+    final Set<String> bookmarkedNames = {};
+    String? warning;
+    if (page == 1 && hasFListSession(identity.headers)) {
+      try {
+        final Response<dynamic> bookmarks = await dio.get<dynamic>(
+          'https://www.f-list.net/json/getBookmarks.json',
+          queryParameters: {'offset': 0, 'amount': 50},
+          options: Options(
+            headers: _fListHeaders('https://www.f-list.net/bookmarks.php'),
+          ),
+          cancelToken: cancelToken,
+        );
+        for (final ({String id, String name}) character
+            in fListBookmarkCharacters(bookmarks.data)) {
+          if (character.name.isNotEmpty) {
+            bookmarkedNames.add(character.name.toLowerCase());
+          }
+        }
+      } on Object {
+        // Search still answers without the bookmark marks.
+        warning = 'Bookmarked marks could not load.';
+      }
+    }
+    try {
+      final int offset = (page - 1) * 10;
+      final Response<dynamic> search = await dio.post<dynamic>(
+        'https://www.f-list.net/json/searchCharacters2.json',
+        data: {
+          'offset': '$offset',
+          'query': fListPoolsSearchQuery(query),
+          'online_days': 'NaN',
+        },
+        options: Options(
+          contentType: Headers.formUrlEncodedContentType,
+          headers: _fListHeaders('https://www.f-list.net/search.php'),
+        ),
+        cancelToken: cancelToken,
+      );
+      final ({List<FListCharacterPool> pools, int total}) result =
+          fListCharacterPoolsFromSearch(
+            search.data,
+            bookmarkedNames: bookmarkedNames,
+          );
+      return (
+        pools: await _fListDropProhibitedPools(
+          result.pools,
+          cancelToken: cancelToken,
+        ),
+        hasMore: result.pools.isNotEmpty && offset + 10 < result.total,
+        warning: warning,
+      );
+    } on DioException catch (e) {
+      throw UnsupportedError(
+        'F-List character search did not answer (${e.type.name}'
+        '${e.response?.statusCode == null ? '' : ' ${e.response!.statusCode}'}). '
+        'Reconnect the F-List website session in Characters '
+        'sources and try again.',
+      );
+    }
   }
 
   /// Loads one character pool whole: every image linked to
@@ -5600,6 +5860,9 @@ class PostClient {
       throw UnsupportedError('Character pools are only on F-List.');
     }
     String? characterId = pool.characterId;
+    if (await _fListProfileProhibited(pool.url, cancelToken: cancelToken)) {
+      throw UnsupportedError(prohibitedContentMessage);
+    }
     try {
       if (characterId == null || characterId.isEmpty) {
         final Response<dynamic> profile = await dio.get<dynamic>(

@@ -432,6 +432,11 @@ class FurAffinityChallengeException extends DioException {
   FurAffinityChallengeException({required super.requestOptions, super.response})
     : super(message: furAffinityChallengeHelp);
 
+  // Never the raw "DioException [unknown]: ..." in the UI
+  // (Creator Commissions, phone 2026-12-12).
+  @override
+  String toString() => furAffinityChallengeHelp;
+
   /// Builds the exception for a request that never got a
   /// [Response] (e.g. the hidden-WebView fav toggle, which only
   /// reports a status code).
@@ -445,6 +450,12 @@ class FurAffinityChallengeException extends DioException {
 /// it like a challenge for fallback purposes; when the WebView is
 /// signed out too, this specific message is what the UI shows.
 class FurAffinitySignedOutException extends DioException {
+  @override
+  String toString() =>
+      'Your FurAffinity session has expired. Connect the '
+      'website session again: open this account, tap Edit, '
+      'then "Website session", and sign in on the website '
+      '(tick "Remember me").';
   FurAffinitySignedOutException({required super.requestOptions, super.response})
     : super(
         message:

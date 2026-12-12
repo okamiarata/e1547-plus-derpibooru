@@ -40,6 +40,27 @@ class PostLoadingPage extends StatelessWidget {
                 (isAnthroArtHost(client.identity.host) &&
                     isAnthroArtPartialPost(data)));
         final Object? error = state.error;
+        // Hard prohibited category (Okami, 2026-12-12): a
+        // direct link is denied soberly, with no image and
+        // no skeleton thumbnail, even from a cached summary.
+        final PostSummary? summary =
+            client.posts.partialPostCache.get(id) ?? data;
+        if ((data != null &&
+                postIsProhibited(host: client.identity.host, post: data)) ||
+            (summary != null &&
+                postIsProhibited(host: client.identity.host, post: summary))) {
+          return const Scaffold(
+            body: Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  prohibitedContentMessage,
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          );
+        }
         return LoadingPage(
           isLoading:
               (state.isLoading || state.isInitial || partial) && !state.isError,

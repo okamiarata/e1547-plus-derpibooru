@@ -8,7 +8,7 @@ import 'package:flutter/material.dart';
 
 typedef FListPoolsLoader =
     Future<({List<FListCharacterPool> pools, bool hasMore, String? warning})>
-    Function(int page, CancelToken cancelToken);
+    Function(int page, String query, CancelToken cancelToken);
 typedef FListCharacterPoolLoader =
     Future<({FListCharacterPool pool, List<Post> posts})> Function(
       FListCharacterPool pool,
@@ -23,7 +23,11 @@ typedef FListCharacterPoolLoader =
 /// scrolls (one browser page dedupes to only a handful of
 /// characters, so a single page read as "few pools and
 /// nothing more loads"); grid, never a list, avatar covers
-/// so each pool visibly is its character.
+/// so each pool visibly is its character. The search field
+/// is a real character search (searchCharacters2, Okami
+/// 2026-12-12: "legoshi" found nothing when it only
+/// filtered pools already loaded), offset-paged with
+/// Load more / infinite scroll like the index.
 class FListPoolsPage extends StatefulWidget {
   const FListPoolsPage({super.key, this.loader});
 
@@ -52,6 +56,7 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
   int _generation = 0;
   CancelToken? _cancelToken;
   String _query = '';
+  Timer? _searchDebounce;
 
   @override
   void initState() {
@@ -62,6 +67,7 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
   @override
   void dispose() {
     _generation++;
+    _searchDebounce?.cancel();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _cancelToken?.cancel('F-List pools closed.');
@@ -83,7 +89,7 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
   }
 
   void _onScroll() {
-    if (!_scrollController.hasClients || _query.trim().isNotEmpty) return;
+    if (!_scrollController.hasClients) return;
     final ScrollPosition position = _scrollController.position;
     if (position.pixels >= position.maxScrollExtent - 600) {
       _loadMore();
@@ -92,8 +98,9 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
 
   FListPoolsLoader get _loader =>
       widget.loader ??
-      (page, cancelToken) => context.read<Client>().posts.fListPools(
+      (page, query, cancelToken) => context.read<Client>().posts.fListPools(
         page: page,
+        query: query,
         cancelToken: cancelToken,
       );
 
@@ -138,7 +145,7 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
     try {
       final int nextPage = _page + 1;
       final ({List<FListCharacterPool> pools, bool hasMore, String? warning})
-      result = await _loader(nextPage, token);
+      result = await _loader(nextPage, _query.trim(), token);
       if (!mounted || generation != _generation) return;
       setState(() {
         final Set<String> seen = {
@@ -175,15 +182,18 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
     }
   }
 
+  void _onQueryChanged(String value) {
+    _query = value;
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) _load();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final String query = _query.trim().toLowerCase();
-    final List<FListCharacterPool> pools = [
-      for (final FListCharacterPool pool in _pools)
-        if (query.isEmpty || pool.name.toLowerCase().contains(query)) pool,
-    ];
-    final bool showFooter =
-        query.isEmpty && (_hasMore || _loadingMore || _loadMoreError != null);
+    final List<FListCharacterPool> pools = _pools;
+    final bool showFooter = _hasMore || _loadingMore || _loadMoreError != null;
     return Column(
       children: [
         Padding(
@@ -194,7 +204,11 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
               hintText: 'Search characters',
               border: OutlineInputBorder(),
             ),
-            onChanged: (value) => setState(() => _query = value),
+            onChanged: _onQueryChanged,
+            onSubmitted: (_) {
+              _searchDebounce?.cancel();
+              _load();
+            },
           ),
         ),
         if (_warning != null)
@@ -221,14 +235,17 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
                   ),
                 )
               : pools.isEmpty
-              ? const IconMessage(
+              ? IconMessage(
                   title: Text(
-                    'No F-List character pools found yet. '
-                    'Bookmarked characters and characters from '
-                    'the image browser appear here.',
+                    _query.trim().isEmpty
+                        ? 'No F-List character pools found yet. '
+                              'Bookmarked characters and characters '
+                              'from the image browser appear here.'
+                        : 'No F-List characters found for '
+                              '"${_query.trim()}".',
                     textAlign: TextAlign.center,
                   ),
-                  icon: Icon(Icons.auto_stories),
+                  icon: const Icon(Icons.auto_stories),
                 )
               : RefreshIndicator(
                   onRefresh: _load,
@@ -361,7 +378,18 @@ class _FListCharacterPoolPageState extends State<FListCharacterPoolPage> {
   late FListCharacterPool _pool = widget.pool;
   List<Post>? _posts;
   Object? _error;
-  bool _reader = true;
+  ComicViewMode _mode = ComicViewMode.vertical;
+
+  Future<void> _loadMode() async {
+    final ComicViewMode mode = await loadComicViewMode();
+    if (mounted) setState(() => _mode = mode);
+  }
+
+  void _setMode(ComicViewMode mode) {
+    setState(() => _mode = mode);
+    saveComicViewMode(mode);
+  }
+
   bool _started = false;
   CancelToken? _cancelToken;
   int _generation = 0;
@@ -369,6 +397,7 @@ class _FListCharacterPoolPageState extends State<FListCharacterPoolPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _loadMode();
     if (_started) return;
     _started = true;
     _load();
@@ -453,11 +482,6 @@ class _FListCharacterPoolPageState extends State<FListCharacterPoolPage> {
               pages: posts,
             ),
           ),
-          IconButton(
-            icon: Icon(_reader ? Icons.grid_view : Icons.auto_stories),
-            tooltip: _reader ? 'Grid' : 'Pool reader',
-            onPressed: () => setState(() => _reader = !_reader),
-          ),
         ],
       ),
       body: _error != null
@@ -506,119 +530,27 @@ class _FListCharacterPoolPageState extends State<FListCharacterPoolPage> {
                       ? const Center(
                           child: Text('This character has no images.'),
                         )
-                      : _reader
-                      ? ListView.builder(
-                          itemCount: posts.length,
-                          itemBuilder: (context, i) {
-                            final Post post = posts[i];
-                            final String? url =
-                                post.sample ?? post.file ?? post.preview;
-                            return InkWell(
-                              onTap: () => pushPostListDetailGallery(
-                                context,
+                      : Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                              child: ComicViewModeSelector(
+                                mode: _mode,
+                                onChanged: _setMode,
+                              ),
+                            ),
+                            Expanded(
+                              child: PoolPostsView(
                                 posts: posts,
-                                initialIndex: i,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  if (url != null)
-                                    MediaKindOverlay(
-                                      kind: postMediaKind(post),
-                                      prominentVideo: true,
-                                      child: Image.network(
-                                        url,
-                                        fit: BoxFit.contain,
-                                        headers: mediaHttpHeaders(url),
-                                        errorBuilder: (_, _, _) => Icon(
-                                          mediaKindIcon(postMediaKind(post)),
-                                          size: 64,
-                                        ),
-                                      ),
-                                    )
-                                  else
-                                    Icon(
-                                      mediaKindIcon(postMediaKind(post)),
-                                      size: 64,
-                                    ),
-                                  if (post.description.trim().isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.all(12),
-                                      child: Text(
-                                        post.description.split('\n').first,
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            );
-                          },
-                        )
-                      : GridView.builder(
-                          padding: const EdgeInsets.all(12),
-                          gridDelegate:
-                              const SliverGridDelegateWithMaxCrossAxisExtent(
-                                maxCrossAxisExtent: 220,
-                                childAspectRatio: 0.72,
-                                crossAxisSpacing: 12,
-                                mainAxisSpacing: 12,
-                              ),
-                          itemCount: posts.length,
-                          itemBuilder: (context, i) {
-                            final Post post = posts[i];
-                            return Card(
-                              clipBehavior: Clip.antiAlias,
-                              child: InkWell(
-                                onTap: () => pushPostListDetailGallery(
+                                mode: _mode,
+                                onTapPost: (i) => pushPostListDetailGallery(
                                   context,
                                   posts: posts,
                                   initialIndex: i,
                                 ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      child: MediaKindOverlay(
-                                        kind: postMediaKind(post),
-                                        child: post.preview == null
-                                            ? Center(
-                                                child: Icon(
-                                                  mediaKindIcon(
-                                                    postMediaKind(post),
-                                                  ),
-                                                ),
-                                              )
-                                            : Image.network(
-                                                post.preview!,
-                                                fit: BoxFit.cover,
-                                                width: double.infinity,
-                                                headers: mediaHttpHeaders(
-                                                  post.preview!,
-                                                ),
-                                                errorBuilder: (_, _, _) =>
-                                                    Center(
-                                                      child: Icon(
-                                                        mediaKindIcon(
-                                                          postMediaKind(post),
-                                                        ),
-                                                      ),
-                                                    ),
-                                              ),
-                                      ),
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.all(8),
-                                      child: Text(
-                                        post.description.split('\n').first,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ],
-                                ),
                               ),
-                            );
-                          },
+                            ),
+                          ],
                         ),
                 ),
               ],

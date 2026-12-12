@@ -245,11 +245,25 @@ void main() {
         ),
         isFalse,
       );
+      // Guest FANBOXSESSID minted on landing is not a
+      // sign-in (phone 2026-12-12: reconnect saved guest,
+      // Follows kept asking): page must say isLoggedIn.
       expect(
         pixivFamilyServiceCaptureReady(
           service: 'fanbox',
           cookies: const {'FANBOXSESSID': 'fan'},
           pageHtml: '<html><body>home</body></html>',
+          pageUrl: fanboxHomeUrl,
+        ),
+        isFalse,
+      );
+      expect(
+        pixivFamilyServiceCaptureReady(
+          service: 'fanbox',
+          cookies: const {'FANBOXSESSID': 'fan'},
+          pageHtml:
+              '<meta id="metadata" content=\'{"urlContext":'
+              '{"user":{"isLoggedIn":true}}}\'>',
           pageUrl: fanboxHomeUrl,
         ),
         isTrue,

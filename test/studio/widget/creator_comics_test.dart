@@ -236,4 +236,35 @@ void main() {
     expect(merged.pages.last.previewUrl, 'https://x/preview2.jpg');
     expect(merged.coverUrl, 'https://x/preview1.jpg');
   });
+
+  test('comic view mode preference parses and defaults to grid', () {
+    expect(comicViewModeFromName('vertical'), ComicViewMode.vertical);
+    expect(comicViewModeFromName('lateral'), ComicViewMode.lateral);
+    expect(comicViewModeFromName('grid'), ComicViewMode.grid);
+    expect(comicViewModeFromName(null), ComicViewMode.grid);
+    expect(comicViewModeFromName('bogus'), ComicViewMode.grid);
+  });
+
+  testWidgets('comic view mode selector offers grid, down and sideways', (
+    tester,
+  ) async {
+    ComicViewMode? picked;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ComicViewModeSelector(
+            mode: ComicViewMode.grid,
+            onChanged: (mode) => picked = mode,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Grid'), findsOneWidget);
+    expect(find.text('Read down'), findsOneWidget);
+    expect(find.text('Sideways'), findsOneWidget);
+    await tester.tap(find.text('Read down'));
+    expect(picked, ComicViewMode.vertical);
+    await tester.tap(find.text('Sideways'));
+    expect(picked, ComicViewMode.lateral);
+  });
 }

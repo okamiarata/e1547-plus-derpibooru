@@ -396,9 +396,10 @@ class PostTile extends StatelessWidget {
 /// vertical pages top and bottom; the page image itself is
 /// resolved for its intrinsic aspect instead.
 class PostComicTile extends StatefulWidget {
-  const PostComicTile({super.key, required this.post});
+  const PostComicTile({super.key, required this.post, this.onTap});
 
   final Post post;
+  final VoidCallback? onTap;
 
   @override
   State<PostComicTile> createState() => _PostComicTileState();
@@ -469,7 +470,7 @@ class _PostComicTileState extends State<PostComicTile> {
         prominentVideo: true,
         withLowRes: true,
         showProgress: false,
-        onTap: () => defaultPushPostDetail(context, post),
+        onTap: widget.onTap ?? () => defaultPushPostDetail(context, post),
       ),
     );
   }

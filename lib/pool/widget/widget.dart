@@ -7,6 +7,7 @@ export 'input.dart';
 export 'loading.dart';
 export 'pixiv.dart';
 export 'pool.dart';
+export 'pool_posts_view.dart';
 export 'pools.dart';
 export 'prompt.dart';
 export 'query.dart';

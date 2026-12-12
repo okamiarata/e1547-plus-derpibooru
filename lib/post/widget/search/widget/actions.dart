@@ -55,7 +55,19 @@ class TagListActions extends StatelessWidget {
                   hasFollow && follow.type == FollowType.notify;
               final bool bookmarked =
                   hasFollow && follow.type == FollowType.bookmark;
-              final bool denied = traits.denylist.contains(tag);
+              // An F-List kink search tag
+              // (`custom_fetish:(Underage, Characters)`) blocks
+              // as its normalized form, the one list posts
+              // carry; the raw form in the denylist never
+              // matched (Okami 2026-12-12). Both forms count
+              // as blocked and Unblock removes both. The
+              // block is local only, never on the account.
+              final String? canonicalBlockTag = fListCanonicalBlockTag(tag);
+              final Set<String> blockForms = {
+                tag,
+                if (canonicalBlockTag != null) canonicalBlockTag,
+              };
+              final bool denied = traits.denylist.any(blockForms.contains);
 
               Future<void> applyFollowMutation(FollowType type) async {
                 if (hasFollow) {
@@ -71,7 +83,9 @@ class TagListActions extends StatelessWidget {
                   await client.follows.create(tags: tag, type: type);
                   if (denied) {
                     client.traits.value = traits.copyWith(
-                      denylist: traits.denylist..remove(tag),
+                      denylist: traits.denylist
+                          .whereNot(blockForms.contains)
+                          .toList(),
                     );
                   }
                 }
@@ -234,11 +248,29 @@ class TagListActions extends StatelessWidget {
                             ? const Text('Unblock')
                             : const Text('Block'),
                         onTap: () async {
+                          // Hard prohibited category (Okami,
+                          // 2026-12-12): this tag is already
+                          // prohibited in the app on Pixiv/
+                          // F-List; Block only confirms it, no
+                          // editable blacklist entry is written
+                          // and Unblock cannot bring it back.
+                          if ((isPixivHost(client.host) ||
+                                  isFListHost(client.host)) &&
+                              (isProhibitedTag(tag) ||
+                                  (canonicalBlockTag != null &&
+                                      isProhibitedTag(canonicalBlockTag)))) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(prohibitedContentMessage),
+                              ),
+                            );
+                            return;
+                          }
                           if (denied) {
                             await client.accounts.push(
                               traits: traits.copyWith(
                                 denylist: traits.denylist
-                                    .whereNot((element) => element == tag)
+                                    .whereNot(blockForms.contains)
                                     .toList(),
                               ),
                             );
@@ -249,7 +281,10 @@ class TagListActions extends StatelessWidget {
                             }
                             await client.accounts.push(
                               traits: traits.copyWith(
-                                denylist: [...traits.denylist, tag],
+                                denylist: [
+                                  ...traits.denylist,
+                                  canonicalBlockTag ?? tag,
+                                ],
                               ),
                             );
                           }

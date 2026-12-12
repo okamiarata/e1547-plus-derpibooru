@@ -32,7 +32,7 @@ class PoolPage extends StatelessWidget {
           canSearch: false,
         ),
         child: ChangeNotifierProvider(
-          create: (_) => PostDisplayController(PostDisplayType.comic),
+          create: (_) => PostDisplayController(PostDisplayType.comic, true),
           child: PoolHistoryConnector(
             pool: pool,
             child: FollowSeenConnector(
@@ -113,7 +113,7 @@ class PhilomenaPoolPage extends StatelessWidget {
           canSearch: false,
         ),
         child: ChangeNotifierProvider(
-          create: (_) => PostDisplayController(PostDisplayType.comic),
+          create: (_) => PostDisplayController(PostDisplayType.comic, true),
           child: PostPageQueryBuilder(
             builder: (context, state, query) => SelectionLayout<Post>(
               items: state.data?.pages.expand((p) => p).toList(),
@@ -219,22 +219,35 @@ class PoolOrderSwitch extends StatelessWidget {
   }
 }
 
+/// The shared three-mode selector (grid / read down /
+/// sideways) for Gallery pools, remembering the same local
+/// preference as Creator/Fiction Comics.
 class PoolReaderSwitch extends StatelessWidget {
   const PoolReaderSwitch({super.key});
 
   @override
   Widget build(BuildContext context) {
     final display = context.watch<PostDisplayController>();
-    final readerMode = display.value == PostDisplayType.comic;
-    return SwitchListTile(
-      secondary: const Icon(Icons.auto_stories),
-      title: const Text('Pool reader mode'),
-      subtitle: Text(readerMode ? 'large images' : 'normal grid'),
-      value: readerMode,
-      onChanged: (value) {
-        display.value = value ? PostDisplayType.comic : PostDisplayType.grid;
-        Scaffold.of(context).closeEndDrawer();
-      },
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.auto_stories),
+            title: Text('Pool reader mode'),
+          ),
+          ComicViewModeSelector(
+            mode: display.value.comicViewMode,
+            onChanged: (mode) {
+              display.value = mode.postDisplayType;
+              saveComicViewMode(mode);
+              Scaffold.of(context).closeEndDrawer();
+            },
+          ),
+        ],
+      ),
     );
   }
 }

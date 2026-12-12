@@ -266,6 +266,64 @@ void main() {
       );
     });
 
+    test('kink block canonical form and profile kinks', () {
+      expect(
+        fListCanonicalBlockTag('custom_fetish:(Underage, Characters)'),
+        'underage_characters',
+      );
+      expect(
+        fListCanonicalBlockTag('custom fetish:(Underage, Characters)'),
+        'underage_characters',
+      );
+      expect(
+        fListCanonicalBlockTag('kink:underage_characters'),
+        'underage_characters',
+      );
+      expect(fListCanonicalBlockTag('wolf'), isNull);
+      expect(fListCanonicalBlockTag('user:Nick'), isNull);
+      final List<String> kinks = fListKinkTagsFromProfileHtml(
+        '<table><tr><td id="Character_FetishlistYes">'
+        '<a class="Character_Fetish" href="#">'
+        'Underage, Characters</a>'
+        '<a class="Character_Fetish" href="#">Anal Sex</a></td>'
+        '<td id="Character_FetishlistNo">'
+        '<a class="Character_Fetish" href="#">Scat</a></td></tr></table>',
+      );
+      expect(kinks, containsAll(['underage_characters', 'anal_sex', 'scat']));
+    });
+
+    test('pools search parses characters and builds name query', () {
+      // Okami 2026-12-12: Pools search "legoshi" found
+      // nothing because it only filtered loaded pools.
+      expect(fListPoolsSearchQuery('legoshi'), '(name: (legoshi))');
+      expect(fListPoolsSearchQuery('legoshi wolf'), '(name: (legoshi wolf))');
+      expect(
+        fListPoolsSearchQuery('(custom_fetish: (Anthro Characters))'),
+        '(custom_fetish: (Anthro Characters))',
+      );
+      final result = fListCharacterPoolsFromSearch(
+        {
+          'listing': [
+            {'id': '11', 'name': 'Legoshi'},
+            {'id': '12', 'name': 'Legoshi Wolf'},
+            {'id': '11', 'name': 'Legoshi'},
+          ],
+          'total': '25',
+          'error': '',
+        },
+        bookmarkedNames: {'legoshi'},
+      );
+      expect(result.total, 25);
+      expect(result.pools.map((pool) => pool.name), [
+        'Legoshi',
+        'Legoshi Wolf',
+      ]);
+      expect(result.pools.first.characterId, '11');
+      expect(result.pools.first.bookmarked, isTrue);
+      expect(result.pools.first.cover, result.pools.first.avatar);
+      expect(result.pools.last.bookmarked, isFalse);
+    });
+
     test('bookmark action and user profile parse', () {
       final action = fListBookmarkActionFromProfileHtml(
         '<meta name="csrf-token" content="tok">'

@@ -4,6 +4,7 @@ import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
@@ -906,6 +907,148 @@ void main() {
         pixivSessionCookie((await repo.get(general.id)).headers),
         '4242_new',
       );
+    });
+
+    test('block denylist is shared general <-> r18, unblock too', () async {
+      // Okami 2026-12-12: blocking a Pixiv user did not hide
+      // their works, in general or in R-18. The denylist is
+      // local (never pushed to the Pixiv account) and one
+      // list for both variants.
+      final AppDatabase sqlite = AppDatabase(NativeDatabase.memory());
+      addTearDown(sqlite.close);
+      final IdentityRepository identities = IdentityRepository(sqlite);
+      final TraitsRepository traits = TraitsRepository(sqlite);
+      // A second Pixiv account must not inherit the blocks.
+      // Created first: adding a Pixiv identity inherits the
+      // family session/user id, so creating it after the
+      // signed-in general identity would merge the two.
+      final Identity other = await identities.add(
+        const IdentityRequest(host: 'https://www.pixiv.net', username: '777'),
+      );
+      final Identity general = await identities.add(
+        const IdentityRequest(
+          host: 'https://www.pixiv.net',
+          username: '4242',
+          headers: {'Cookie': 'PHPSESSID=4242_secret'},
+        ),
+      );
+      final Identity r18 = await identities.add(
+        const IdentityRequest(host: pixivR18Host),
+      );
+      // The seeded database may already carry a traits row
+      // for the first identity.
+      for (final Identity identity in [general, r18, other]) {
+        if (await traits.getOrNull(identity.id) == null) {
+          await traits.add(TraitsRequest(identity: identity.id));
+        }
+      }
+
+      // Block saved in general (legacy bare-id form included)
+      // reaches R-18, not the other account.
+      final Traits generalTraits = await traits.get(general.id);
+      await traits.replace(
+        generalTraits.copyWith(denylist: ['user:!999', 'user:888']),
+      );
+      expect((await traits.get(r18.id)).denylist, ['user:!999', 'user:888']);
+      expect((await traits.get(other.id)).denylist, isEmpty);
+
+      // Unblock in R-18 propagates back to general.
+      final Traits r18Traits = await traits.get(r18.id);
+      await traits.replace(r18Traits.copyWith(denylist: ['user:!999']));
+      expect((await traits.get(general.id)).denylist, ['user:!999']);
+
+      // A pair desynced before mirroring heals by union on
+      // sync (activation), without touching the other account.
+      final Traits desynced = await traits.get(general.id);
+      await sqlite.customStatement(
+        'UPDATE traits_table SET denylist = ? WHERE id = ?',
+        ['["user:!555"]', r18.id],
+      );
+      expect(desynced.denylist, ['user:!999']);
+      final Traits? healed = await traits.syncPixivDenylist(general.id);
+      expect(healed?.denylist, ['user:!999', 'user:!555']);
+      expect((await traits.get(r18.id)).denylist, ['user:!999', 'user:!555']);
+      expect((await traits.get(other.id)).denylist, isEmpty);
+
+      // White socks (Okami's Pixiv denylist, 2026-12-12) is
+      // not a minor signal by itself: a bare 白袜 entry is
+      // re-scoped to non-safe ratings on sync so safe works
+      // keep showing, in both variants. Deleting the entry
+      // removes it for good — sync never re-seeds it.
+      await sqlite.customStatement(
+        'UPDATE traits_table SET denylist = ? WHERE id = ?',
+        ['["user:!999", "白袜"]', general.id],
+      );
+      final Traits? rescoped = await traits.syncPixivDenylist(general.id);
+      expect(rescoped?.denylist, [
+        'user:!999',
+        pixivWhiteSocksDenylistEntry,
+        'user:!555',
+      ]);
+      expect((await traits.get(r18.id)).denylist, [
+        'user:!999',
+        pixivWhiteSocksDenylistEntry,
+        'user:!555',
+      ]);
+      final Traits withoutSocks = await traits.get(general.id);
+      await traits.replace(
+        withoutSocks.copyWith(denylist: ['user:!999', 'user:!555']),
+      );
+      final Traits? afterDelete = await traits.syncPixivDenylist(general.id);
+      expect(afterDelete?.denylist, ['user:!999', 'user:!555']);
+
+      // A new Pixiv identity starts with the editable
+      // scoped entry; other hosts do not.
+      expect(
+        ClientFactory()
+            .createDefaultTraits(
+              const Identity(
+                id: 9,
+                host: 'https://www.pixiv.net',
+                username: null,
+                headers: null,
+              ),
+            )
+            .denylist,
+        [pixivWhiteSocksDenylistEntry],
+      );
+      expect(
+        ClientFactory()
+            .createDefaultTraits(
+              const Identity(
+                id: 9,
+                host: pixivR18Host,
+                username: null,
+                headers: null,
+              ),
+            )
+            .denylist,
+        [pixivWhiteSocksDenylistEntry],
+      );
+    });
+
+    test('legacy r18 posts carry their author for Block', () {
+      // HAR shape: author link inside the same <li> block.
+      final List<Post> posts = pixivPostsFromLegacyHtml(
+        '<ul><li id="il123"><article><div class="imgbox">'
+        '<a href="/en/artworks/123456789"><img src="$thumb"></a></div>'
+        '<div class="works-info"><div class="author"><span>by </span>'
+        '<a class="author" href="/en/users/4242">Artist</a></div></div>'
+        '</article></li></ul>',
+      );
+      expect(posts.single.uploaderId, 4242);
+      expect(posts.single.uploaderName, 'Artist');
+      expect(posts.single.isDeniedBy(['user:!4242']), isTrue);
+      expect(posts.single.isDeniedBy(['user:4242']), isTrue);
+
+      final List<Post> novels = pixivNovelsFromLegacyHtml(
+        '<ul><li><article><div class="works-info">'
+        '<a href="/novel/show.php?id=987654">cover</a></div>'
+        '<h3><a href="/en/users/4242" class="author">Artist</a></h3>'
+        '</article></li></ul>',
+      );
+      expect(novels.single.uploaderId, 4242);
+      expect(novels.single.isDeniedBy(['user:!4242']), isTrue);
     });
   });
 
@@ -3027,6 +3170,36 @@ void main() {
       expect(items.single.link, 'https://www.pixiv.net/artworks/123456789');
       expect(items.single.title, 'Moonlit wolf');
       expect(items.single.summary, contains('Artist'));
+      // Block hides the author in the feed too, from either
+      // denylist form (canonical bang or legacy bare id).
+      expect(pixivBlockedUserIds(['user:!4242', 'user:888', 'wolf']), {
+        4242,
+        888,
+      });
+      expect(
+        pixivFeedItemsFromJson({
+          'stacc': {
+            'timeline': {
+              '100': {'class': 'status', 'id': '7'},
+            },
+            'status': {
+              '7': {
+                'id': '7',
+                'type': 'add_illust',
+                'post_user': '4242',
+                'ref_illust': '123456789',
+              },
+            },
+            'illust': {
+              '123456789': {'id': '123456789', 'title': 'Moonlit wolf'},
+            },
+            'user': {
+              '4242': {'id': '4242', 'name': 'Artist'},
+            },
+          },
+        }, blockedUserIds: pixivBlockedUserIds(['user:4242'])),
+        isEmpty,
+      );
       expect(
         pixivFeedUrlFromInput(
           'https://www.pixiv.net/stacc/my/home/favorite/activity',
@@ -3925,6 +4098,40 @@ void main() {
         adapter.requests.first.headers['User-Agent'],
         pixivBrowserUserAgent,
       );
+    });
+
+    test('stacc Dio challenge resolves via WebView reader', () async {
+      // Phone 2026-12-12: feed bot check with saved session
+      // after §64/§65 while Gallery works. Hidden WebView
+      // holds the captured session; parse its activity.
+      final _FakeAdapter adapter = _FakeAdapter([
+        ((options) => true, (_) => _html('Just a moment...', status: 403)),
+      ]);
+      final WebsiteDocumentReader? previous = websiteDocumentReader;
+      websiteDocumentReader = ({required host, required url}) async {
+        if (url.contains('.json')) {
+          return '<html><body><pre>{&quot;stacc&quot;:{'
+              '&quot;timeline&quot;:{&quot;9&quot;:{&quot;id&quot;:1}},'
+              '&quot;status&quot;:{&quot;1&quot;:{&quot;type&quot;:'
+              '&quot;add_illust&quot;,&quot;ref_illust&quot;:77,'
+              '&quot;post_user&quot;:5}},'
+              '&quot;illust&quot;:{&quot;77&quot;:{&quot;title&quot;:'
+              '&quot;Web feed&quot;}},'
+              '&quot;user&quot;:{&quot;5&quot;:{&quot;name&quot;:'
+              '&quot;Artist&quot;}}}}'
+              '</pre></body></html>';
+        }
+        return '<html><body><script>unify_token="tok";'
+            'max_sid=9;</script>'
+            '<input name="tt" value="ttv"></body></html>';
+      };
+      addTearDown(() => websiteDocumentReader = previous);
+      final items = await fetchPixivFeed(
+        headers: const {'Cookie': 'PHPSESSID=4242_token'},
+        dio: _dio(adapter),
+        variant: pixivFeedVariants[1],
+      );
+      expect(items.map((i) => i.title), ['Web feed']);
     });
 
     test('stacc personal challenge names the saved session', () async {

@@ -18,7 +18,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: FListPoolsPage(
-            loader: (page, token) async => (
+            loader: (page, query, token) async => (
               pools: const [
                 FListCharacterPool(name: 'Nick', bookmarked: true),
                 FListCharacterPool(name: 'Stolas'),
@@ -80,7 +80,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: FListPoolsPage(
-            loader: (page, token) async {
+            loader: (page, query, token) async {
               pages.add(page);
               return switch (page) {
                 1 => (
@@ -120,5 +120,41 @@ void main() {
     expect(pages, [1, 2, 3]);
     expect(find.text('Nick'), findsOneWidget);
     expect(find.text('Fat Doggy Dad'), findsOneWidget);
+  });
+  testWidgets('F-List pools search asks the site, not just loaded pools', (
+    tester,
+  ) async {
+    // Okami 2026-12-12: searching "legoshi" showed the
+    // empty message because the field only filtered pools
+    // already loaded (bookmarks + browser).
+    final List<String> queries = [];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FListPoolsPage(
+            loader: (page, query, token) async {
+              queries.add(query);
+              return (
+                pools: query.isEmpty
+                    ? const [FListCharacterPool(name: 'Nick', bookmarked: true)]
+                    : const [
+                        FListCharacterPool(name: 'Legoshi', characterId: '11'),
+                      ],
+                hasMore: false,
+                warning: null,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Nick'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'legoshi');
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(queries, contains('legoshi'));
+    expect(find.text('Legoshi'), findsOneWidget);
+    expect(find.text('Nick'), findsNothing);
   });
 }

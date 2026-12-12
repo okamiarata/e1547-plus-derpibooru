@@ -902,6 +902,12 @@ class AccountClient with Disposable {
     if (isBlueskyHost(identity.host)) return;
     // Pixiv denylist stays local; nothing to push.
     if (isPixivHost(identity.host)) return;
+    // F-List denylist stays local too: Block is an app
+    // filter, never written to the F-List account. Without
+    // this the push PUT an e621-shaped /users/<name>.json
+    // to f-list.net, failed, and reverted the block (Okami
+    // 2026-12-12: "en flist no me deja bloquear un tag").
+    if (isFListHost(identity.host)) return;
     if (isRedditHost(identity.host)) return;
     if (isAnthroArtHost(identity.host)) return;
     if (isFursuitDbHost(identity.host)) return;
@@ -949,6 +955,11 @@ class AccountClient with Disposable {
         isCustomHostGalleryHost(identity.host) ||
         isWildDreamHost(identity.host) ||
         isBoothHost(identity.host) ||
+        // F-List neither: falling through asked f-list.net
+        // for an e621-shaped /users/<name>.json (and its
+        // blacklisted_tags would overwrite the local Block
+        // list). The denylist is local-only, like push.
+        isFListHost(identity.host) ||
         isSoFurryHost(identity.host)) {
       return null;
     }

@@ -601,6 +601,56 @@ void main() {
       expect(page.errors[fimfictionSource], contains('did not answer'));
     });
 
+    test('Fimfiction search resolves via WebView past challenge', () async {
+      // Phone 2026-12-12: Dio walled, WebView read the
+      // challenge page itself. The reader now waits the
+      // challenge out; search must parse the real cards.
+      final _FakeAdapter adapter = _FakeAdapter(
+        (options) => _html(
+          '<html><head><title>Just a moment...</title></head>'
+          '<body>Verify you are human</body></html>',
+        ),
+      );
+      final WebsiteDocumentReader? previous = websiteDocumentReader;
+      int reads = 0;
+      websiteDocumentReader = ({required host, required url}) async {
+        reads++;
+        if (reads == 1) {
+          return '<html><head><title>Just a moment...</title></head>'
+              '<body>challenge-platform</body></html>';
+        }
+        return '<html><body><form id="browse_form"></form>'
+            '<article class="story_container" data-story="88">'
+            '<a class="story_name" href="/story/88/x">Twilight Web</a>'
+            '</article></body></html>';
+      };
+      addTearDown(() => websiteDocumentReader = previous);
+      final FanficSearchPage page = await FanficClient(
+        dio: _dio(adapter),
+      ).search('twilight', sources: {fimfictionSource});
+      expect(page.errors, isEmpty);
+      expect(page.results.map((r) => r.externalId), ['88']);
+    });
+
+    test('Fimfiction WebView challenge error says exactly that', () async {
+      final _FakeAdapter adapter = _FakeAdapter(
+        (options) => _html(
+          '<html><head><title>Just a moment...</title></head>'
+          '<body>Verify you are human</body></html>',
+        ),
+      );
+      final WebsiteDocumentReader? previous = websiteDocumentReader;
+      websiteDocumentReader = ({required host, required url}) async =>
+          '<html><head><title>Just a moment...</title></head>'
+          '<body>challenge-platform</body></html>';
+      addTearDown(() => websiteDocumentReader = previous);
+      final FanficSearchPage page = await FanficClient(
+        dio: _dio(adapter),
+      ).search('twilight', sources: {fimfictionSource});
+      expect(page.results, isEmpty);
+      expect(page.errors[fimfictionSource], contains('in-app browser too'));
+    });
+
     test('WildDream answered empty index is empty, not an error', () async {
       // Phone 2026-12-11: keyword search is verbatim (tags
       // mostly Chinese); an index that answers with no
@@ -658,6 +708,133 @@ void main() {
       expect(sent.uri.queryParameters.containsKey('typeid'), isFalse);
       // Saved Gallery session travels to www only.
       expect(sent.headers['cookie'], 'wd_session=abc');
+    });
+  });
+  group('tag search (Okami 2026-12-12)', () {
+    test('query translates per source, tags not only title', () {
+      expect(
+        fanficSearchQueryForSource(fimfictionSource, 'tag:twilight_sparkle'),
+        '#twilight-sparkle',
+      );
+      expect(fanficSearchQueryForSource(fimfictionSource, 'furry'), 'furry');
+      expect(
+        fanficSearchQueryForSource(deviantArtSource, 'tag:furry author:fox'),
+        'furry user:fox',
+      );
+      expect(
+        fanficSearchQueryForSource(soFurrySource, 'tag:anthro_characters'),
+        'anthro characters',
+      );
+      expect(
+        fanficSearchQueryForSource(furAffinitySource, 'tag:furry author:fox'),
+        'furry uploader:fox',
+      );
+      expect(fanficSearchQueryForSource(wildDreamSource, 'tag:furry'), 'furry');
+      expect(
+        fanficSearchQueryForSource(furrySearchEngineSource, 'tag:furry'),
+        'tag:furry',
+      );
+    });
+
+    test('Fimfiction card carries tags and rating', () {
+      const String html =
+          '<article class="story_container" data-story="5">'
+          '<a class="content-rating-adult" href="/stories?content_rating=3">A</a>'
+          '<a class="story_name" href="/story/5/x">Furry Tale</a>'
+          '<div class="author">by <a href="/user/9/Fox">Fox</a></div>'
+          '<a href="/tag/furry">Furry</a>'
+          '<a href="/tag/comedy">Comedy</a>'
+          '</article>';
+      final FanficSearchResult result = fimfictionSearchResultsFromHtml(
+        html,
+      ).single;
+      expect(result.tags, ['furry', 'comedy']);
+      expect(result.rating, 'Adult');
+      expect(result.nsfw, isTrue);
+    });
+
+    test('DeviantArt RSS keywords ride as tags', () {
+      const String rss =
+          '<rss><channel><item><title>Tale</title>'
+          '<link>https://www.deviantart.com/fox/art/Tale-3</link>'
+          '<description>A long enough text excerpt for literature.</description>'
+          '<media:category>literature</media:category>'
+          '<media:rating>adult</media:rating>'
+          '<media:keywords>furry, dragon</media:keywords>'
+          '</item></channel></rss>';
+      expect(deviantArtSearchResultsFromRss(rss).single.tags, [
+        'furry',
+        'dragon',
+      ]);
+    });
+
+    test('prohibited sexual-minor results never surface, safe stays', () async {
+      String card(int id, String rating, String tag) =>
+          '<article class="story_container" data-story="$id">'
+          '<a class="content-rating-$rating" href="/stories">R</a>'
+          '<a class="story_name" href="/story/$id/x">Story $id</a>'
+          '<a href="/tag/$tag">$tag</a></article>';
+      final _FakeAdapter adapter = _FakeAdapter(
+        (options) => _html(
+          '<html><body><form id="browse_form"></form>'
+          '${card(1, 'adult', 'underage')}'
+          '${card(2, 'everyone', 'child')}'
+          '${card(3, 'adult', 'furry')}'
+          '</body></html>',
+        ),
+      );
+      final FanficSearchPage page = await FanficClient(
+        dio: _dio(adapter),
+      ).search('furry', sources: {fimfictionSource});
+      expect(page.results.map((r) => r.externalId), ['2', '3']);
+    });
+
+    test('WildDream tag:furry sends keyword furry with session', () async {
+      final _FakeAdapter adapter = _FakeAdapter(
+        (options) => _html(
+          '<html><head><title>WildDream</title></head><body>'
+          '<div><a href="/journal/view/9" title="Furry Article"></a>'
+          '<a href="/user/haskwolf">Haskwolf</a>'
+          '<a href="/Art/index/index?keyword=furry">furry</a></div>'
+          '</body></html>',
+        ),
+      );
+      final FanficClient client = FanficClient(
+        dio: _dio(adapter),
+        sessions: const FanficSessions(
+          wildDreamHeaders: {'cookie': 'wd_session=abc'},
+        ),
+      );
+      final FanficSearchPage page = await client.search(
+        'tag:furry',
+        sources: {wildDreamSource},
+      );
+      expect(page.results.single.title, 'Furry Article');
+      expect(page.results.single.author, 'haskwolf');
+      expect(page.results.single.tags, ['furry']);
+      expect(adapter.requests.first.uri.queryParameters['keyword'], 'furry');
+      expect(adapter.requests.first.headers['cookie'], 'wd_session=abc');
+    });
+
+    test('MLP Fictions tag search is honest, author works', () async {
+      final _FakeAdapter adapter = _FakeAdapter(
+        (options) => _html(
+          '<a href="/story/123/symbiose">Symbiose Par QuietOne '
+          '5 567 mots Ro NS Symbiose</a>',
+        ),
+      );
+      final FanficClient client = FanficClient(dio: _dio(adapter));
+      final FanficSearchPage tagged = await client.search(
+        'tag:furry',
+        sources: {mlpFictionsSource},
+      );
+      expect(tagged.results, isEmpty);
+      expect(tagged.errors[mlpFictionsSource], contains('not tags'));
+      final FanficSearchPage byAuthor = await client.search(
+        'author:quiet_one',
+        sources: {mlpFictionsSource},
+      );
+      expect(byAuthor.results.single.title, 'Symbiose');
     });
   });
 }

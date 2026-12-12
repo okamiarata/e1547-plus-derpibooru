@@ -54,13 +54,35 @@ extension PostTagging on PostSummary {
           if (value.startsWith('!')) {
             return uploaderId == int.tryParse(value.substring(1));
           }
-          return uploaderName?.toLowerCase() == value;
+          // Block used to store `user:<numeric id>` (the profile
+          // menu's form) while this matched only the uploader
+          // name, so a blocked Pixiv user — numeric id, display
+          // name — never matched and their works kept showing
+          // (Okami 2026-12-12). A numeric value matches the
+          // uploader id too, which also heals blocks already
+          // saved in that form; the canonical form written now
+          // is `user:!<id>`.
+          return uploaderName?.toLowerCase() == value ||
+              (uploaderId > 0 && uploaderId == int.tryParse(value));
         case 'userid':
           NumberRange? range = NumberRange.tryParse(value);
           if (range == null) return false;
           return range.has(uploaderId);
         case 'username':
           return uploaderName?.toLowerCase() == value;
+        case 'kink':
+        case 'custom_fetish':
+        case 'gender':
+        case 'sexuality':
+        case 'orientation':
+          // F-List profile fields: the search form is
+          // `custom_fetish:(Underage, Characters)` while the
+          // post tag is the normalized `underage_characters`
+          // (same normalization as the detail chips), so a
+          // Block saved in either form matches (Okami
+          // 2026-12-12).
+          return allTags.contains(customHostNormalizeTag(value)) ||
+              allTags.contains(tag.toLowerCase());
         case 'pool':
           return pools?.contains(int.tryParse(value)) ?? false;
         case 'tagcount':
@@ -115,7 +137,10 @@ extension PostDenying on PostSummary {
       bool isOptional = false;
       bool hasOptional = false;
 
-      for (String tag in line.split(' ')) {
+      // Parenthesized values stay one token, so a denylist
+      // entry `custom_fetish:(Underage, Characters)` is a
+      // single tag, not two half-tags that never match.
+      for (String tag in splitTagTokens(line)) {
         if (tag.isEmpty) continue;
 
         bool optional = false;

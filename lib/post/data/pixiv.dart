@@ -1543,11 +1543,56 @@ List<Post> pixivNovelsFromThumbnails(
   return ordered.isEmpty ? served : ordered;
 }
 
+/// Author (id, name) of one legacy list block: illust pages
+/// carry `<a class="author" href="/en/users/<id>">name</a>`,
+/// novel pages `<a href="/en/users/<id>" class="author">`
+/// (HAR pixiv-r18-following / pixiv-r18-new-novels). Without
+/// it a legacy post has uploaderId 0 and Block can never
+/// hide it (Okami 2026-12-12, Pixiv R-18).
+({int id, String? name})? _pixivLegacyAuthor(String block) {
+  final RegExpMatch? match = RegExp(
+    r'<a[^>]*class="author"[^>]*href="(?:/[a-z]{2})?/users/(\d+)"[^>]*>([^<]*)</a>'
+    r'|<a[^>]*href="(?:/[a-z]{2})?/users/(\d+)"[^>]*class="author"[^>]*>([^<]*)</a>',
+  ).firstMatch(block);
+  if (match == null) return null;
+  final int? id = int.tryParse(match.group(1) ?? match.group(3) ?? '');
+  if (id == null || id <= 0) return null;
+  final String name = (match.group(2) ?? match.group(4) ?? '').trim();
+  return (id: id, name: name.isEmpty ? null : name);
+}
+
+/// Work id → author, from the `<li><article>` list blocks
+/// of a legacy page (the template script above the list
+/// carries the same shapes with `{{= …}}` placeholders, so
+/// only numeric work links count).
+Map<int, ({int id, String? name})> _pixivLegacyAuthors(
+  String html,
+  RegExp workLink,
+) {
+  final Map<int, ({int id, String? name})> authors = {};
+  for (final RegExpMatch block in RegExp(
+    r'<li[^>]*>\s*<article>(.*?)</article>',
+    dotAll: true,
+  ).allMatches(html)) {
+    final String body = block.group(1) ?? '';
+    final int? workId = int.tryParse(workLink.firstMatch(body)?.group(1) ?? '');
+    final ({int id, String? name})? author = _pixivLegacyAuthor(body);
+    if (workId != null && author != null) {
+      authors.putIfAbsent(workId, () => author);
+    }
+  }
+  return authors;
+}
+
 /// Legacy mobile R-18 pages (new_illust_r18.php,
 /// bookmark_new_illust.php?mode=r18, popular.php?mode=r18;
 /// HAR 2026-12-10): artwork links + pximg thumbnails in
 /// served order. Rating is explicit by section.
 List<Post> pixivPostsFromLegacyHtml(String html, {String workType = 'all'}) {
+  final Map<int, ({int id, String? name})> authors = _pixivLegacyAuthors(
+    html,
+    RegExp(r'/artworks/(\d+)'),
+  );
   final Map<int, String> thumbs = {};
   for (final RegExpMatch match in RegExp(
     r'https://i\.pximg\.net/[^"\\\s<>]+?/(\d+)_p\d+[^"\\\s<>]*',
@@ -1573,8 +1618,8 @@ List<Post> pixivPostsFromLegacyHtml(String html, {String workType = 'all'}) {
         size: 0,
         variants: null,
         tags: const {'general': []},
-        uploaderId: 0,
-        uploaderName: null,
+        uploaderId: authors[id]?.id ?? 0,
+        uploaderName: authors[id]?.name,
         createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
         updatedAt: null,
         score: 0,
@@ -1602,6 +1647,10 @@ List<Post> pixivPostsFromLegacyHtml(String html, {String workType = 'all'}) {
 /// Legacy R-18 novel pages (novel/new_r18.php,
 /// novel/bookmark_new.php?mode=r18): novel links + covers.
 List<Post> pixivNovelsFromLegacyHtml(String html) {
+  final Map<int, ({int id, String? name})> authors = _pixivLegacyAuthors(
+    html,
+    RegExp(r'novel/show\.php\?id=(\d+)'),
+  );
   final List<Post> posts = [];
   final Set<int> seen = {};
   for (final RegExpMatch match in RegExp(
@@ -1621,8 +1670,8 @@ List<Post> pixivNovelsFromLegacyHtml(String html) {
         size: 0,
         variants: null,
         tags: const {'general': []},
-        uploaderId: 0,
-        uploaderName: null,
+        uploaderId: authors[id]?.id ?? 0,
+        uploaderName: authors[id]?.name,
         createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
         updatedAt: null,
         score: 0,

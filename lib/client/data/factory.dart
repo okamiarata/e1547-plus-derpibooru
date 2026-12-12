@@ -52,6 +52,18 @@ class ClientFactory {
     if (isFurAffinityHost(identity.host)) {
       return TraitsRequest(identity: identity.id);
     }
+    // Pixiv identities start with the editable white-socks
+    // denylist entry Okami asked for (2026-12-12): hidden
+    // outside safe ratings, safe works keep showing, and
+    // deleting it in Settings → Blacklist removes it. The
+    // hard prohibited sexual-minor rule is separate and
+    // not editable (see prohibited_content.dart).
+    if (isPixivHost(identity.host)) {
+      return TraitsRequest(
+        identity: identity.id,
+        denylist: const [pixivWhiteSocksDenylistEntry],
+      );
+    }
     // Tailspace Home is its sectioned index, not the merged
     // browse defaults. Empty home tags made Home read recent
     // posts + updated comics, which looked like Hot.

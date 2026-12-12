@@ -1051,19 +1051,75 @@ Future<List<Post>> boothWishListPosts(
   CancelToken? cancelToken,
 }) async {
   const String wishListsUrl = 'https://accounts.booth.pm/wish_lists';
-  final String html = await boothHtmlGet(
-    dio,
-    wishListsUrl,
-    cancelToken: cancelToken,
-  );
-  final Object? json = await boothJsonGet(
-    dio,
-    'https://accounts.booth.pm/wish_list_name_items.json?page=$page',
-    cancelToken: cancelToken,
-    referer: wishListsUrl,
-    csrfToken: boothCsrfToken(html),
-  );
-  return boothPostsFromItemListJson(json, favorited: true);
+  try {
+    final String html = await boothHtmlGet(
+      dio,
+      wishListsUrl,
+      cancelToken: cancelToken,
+    );
+    final Object? json = await boothJsonGet(
+      dio,
+      'https://accounts.booth.pm/wish_list_name_items.json?page=$page',
+      cancelToken: cancelToken,
+      referer: wishListsUrl,
+      csrfToken: boothCsrfToken(html),
+    );
+    return boothPostsFromItemListJson(json, favorited: true);
+  } on BoothException {
+    // Dio 401 even with the saved session (phone
+    // 2026-12-12, after the §72 CSRF shape): read the wish
+    // list in the hidden WebView, whose cookie store holds
+    // the captured BOOTH session, parsing the real JSON
+    // document. Nothing auto-saves; a WebView login page
+    // rethrows the honest sign-in error.
+    final List<Post>? posts = await _boothWishListWebView(page);
+    if (posts != null) return posts;
+    rethrow;
+  }
+}
+
+Future<List<Post>?> _boothWishListWebView(int page) async {
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader == null) return null;
+  try {
+    final String html = await reader(
+      host: 'accounts.booth.pm',
+      url: 'https://accounts.booth.pm/wish_lists',
+    );
+    if (html.isEmpty || boothCsrfToken(html) == null) return null;
+    final String document = await reader(
+      host: 'accounts.booth.pm',
+      url: 'https://accounts.booth.pm/wish_list_name_items.json?page=$page',
+    );
+    final Object? json = boothJsonFromDocument(document);
+    if (json == null) return null;
+    return boothPostsFromItemListJson(json, favorited: true);
+  } on Object {
+    return null;
+  }
+}
+
+/// JSON rendered as a browser document, or null.
+Object? boothJsonFromDocument(String document) {
+  String text = document
+      .replaceAll(RegExp(r'<[^>]+>'), '')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&#39;', "'")
+      .trim();
+  int start = text.indexOf('{');
+  final int bracket = text.indexOf('[');
+  if (bracket >= 0 && (start < 0 || bracket < start)) start = bracket;
+  final int end = text.lastIndexOf('}') > text.lastIndexOf(']')
+      ? text.lastIndexOf('}')
+      : text.lastIndexOf(']');
+  if (start < 0 || end <= start) return null;
+  text = text.substring(start, end + 1);
+  try {
+    return jsonDecode(text);
+  } on FormatException {
+    return null;
+  }
 }
 
 /// CSRF token from a BOOTH page meta (never logged).

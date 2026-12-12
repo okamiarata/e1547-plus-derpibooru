@@ -323,6 +323,14 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
+    path: '/all-works',
+    name: 'All',
+    icon: const Icon(Icons.grid_view),
+    builder: (context) => const PublishedWorksPage(),
+    group: _drawerCreatorGroup,
+    visible: _visibleInCreator,
+  ),
+  NamedRouterDrawerDestination(
     path: '/commissions',
     name: 'Commissions',
     icon: const Icon(Icons.handshake),

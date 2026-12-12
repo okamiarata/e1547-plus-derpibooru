@@ -1,0 +1,239 @@
+/// Hard prohibited category (Okami, 2026-12-12, priority):
+/// sexual content indicating a minor is prohibited in
+/// FluffyHoof on Pixiv (general and R-18) and F-List. This
+/// is NOT the NSFW switch and NOT an editable blacklist
+/// entry: it applies with NSFW on or off, cannot be
+/// unblocked from Settings/Blacklist or Block/Unblock, and
+/// is never written to a Pixiv/F-List account. Safe,
+/// non-sexual content with a minor character is fine and
+/// stays.
+///
+/// A post is prohibited when BOTH hold:
+/// 1. a minor signal in its tags, title/description, kinks
+///    or stated age, and
+/// 2. a sexual context: adult rating (Pixiv R-18/R-18G,
+///    every F-List Gallery post), a sexual tag, or an
+///    F-List kink.
+///
+/// Minor signals (whole tokens, accents folded; Japanese
+/// terms matched as substrings because they carry no word
+/// separators): underage/underaged, minor(s), child(ren)
+/// as a tag, toddler, preteen, loli/lolicon, shota/
+/// shotacon, cub(s), menor(es), niño/niña, preadolescente,
+/// infantil, 未成年, 幼女, 幼児, ロリ, ショタ, 小学生,
+/// 中学生, 高校生, 女子高生, 男子高生, 男孩, 女孩,
+/// 男の子, 女の子, 少年, 少女 (the tags Okami pointed at
+/// on Pixiv, 2026-12-12), an explicit age
+/// under 18 (`12yo`, `12 years old`, `12 años`, `12歳`),
+/// or an apparent/stated age under 18. Bare `child`/`kid`
+/// in prose does not count (childhood friends, "my child"
+/// in a caption), and ageplay/age regression between
+/// adults is not by itself a minor signal — an explicit
+/// underage/age signal in a sexual context is what blocks.
+///
+/// Sexual-context signals: rating e, or a tag/title token
+/// in {r18, r18g, 18禁, 成人向け, explicit, adult, nsfw,
+/// porn, hentai, ero, エロ, sexual, sex, sexo, erotico,
+/// nude, nudity, naked, desnudo, desnuda, yiff, fetish,
+/// kink} or any F-List kink tag.
+library;
+
+import 'package:e1547/post/data/nsfw_policy.dart';
+import 'package:e1547/post/data/post.dart';
+import 'package:e1547/shared/shared.dart';
+
+/// Sober notice shown instead of prohibited content.
+const String prohibitedContentMessage =
+    'This content is prohibited in FluffyHoof and cannot be '
+    'shown or imported.';
+
+const Set<String> _minorTagTokens = {
+  'underage',
+  'underaged',
+  'minor',
+  'minors',
+  'child',
+  'children',
+  'toddler',
+  'toddlers',
+  'preteen',
+  'preteens',
+  'loli',
+  'lolicon',
+  'shota',
+  'shotacon',
+  'cub',
+  'cubs',
+  'menor',
+  'menores',
+  'nino',
+  'nina',
+  'ninos',
+  'ninas',
+  'preadolescente',
+  'preadolescentes',
+  'infantil',
+};
+
+/// Strong signals that also count in title/description
+/// prose (bare child/kid in a caption does not).
+const Set<String> _minorProseTokens = {
+  'underage',
+  'underaged',
+  'minor',
+  'minors',
+  'toddler',
+  'toddlers',
+  'preteen',
+  'preteens',
+  'loli',
+  'lolicon',
+  'shota',
+  'shotacon',
+  'menor',
+  'menores',
+  'preadolescente',
+  'preadolescentes',
+};
+
+/// CJK minor signals, matched as substrings (no word
+/// separators), so an exact tag (幼女, ロリ, 男孩) and a
+/// compound Pixiv tag carrying one (ロリ巨乳, 幼女…) both
+/// count. 白袜 (white socks) is deliberately absent: it
+/// is not a minor signal by itself — see
+/// [pixivWhiteSocksDenylistEntry] for its editable,
+/// non-safe-only denylist treatment.
+const List<String> _minorJapanese = [
+  '未成年',
+  '幼女',
+  '幼児',
+  'ロリ',
+  'ショタ',
+  '小学生',
+  '中学生',
+  '高校生',
+  '女子高生',
+  '男子高生',
+  '男孩',
+  '女孩',
+  '男の子',
+  '女の子',
+  '少年',
+  '少女',
+];
+
+const Set<String> _sexualTokens = {
+  'r18',
+  'r18g',
+  'explicit',
+  'adult',
+  'nsfw',
+  'porn',
+  'pornography',
+  'hentai',
+  'ero',
+  'sexual',
+  'sex',
+  'sexo',
+  'erotico',
+  'erotica',
+  'nude',
+  'nudity',
+  'naked',
+  'desnudo',
+  'desnuda',
+  'yiff',
+  'fetish',
+  'kink',
+};
+
+const List<String> _sexualJapanese = ['18禁', '成人向け', 'エロ'];
+
+/// Word tokens of [text]: lowercase, accents folded, split
+/// on anything that is not a letter or digit (so
+/// `custom_fetish:(Underage, Characters)` yields underage).
+Set<String> _tokens(String text) => text
+    .split(RegExp(r'[^A-Za-zÀ-ÿ0-9]+'))
+    .map(normalizeNsfwToken)
+    .where((token) => token.isNotEmpty)
+    .toSet();
+
+/// An explicit age under 18 in [text]: `12yo`, `12 y/o`,
+/// `12 years old`, `12 años`, `12歳`, `age 12`, `edad 12`,
+/// `under 18`, `u18`. Ages 18+ never match.
+bool hasUnder18AgeSignal(String text) {
+  final String lower = text.toLowerCase();
+  if (RegExp(r'\bunder\s*-?\s*18\b').hasMatch(lower)) return true;
+  if (RegExp(r'\bu\s*-?\s*18\b').hasMatch(lower)) return true;
+  for (final RegExp pattern in [
+    RegExp(r'\b(\d{1,2})\s*(?:yo|y\.?\s*/?\s*o\.?|years?\s+old|anos|años)\b'),
+    RegExp(r'(\d{1,2})\s*(?:歳|才)'),
+    RegExp(r'\b(?:age|aged|edad)\s*[:=]?\s*(\d{1,2})\b'),
+  ]) {
+    for (final RegExpMatch match in pattern.allMatches(lower)) {
+      final int? age = int.tryParse(match.group(1) ?? '');
+      if (age != null && age < 18) return true;
+    }
+  }
+  return false;
+}
+
+/// Whether [text] (a tag, kink, title or description)
+/// carries a minor signal. [prose] restricts bare
+/// child/kid-style words to tags/kinks only.
+bool hasMinorSignal(String text, {bool prose = false}) {
+  if (hasUnder18AgeSignal(text)) return true;
+  if (_minorJapanese.any(text.contains)) return true;
+  final Set<String> tokens = _tokens(text);
+  return tokens.any((prose ? _minorProseTokens : _minorTagTokens).contains);
+}
+
+/// Whether [text] carries a sexual-context signal.
+bool hasSexualSignal(String text) {
+  if (_sexualJapanese.any(text.contains)) return true;
+  return _tokens(text).any(_sexualTokens.contains);
+}
+
+/// Whether a single tag/kink is itself a prohibited
+/// sexual-minor signal (for the Block button: it confirms
+/// the content is already prohibited instead of offering
+/// an editable blacklist entry).
+bool isProhibitedTag(String tag) => hasMinorSignal(tag);
+
+/// Whether [post] from [host] is prohibited sexual-minor
+/// content. Scoped to Pixiv (general + R-18 share the
+/// pixiv.net host) and F-List, per Okami's rule; safe
+/// Pixiv works with a minor character and no sexual
+/// context are allowed.
+bool postIsProhibited({required String host, required PostSummary post}) {
+  final bool pixiv = isPixivHost(host);
+  final bool fList = isFListHost(host);
+  if (!pixiv && !fList) return false;
+  final List<String> tags = post.allTags.toList();
+  final String description = post is Post ? post.description : '';
+  final bool minor =
+      tags.any((tag) => hasMinorSignal(tag)) ||
+      hasMinorSignal(description, prose: true);
+  if (!minor) return false;
+  if (post.rating == Rating.e) return true;
+  if (fList) return true;
+  return tags.any(hasSexualSignal) || hasSexualSignal(description);
+}
+
+/// Whether an F-List character profile (kinks in
+/// Fave/Yes/Maybe plus apparent age) is prohibited. A
+/// kink listed under "No" is a refusal, not sexual
+/// content, and never counts here.
+bool fListProfileIsProhibited({
+  required Iterable<String> kinkTags,
+  String apparentAge = '',
+}) {
+  if (kinkTags.any((tag) => hasMinorSignal(tag))) return true;
+  final String age = apparentAge.trim();
+  if (age.isEmpty) return false;
+  if (hasMinorSignal(age)) return true;
+  final int? years = int.tryParse(
+    RegExp(r'\d{1,3}').firstMatch(age)?.group(0) ?? '',
+  );
+  return years != null && years < 18;
+}

@@ -285,8 +285,22 @@ class _UserProfileActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     ValueNotifier<Traits> traits = context.watch<Client>().traits;
-    String userTag = 'user:${user.id}';
-    bool blocked = traits.value.denylist.contains(userTag);
+    // Block is a local denylist entry (never written to a
+    // Pixiv account: no verified block endpoint, and the
+    // standing rule keeps filters in the app). The canonical
+    // form is `user:!<id>`; the legacy `user:<id>` this menu
+    // used to write and a hand-written `user:<name>` count as
+    // blocked too, and unblocking removes every form. Sources
+    // whose profiles carry no numeric id (id 0) block by name
+    // instead of sharing a useless `user:0`.
+    final Set<String> blockForms = {
+      if (user.id > 0) ...['user:!${user.id}', 'user:${user.id}'],
+      if (user.name.trim().isNotEmpty) 'user:${user.name.trim().toLowerCase()}',
+    };
+    final String userTag = user.id > 0
+        ? 'user:!${user.id}'
+        : 'user:${user.name.trim().toLowerCase()}';
+    bool blocked = traits.value.denylist.any(blockForms.contains);
     final String host = context.read<Client>().identity.host;
     // SoFurry profiles live at /u/<handle>; the generic
     // /users/<name> shape 404s there (Okami 2026-12-09).
@@ -341,7 +355,9 @@ class _UserProfileActions extends StatelessWidget {
           value: () {
             if (blocked) {
               traits.value = traits.value.copyWith(
-                denylist: traits.value.denylist.toList()..remove(userTag),
+                denylist: traits.value.denylist
+                    .where((entry) => !blockForms.contains(entry))
+                    .toList(),
               );
             } else {
               traits.value = traits.value.copyWith(

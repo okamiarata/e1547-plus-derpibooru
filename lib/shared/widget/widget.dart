@@ -6,6 +6,7 @@ export 'autocomplete.dart';
 export 'bubble.dart';
 export 'button.dart';
 export 'card.dart';
+export 'comic_view_mode.dart';
 export 'checkbox.dart';
 export 'content_marks.dart';
 export 'date.dart';

@@ -239,7 +239,18 @@ class _YerfArtistPoolPageState extends State<YerfArtistPoolPage> {
   late YerfArtistPool _pool = widget.pool;
   List<Post>? _posts;
   Object? _error;
-  bool _reader = true;
+  ComicViewMode _mode = ComicViewMode.vertical;
+
+  Future<void> _loadMode() async {
+    final ComicViewMode mode = await loadComicViewMode();
+    if (mounted) setState(() => _mode = mode);
+  }
+
+  void _setMode(ComicViewMode mode) {
+    setState(() => _mode = mode);
+    saveComicViewMode(mode);
+  }
+
   bool _started = false;
   CancelToken? _cancelToken;
   int _generation = 0;
@@ -247,6 +258,7 @@ class _YerfArtistPoolPageState extends State<YerfArtistPoolPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _loadMode();
     if (_started) return;
     _started = true;
     _load();
@@ -329,11 +341,6 @@ class _YerfArtistPoolPageState extends State<YerfArtistPoolPage> {
               pages: posts,
             ),
           ),
-          IconButton(
-            icon: Icon(_reader ? Icons.grid_view : Icons.auto_stories),
-            tooltip: _reader ? 'Grid' : 'Pool reader',
-            onPressed: () => setState(() => _reader = !_reader),
-          ),
         ],
       ),
       body: _error != null
@@ -383,121 +390,27 @@ class _YerfArtistPoolPageState extends State<YerfArtistPoolPage> {
                 Expanded(
                   child: posts.isEmpty
                       ? const Center(child: Text('This artist has no posts.'))
-                      : _reader
-                      ? ListView.builder(
-                          itemCount: posts.length,
-                          itemBuilder: (context, i) {
-                            final Post post = posts[i];
-                            // Reader pages are large: sample/full, never the
-                            // small gallery thumbnail stretched wide.
-                            final String? url =
-                                post.sample ?? post.file ?? post.preview;
-                            return InkWell(
-                              onTap: () => pushPostListDetailGallery(
-                                context,
+                      : Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                              child: ComicViewModeSelector(
+                                mode: _mode,
+                                onChanged: _setMode,
+                              ),
+                            ),
+                            Expanded(
+                              child: PoolPostsView(
                                 posts: posts,
-                                initialIndex: i,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  if (url != null)
-                                    MediaKindOverlay(
-                                      kind: postMediaKind(post),
-                                      prominentVideo: true,
-                                      child: Image.network(
-                                        url,
-                                        fit: BoxFit.contain,
-                                        headers: mediaHttpHeaders(url),
-                                        errorBuilder: (_, _, _) => Icon(
-                                          mediaKindIcon(postMediaKind(post)),
-                                          size: 64,
-                                        ),
-                                      ),
-                                    )
-                                  else
-                                    Icon(
-                                      mediaKindIcon(postMediaKind(post)),
-                                      size: 64,
-                                    ),
-                                  if (post.description.trim().isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.all(12),
-                                      child: Text(
-                                        post.description.split('\n').first,
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            );
-                          },
-                        )
-                      : GridView.builder(
-                          padding: const EdgeInsets.all(12),
-                          gridDelegate:
-                              const SliverGridDelegateWithMaxCrossAxisExtent(
-                                maxCrossAxisExtent: 220,
-                                childAspectRatio: 0.72,
-                                crossAxisSpacing: 12,
-                                mainAxisSpacing: 12,
-                              ),
-                          itemCount: posts.length,
-                          itemBuilder: (context, i) {
-                            final Post post = posts[i];
-                            return Card(
-                              clipBehavior: Clip.antiAlias,
-                              child: InkWell(
-                                onTap: () => pushPostListDetailGallery(
+                                mode: _mode,
+                                onTapPost: (i) => pushPostListDetailGallery(
                                   context,
                                   posts: posts,
                                   initialIndex: i,
                                 ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      child: MediaKindOverlay(
-                                        kind: postMediaKind(post),
-                                        child: post.preview == null
-                                            ? Center(
-                                                child: Icon(
-                                                  mediaKindIcon(
-                                                    postMediaKind(post),
-                                                  ),
-                                                ),
-                                              )
-                                            : Image.network(
-                                                post.preview!,
-                                                fit: BoxFit.cover,
-                                                width: double.infinity,
-                                                headers: mediaHttpHeaders(
-                                                  post.preview!,
-                                                ),
-                                                errorBuilder: (_, _, _) =>
-                                                    Center(
-                                                      child: Icon(
-                                                        mediaKindIcon(
-                                                          postMediaKind(post),
-                                                        ),
-                                                      ),
-                                                    ),
-                                              ),
-                                      ),
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.all(8),
-                                      child: Text(
-                                        post.description.split('\n').first,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ],
-                                ),
                               ),
-                            );
-                          },
+                            ),
+                          ],
                         ),
                 ),
               ],

@@ -1,4 +1,5 @@
 import 'package:e1547/post/post.dart';
+import 'package:e1547/tag/tag.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../_support/posts.dart';
@@ -302,6 +303,40 @@ void main() {
       expect(post.isDeniedBy(['username:tester']), true);
       expect(post.isDeniedBy(['user:!5']), true);
       expect(post.isDeniedBy(['user:someone']), false);
+    });
+
+    test('user with a bare numeric id matches the uploader id', () {
+      // Block used to save `user:<id>` while the filter
+      // compared it to the uploader name, so a blocked Pixiv
+      // user (numeric id, display name) kept showing
+      // (Okami 2026-12-12). The legacy form must match too.
+      final post = samplePost(uploaderId: 4242, uploaderName: 'Artist');
+      expect(post.isDeniedBy(['user:4242']), true);
+      expect(post.isDeniedBy(['uploader:4242']), true);
+      expect(post.isDeniedBy(['user:4243']), false);
+      expect(post.isDeniedBy(['user:artist']), true);
+    });
+
+    test('a kink tag with a comma in parens is one tag', () {
+      // Okami 2026-12-12: the F-List tag About split
+      // `custom fetish:(Underage, Characters)` into two
+      // rows and Block never matched. The whole parenthesised
+      // value is one token, and every saved form denies a
+      // post carrying the normalised kink tag.
+      expect(splitTagTokens('custom_fetish:(Underage, Characters) wolf'), [
+        'custom_fetish:(Underage, Characters)',
+        'wolf',
+      ]);
+      expect(TagMap('custom_fetish:(Underage, Characters)').length, 1);
+      final post = samplePost(
+        tags: {
+          'general': ['underage_characters'],
+        },
+      );
+      expect(post.isDeniedBy(['custom_fetish:(Underage, Characters)']), true);
+      expect(post.isDeniedBy(['kink:underage_characters']), true);
+      expect(post.isDeniedBy(['underage_characters']), true);
+      expect(post.isDeniedBy(['custom_fetish:(Anal Sex)']), false);
     });
 
     test('a hash only starts a comment after a space', () {

@@ -515,6 +515,9 @@ class FeedCategoryDropdown extends StatelessWidget {
         value,
     ];
     return DropdownButtonFormField<String>(
+      // Narrow phones: without this the selected row
+      // overflows the dialog (191px at 360 wide).
+      isExpanded: true,
       key: ValueKey<String>('feed-category-$keySuffix-${value.name}'),
       initialValue: value.name,
       decoration: InputDecoration(

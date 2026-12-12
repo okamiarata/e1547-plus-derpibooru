@@ -130,11 +130,30 @@ abstract final class FurAffinityWebExecutor {
         readyScript: desktopReadyScript,
       );
     } else {
+      // Poll past a bot challenge before reading: onPageFinished
+      // fires for the challenge page itself, so reading at once
+      // returned the interstitial and Fimfiction search failed
+      // on the phone even though the WebView route ran
+      // (2026-12-12). A managed challenge solves itself in a
+      // few seconds and reloads into the real page; wait for
+      // the markers to clear (bounded), then read. If it never
+      // clears, the challenge HTML itself is returned and the
+      // caller reports exactly that.
       const String script =
           '''
         (async () => {
           const post = (value) => ${PhilomenaWebExecutor.channelName}.postMessage(value);
+          const challenged = () => {
+            const html = document.documentElement.innerHTML.toLowerCase();
+            return html.indexOf('challenge-platform') !== -1 ||
+              html.indexOf('cf-challenge') !== -1 ||
+              html.indexOf('_cf_chl') !== -1 ||
+              document.title.toLowerCase().indexOf('just a moment') !== -1;
+          };
           try {
+            for (let i = 0; i < 40 && challenged(); i++) {
+              await new Promise((resolve) => setTimeout(resolve, 500));
+            }
             post('html:' + document.documentElement.outerHTML);
           } catch (e) {
             post('error:' + e);

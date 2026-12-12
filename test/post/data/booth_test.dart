@@ -421,6 +421,31 @@ void main() {
     expect(json.headers['sec-fetch-site'], 'same-origin');
     expect(adapter.requests.first.headers['sec-fetch-site'], 'same-site');
   });
+  test('wish list Dio 401 resolves via WebView reader', () async {
+    final _FakeAdapter adapter = _FakeAdapter([
+      ((options) => true, (_) => _html('unauthorized', status: 401)),
+    ]);
+    final Dio dio = Dio(BaseOptions(baseUrl: 'https://booth.pm'))
+      ..httpClientAdapter = adapter;
+    final WebsiteDocumentReader? previous = websiteDocumentReader;
+    websiteDocumentReader = ({required host, required url}) async {
+      if (url.contains('.json')) {
+        return '<html><body><pre>{&quot;items&quot;:[{&quot;id&quot;:222,'
+            '&quot;name&quot;:&quot;Web stand&quot;,&quot;price&quot;:'
+            '&quot;100 JPY&quot;,&quot;is_adult&quot;:false,'
+            '&quot;shop&quot;:{&quot;name&quot;:&quot;S&quot;,'
+            '&quot;url&quot;:&quot;https://sake-n.booth.pm/&quot;},'
+            '&quot;thumbnail_image_urls&quot;:[&quot;https://booth.pximg.net/a.jpg&quot;]}],'
+            '&quot;pagination&quot;:{}}</pre></body></html>';
+      }
+      return '<meta name="csrf-token" content="tok">';
+    };
+    addTearDown(() => websiteDocumentReader = previous);
+    final List<Post> posts = await boothWishListPosts(dio, page: 1);
+    expect(posts.single.id, 222);
+    expect(posts.single.isFavorited, isTrue);
+  });
+
   test('multi-image item is a pool of its images', () {
     final Map<String, Object?> item = {
       'name': 'Set',

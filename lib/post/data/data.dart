@@ -23,6 +23,7 @@ export 'philomena_desktop.dart';
 export 'philomena_web.dart';
 export 'pixiv.dart';
 export 'post.dart';
+export 'prohibited_content.dart';
 export 'query.dart';
 export 'reddit.dart';
 export 'sofurry.dart';

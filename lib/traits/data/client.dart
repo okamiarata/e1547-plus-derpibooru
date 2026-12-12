@@ -33,6 +33,10 @@ class TraitsClient extends TraitsRepository with ChangeNotifier {
       if (request == null) return; // assuming the identity was deleted
       result = await add(request);
     }
+    // Pixiv general/R-18 share one denylist: heal a pair
+    // desynced before mirroring existed (a block saved in
+    // one variant must hide the user in the other).
+    result = await syncPixivDenylist(id) ?? result;
     _traits = result;
     _subscription = stream.listen(_onChanged);
     notifyListeners();

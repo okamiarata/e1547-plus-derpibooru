@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/feed.dart';
 
@@ -209,12 +210,31 @@ const PixivFeedVariant _allVariant = PixivFeedVariant(
   '',
 );
 
+/// Pixiv user ids blocked in a local denylist: the
+/// canonical `user:!<id>` Block form and the legacy
+/// `user:<id>` it used to write.
+Set<int> pixivBlockedUserIds(Iterable<String> denylist) => {
+  for (final String entry in denylist)
+    if (RegExp(r'^user:!?\d+$').hasMatch(entry.trim().toLowerCase()))
+      int.parse(
+        entry
+            .trim()
+            .toLowerCase()
+            .replaceFirst('user:', '')
+            .replaceFirst('!', ''),
+      ),
+};
+
 /// Feed items from a stacc activity JSON payload (HAR
 /// 2026-12-10): timeline order, status type/poster, illust
 /// title/thumbnail. One item per artwork, deduped.
+/// Activity by a locally blocked user ([blockedUserIds],
+/// the shared Pixiv general/R-18 denylist) is dropped, so
+/// Block hides the user in the feed as in Gallery.
 List<FeedItem> pixivFeedItemsFromJson(
   Map<String, dynamic> json, {
   PixivFeedVariant variant = _allVariant,
+  Set<int> blockedUserIds = const {},
 }) {
   final Map<String, dynamic> stacc = _map(json['stacc']);
   final Map<String, dynamic> illusts = _map(stacc['illust']);
@@ -229,9 +249,41 @@ List<FeedItem> pixivFeedItemsFromJson(
   final Set<int> seen = {};
   void addStatus(Map<String, dynamic> status) {
     final int illustId = int.tryParse('${status['ref_illust'] ?? ''}') ?? 0;
-    if (illustId <= 0 || !seen.add(illustId)) return;
+    if (illustId <= 0 || seen.contains(illustId)) return;
     final Map<String, dynamic> illust = _map(illusts['$illustId']);
+    // Blocked author: the poster of an add_illust status is
+    // the author; an illust author id, when served, covers
+    // bookmark activity by someone else too.
+    final int posterUserId = int.tryParse('${status['post_user'] ?? ''}') ?? 0;
+    final int illustUserId =
+        int.tryParse(
+          '${illust['user_id'] ?? illust['userId'] ?? illust['author_id'] ?? ''}',
+        ) ??
+        0;
+    if (blockedUserIds.contains(posterUserId) ||
+        blockedUserIds.contains(illustUserId)) {
+      seen.add(illustId);
+      return;
+    }
     final String title = (illust['title'] as String?)?.trim() ?? '';
+    // Hard prohibited category (Okami, 2026-12-12): a
+    // minor signal in the title/tags with an R-18
+    // restriction or sexual signal never paints in feeds.
+    final String tagText = switch (illust['tags']) {
+      final List<dynamic> list => list.join(' '),
+      final Map<dynamic, dynamic> map => map.keys.join(' '),
+      final String text => text,
+      _ => '',
+    };
+    final int restrict =
+        int.tryParse('${illust['x_restrict'] ?? illust['restrict'] ?? ''}') ??
+        0;
+    if ((hasMinorSignal(title, prose: true) || hasMinorSignal(tagText)) &&
+        (restrict > 0 || hasSexualSignal(title) || hasSexualSignal(tagText))) {
+      seen.add(illustId);
+      return;
+    }
+    seen.add(illustId);
     final Map<String, dynamic> urls = _map(illust['url']);
     final String? image =
         (urls['240'] as String?) ??
@@ -297,14 +349,128 @@ Future<List<FeedItem>> fetchPixivFeed({
   required Map<String, String>? headers,
   Dio? dio,
   PixivFeedVariant variant = _allVariant,
-}) => pixivFamilyGate(
-  () => _fetchPixivFeed(headers: headers, dio: dio, variant: variant),
-);
+  Set<int> blockedUserIds = const {},
+}) => pixivFamilyGate(() async {
+  try {
+    return await _fetchPixivFeed(
+      headers: headers,
+      dio: dio,
+      variant: variant,
+      blockedUserIds: blockedUserIds,
+    );
+  } on PixivChallengeException {
+    // Dio stayed walled even signed (phone 2026-12-12,
+    // after the §64/§65 ladder) while Gallery Pixiv works
+    // with the same session: read stacc in the hidden
+    // WebView instead, whose cookie store holds the
+    // captured session and whose clearance is live — the
+    // same fallback FurAffinity/Fimfiction reads use.
+    // Nothing is auto-saved; a WebView challenge rethrows
+    // the honest bot-check error.
+    final List<FeedItem>? items = await _fetchPixivFeedWebView(
+      variant: variant,
+      blockedUserIds: blockedUserIds,
+    );
+    if (items != null && items.isNotEmpty) return items;
+    rethrow;
+  }
+});
+
+/// stacc through the hidden WebView: page shell for
+/// unify_token/tt/max_sid, then the activity JSON document
+/// (rendered as text), parsed with the same parser.
+Future<List<FeedItem>?> _fetchPixivFeedWebView({
+  required PixivFeedVariant variant,
+  Set<int> blockedUserIds = const {},
+}) async {
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader == null) return null;
+  try {
+    final String html = await reader(
+      host: 'www.pixiv.net',
+      url: '$pixivBaseUrl${variant.path}?mode=unify',
+    );
+    if (html.isEmpty || isPixivChallengeHtml(html)) return null;
+    final ({String token, String tt, String sid})? shell =
+        pixivStaccShellTokens(html);
+    if (shell == null) {
+      final List<FeedItem> items = pixivFeedItemsFromHtml(html);
+      return items.isEmpty ? null : items;
+    }
+    final String activityPath = variant.path == '/stacc'
+        ? '/stacc/my/home/all/activity'
+        : variant.path;
+    final String document = await reader(
+      host: 'www.pixiv.net',
+      url:
+          '$pixivBaseUrl$activityPath/${shell.sid}/.json'
+          '?mode=unify&unify_token=${Uri.encodeQueryComponent(shell.token)}'
+          '&tt=${Uri.encodeQueryComponent(shell.tt)}',
+    );
+    final Map<String, dynamic>? json = pixivJsonFromDocument(document);
+    if (json == null) return null;
+    final List<FeedItem> items = pixivFeedItemsFromJson(
+      json,
+      variant: variant,
+      blockedUserIds: blockedUserIds,
+    );
+    return items.isEmpty ? null : items;
+  } on Object {
+    return null;
+  }
+}
+
+/// unify_token/tt/max_sid from a stacc shell page, or null.
+({String token, String tt, String sid})? pixivStaccShellTokens(String html) {
+  final String? token = RegExp(
+    r'unify_token["'
+    "'"
+    r']?\s*[:=]\s*["'
+    "'"
+    r']([^"'
+    "'"
+    r']+)',
+  ).firstMatch(html)?.group(1);
+  final String? tt = RegExp(
+    r'name="tt"[^>]*value="([^"]*)"',
+  ).firstMatch(html)?.group(1);
+  final String? sid = RegExp(
+    r'max_sid["'
+    "'"
+    r']?\s*[:=]\s*["'
+    "'"
+    r']?(\d+)',
+  ).firstMatch(html)?.group(1);
+  if (token == null || tt == null || sid == null) return null;
+  return (token: token, tt: tt, sid: sid);
+}
+
+/// JSON object rendered as a browser document (activity
+/// `.json` opened top-level shows in a `<pre>`), or null.
+Map<String, dynamic>? pixivJsonFromDocument(String document) {
+  String text = document
+      .replaceAll(RegExp(r'<[^>]+>'), '')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&#39;', "'")
+      .trim();
+  final int start = text.indexOf('{');
+  final int end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  text = text.substring(start, end + 1);
+  try {
+    final Object? decoded = jsonDecode(text);
+    return decoded is Map ? _map(decoded) : null;
+  } on FormatException {
+    return null;
+  }
+}
 
 Future<List<FeedItem>> _fetchPixivFeed({
   required Map<String, String>? headers,
   Dio? dio,
   PixivFeedVariant variant = _allVariant,
+  Set<int> blockedUserIds = const {},
 }) async {
   final bool signed = hasPixivSession(headers);
   final bool guestOk = variant.id == 'everyone';
@@ -442,26 +608,10 @@ Future<List<FeedItem>> _fetchPixivFeed({
     '$pixivBaseUrl${variant.path}?mode=unify',
   );
   final String html = page.data?.toString() ?? '';
-  final String? token = RegExp(
-    r'unify_token["'
-    "'"
-    r']?\s*[:=]\s*["'
-    "'"
-    r']([^"'
-    "'"
-    r']+)',
-  ).firstMatch(html)?.group(1);
-  final String? tt = RegExp(
-    r'name="tt"[^>]*value="([^"]*)"',
-  ).firstMatch(html)?.group(1);
-  final String? sid = RegExp(
-    r'max_sid["'
-    "'"
-    r']?\s*[:=]\s*["'
-    "'"
-    r']?(\d+)',
-  ).firstMatch(html)?.group(1);
-  if (token == null || tt == null || sid == null) {
+  final ({String token, String tt, String sid})? shell = pixivStaccShellTokens(
+    html,
+  );
+  if (shell == null) {
     final List<FeedItem> items = pixivFeedItemsFromHtml(html);
     if (items.isNotEmpty) return items;
     throw PixivException(
@@ -477,9 +627,9 @@ Future<List<FeedItem>> _fetchPixivFeed({
       ? '/stacc/my/home/all/activity'
       : variant.path;
   final Response response = await getWithFallback(
-    '$pixivBaseUrl$activityPath/$sid/.json'
-    '?mode=unify&unify_token=${Uri.encodeQueryComponent(token)}'
-    '&tt=${Uri.encodeQueryComponent(tt)}',
+    '$pixivBaseUrl$activityPath/${shell.sid}/.json'
+    '?mode=unify&unify_token=${Uri.encodeQueryComponent(shell.token)}'
+    '&tt=${Uri.encodeQueryComponent(shell.tt)}',
   );
   final Object? data = response.data;
   final Map<String, dynamic> json = data is Map
@@ -487,8 +637,22 @@ Future<List<FeedItem>> _fetchPixivFeed({
       : data is String
       ? _map(jsonDecode(data))
       : const {};
-  final List<FeedItem> items = pixivFeedItemsFromJson(json, variant: variant);
+  final List<FeedItem> unfiltered = pixivFeedItemsFromJson(
+    json,
+    variant: variant,
+  );
+  final List<FeedItem> items = blockedUserIds.isEmpty
+      ? unfiltered
+      : pixivFeedItemsFromJson(
+          json,
+          variant: variant,
+          blockedUserIds: blockedUserIds,
+        );
   if (items.isEmpty) {
+    // Everything served was by blocked users: an honest
+    // empty feed. The HTML fallback carries no author, so
+    // it would resurrect exactly those works.
+    if (unfiltered.isNotEmpty) return items;
     // Combine old and new: keep the HTML parse as fallback.
     final List<FeedItem> htmlItems = pixivFeedItemsFromHtml(html);
     if (htmlItems.isNotEmpty) return htmlItems;
