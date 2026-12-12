@@ -39,6 +39,15 @@ void main() {
       expect(fListGallerySearchQuery('type:image stolas'), '(name: (stolas))');
       expect(fListGallerySearchQuery('type:video stolas'), isNull);
       expect(fListGallerySearchQuery(''), '');
+      // §133: kink chip quoted with sentence period.
+      expect(
+        fListGallerySearchQuery('custom_fetish:"(Canon characters.)"'),
+        '(custom_fetish: (Canon characters))',
+      );
+      expect(
+        fListGallerySearchQuery('custom fetish:(Canon characters.)'),
+        '(custom_fetish: (Canon characters))',
+      );
     });
 
     test('favorites query and bookmark ids parse', () {
@@ -117,6 +126,29 @@ void main() {
           'error': '',
         }),
         isEmpty,
+      );
+    });
+
+    test('no-results error is an honest empty (§133)', () {
+      expect(
+        fListGalleryCharacterIds({
+          'listing': [],
+          'total': 0,
+          'error': 'No results found. Roll again.',
+        }),
+        isEmpty,
+      );
+      expect(
+        fListCharacterPoolsFromSearch({
+          'listing': [],
+          'total': 0,
+          'error': 'No results found. Roll again.',
+        }).pools,
+        isEmpty,
+      );
+      expect(
+        () => fListGalleryCharacterIds({'error': 'You must log in'}),
+        throwsUnsupportedError,
       );
     });
 

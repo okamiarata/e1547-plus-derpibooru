@@ -370,10 +370,12 @@ Future<String?> showFanboxSearch(
 /// FANBOX home (Okami 2026-12-11): follows load by default
 /// when the account already follows creators — no need to tap
 /// Add first — with the search bar on top and three predefined
-/// sections as columns: Follows, New (the followed home's
-/// newest posts) and Recommended users. Wide layouts show the
-/// three columns side by side; narrow ones tab between them,
-/// Follows first. Every user opens their full profile
+/// sections as columns: Follows (real account follows),
+/// Subscribed (local FluffyHoof subscriptions, their own
+/// section — never mixed into Follows, phone 2026-12-12),
+/// New (the followed home's newest posts) and Recommended
+/// users. Wide layouts show the columns side by side; narrow
+/// ones tab between them, Follows first. Every user opens their full profile
 /// ([FanboxCreatorPage]: Posts/Plan/Shop).
 class FanboxHomeBody extends StatefulWidget {
   const FanboxHomeBody({
@@ -385,9 +387,9 @@ class FanboxHomeBody extends StatefulWidget {
   final Future<void> Function(String url, String title)? onSubscribe;
 
   /// Creators subscribed locally in FluffyHoof (the normal
-  /// Feeds subscriptions): they belong in this dedicated
-  /// section too, not only in the merged stream (phone
-  /// 2026-12-11: subscribed users showed only outside).
+  /// Feeds subscriptions): they get their own Subscribed
+  /// section here, never mixed into the account Follows
+  /// (phone 2026-12-12).
   final Future<List<FanboxCreator>> Function()? loadSubscribedCreators;
   final Widget Function(BuildContext context, FeedItem item)?
   readerContentBuilder;
@@ -398,6 +400,7 @@ class FanboxHomeBody extends StatefulWidget {
 class FanboxHomeBodyState extends State<FanboxHomeBody> {
   final TextEditingController _searchController = TextEditingController();
   List<FanboxCreator> _following = const [];
+  List<FanboxCreator> _subscribed = const [];
   List<FanboxCreator> _recommended = const [];
   List<FeedItem> _newPosts = const [];
   String? _followingError;
@@ -411,6 +414,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
   bool _loading = true;
   bool _searching = false;
   final Set<String> _followedIds = {};
+  final Set<String> _subscribedIds = {};
 
   @override
   void initState() {
@@ -431,38 +435,32 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
   Future<void> refresh() async {
     if (mounted) setState(() => _loading = true);
     final Map<String, String>? headers = await fanboxSessionHeaders(context);
-    // Local subscriptions paint first and merge into Follows:
-    // subscribing in the app must show here even while the
-    // FANBOX-account follows cannot load (no FANBOX cookie).
+    // Local subscriptions paint first, in their own
+    // Subscribed section: subscribing in the app must show
+    // here even while the FANBOX-account follows cannot
+    // load (no FANBOX cookie), but they are not follows
+    // and never stand in for them (phone 2026-12-12).
     List<FanboxCreator> subscribed = const [];
     try {
       subscribed = await widget.loadSubscribedCreators?.call() ?? const [];
     } on Object catch (_) {
       subscribed = const [];
     }
-    if (subscribed.isNotEmpty) {
-      _following = subscribed;
-      _followedIds.addAll(subscribed.map((c) => c.creatorId));
-      if (mounted) setState(() {});
-    }
+    _subscribed = subscribed;
+    _subscribedIds
+      ..clear()
+      ..addAll(subscribed.map((c) => c.creatorId));
+    if (mounted) setState(() {});
     try {
-      final List<FanboxCreator> api = await fetchFanboxFollowing(
-        headers: headers,
-      );
-      final Set<String> apiIds = {for (final c in api) c.creatorId};
-      _following = [
-        ...api,
-        for (final FanboxCreator c in subscribed)
-          if (!apiIds.contains(c.creatorId)) c,
-      ];
-      _followedIds.addAll(_following.map((c) => c.creatorId));
+      _following = await fetchFanboxFollowing(headers: headers);
+      _followedIds
+        ..clear()
+        ..addAll(_following.map((c) => c.creatorId));
       _followingError = null;
     } on Object catch (e) {
-      _following = subscribed;
-      // Subscribed creators are shown; the account-follows
-      // failure only blocks the column when nothing local
-      // can stand in for it.
-      _followingError = subscribed.isEmpty ? '$e' : null;
+      _following = const [];
+      _followedIds.clear();
+      _followingError = '$e';
     }
     if (mounted) setState(() {});
     try {
@@ -597,8 +595,16 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
     ),
   );
 
-  Widget _creatorTile(FanboxCreator c) {
-    final bool followed = c.isFollowed || _followedIds.contains(c.creatorId);
+  Widget _creatorTile(FanboxCreator c, {bool localSubscription = false}) {
+    final bool followed =
+        localSubscription ||
+        _subscribedIds.contains(c.creatorId) ||
+        c.isFollowed ||
+        _followedIds.contains(c.creatorId);
+    final bool subscribed =
+        localSubscription ||
+        (_subscribedIds.contains(c.creatorId) &&
+            !_followedIds.contains(c.creatorId));
     return ListTile(
       leading: c.iconUrl == null
           ? const Icon(Icons.person)
@@ -616,7 +622,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       trailing: followed
           ? Chip(
               avatar: const Icon(Icons.check, size: 16),
-              label: Text(c.userId.isEmpty ? 'Subscribed' : 'Following'),
+              label: Text(subscribed ? 'Subscribed' : 'Following'),
             )
           : FilledButton.tonal(
               onPressed: () => _follow(c),
@@ -647,35 +653,36 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
   /// One followed user in Follows: the user, plus their
   /// categories (Posts and the rest: Plan, Shop) opening the
   /// full profile straight into that section.
-  Widget _followTile(FanboxCreator c) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _creatorTile(c),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
-        child: Wrap(
-          spacing: 8,
-          children: [
-            ActionChip(
-              avatar: const Icon(Icons.article, size: 16),
-              label: const Text('Posts'),
-              onPressed: () => _openCreator(c),
+  Widget _followTile(FanboxCreator c, {bool localSubscription = false}) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _creatorTile(c, localSubscription: localSubscription),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
+            child: Wrap(
+              spacing: 8,
+              children: [
+                ActionChip(
+                  avatar: const Icon(Icons.article, size: 16),
+                  label: const Text('Posts'),
+                  onPressed: () => _openCreator(c),
+                ),
+                ActionChip(
+                  avatar: const Icon(Icons.volunteer_activism, size: 16),
+                  label: const Text('Plan'),
+                  onPressed: () => _openCreator(c, tab: 1),
+                ),
+                ActionChip(
+                  avatar: const Icon(Icons.shopping_bag, size: 16),
+                  label: const Text('Shop'),
+                  onPressed: () => _openCreator(c, tab: 2),
+                ),
+              ],
             ),
-            ActionChip(
-              avatar: const Icon(Icons.volunteer_activism, size: 16),
-              label: const Text('Plan'),
-              onPressed: () => _openCreator(c, tab: 1),
-            ),
-            ActionChip(
-              avatar: const Icon(Icons.shopping_bag, size: 16),
-              label: const Text('Shop'),
-              onPressed: () => _openCreator(c, tab: 2),
-            ),
-          ],
-        ),
-      ),
-    ],
-  );
+          ),
+        ],
+      );
 
   /// Manage follows: the followed users in one list, each
   /// opening their full profile. No unfollow route was
@@ -718,11 +725,9 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                           '@${c.creatorId}'
                           '${c.hasAdultContent ? ' · NSFW' : ''}',
                         ),
-                        trailing: Chip(
-                          avatar: const Icon(Icons.check, size: 16),
-                          label: Text(
-                            c.userId.isEmpty ? 'Subscribed' : 'Following',
-                          ),
+                        trailing: const Chip(
+                          avatar: Icon(Icons.check, size: 16),
+                          label: Text('Following'),
                         ),
                         onTap: () {
                           Navigator.of(dialogContext).pop();
@@ -794,6 +799,19 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       ),
   ];
 
+  List<Widget> _subscribedChildren() => [
+    for (final FanboxCreator c in _subscribed)
+      _followTile(c, localSubscription: true),
+    if (_subscribed.isEmpty && !_loading)
+      const ListTile(
+        title: Text('No subscribed creators yet'),
+        subtitle: Text(
+          'Subscribe to a creator and they will show here, '
+          'separate from your FANBOX follows.',
+        ),
+      ),
+  ];
+
   List<Widget> _newChildren() => [
     if (_newError != null)
       _errorTile('New FANBOX posts could not load', _newError!),
@@ -814,7 +832,9 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
         subtitle: Text(_recommendedError!),
       ),
     for (final FanboxCreator c in _recommended)
-      if (!_followedIds.contains(c.creatorId)) _creatorTile(c),
+      if (!_followedIds.contains(c.creatorId) &&
+          !_subscribedIds.contains(c.creatorId))
+        _creatorTile(c),
     if (_recommended.isEmpty && _recommendedError == null && !_loading)
       const ListTile(title: Text('No recommended users')),
   ];
@@ -950,7 +970,8 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                   ],
                 )
               : LayoutBuilder(
-                  builder: (context, constraints) => constraints.maxWidth >= 900
+                  builder: (context, constraints) =>
+                      constraints.maxWidth >= 1200
                       ? Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -966,6 +987,13 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                               ),
                             ),
                             const VerticalDivider(width: 1),
+                            Expanded(
+                              child: _column(
+                                'Subscribed',
+                                _subscribedChildren(),
+                              ),
+                            ),
+                            const VerticalDivider(width: 1),
                             Expanded(child: _column('New', _newChildren())),
                             const VerticalDivider(width: 1),
                             Expanded(
@@ -977,12 +1005,14 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                           ],
                         )
                       : DefaultTabController(
-                          length: 3,
+                          length: 4,
                           child: Column(
                             children: [
                               const TabBar(
+                                isScrollable: true,
                                 tabs: [
                                   Tab(text: 'Follows'),
+                                  Tab(text: 'Subscribed'),
                                   Tab(text: 'New'),
                                   Tab(text: 'Recommended users'),
                                 ],
@@ -1001,6 +1031,10 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                                         ),
                                         label: const Text('Manage follows'),
                                       ),
+                                    ),
+                                    _column(
+                                      'Subscribed',
+                                      _subscribedChildren(),
                                     ),
                                     _column('New', _newChildren()),
                                     _column(

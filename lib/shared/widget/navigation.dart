@@ -1,4 +1,5 @@
 import 'package:collection/collection.dart';
+import 'package:e1547/shared/widget/skeletons.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -185,10 +186,16 @@ class RouterDrawer extends StatelessWidget {
       );
     }
 
-    return Drawer(
-      child: PrimaryScrollController(
-        controller: ScrollController(),
-        child: ListView(children: children),
+    // The drawer is local chrome (user header, sections):
+    // a page skeleton (profile loading, §132 BOOTH) must
+    // never skeletonize it — it paints immediately even
+    // while the page read is still running or fails.
+    return Skeleton.keep(
+      child: Drawer(
+        child: PrimaryScrollController(
+          controller: ScrollController(),
+          child: ListView(children: children),
+        ),
       ),
     );
   }

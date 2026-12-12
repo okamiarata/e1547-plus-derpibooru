@@ -53,6 +53,12 @@ void main() {
         captureUrlsForHost('https://booth.pm'),
         captureUrlsForHost('https://www.pixiv.net'),
       );
+      // §135: FANBOX's own capture is family too, or a
+      // guest FANBOXSESSID lights the check early.
+      expect(
+        captureUrlsForHost('https://www.fanbox.cc'),
+        captureUrlsForHost('https://www.pixiv.net'),
+      );
     });
 
     test('the WebView current URL is added when it differs', () {

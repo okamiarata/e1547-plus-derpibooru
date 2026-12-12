@@ -136,6 +136,12 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   // Whether the manual save tap is already running.
   bool _saving = false;
 
+  // §135: the check lights only once the page finished
+  // loading AND proves signed in — FANBOX lit it on a
+  // blank still-loading page (meta marker present before
+  // content), and the harvest raced the sign-in.
+  bool _pageFinished = false;
+
   // Web Storage session entries from the last readiness
   // probe (SPA Custom Hosts such as FurTrack keep the login
   // there, not in cookies). Saved only on the manual tap.
@@ -210,7 +216,16 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             unawaited(controller.loadRequest(upgraded));
             return NavigationDecision.prevent;
           },
-          onPageFinished: (String url) => unawaited(_refreshReadiness(url)),
+          onPageStarted: (String url) {
+            _pageFinished = false;
+            if (mounted && _sessionReady) {
+              setState(() => _sessionReady = false);
+            }
+          },
+          onPageFinished: (String url) {
+            _pageFinished = true;
+            unawaited(_refreshReadiness(url));
+          },
         ),
       );
     if (!widget.useDefaultUserAgent) {
@@ -272,7 +287,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     // outerHTML is heavy and serializes the FANBOX
     // isLoggedIn meta marker with &quot; quotes, which kept
     // the save check opaque on the signed-in home.
-    if (isPixivHost(_targetHost) || isBoothHost(_targetHost)) {
+    if (isPixivHost(_targetHost) ||
+        isBoothHost(_targetHost) ||
+        isFanboxHost(_targetHost)) {
       try {
         final Object probe = await controller.runJavaScriptReturningResult(
           pixivFamilyCaptureProbeScript,
@@ -440,7 +457,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         if (!mounted) return;
       }
 
-      if (isPixivHost(host) || isBoothHost(host)) {
+      if (isPixivHost(host) || isBoothHost(host) || isFanboxHost(host)) {
         // Chips and check share one proof for the service
         // being captured (see pixivFamilyCaptureStatus).
         final status = pixivFamilyCaptureStatus(
@@ -460,7 +477,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             cookies: byName,
             pageHtml: html,
           );
-        } else if (isPixivHost(host) || isBoothHost(host)) {
+        } else if (isPixivHost(host) ||
+            isBoothHost(host) ||
+            isFanboxHost(host)) {
           ready = pixivFamilyServiceCaptureReady(
             service: widget.pixivFamilyService,
             cookies: byName,
@@ -542,6 +561,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
               !isFurAffinityChallengeHtml(html);
         }
       }
+      ready = ready && _pageFinished;
       if (mounted && ready != _sessionReady) {
         setState(() => _sessionReady = ready);
       }
@@ -577,7 +597,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       // Warn once; saving anyway stays possible (Pixiv-only
       // use is legitimate), nothing auto-saves or closes.
       if (widget.pixivFamilyService == 'pixiv' &&
-          (isPixivHost(_targetHost) || isBoothHost(_targetHost)) &&
+          (isPixivHost(_targetHost) ||
+              isBoothHost(_targetHost) ||
+              isFanboxHost(_targetHost)) &&
           (!_familyStatus.fanbox || !_familyStatus.booth)) {
         final String missing = [
           if (!_familyStatus.fanbox) 'FANBOX',
@@ -678,7 +700,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
                 ],
               ),
             ),
-          if (isPixivHost(_targetHost) || isBoothHost(_targetHost))
+          if (isPixivHost(_targetHost) ||
+              isBoothHost(_targetHost) ||
+              isFanboxHost(_targetHost))
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Wrap(
@@ -689,12 +713,18 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
                     ('FANBOX', _familyStatus.fanbox),
                     ('BOOTH', _familyStatus.booth),
                   ])
+                    // §135: the page being signed in is not a
+                    // saved session. Nothing reads "signed
+                    // in" until the check button saves it;
+                    // before that it is only ready to save.
                     Chip(
                       avatar: Icon(
-                        done ? Icons.check_circle : Icons.circle_outlined,
+                        done ? Icons.schedule_outlined : Icons.circle_outlined,
                         size: 18,
                       ),
-                      label: Text(done ? '$label signed in' : '$label pending'),
+                      label: Text(
+                        done ? '$label ready to save' : '$label pending',
+                      ),
                     ),
                 ],
               ),
@@ -853,7 +883,11 @@ List<String> captureUrlsForHost(String host, {String? currentUrl}) {
   final String origin = originUri.scheme == 'http'
       ? originUri.replace(scheme: 'https').toString()
       : originUri.toString();
-  if (isPixivHost(host) || isBoothHost(host)) {
+  // §135: FANBOX's own identity too — without it its
+  // capture fell to "any session cookie present", a guest
+  // FANBOXSESSID lit the check before sign-in finished,
+  // and the saved guest session left Follows locked.
+  if (isPixivHost(host) || isBoothHost(host) || isFanboxHost(host)) {
     // Login lives on accounts.pixiv.net, the session is read
     // on www.pixiv.net; harvest both or a signed-in capture
     // can still miss PHPSESSID. Order matters (later entries

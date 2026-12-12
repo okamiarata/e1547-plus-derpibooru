@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -533,6 +534,67 @@ void main() {
     expect(await boothShopUser(dio, shop: 'okamiarata'), isNull);
   });
 
+  test('Favorites hanging Dio+WebView times out honestly (§132)', () async {
+    final Dio dio = Dio(BaseOptions(baseUrl: 'https://booth.pm'))
+      ..httpClientAdapter = _HangingAdapter();
+    final WebsiteDocumentReader? previous = websiteDocumentReader;
+    int reads = 0;
+    websiteDocumentReader = ({required host, required url}) {
+      reads++;
+      return Completer<String>().future;
+    };
+    addTearDown(() => websiteDocumentReader = previous);
+    final Stopwatch clock = Stopwatch()..start();
+    await expectLater(
+      boothWishListPosts(
+        dio,
+        page: 1,
+        budget: const Duration(milliseconds: 300),
+      ),
+      throwsA(
+        isA<BoothException>().having(
+          (e) => e.message,
+          'message',
+          contains('took too long'),
+        ),
+      ),
+    );
+    expect(clock.elapsed, lessThan(const Duration(seconds: 2)));
+    // One WebView read only: the JSON document itself.
+    expect(reads, 1);
+  });
+
+  test('profile hanging Dio+WebView times out honestly (§132)', () async {
+    final Dio dio = Dio(BaseOptions(baseUrl: 'https://booth.pm'))
+      ..httpClientAdapter = _HangingAdapter();
+    final WebsiteDocumentReader? previous = websiteDocumentReader;
+    websiteDocumentReader = ({required host, required url}) =>
+        Completer<String>().future;
+    addTearDown(() => websiteDocumentReader = previous);
+    await expectLater(
+      boothShopUser(
+        dio,
+        shop: 'sake-n',
+        budget: const Duration(milliseconds: 300),
+      ),
+      throwsA(
+        isA<BoothException>().having(
+          (e) => e.message,
+          'message',
+          contains('took too long'),
+        ),
+      ),
+    );
+    // Own profile still resolves instead of hanging.
+    final User? own = await boothShopUser(
+      dio,
+      shop: 'okamiarata',
+      own: true,
+      budget: const Duration(milliseconds: 300),
+    );
+    expect(own?.name, 'okamiarata');
+  });
+
   test('multi-image item is a pool of its images', () {
     final Map<String, Object?> item = {
       'name': 'Set',
@@ -589,6 +651,18 @@ class _FakeAdapter implements HttpClientAdapter {
     }
     return _html('not found', status: 404);
   }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _HangingAdapter implements HttpClientAdapter {
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) => Completer<ResponseBody>().future;
 
   @override
   void close({bool force = false}) {}

@@ -70,4 +70,35 @@ void main() {
     expect(find.text('real'), findsOneWidget);
     expect(skeletons(find.text('real')), findsNothing);
   });
+
+  testWidgets('drawer paints inside a page skeleton (§132)', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NavigationProvider(
+          destinations: [
+            NamedRouterDrawerDestination(
+              name: 'Home section',
+              path: '/',
+              builder: (context) => const SizedBox(),
+            ),
+          ],
+          drawerHeader: (context) => const Text('Local user'),
+          child: const SkeletonPage(
+            child: Scaffold(drawer: RouterDrawer(), body: Text('ghost page')),
+          ),
+        ),
+      ),
+    );
+    final ScaffoldState scaffold = tester.state(find.byType(Scaffold));
+    scaffold.openDrawer();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Local user'), findsOneWidget);
+    expect(find.text('Home section'), findsOneWidget);
+    // Kept out of the skeleton: Skeleton.keep wraps the
+    // drawer, so its local chrome paints as-is.
+    expect(find.byWidgetPredicate((w) => w is Skeleton), findsWidgets);
+    expect(skeletons(find.text('ghost page')), findsOneWidget);
+  });
 }

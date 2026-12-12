@@ -28,11 +28,11 @@ class TagCard extends StatelessWidget {
   /// spaces included).
   final String? searchTag;
 
-  /// F-List kink/gender/sexuality chips (Okami 2026-12-12,
-  /// §101): tapping opens the tag About — Block, Subscribe
-  /// and Save live there, and the kinks are needed exactly
-  /// for that — instead of searching. The About title still
-  /// searches [searchTag], and Block canonicalizes it.
+  /// Fiction character kink/gender/sexuality chips only
+  /// (Okami 2026-12-12 §126/§134): tapping opens the tag
+  /// About with Search in Gallery (source selector). In
+  /// Gallery this stays false: a tag tap searches directly
+  /// in the current source, About on long-press.
   final bool aboutOnTap;
 
   @override
@@ -71,14 +71,10 @@ class TagCard extends StatelessWidget {
                       ),
               ),
             ),
-      onLongPress: () => showTagSearchPrompt(
-        context: context,
-        tag: aboutOnTap ? (searchTag ?? tag) : tag,
-      ),
-      onSecondaryTap: () => showTagSearchPrompt(
-        context: context,
-        tag: aboutOnTap ? (searchTag ?? tag) : tag,
-      ),
+      onLongPress: () =>
+          showTagSearchPrompt(context: context, tag: searchTag ?? tag),
+      onSecondaryTap: () =>
+          showTagSearchPrompt(context: context, tag: searchTag ?? tag),
       icon: icon,
       child: Text(label ?? tagToTitle(tag), overflow: TextOverflow.ellipsis),
     );

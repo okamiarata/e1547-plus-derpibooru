@@ -73,7 +73,9 @@ Future<void> showTagSearchPrompt({
             mainAxisSize: MainAxisSize.min,
             children: [
               if (canSearch) TagSearchActions(tag: tag),
-              TagGallerySearchAction(tag: tag),
+              // §134: the source selector is Fiction-only;
+              // in Gallery the tag already searches here.
+              if (!canSearch) TagGallerySearchAction(tag: tag),
               TagListActions(tag: tag),
               ContentMarkButtons(
                 host: context.read<Client>().identity.host,
@@ -150,7 +152,7 @@ class TagSearchInfoChild extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (canSearch) TagSearchActions(tag: tag),
-            TagGallerySearchAction(tag: tag),
+            if (!canSearch) TagGallerySearchAction(tag: tag),
             TagListActions(tag: tag),
             ContentMarkButtons(
               host: context.read<Client>().identity.host,

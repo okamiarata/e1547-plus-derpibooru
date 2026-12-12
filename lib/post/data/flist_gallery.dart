@@ -73,7 +73,7 @@ String? fListGallerySearchQuery(String tags) {
     caseSensitive: false,
   ).firstMatch(joined);
   if (artist != null) {
-    final String name = artist.group(1)!.replaceAll('_', ' ').trim();
+    final String name = fListNormalizeSearchWords(artist.group(1)!);
     return '(name: (${_escapeFListName(name)}))';
   }
   final RegExpMatch? profileField = RegExp(
@@ -84,15 +84,15 @@ String? fListGallerySearchQuery(String tags) {
     final String field = profileField.group(1)!.toLowerCase() == 'gender'
         ? 'gender'
         : 'orientation';
-    final String words = profileField.group(2)!.replaceAll('_', ' ').trim();
+    final String words = fListNormalizeSearchWords(profileField.group(2)!);
     return '($field: (${_escapeFListName(words)}))';
   }
   final RegExpMatch? kink = RegExp(
-    r'^(?:kink|custom[ _]fetish):\s*\(?(.+?)\)?$',
+    r'^(?:kink|custom[ _]fetish):\s*\"?\(?(.+?)\)?\"?$',
     caseSensitive: false,
   ).firstMatch(joined);
   if (kink != null) {
-    final String words = kink.group(1)!.replaceAll('_', ' ').trim();
+    final String words = fListNormalizeSearchWords(kink.group(1)!);
     return '(custom_fetish: (${_escapeFListName(words)}))';
   }
   if (joined.contains(':') || joined.contains('(')) return joined;
@@ -101,6 +101,34 @@ String? fListGallerySearchQuery(String tags) {
 
 String _escapeFListName(String name) =>
     name.replaceAllMapped(RegExp(r'[:()]'), (match) => '\\${match.group(0)}');
+
+/// Kink/name words as the site stores them (§133): a kink
+/// chip from a character profile can arrive quoted with a
+/// sentence period — `custom fetish:"(Canon characters.)"`
+/// — and searching that verbatim answered the site's
+/// "No results found. Roll again." Strip surrounding
+/// quotes/parens and the trailing period, collapse spaces.
+String fListNormalizeSearchWords(String words) {
+  String out = words.replaceAll('_', ' ').trim();
+  while (out.startsWith('"') || out.startsWith("'")) {
+    out = out.substring(1).trim();
+  }
+  while (out.endsWith('"') || out.endsWith("'")) {
+    out = out.substring(0, out.length - 1).trim();
+  }
+  if (out.startsWith('(') && out.endsWith(')')) {
+    out = out.substring(1, out.length - 1).trim();
+  }
+  out = out.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (out.endsWith('.')) out = out.substring(0, out.length - 1).trim();
+  return out;
+}
+
+/// The site's empty-search answer rides in the `error`
+/// field ("No results found. Roll again.", phone
+/// 2026-12-12): that is an honest empty, not a failure.
+bool fListIsNoResultsError(String error) =>
+    error.toLowerCase().contains('no results');
 
 /// Canonical local Block tag for an F-List kink search tag,
 /// or null for anything else: `custom_fetish:(Underage,
@@ -114,7 +142,7 @@ String _escapeFListName(String name) =>
 /// F-List account.
 String? fListCanonicalBlockTag(String tag) {
   final RegExpMatch? match = RegExp(
-    r'^(?:kink|custom[ _]fetish):\s*\(?(.+?)\)?$',
+    r'^(?:kink|custom[ _]fetish):\s*\"?\(?(.+?)\)?\"?$',
     caseSensitive: false,
   ).firstMatch(tag.trim());
   if (match == null) return null;
@@ -414,7 +442,7 @@ List<String> fListGalleryCharacterIds(Object? rawData) {
   final Object? data = fListDecodeJson(rawData);
   if (data is! Map) return const [];
   final String error = '${data['error'] ?? ''}'.trim();
-  if (error.isNotEmpty) {
+  if (error.isNotEmpty && !fListIsNoResultsError(error)) {
     throw UnsupportedError('F-List search failed: $error');
   }
   final Object? rawListing = data['listing'];
@@ -715,7 +743,7 @@ List<FListCharacterPool> fListCharacterPoolsFromPosts(List<Post> posts) {
     );
   }
   final String error = '${data['error'] ?? ''}'.trim();
-  if (error.isNotEmpty) {
+  if (error.isNotEmpty && !fListIsNoResultsError(error)) {
     throw UnsupportedError('F-List search failed: $error');
   }
   final Object? rawListing = data['listing'];

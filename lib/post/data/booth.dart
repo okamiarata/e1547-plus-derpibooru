@@ -7,6 +7,7 @@
 /// there is no second BOOTH parser.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -923,32 +924,55 @@ Future<User?> boothShopUser(
   required String shop,
   bool own = false,
   CancelToken? cancelToken,
+  Duration budget = boothSignedInBudget,
 }) async {
+  // One total deadline shared by Dio and the WebView
+  // fallback (§132): the profile skeleton sat loading on
+  // the phone when each phase waited out its own timeout
+  // in the hidden-WebView queue.
+  final Stopwatch clock = Stopwatch()..start();
+  Duration remaining() {
+    final Duration left = budget - clock.elapsed;
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  bool timedOut = false;
   try {
+    final Duration dioPhase = remaining() ~/ 2;
     final String html = await boothHtmlGet(
       dio,
       boothShopItemsUrl(shop),
       cancelToken: cancelToken,
-    );
+      timeout: dioPhase,
+    ).timeout(dioPhase);
     final User? user = boothUserFromShopHtml(html, shop: shop);
     if (user != null) return user;
+  } on TimeoutException {
+    timedOut = true;
   } on Object {
     // Fall through to the WebView / own profile below.
   }
   final WebsiteDocumentReader? reader = websiteDocumentReader;
-  if (reader != null) {
+  if (reader != null && remaining() > Duration.zero) {
     try {
       final String html = await reader(
         host: '$shop.booth.pm',
         url: boothShopItemsUrl(shop),
-      );
+      ).timeout(remaining());
       final User? user = boothUserFromShopHtml(html, shop: shop);
       if (user != null) return user;
+    } on TimeoutException {
+      timedOut = true;
     } on Object {
       // Honest error / own profile below.
     }
   }
-  if (!own) return null;
+  if (!own) {
+    if (timedOut || remaining() == Duration.zero) {
+      throw _boothTimeoutException('profile');
+    }
+    return null;
+  }
   return User(
     id: 0,
     name: shop,
@@ -1017,6 +1041,7 @@ Future<String> boothHtmlGet(
   bool guest = false,
   String? referer,
   String? csrfToken,
+  Duration? timeout,
 }) async {
   final Uri? uri = Uri.tryParse(url);
   final bool json = uri?.path.endsWith('.json') ?? false;
@@ -1028,6 +1053,8 @@ Future<String> boothHtmlGet(
       cancelToken: cancelToken,
       options: Options(
         responseType: ResponseType.plain,
+        receiveTimeout: timeout,
+        sendTimeout: timeout,
         headers: {
           'Accept-Language': 'en-US,en;q=0.9',
           'Accept': json
@@ -1087,6 +1114,7 @@ Future<Object?> boothJsonGet(
   CancelToken? cancelToken,
   String? referer,
   String? csrfToken,
+  Duration? timeout,
 }) async {
   final String body = await boothHtmlGet(
     dio,
@@ -1094,6 +1122,7 @@ Future<Object?> boothJsonGet(
     cancelToken: cancelToken,
     referer: referer,
     csrfToken: csrfToken,
+    timeout: timeout,
   );
   try {
     return jsonDecode(body);
@@ -1106,57 +1135,99 @@ Future<Object?> boothJsonGet(
   }
 }
 
+/// Total budget for a signed-in BOOTH read (Favorites,
+/// profile): Dio phase + WebView fallback share one
+/// deadline, so the grid/profile skeleton always resolves
+/// to items or an honest error (§132, phone 2026-12-12:
+/// Favorites and profile sat loading after §124 mounted
+/// the WebView fallback — two Dio reads plus two queued
+/// WebView reads, each with its own long timeout and no
+/// total bound, looked infinite).
+const Duration boothSignedInBudget = Duration(seconds: 40);
+
+BoothException _boothTimeoutException(String what) => BoothException(
+  'BOOTH $what took too long to answer. Check your '
+  'connection, or reconnect the BOOTH website session '
+  '(its own link in Edit account), then try again.',
+);
+
 /// The signed-in wish list (Favorites): the JSON is an XHR
 /// from the wish_lists page carrying that page's CSRF
 /// token (HAR booth-my-likes); asking for it bare answered
 /// HTTP 401 on the phone (2026-12-11 night). Read the page
-/// first, then the JSON in the HAR shape.
+/// first, then the JSON in the HAR shape — all inside one
+/// total [budget] shared with the WebView fallback.
 Future<List<Post>> boothWishListPosts(
   Dio dio, {
   required int page,
   CancelToken? cancelToken,
+  Duration budget = boothSignedInBudget,
 }) async {
   const String wishListsUrl = 'https://accounts.booth.pm/wish_lists';
+  final Stopwatch clock = Stopwatch()..start();
+  Duration remaining() {
+    final Duration left = budget - clock.elapsed;
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  BoothException? dioError;
   try {
+    // Dio gets at most half the budget; the WebView
+    // fallback keeps the rest instead of starting after
+    // two full receive timeouts.
+    final Duration dioPhase = remaining() ~/ 2;
     final String html = await boothHtmlGet(
       dio,
       wishListsUrl,
       cancelToken: cancelToken,
-    );
+      timeout: dioPhase,
+    ).timeout(dioPhase);
+    final Duration jsonPhase = remaining() ~/ 2;
     final Object? json = await boothJsonGet(
       dio,
       'https://accounts.booth.pm/wish_list_name_items.json?page=$page',
       cancelToken: cancelToken,
       referer: wishListsUrl,
       csrfToken: boothCsrfToken(html),
-    );
+      timeout: jsonPhase,
+    ).timeout(jsonPhase);
     return boothPostsFromItemListJson(json, favorited: true);
-  } on BoothException {
-    // Dio 401 even with the saved session (phone
-    // 2026-12-12, after the §72 CSRF shape): read the wish
-    // list in the hidden WebView, whose cookie store holds
-    // the captured BOOTH session, parsing the real JSON
-    // document. Nothing auto-saves; a WebView login page
-    // rethrows the honest sign-in error.
-    final List<Post>? posts = await _boothWishListWebView(page);
-    if (posts != null) return posts;
-    rethrow;
+  } on BoothException catch (e) {
+    dioError = e;
+  } on TimeoutException {
+    dioError = _boothTimeoutException('Favorites');
   }
+  if (cancelToken?.isCancelled ?? false) throw dioError;
+  // Dio 401 even with the saved session (phone
+  // 2026-12-12, after the §72 CSRF shape): read the wish
+  // list in the hidden WebView, whose cookie store holds
+  // the captured BOOTH session, parsing the real JSON
+  // document. One read only (§132): the JSON document
+  // itself proves the session — a login page parses to
+  // no JSON — so the CSRF page pre-read only doubled the
+  // queued WebView wait. Nothing auto-saves.
+  final List<Post>? posts = await _boothWishListWebView(
+    page,
+    timeout: remaining(),
+  );
+  if (posts != null) return posts;
+  if (remaining() == Duration.zero) {
+    throw _boothTimeoutException('Favorites');
+  }
+  throw dioError;
 }
 
-Future<List<Post>?> _boothWishListWebView(int page) async {
+Future<List<Post>?> _boothWishListWebView(
+  int page, {
+  required Duration timeout,
+}) async {
   final WebsiteDocumentReader? reader = websiteDocumentReader;
-  if (reader == null) return null;
+  if (reader == null || timeout <= Duration.zero) return null;
   try {
-    final String html = await reader(
-      host: 'accounts.booth.pm',
-      url: 'https://accounts.booth.pm/wish_lists',
-    );
-    if (html.isEmpty || boothCsrfToken(html) == null) return null;
     final String document = await reader(
       host: 'accounts.booth.pm',
       url: 'https://accounts.booth.pm/wish_list_name_items.json?page=$page',
-    );
+    ).timeout(timeout);
     final Object? json = boothJsonFromDocument(document);
     if (json == null) return null;
     return boothPostsFromItemListJson(json, favorited: true);

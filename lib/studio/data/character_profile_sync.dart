@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
+import 'package:e1547/post/data/flist_gallery.dart'
+    show fListIsNoResultsError, fListNormalizeSearchWords;
 import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:e1547/shared/data/dio.dart';
 import 'package:e1547/shared/data/sha256.dart';
@@ -1281,11 +1283,11 @@ const String fListSearchEndpoint =
 String fListSearchQuery(String query) {
   final String trimmed = query.trim();
   final RegExpMatch? kink = RegExp(
-    r'^(?:kink|custom_fetish):\s*\(?(.+?)\)?$',
+    r'^(?:kink|custom[ _]fetish):\s*\"?\(?(.+?)\)?\"?$',
     caseSensitive: false,
   ).firstMatch(trimmed);
   if (kink != null) {
-    final String words = kink.group(1)!.replaceAll('_', ' ').trim();
+    final String words = fListNormalizeSearchWords(kink.group(1)!);
     final String escaped = words.replaceAllMapped(
       RegExp(r'[:()]'),
       (match) => '\\${match.group(0)}',
@@ -1369,7 +1371,9 @@ FListSearchResultsPage parseFListSearchJson(
     );
   }
   final String error = _fListJsonText(json['error']);
-  if (error.isNotEmpty) {
+  // "No results found. Roll again." is the site's empty
+  // answer (§133), not a failure: honest empty page.
+  if (error.isNotEmpty && !fListIsNoResultsError(error)) {
     throw CharacterProfileSyncException('F-List search failed: $error');
   }
   final List<dynamic> listing = _fListJsonList(json['listing']);

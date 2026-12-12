@@ -15,14 +15,12 @@ class _DetailTag {
     required this.category,
     this.label,
     this.searchTag,
-    this.aboutOnTap = false,
   });
 
   final String tag;
   final String category;
   final String? label;
   final String? searchTag;
-  final bool aboutOnTap;
 }
 
 class TagDisplay extends StatefulWidget {
@@ -128,9 +126,12 @@ class _TagDisplayState extends State<TagDisplay> {
     final bool isFList = isFListHost(host);
     for (final MapEntry<String, List<String>> entry in post.tags.entries) {
       for (final String tag in entry.value) {
-        // §101: enriched F-List kink/gender/sexuality tags
-        // open their About on tap (Block/Subscribe/Save),
-        // with the searchable field form as the About tag.
+        // §134: in Gallery a tag tap searches directly in
+        // the current source as always; the About (Block/
+        // Subscribe/Save) stays on long-press, with the
+        // searchable field form as the About tag. Search
+        // in Gallery with source selector is Fiction-only
+        // (§126).
         final bool fListProfileTag =
             isFList &&
             (entry.key == TagCategory.general.name ||
@@ -152,7 +153,6 @@ class _TagDisplayState extends State<TagDisplay> {
                 : isCustomHost
                 ? customHostTagSearchTag(entry.key, tag)
                 : null,
-            aboutOnTap: fListProfileTag,
           ),
         );
       }
@@ -168,7 +168,6 @@ class _TagDisplayState extends State<TagDisplay> {
             category: TagCategory.gender.name,
             label: gender,
             searchTag: 'gender:$tag',
-            aboutOnTap: true,
           ),
         );
       }
@@ -181,7 +180,6 @@ class _TagDisplayState extends State<TagDisplay> {
             category: TagCategory.sexuality.name,
             label: sexuality,
             searchTag: 'sexuality:$tag',
-            aboutOnTap: true,
           ),
         );
       }
@@ -200,7 +198,6 @@ class _TagDisplayState extends State<TagDisplay> {
               category: TagCategory.general.name,
               label: '$list: $kink',
               searchTag: 'custom_fetish:($kink)',
-              aboutOnTap: true,
             ),
           );
         }
@@ -215,7 +212,6 @@ class _TagDisplayState extends State<TagDisplay> {
               tag: tag.tag,
               label: tag.label,
               searchTag: tag.searchTag,
-              aboutOnTap: tag.aboutOnTap,
               category: category,
               icon: denylist.contains(tag.tag)
                   ? Icons.block
