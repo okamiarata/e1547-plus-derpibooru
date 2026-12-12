@@ -70,8 +70,17 @@ mirror can only answer as guest, and its request explicitly
 carries no cookie), the favorite toggle is www-only with no
 fallback, and a Dio interceptor strips the cookie from every
 other host (mirror, login subdomain, media, linked sites).
-Whether plain Dio reaches either host from a phone, and
-whether the captured session survives the wall, is still a
+
+Phone 2026-12-11: www answered HTTP 403 to the bare Dio
+reads (Favorites and the like toggle) while the mirror
+served guest pages — the FurAffinity lesson. Reads now go
+in the HAR browser-navigation shape (Accept, Accept-Language,
+same-origin Referer, sec-fetch-*; the toggle in its ajax
+shape from the artwork page), the agent is the captured
+WebView agent or a browser agent (never the app agent), and
+a walled signed www attempt retries once with the
+transport/clearance cookies stripped, keeping only the
+session. Whether that passes www from the phone is still a
 phone test.
 
 ## Media, rating, pagination
@@ -132,11 +141,14 @@ verbatim keyword search, sequentially.
 
 ## Limits
 
-Comments, votes, pools, forum, wiki, flags, reports, upload
+Comments, votes, forum, wiki, flags, reports, upload
 and post editing are not available in the app for this source
 and are guarded with readable errors; the drawer sections
-that stay visible (Pools, Wiki / Tags, Forum) show their
-guarded empty states, upload targets never include a
+that stay visible (Wiki / Tags, Forum) show their
+guarded empty states. Pools are the site's Collection
+(Comic) folders (HAR 2026-12-11): the Pools page lists own
+folders plus folders of artists on the Comic index
+(typeid=8), and a folder opens as `user:<name> folder:<id>`. upload targets never include a
 WildDream identity, and the Timeline reads followed tags
 through the keyword search above. User lists do not exist
 (search works by `user:` instead), and a user with no works

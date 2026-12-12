@@ -55,8 +55,9 @@ const Set<String> pixivSessionCookieNames = {'PHPSESSID'};
 
 /// The Pixiv family (Okami 2026-12-11): Pixiv, FANBOX,
 /// pixivision and BOOTH all sign in with the Pixiv account,
-/// so they share ONE saved session and never ask for a
-/// separate login. Each service still mints its own session
+/// so they share ONE saved session — but each service
+/// still needs its own sign-in visit with that account
+/// (Okami 2026-12-11) before its cookie exists. Each service still mints its own session
 /// cookie on its own domain after that sign-in
 /// (`PHPSESSID` on pixiv.net, `FANBOXSESSID` on fanbox.cc,
 /// the plaza session on booth.pm; pixivision reads public
@@ -126,8 +127,14 @@ Set<String> pixivFamilySessionCookieNamesForHost(String host) {
 
 /// The `Cookie` header value the family jar may send to
 /// [host], or null when it holds nothing for that host.
-/// Non-session cookies (Cloudflare transport) only travel
-/// to pixiv.net, the host that minted them.
+/// To pixiv.net only the session and the Cloudflare
+/// transport cookies travel: the family jar also carries
+/// whatever FANBOX/BOOTH/accounts set during their own
+/// sign-ins, and replaying those foreign cookies to
+/// pixiv.net is a challenged fingerprint (phone
+/// 2026-12-11: drawer said Pixiv did not answer while
+/// Gallery ajax and likes worked through the retry
+/// ladder). Other hosts get only their own session.
 String? pixivFamilyCookieHeader(Map<String, String>? headers, String host) {
   final Map<String, String> jar = _parseCookieHeader(
     _storedCookieHeader(headers),
@@ -138,7 +145,7 @@ String? pixivFamilyCookieHeader(Map<String, String>? headers, String host) {
   final List<String> pairs = [
     for (final MapEntry<String, String> entry in jar.entries)
       if (allowed.contains(entry.key) ||
-          (pixiv && !pixivFamilySessionCookieNames.contains(entry.key)))
+          (pixiv && pixivTransportCookieNames.contains(entry.key)))
         '${entry.key}=${entry.value}',
   ];
   return pairs.isEmpty ? null : pairs.join('; ');
@@ -147,6 +154,31 @@ String? pixivFamilyCookieHeader(Map<String, String>? headers, String host) {
 /// Whether the family jar holds a session for [host].
 bool hasPixivFamilySession(Map<String, String>? headers, String host) =>
     pixivFamilyCookieHeader(headers, host) != null;
+
+/// Per-service sign-in state of a Pixiv-family capture in
+/// progress, from the cookies the WebView currently holds.
+/// Same account, separate sign-ins (Okami 2026-12-11):
+/// signing in on Pixiv alone mints no FANBOX/BOOTH cookie —
+/// each service must be opened and signed in on itself with
+/// that same Pixiv account before saving, or its home stays
+/// locked (phone capture 1000115687). Pixiv counts only its
+/// signed shape; FANBOX/BOOTH count their own cookie.
+({bool pixiv, bool fanbox, bool booth}) pixivFamilyCaptureStatus(
+  Map<String, String> cookies,
+) => (
+  pixiv: isSignedPixivSessionCookieValue(cookies['PHPSESSID']),
+  fanbox: (cookies['FANBOXSESSID'] ?? '').isNotEmpty,
+  booth: boothSessionCookieNames.any(
+    (name) => (cookies[name] ?? '').isNotEmpty,
+  ),
+);
+
+/// FANBOX's own home: where its sign-in (with the same Pixiv
+/// account) happens during the family capture.
+const String fanboxHomeUrl = 'https://www.fanbox.cc/';
+
+/// BOOTH's own home, same idea as [fanboxHomeUrl].
+const String boothHomeUrl = 'https://booth.pm/';
 
 const String pixivChallengeHelp =
     'Pixiv answered with a bot check instead of content. '
@@ -272,6 +304,28 @@ bool hasPixivSession(Map<String, String>? headers) =>
 /// Pixiv's www had issued no clearance of its own, so the saved
 /// one could only have come from the accounts harvest).
 const Set<String> pixivTransportCookieNames = {'cf_clearance', '__cf_bm'};
+
+/// Browser agent for Pixiv reads with no captured WebView
+/// agent: the app agent with browser-shaped headers is a
+/// contradiction Cloudflare answers with a bot check (the
+/// WildDream/BOOTH lesson, phone 2026-12-11).
+const String pixivBrowserUserAgent =
+    'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36';
+
+/// Only the signed `PHPSESSID` from [header], or null. The
+/// family jar also carries every non-session cookie the
+/// capture harvested (accounts/FANBOX/BOOTH origins), and
+/// all of them travel to pixiv.net today; a stale one can
+/// be the challenged fingerprint even after the Cloudflare
+/// transport strip (Pixiv feed Mine/Following bot check,
+/// phone 2026-12-11). Last signed retry before giving up;
+/// the stored jar is never rewritten from this alone.
+String? pixivSessionOnlyCookieHeader(String? header) {
+  final String? session = _parseCookieHeader(header)['PHPSESSID'];
+  if (!isSignedPixivSessionCookieValue(session)) return null;
+  return 'PHPSESSID=$session';
+}
 
 /// [header] without the Cloudflare transport cookies, or null
 /// when it carries none (nothing to strip). The session cookie
@@ -503,6 +557,42 @@ bool pixivCaptureSessionReady({
   final String? userId = pixivLoggedInUserId(pageHtml);
   if (userId != null) return userId == sessionUserId;
   return true;
+}
+
+/// Whether one Pixiv-family service's OWN capture is ready:
+/// same Pixiv account, distinct session per service (Okami
+/// 2026-12-11: FANBOX/BOOTH get their own website-session
+/// link, not Pixiv's). Pixiv keeps its signed-cookie proof;
+/// FANBOX/BOOTH need their own session cookie on their own
+/// page, with no login/password form or bot check in front.
+/// A Pixiv PHPSESSID alone never proves FANBOX/BOOTH.
+bool pixivFamilyServiceCaptureReady({
+  required String service,
+  required Map<String, String> cookies,
+  required String pageHtml,
+  String? pageUrl,
+}) {
+  if (service == 'pixiv') {
+    return pixivCaptureSessionReady(cookies: cookies, pageHtml: pageHtml);
+  }
+  final String host = Uri.tryParse(pageUrl ?? '')?.host.toLowerCase() ?? '';
+  final String lower = pageHtml.toLowerCase();
+  if (isPixivChallengeHtml(pageHtml) ||
+      lower.contains('signup-form') ||
+      lower.contains('login-form') ||
+      lower.contains('type="password"') ||
+      lower.contains("type='password'")) {
+    return false;
+  }
+  return switch (service) {
+    'fanbox' =>
+      (cookies['FANBOXSESSID'] ?? '').isNotEmpty &&
+          (host == 'fanbox.cc' || host.endsWith('.fanbox.cc')),
+    'booth' =>
+      boothSessionCookieNames.any((name) => (cookies[name] ?? '').isNotEmpty) &&
+          (host == 'booth.pm' || host.endsWith('.booth.pm')),
+    _ => false,
+  };
 }
 
 /// The CSRF token (`api.token` in `#__NEXT_DATA__`) a Pixiv page

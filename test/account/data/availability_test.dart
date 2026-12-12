@@ -686,6 +686,53 @@ void main() {
       dio.close();
     });
 
+    test('challenged home but private bookmarks ajax proves '
+        'the session', () async {
+      // Phone 2026-12-11: drawer said Pixiv did not answer
+      // while Gallery and likes worked. The home navigation
+      // is not the ajax transport Gallery uses.
+      final List<String> requested = [];
+      final Dio dio = stubDio((options) async {
+        if (options.uri.path.contains('/illusts/bookmarks')) {
+          expect(options.uri.queryParameters['rest'], 'hide');
+          return ok(options, {
+            'error': false,
+            'body': {'works': <Object?>[], 'total': 0},
+          });
+        }
+        expect(options.extra['pixivNoGuestFallback'], isTrue);
+        return Response(
+          requestOptions: options,
+          statusCode: 403,
+          data: '<html><title>Just a moment...</title></html>',
+        );
+      }, requested);
+      final AccountClient client = accountClient(dio, pixivIdentity());
+      await client.available();
+      expect(client.pixivAvailable.value, isTrue);
+      expect(client.pixivSessionExpired.value, isFalse);
+      expect(requested.length, 2);
+      client.dispose();
+      dio.close();
+    });
+
+    test('transient probe failure leaves the last result '
+        'standing', () async {
+      final Dio dio = stubDio(
+        (options) async => throw DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionTimeout,
+        ),
+        [],
+      );
+      final AccountClient client = accountClient(dio, pixivIdentity());
+      await expectLater(client.available, throwsA(isA<DioException>()));
+      expect(client.pixivAvailable.value, isNull);
+      expect(client.pixivSessionExpired.value, isFalse);
+      client.dispose();
+      dio.close();
+    });
+
     test('guest home still reports the session expired', () async {
       final Dio dio = stubDio(
         (options) async => ok(

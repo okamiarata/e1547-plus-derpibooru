@@ -857,12 +857,39 @@ User? boothUserFromShopHtml(String html, {required String shop}) {
 bool isBoothPartialPost(Post post) =>
     post.createdAt.millisecondsSinceEpoch == 0 && post.width == 0;
 
-/// Guest HTML GET for BOOTH pages, with readable errors.
+/// Whether [html] is BOOTH's adult age-confirmation gate
+/// instead of a listing: served with HTTP 200 and no item
+/// cards when `adult=include/only` is read without the
+/// confirmation the browser flow sets — including with a
+/// saved session (phone 2026-12-11: signed in on BOOTH
+/// itself, listing still empty). Named so the caller can
+/// fall back to the safe listing instead of reporting an
+/// empty shop.
+bool isBoothAgeGateHtml(String html) {
+  if (html.contains('item-card')) return false;
+  final String lower = html.toLowerCase();
+  return lower.contains('age confirmation') ||
+      lower.contains('are you over 18') ||
+      lower.contains('over 18 years') ||
+      lower.contains('adult content') && lower.contains('confirm');
+}
+
+/// HTML GET for BOOTH pages, with readable errors. The
+/// request carries the browser navigation shape of Okami's
+/// HAR (Accept, sec-fetch-*, same-origin Referer): the bare
+/// app-agent shape answered an empty listing on the phone
+/// even signed in (2026-12-11). [guest] sends no cookie at
+/// all — the explicit empty Cookie plus the transport-retry
+/// flag keep the family interceptor from re-scoping the
+/// stored jar back in — for the public-listing fallback
+/// when the saved session itself is what BOOTH walls.
 Future<String> boothHtmlGet(
   Dio dio,
   String url, {
   CancelToken? cancelToken,
+  bool guest = false,
 }) async {
+  final bool json = Uri.tryParse(url)?.path.endsWith('.json') ?? false;
   final Response response;
   try {
     response = await dio.get(
@@ -870,10 +897,21 @@ Future<String> boothHtmlGet(
       cancelToken: cancelToken,
       options: Options(
         responseType: ResponseType.plain,
-        headers: const {
-          'Accept-Language': 'en',
-          'Accept': 'text/html,application/json',
+        headers: {
+          'Accept-Language': 'en-US,en;q=0.9',
+          'Accept': json
+              ? 'application/json, text/javascript, */*; q=0.01'
+              : 'text/html,application/xhtml+xml,application/xml;'
+                    'q=0.9,image/avif,image/webp,*/*;q=0.8',
+          'Referer': '$boothBaseUrl/',
+          'sec-fetch-dest': json ? 'empty' : 'document',
+          'sec-fetch-mode': json ? 'cors' : 'navigate',
+          'sec-fetch-site': 'same-origin',
+          if (!json) 'sec-fetch-user': '?1',
+          if (!json) 'Upgrade-Insecure-Requests': '1',
+          if (guest) 'Cookie': '',
         },
+        extra: {if (guest) 'pixivTransportRetry': true},
         validateStatus: (status) => status != null && status < 500,
       ),
     );
@@ -942,8 +980,9 @@ Future<({int count, bool wished})> boothAddToWishList(
   final String? csrf = boothCsrfToken(html);
   if (csrf == null) {
     throw const BoothException(
-      'BOOTH wish list needs sign-in. Reconnect the Pixiv '
-      'session opening BOOTH during capture, then try again.',
+      'BOOTH wish list needs sign-in. Connect the BOOTH '
+      'website session (its own link in Edit account), '
+      'then try again.',
     );
   }
   try {
@@ -963,8 +1002,8 @@ Future<({int count, bool wished})> boothAddToWishList(
     if (response.statusCode != 200) {
       throw BoothException(
         'BOOTH wish list did not answer (HTTP '
-        '${response.statusCode}). Reconnect the Pixiv '
-        'session opening BOOTH during capture.',
+        '${response.statusCode}). Reconnect the BOOTH '
+        'website session (its own link in Edit account).',
       );
     }
     final Object? decoded = jsonDecode(response.data?.toString() ?? '');
@@ -978,8 +1017,8 @@ Future<({int count, bool wished})> boothAddToWishList(
     rethrow;
   } on Object {
     throw const BoothException(
-      'BOOTH wish list did not answer. Reconnect the Pixiv '
-      'session opening BOOTH during capture.',
+      'BOOTH wish list did not answer. Reconnect the BOOTH '
+      'website session (its own link in Edit account).',
     );
   }
   throw const BoothException('BOOTH wish list did not answer.');

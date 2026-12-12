@@ -247,6 +247,27 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           host: parsed.host,
           kind: 'booth',
         );
+      case 'deviantart':
+        // Guest oEmbed detail, the same read Gallery uses
+        // without a session; the detail page then refetches
+        // through the saved DeviantArt identity when there
+        // is one (client override in Feeds), so signed-in
+        // mature content is not stuck with the guest blur.
+        final String canonical = deviantArtCanonicalUrl(parsed.id) ?? link;
+        final Response response = await client.get(
+          '$deviantArtOEmbedBase/oembed',
+          queryParameters: {'url': canonical},
+        );
+        final Map<String, dynamic> data = response.data as Map<String, dynamic>;
+        return PublicationLinkResolved(
+          post: deviantArtPostFromOEmbed(
+            data,
+            listPost: null,
+            canonicalUrl: canonical,
+          ),
+          host: parsed.host,
+          kind: 'deviantart',
+        );
       case 'reddit':
         final Post? post = await fetchRedditPostByLink(client, link);
         if (post == null) {

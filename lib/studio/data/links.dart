@@ -64,6 +64,7 @@ String uploaderSearchTag(String host, String username) =>
         isSoFurryHost(host) ||
         isDeviantArtHost(host) ||
         isTwitterHost(host) ||
+        isFListHost(host) ||
         isYerfHost(host)
     ? 'user:$username'
     : 'uploader:$username';
@@ -457,6 +458,37 @@ String postPageUrl({required Post post, required String host}) {
     final SoFurryPostRef? ref = soFurryPostRefForId(post.id);
     if (ref != null) return soFurryPostUrl(ref.submissionId);
     return soFurryBaseUrl;
+  }
+  if (isFListHost(host)) {
+    // Browse/Copy URL/Share go to the character profile:
+    // an F-List image has no page of its own, it lives on
+    // /c/<name>/ (the site opens the profile from an image).
+    // Without this branch it fell through to the site root
+    // (phone 2026-12-11), ignoring the exact profile every
+    // F-List post already carries in sources.
+    for (final String source in post.sources) {
+      final Uri? uri = Uri.tryParse(source.trim());
+      if (uri == null || !isFListHost(uri.host)) continue;
+      final List<String> segments = uri.pathSegments
+          .where((segment) => segment.isNotEmpty)
+          .toList();
+      if (segments.length == 2 && segments[0] == 'c') {
+        return 'https://www.f-list.net/c/'
+            '${Uri.encodeComponent(segments[1])}/';
+      }
+    }
+    final String? name = post.uploaderName?.trim();
+    if (name != null && name.isNotEmpty) {
+      return 'https://www.f-list.net/c/${Uri.encodeComponent(name)}/';
+    }
+    final List<String>? artist = post.tags['artist'];
+    if (artist != null && artist.isNotEmpty && artist.first.isNotEmpty) {
+      final String tagName = artist.first.replaceAll('_', ' ').trim();
+      if (tagName.isNotEmpty) {
+        return 'https://www.f-list.net/c/${Uri.encodeComponent(tagName)}/';
+      }
+    }
+    return 'https://www.f-list.net/';
   }
   if (isWildDreamHost(host)) {
     return wildDreamPostUrl(post.id);

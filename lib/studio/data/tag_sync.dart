@@ -169,6 +169,22 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
     registerTailspacePostUrl(synthetic, tailspace.url);
     return (host: 'tailspace.com', kind: 'tailspace', id: synthetic);
   }
+  // DeviantArt deviation (phone 2026-12-11): the Watch feed
+  // loaded, but its cards fell back to the embedded-browser
+  // reader because DeviantArt was missing here — the same
+  // post opens in Gallery. Register the canonical URL so
+  // the oEmbed detail and Browse/Copy keep the exact link.
+  final DeviantArtLink? deviantArt = parseDeviantArtLink(link);
+  if (deviantArt != null &&
+      deviantArt.kind == 'deviation' &&
+      deviantArt.deviationId != null) {
+    registerDeviantArtCanonicalUrl(deviantArt.deviationId!, link);
+    return (
+      host: 'deviantart.com',
+      kind: 'deviantart',
+      id: deviantArt.deviationId!,
+    );
+  }
   final FurPicLink? furPic = parseFurPicLink(link);
   if (furPic != null) {
     registerFurPicPicture(furPic.snowflake);
@@ -218,7 +234,8 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
     throw const CharacterTagSyncException(
       'That link is not a Derpibooru, e621, blep.art, FurAffinity, '
       'Twitter, Bluesky, Pixiv, Reddit, anthro.art, '
-      'db.fursuit.me, Tailspace, FurPic or WildDream post.',
+      'db.fursuit.me, Tailspace, FurPic, WildDream or '
+      'DeviantArt post.',
     );
   }
   final Dio dio = Dio(

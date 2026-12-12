@@ -39,6 +39,15 @@ const List<String> wildDreamTransportHosts = [
   wildDreamMirrorBaseUrl,
 ];
 
+/// Browser agent for WildDream reads when no captured WebView
+/// agent is stored: www answered HTTP 403 to the app agent on
+/// Okami's phone (2026-12-11, like and Favorites), while the
+/// mirror served guest pages. A captured agent still wins —
+/// a clearance is bound to the agent it was solved under.
+const String wildDreamBrowserUserAgent =
+    'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36';
+
 /// The site's login page (HAR 2026-12-11): sign-in starts on
 /// the `link.` subdomain and lands back on www with the
 /// `/Art/login/logout` nav entry.
@@ -116,6 +125,27 @@ bool _isWildDreamTransportCookie(String name) {
 /// precedent), so this local check needs no cookie name.
 /// Whether the session is still alive can only be proven by
 /// asking the site.
+/// [cookie] with only the session pairs kept: transport and
+/// analytics cookies (`cf_*`, `_ga*`, csrf, ...) dropped. A
+/// stored clearance minted in the capture WebView can be
+/// rejected by www when replayed from Dio (403 on like and
+/// Favorites, phone 2026-12-11) while the session itself is
+/// still good, so a walled signed read retries once with this
+/// stripped jar before giving up (the Pixiv precedent). The
+/// stored jar is never rewritten from this alone.
+String wildDreamSessionOnlyCookie(String cookie) {
+  final List<String> kept = [];
+  for (final String pair in cookie.split(';')) {
+    final int split = pair.indexOf('=');
+    if (split <= 0) continue;
+    final String name = pair.substring(0, split).trim();
+    final String value = pair.substring(split + 1).trim();
+    if (value.isEmpty || _isWildDreamTransportCookie(name)) continue;
+    kept.add('$name=$value');
+  }
+  return kept.join('; ');
+}
+
 bool hasWildDreamSession(Map<String, String>? headers) {
   final String? cookie = wildDreamCookieHeader(headers);
   if (cookie == null) return false;
@@ -309,6 +339,7 @@ class WildDreamSearchQuery {
     this.sort = 'newest',
     this.favoriteMe = false,
     this.typeId,
+    this.folderId,
   });
 
   final WildDreamQueryKind kind;
@@ -341,6 +372,91 @@ class WildDreamSearchQuery {
   /// 2 Article, 7 Video, 8 Comic. The Gallery chips map
   /// `type:image`→1, `type:video`→7; null is the mixed index.
   final int? typeId;
+
+  /// Collection (Comic) folder id (`folder:<id>` with
+  /// `user:<name>`): that folder's gallery, the site's pool.
+  final int? folderId;
+}
+
+/// One WildDream Collection (Comic) folder — the site's pool
+/// (HAR 2026-12-11: Submit → Collection (Comic);
+/// `/art/userpage/comic_reader/folderid/<id>` reads it and
+/// `/art/userpage/gallery/userpagename/<name>/folderid/<id>`
+/// lists its pages).
+class WildDreamComicFolder {
+  const WildDreamComicFolder({
+    required this.id,
+    required this.username,
+    required this.name,
+    this.cover,
+  });
+
+  final int id;
+  final String username;
+  final String name;
+  final String? cover;
+
+  String get url =>
+      '$wildDreamBaseUrl/art/userpage/gallery/userpagename/'
+      '${Uri.encodeComponent(username)}/folderid/$id';
+  String get readerUrl =>
+      '$wildDreamBaseUrl/art/userpage/comic_reader/folderid/$id';
+  String get poolKey => 'wilddream-folder:$id';
+  String get searchTags => 'user:$username folder:$id';
+
+  WildDreamComicFolder copyWith({String? cover}) => WildDreamComicFolder(
+    id: id,
+    username: username,
+    name: name,
+    cover: cover ?? this.cover,
+  );
+}
+
+/// Comic folders linked from a user gallery page: sidebar
+/// links carrying a numeric `folderid` (path or query form).
+/// Tag links carry `folderid=` empty and add-folder links
+/// carry none, so both are excluded. [username] is the
+/// gallery owner; a link naming another user wins.
+List<WildDreamComicFolder> wildDreamComicFoldersFromHtml(
+  String html, {
+  required String username,
+}) {
+  final Map<int, WildDreamComicFolder> folders = {};
+  final RegExp anchor = RegExp(
+    r'''<a\b[^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>''',
+    caseSensitive: false,
+    dotAll: true,
+  );
+  for (final RegExpMatch match in anchor.allMatches(html)) {
+    final String href = match.group(1)!.replaceAll('&amp;', '&');
+    if (href.toLowerCase().contains('addfolder')) continue;
+    final RegExpMatch? folderMatch = RegExp(
+      r'folderid[/=](\d+)',
+      caseSensitive: false,
+    ).firstMatch(href);
+    if (folderMatch == null) continue;
+    final int? id = int.tryParse(folderMatch.group(1)!);
+    if (id == null || id <= 0 || folders.containsKey(id)) continue;
+    String owner = username;
+    final RegExpMatch? userMatch = RegExp(
+      r'userpagename[/=]([^/&?#]+)',
+      caseSensitive: false,
+    ).firstMatch(href);
+    if (userMatch != null) {
+      owner = Uri.decodeComponent(userMatch.group(1)!);
+    }
+    String name = match
+        .group(2)!
+        .replaceAll(RegExp(r'<[^>]+>'), ' ')
+        .replaceAll('&amp;', '&')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (name.isEmpty || name.toLowerCase() == 'comic reader') {
+      name = 'WildDream comic $id';
+    }
+    folders[id] = WildDreamComicFolder(id: id, username: owner, name: name);
+  }
+  return folders.values.toList();
 }
 
 /// Translates the Gallery tag box to WildDream reads.
@@ -371,6 +487,7 @@ WildDreamSearchQuery wildDreamSearchQuery(String tags) {
   String? rating;
   String sort = 'newest';
   int? typeId;
+  int? folderId;
   final List<String> words = [];
 
   for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
@@ -412,6 +529,8 @@ WildDreamSearchQuery wildDreamSearchQuery(String tags) {
       typeId = 1;
     } else if (lower == 'type:comic') {
       typeId = 8;
+    } else if (lower.startsWith('folder:')) {
+      folderId = int.tryParse(token.substring('folder:'.length));
     } else if (lower.startsWith('order:')) {
       final String order = lower.substring('order:'.length);
       sort = switch (order) {
@@ -458,6 +577,13 @@ WildDreamSearchQuery wildDreamSearchQuery(String tags) {
       username: username,
       rating: rating,
       sort: sort,
+      folderId: folderId,
+    );
+  }
+  if (folderId != null) {
+    throw const WildDreamException(
+      'WildDream comic folders need their artist: '
+      'user:<name> folder:<id>.',
     );
   }
   return WildDreamSearchQuery(

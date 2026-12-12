@@ -260,29 +260,52 @@ CookieCapturePage furAffinityWebSessionCapturePage(
   );
 }
 
-/// The WebView page that captures a Pixiv website session
-/// (PHPSESSID). Guest browsing needs no session; sign-in unlocks
-/// R18 works and bookmarks.
+/// The WebView page that captures one Pixiv-family website
+/// session. Each service has its OWN link (Okami 2026-12-11):
+/// FANBOX starts on fanbox.cc and BOOTH on booth.pm, not on
+/// Pixiv — same Pixiv account, distinct session per service.
+/// Shortcuts to the other two stay for convenience, and the
+/// family jar still saves together on the identity.
 CookieCapturePage pixivWebSessionCapturePage(
   BuildContext context,
-  Identity identity,
-) {
-  final String host = linkToDisplay(identity.host);
+  Identity identity, {
+  String service = 'pixiv',
+}) {
+  final ({String label, String url}) own = switch (service) {
+    'fanbox' => (label: 'FANBOX', url: fanboxHomeUrl),
+    'booth' => (label: 'BOOTH', url: boothHomeUrl),
+    _ => (label: 'Pixiv', url: pixivLoginUrl),
+  };
+  final List<({String label, String url})> shortcuts = [
+    own,
+    if (service != 'pixiv') (label: 'Pixiv', url: pixivLoginUrl),
+    if (service != 'fanbox') (label: 'FANBOX', url: fanboxHomeUrl),
+    if (service != 'booth') (label: 'BOOTH', url: boothHomeUrl),
+  ];
   return CookieCapturePage(
-    title: Text('Sign in on $host'),
-    initialUrl: pixivLoginUrl,
+    title: Text('Sign in on ${own.label}'),
+    initialUrl: own.url,
     captureAllCookies: true,
     useDefaultUserAgent: true,
     sessionCookieNames: pixivFamilySessionCookieNames,
     targetIdentity: identity,
+    pixivFamilyService: service,
+    navigationShortcuts: shortcuts,
     instructions: Text(
-      '1) Sign in with your Pixiv account (solve the bot check '
-      'if it appears). 2) Before saving, open FANBOX '
-      '(fanbox.cc) and BOOTH (booth.pm) in this page while '
-      'signed in — each mints its own session cookie only '
-      'when visited, and without that visit FANBOX home and '
-      'BOOTH R18 stay locked (phone 2026-12-11). 3) When the '
-      'check button lights up, tap it to save.',
+      service == 'pixiv'
+          ? 'Same Pixiv account, separate sign-ins: sign in '
+                'on Pixiv here (solve the bot check if it '
+                'appears). FANBOX and BOOTH each have their '
+                'own website-session link in Edit account — '
+                'signing in on Pixiv alone does not sign you '
+                'in there. When Pixiv shows signed in, tap '
+                'the check button to save.'
+          : 'Sign in on ${own.label} itself with your Pixiv '
+                'account (same account, distinct session: '
+                'signing in on Pixiv alone does not sign you '
+                'in on ${own.label}). When ${own.label} shows '
+                'signed in, tap the check button to save its '
+                'own session.',
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -351,10 +374,10 @@ class PixivWebSessionSection extends StatelessWidget {
                         'first, then connect the website session to '
                         'unlock R18 works and bookmarks.'
                   : 'Pixiv has no API key: R18 works and bookmarks '
-                        'need a website session. FANBOX, BOOTH and '
-                        'pixivision share this same Pixiv sign-in. '
-                        'Sign in on the website and the app saves '
-                        'the session.',
+                        'need a website session. FANBOX and BOOTH '
+                        'use the same Pixiv account but each has '
+                        'its own website-session link below — '
+                        'same account, distinct session.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
@@ -384,33 +407,49 @@ class PixivWebSessionSection extends StatelessWidget {
               const SizedBox(height: 4),
               Text(
                 'Pixiv: connected · FANBOX: '
-                '${fanboxConnected ? 'connected' : 'open FANBOX during capture'}'
+                '${fanboxConnected ? 'connected' : 'use its own link below'}'
                 ' · BOOTH: '
-                '${boothConnected ? 'connected' : 'open BOOTH during capture'}',
+                '${boothConnected ? 'connected' : 'use its own link below'}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
             const SizedBox(height: 12),
             if (!guest || familyIncomplete || isBoothHost(shown.host)) ...[
-              OutlinedButton(
-                onPressed: () async {
-                  await Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (context) => philomenaDesktopWebView
-                          ? PixivDesktopSessionCapturePage(identity: shown)
-                          : pixivWebSessionCapturePage(context, shown),
-                    ),
-                  );
-                  await refresh();
-                },
-                child: Text(
-                  connected
-                      ? 'Reconnect website session'
-                      : 'Sign in on the website',
+              // One own link per service (Okami 2026-12-11):
+              // FANBOX/BOOTH start on their own site, never
+              // through the Pixiv capture.
+              for (final (service, label, done) in [
+                ('pixiv', 'Pixiv', connected),
+                ('fanbox', 'FANBOX', fanboxConnected),
+                ('booth', 'BOOTH', boothConnected),
+              ]) ...[
+                OutlinedButton(
+                  onPressed: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) => philomenaDesktopWebView
+                            ? PixivDesktopSessionCapturePage(
+                                identity: shown,
+                                service: service,
+                              )
+                            : pixivWebSessionCapturePage(
+                                context,
+                                shown,
+                                service: service,
+                              ),
+                      ),
+                    );
+                    await refresh();
+                  },
+                  child: Text(
+                    done
+                        ? 'Reconnect $label website session'
+                        : 'Sign in on $label (website session)',
+                  ),
                 ),
-              ),
-              if (connected) ...[
                 const SizedBox(height: 8),
+              ],
+              if (connected || fanboxConnected || boothConnected)
                 OutlinedButton(
                   onPressed: () async {
                     await disconnect(context, shown);
@@ -418,7 +457,6 @@ class PixivWebSessionSection extends StatelessWidget {
                   },
                   child: const Text('Disconnect website session'),
                 ),
-              ],
             ],
           ],
         );
@@ -767,7 +805,10 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
       return PhilomenaDesktopSessionCapturePage(identity: identity);
     }
     if (isPixivHost(identity.host) || isBoothHost(identity.host)) {
-      return PixivDesktopSessionCapturePage(identity: identity);
+      return PixivDesktopSessionCapturePage(
+        identity: identity,
+        service: isBoothHost(identity.host) ? 'booth' : 'pixiv',
+      );
     }
     if (isRedditHost(identity.host)) {
       return RedditDesktopSessionCapturePage(identity: identity);
@@ -787,7 +828,11 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
     return philomenaWebSessionCapturePage(context, identity);
   }
   if (isPixivHost(identity.host) || isBoothHost(identity.host)) {
-    return pixivWebSessionCapturePage(context, identity);
+    return pixivWebSessionCapturePage(
+      context,
+      identity,
+      service: isBoothHost(identity.host) ? 'booth' : 'pixiv',
+    );
   }
   if (isRedditHost(identity.host)) {
     return redditWebSessionCapturePage(context, identity);

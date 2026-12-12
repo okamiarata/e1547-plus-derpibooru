@@ -28,6 +28,14 @@ void main() {
         fListGallerySearchQuery('custom_fetish:(Anal Sex (Receiving))'),
         r'(custom_fetish: (Anal Sex \(Receiving\)))',
       );
+      expect(
+        fListGallerySearchQuery('user:greg_knight_dogman'),
+        '(name: (greg knight dogman))',
+      );
+      expect(
+        fListGallerySearchQuery('uploader:greg_knight_dogman'),
+        '(name: (greg knight dogman))',
+      );
       expect(fListGallerySearchQuery('type:image stolas'), '(name: (stolas))');
       expect(fListGallerySearchQuery('type:video stolas'), isNull);
       expect(fListGallerySearchQuery(''), '');
@@ -63,18 +71,16 @@ void main() {
 
     test('bookmarks paging uses the site amount=50 contract', () {
       // HARs flist-bookmarks1/2: amount is only ever 20/50.
-      expect(fListBookmarksPage(1), (offset: 0, amount: 50, skip: 0, take: 10));
+      // Favorites mirrors bookmarks.php: 50 bookmarked
+      // characters per page, one image each (phone
+      // 2026-12-11: 10 characters x every image buried the
+      // 11th bookmark, Stolas, on page 2).
+      expect(fListBookmarksPage(1), (offset: 0, amount: 50, skip: 0, take: 50));
       expect(fListBookmarksPage(2), (
-        offset: 0,
-        amount: 50,
-        skip: 10,
-        take: 10,
-      ));
-      expect(fListBookmarksPage(6), (
         offset: 50,
         amount: 50,
         skip: 0,
-        take: 10,
+        take: 50,
       ));
       expect(
         fListCharacterImagesUrl(['111', '222']),
@@ -157,6 +163,39 @@ void main() {
       );
     });
 
+    test('bookmarks show character pools with profile covers', () {
+      // Okami, 2026-12-11: in bookmarks the pools could
+      // appear with the character profile image as cover;
+      // every pool's cover and first image is the profile
+      // image. One profile post per bookmark, in order.
+      final List<Post> posts = fListBookmarkRepresentativePosts([
+        (id: '5003135', name: 'Another Nick Wilde'),
+        (id: '999', name: 'No Images'),
+        (id: '3612899', name: 'Stolas'),
+      ]);
+      expect(posts.map((p) => p.uploaderName), [
+        'Another Nick Wilde',
+        'No Images',
+        'Stolas',
+      ]);
+      expect(posts.map((p) => p.id), [-5003135, -999, -3612899]);
+      expect(posts.every((p) => p.isFavorited), isTrue);
+      // Cover, sample and file are all the profile image:
+      // the bookmark tile is the pool cover, and opening
+      // it shows that same first image.
+      expect(
+        posts[0].preview,
+        'https://static.f-list.net/images/avatar/'
+        'another%20nick%20wilde.png',
+      );
+      expect(posts[0].file, posts[0].preview);
+      expect(posts[0].sample, posts[0].preview);
+      expect(
+        posts[2].file,
+        'https://static.f-list.net/images/avatar/stolas.png',
+      );
+    });
+
     test('general browser thumbs parse to posts', () {
       final List<Post> posts = fListGalleryPostsFromBrowseHtml(
         '<div class="thumb-l1"><a href="https://www.f-list.net/c/'
@@ -171,6 +210,62 @@ void main() {
         'https://static.f-list.net/images/charimage/12345678.png',
       );
     });
+    test('character pool is that character linked images (Nick)', () {
+      // Okami, 2026-12-11: pools could be the images linked
+      // to the character, e.g. Nick's images — never every
+      // Nick-like character a name search returns.
+      const FListCharacterPool nick = FListCharacterPool(
+        name: 'Nick',
+        bookmarked: true,
+      );
+      expect(nick.poolKey, 'flist-character:Nick');
+      expect(nick.url, 'https://www.f-list.net/c/Nick/');
+      expect(nick.avatar, 'https://static.f-list.net/images/avatar/nick.png');
+      expect(fListCharacterPoolFromKey(nick.poolKey)?.name, 'Nick');
+      expect(
+        fListCharacterPoolFromKey('flist-character:Stolas%20Prince')?.name,
+        'Stolas Prince',
+      );
+      expect(fListCharacterPoolFromKey('flist-character:'), isNull);
+      final List<Post> images = fListGalleryPostsFromImages({
+        'images': [
+          {'image_id': '1', 'extension': 'jpg', 'name': 'Nick'},
+          {'image_id': '2', 'extension': 'jpg', 'name': 'Another Nick Wilde'},
+          {'image_id': '3', 'extension': 'png', 'name': 'Nick'},
+        ],
+        'error': '',
+      });
+      expect(fListCharacterPoolPosts(images, 'Nick').map((p) => p.id), [1, 3]);
+      final List<FListCharacterPool> pools = fListCharacterPoolsFromPosts(
+        images,
+      );
+      expect(pools.map((pool) => pool.name), ['Nick', 'Another Nick Wilde']);
+      // Cover is the profile image, never a linked image.
+      expect(
+        pools.first.cover,
+        'https://static.f-list.net/images/avatar/nick.png',
+      );
+      expect(nick.cover, nick.avatar);
+      // First pool image is the profile image, then the
+      // linked images; the avatar is never duplicated.
+      final List<Post> poolPosts = fListCharacterPoolPostsWithProfile(
+        fListCharacterPoolPosts(images, 'Nick'),
+        nick.copyWith(characterId: '123'),
+      );
+      expect(poolPosts.map((p) => p.id), [-123, 1, 3]);
+      expect(poolPosts.first.file, nick.avatar);
+      expect(poolPosts.first.preview, nick.avatar);
+      expect(
+        fListCharacterPoolPostsWithProfile(poolPosts, nick).length,
+        poolPosts.length,
+      );
+      // No linked images: the profile image is the pool.
+      expect(
+        fListCharacterPoolPostsWithProfile(const [], nick).single.file,
+        nick.avatar,
+      );
+    });
+
     test('bookmark action and user profile parse', () {
       final action = fListBookmarkActionFromProfileHtml(
         '<meta name="csrf-token" content="tok">'

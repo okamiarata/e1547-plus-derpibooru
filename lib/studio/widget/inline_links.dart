@@ -113,6 +113,64 @@ Future<void> openInlineLink(
     return;
   }
 
+  final String? fListThreadId = parseFListThreadId(trimmed);
+  if (fListThreadId != null) {
+    // F-List thread anywhere: interpreted posts in the
+    // reader with the saved session, same as its feed card.
+    try {
+      final FeedItem full = await resolveFeedItemForReader(
+        context,
+        linkedArticleItem(trimmed).copyWith(nsfw: true),
+      );
+      if (!context.mounted) return;
+      await Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => FeedReaderPage(item: full)));
+    } on Object catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
+    return;
+  }
+
+  final String? fanboxPostId = fanboxPostIdFromLink(trimmed);
+  if (fanboxPostId != null) {
+    // FANBOX post anywhere (reader links, journals, normal
+    // Feeds): post.info interpreted in the reader, never the
+    // browser — same as inside the FANBOX section.
+    try {
+      final FeedItem full = await fetchFanboxPost(
+        fanboxPostId,
+        headers: context.mounted ? await fanboxSessionHeaders(context) : null,
+      );
+      if (!context.mounted) return;
+      await Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => FeedReaderPage(item: full)));
+    } on Object catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
+    return;
+  }
+  final String? fanboxCreator = fanboxFeedCreatorId(
+    fanboxFeedUrlFromInput(trimmed) ?? '',
+  );
+  if (fanboxCreator != null) {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => FanboxCreatorPage(creatorId: fanboxCreator),
+      ),
+    );
+    return;
+  }
+
   if (parseCharacterPublicationLink(trimmed) != null) {
     final PublicationLinkResolver resolver =
         linkResolver ?? PublicationLinkResolver();
@@ -133,6 +191,15 @@ Future<void> openInlineLink(
       final String message = resolution is PublicationLinkFailed
           ? resolution.message
           : 'That BOOTH item could not be loaded.';
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+      return;
+    }
+    if (parseDeviantArtLink(trimmed)?.kind == 'deviation') {
+      final String message = resolution is PublicationLinkFailed
+          ? resolution.message
+          : 'That DeviantArt post could not be loaded.';
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(message)));

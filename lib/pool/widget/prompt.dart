@@ -322,6 +322,17 @@ Future<void> showSyntheticPoolAbout({
                               pool: pool,
                             )).posts;
                       }
+                    } else if (poolKey.startsWith('flist-character:')) {
+                      final FListCharacterPool? pool =
+                          fListCharacterPoolFromKey(poolKey, title: title);
+                      if (pool != null) {
+                        posts =
+                            (await context
+                                    .read<Client>()
+                                    .posts
+                                    .fListCharacterPool(pool: pool))
+                                .posts;
+                      }
                     } else if (poolKey.startsWith('fa-folder:') &&
                         shareUrl != null) {
                       final FurAffinityFolder? folder =

@@ -231,7 +231,7 @@ Post? wildDreamPostFromItem(Element img, {bool isFavorited = false}) {
         ? thumb
         : wildDreamThumbUrl(src);
     final alt = wildDreamParseAlt(img.attributes['alt'] ?? '');
-    String title = alt.title;
+    String title = _isWildDreamGarbageText(alt.title) ? '' : alt.title;
     String? author = alt.author;
     // Nearby title/author links (the item's own anchors):
     // walk up a few ancestors looking for this work's title
@@ -503,6 +503,31 @@ String? _fieldAfterLabel(String text, String label) {
   return match?.group(1)?.trim();
 }
 
+/// Whether [text] is page chrome, not the work's own words:
+/// a bare hash (the detail of post 47502 served its file hash
+/// as the title, phone 2026-12-11) or the site tagline the
+/// description element falls back to when the work has none.
+bool _isWildDreamGarbageText(String text) {
+  final String trimmed = text.trim();
+  if (trimmed.isEmpty) return true;
+  if (RegExp(r'^[0-9A-Fa-f]{24,}$').hasMatch(trimmed)) return true;
+  final String lower = trimmed.toLowerCase();
+  const List<String> chrome = [
+    'welcome to wilddream',
+    'an original art site',
+    'communication platform about animal',
+    'for all ages',
+    'favorited this work',
+    'artwork id',
+    'publish time',
+    'please log in',
+    'more artworks by',
+    'serving ',
+    'author of banner',
+  ];
+  return chrome.any(lower.contains);
+}
+
 String _detailDescriptionBody(Document doc, String title) {
   for (final String selector in [
     '.description',
@@ -510,24 +535,12 @@ String _detailDescriptionBody(Document doc, String title) {
     '[class*="desc"]',
   ]) {
     final String text = doc.querySelector(selector)?.text.trim() ?? '';
-    if (text.isNotEmpty && text != title) return text;
+    if (text != title && !_isWildDreamGarbageText(text)) return text;
   }
-  const List<String> reject = [
-    'welcome to wilddream',
-    'favorited this work',
-    'artwork id',
-    'publish time',
-    'please log in',
-    'more artworks by',
-    'intended for all ages',
-    'serving ',
-    'author of banner',
-  ];
   for (final Element p in doc.querySelectorAll('p')) {
     final String text = p.text.trim();
     if (text.length < 20 || text == title) continue;
-    final String lower = text.toLowerCase();
-    if (reject.any(lower.contains)) continue;
+    if (_isWildDreamGarbageText(text)) continue;
     return text;
   }
   return '';
@@ -582,19 +595,23 @@ Post wildDreamPostFromDetailHtml(String html, {int? id, Post? listPost}) {
   }
 
   final alt = wildDreamParseAlt(previewImg.attributes['alt'] ?? '');
-  String title = alt.title;
+  String title = _isWildDreamGarbageText(alt.title) ? '' : alt.title;
   if (title.isEmpty) {
     for (final Element h in doc.querySelectorAll('h1')) {
       final String heading = h.text.trim();
-      if (heading.isNotEmpty &&
-          !heading.toLowerCase().contains('welcome to wilddream') &&
-          heading.toLowerCase() != 'author') {
+      if (heading.toLowerCase() != 'author' &&
+          !_isWildDreamGarbageText(heading)) {
         title = heading;
         break;
       }
     }
   }
-  if (title.isEmpty) title = listPost?.description.trim() ?? '';
+  if (title.isEmpty) {
+    final String listed = listPost?.description.trim() ?? '';
+    title = _isWildDreamGarbageText(listed)
+        ? 'WildDream artwork $postId'
+        : listed;
+  }
 
   String? author = alt.author ?? listPost?.uploaderName;
   for (final Element link in doc.querySelectorAll('a[href]')) {
@@ -735,6 +752,37 @@ String? _wildDreamPreferredHost;
 /// Test hook: forget the remembered transport host.
 void wildDreamResetPreferredHost() => _wildDreamPreferredHost = null;
 
+/// Browser-navigation headers in the HAR shape (2026-12-11):
+/// www answered HTTP 403 to bare Dio reads on Okami's phone
+/// (like and Favorites) while the mirror served guest pages —
+/// the FurAffinity lesson, where a bare request (no Accept,
+/// no sec-fetch-*) scores as a bot. No `sec-ch-ua*` hints:
+/// they must agree with the agent or read as a contradiction.
+Map<String, String> _wildDreamNavHeaders(String host) => {
+  'Accept':
+      'text/html,application/xhtml+xml,application/xml;q=0.9,'
+      'image/avif,image/webp,image/apng,*/*;q=0.8,'
+      'application/signed-exchange;v=b3;q=0.7',
+  'Accept-Language': 'es-MX,es;q=0.9,en;q=0.8',
+  'Referer': '$host/',
+  'sec-fetch-dest': 'document',
+  'sec-fetch-mode': 'navigate',
+  'sec-fetch-site': 'same-origin',
+  'sec-fetch-user': '?1',
+  'Upgrade-Insecure-Requests': '1',
+};
+
+/// The favorite toggle's own request shape in the HAR: an
+/// ajax GET from the artwork page itself.
+Map<String, String> _wildDreamAjaxHeaders(int id) => {
+  'Accept': '*/*',
+  'Accept-Language': 'es-MX,es;q=0.9,en;q=0.8',
+  'Referer': wildDreamPostUrl(id),
+  'sec-fetch-dest': 'empty',
+  'sec-fetch-mode': 'cors',
+  'sec-fetch-site': 'same-origin',
+};
+
 /// One HTML GET against WildDream with ordered host
 /// fallback: the canonical `www.wilddream.net` first, then
 /// the mirror `static.zjuapa.com` (or the last host that
@@ -750,7 +798,11 @@ void wildDreamResetPreferredHost() => _wildDreamPreferredHost = null;
 /// `www.wilddream.net` only (which is then always tried
 /// first — the mirror can only answer as guest), and the
 /// mirror request explicitly carries no cookie, overriding
-/// any base header the Dio was built with.
+/// any base header the Dio was built with. A walled signed
+/// www read retries once there with the transport/clearance
+/// cookies stripped ([wildDreamSessionOnlyCookie]): the
+/// stored clearance can be what www rejects while the
+/// session itself is still good.
 Future<String> wildDreamHtmlGet(
   Dio dio,
   String path, {
@@ -771,41 +823,49 @@ Future<String> wildDreamHtmlGet(
   int? lastStatus;
   for (final String host in hosts) {
     final String hostName = Uri.parse(host).host;
-    try {
-      final Response response = await dio.get(
-        '$host$path',
-        queryParameters: queryParameters,
-        cancelToken: cancelToken,
-        options: Options(
-          responseType: ResponseType.plain,
-          validateStatus: (status) => status != null && status < 500,
-          headers: {
-            'cookie': signedIn && wildDreamSessionCookieAllowed(hostName)
-                ? cookie
-                : '',
-          },
-        ),
-      );
-      final int status = response.statusCode ?? 200;
-      if (status >= 400) {
-        lastStatus = status;
-        failures.add('$hostName: HTTP $status');
-        continue;
-      }
-      final Object? data = response.data;
-      if (data is String && wildDreamHtmlLooksUsable(data)) {
-        _wildDreamPreferredHost = host;
-        return data;
-      }
-      failures.add('$hostName: HTTP $status unreadable/wall page');
-    } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel) rethrow;
-      final int? status = e.response?.statusCode;
-      if (status != null) {
-        lastStatus = status;
-        failures.add('$hostName: HTTP $status');
-      } else {
-        failures.add('$hostName: ${e.message ?? e.type.name}');
+    final bool sessionHere =
+        signedIn && wildDreamSessionCookieAllowed(hostName);
+    final String stripped = sessionHere
+        ? wildDreamSessionOnlyCookie(cookie)
+        : '';
+    final List<String> jars = [
+      if (sessionHere) cookie else '',
+      if (sessionHere && stripped.isNotEmpty && stripped != cookie) stripped,
+    ];
+    for (final String jar in jars) {
+      try {
+        final Response response = await dio.get(
+          '$host$path',
+          queryParameters: queryParameters,
+          cancelToken: cancelToken,
+          options: Options(
+            responseType: ResponseType.plain,
+            validateStatus: (status) => status != null && status < 500,
+            headers: {..._wildDreamNavHeaders(host), 'cookie': jar},
+          ),
+        );
+        final int status = response.statusCode ?? 200;
+        if (status >= 400) {
+          lastStatus = status;
+          final String failure = '$hostName: HTTP $status';
+          if (!failures.contains(failure)) failures.add(failure);
+          continue;
+        }
+        final Object? data = response.data;
+        if (data is String && wildDreamHtmlLooksUsable(data)) {
+          _wildDreamPreferredHost = host;
+          return data;
+        }
+        final String failure = '$hostName: HTTP $status unreadable/wall page';
+        if (!failures.contains(failure)) failures.add(failure);
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
+        final int? status = e.response?.statusCode;
+        final String failure = status != null
+            ? '$hostName: HTTP $status'
+            : '$hostName: ${e.message ?? e.type.name}';
+        if (status != null) lastStatus = status;
+        if (!failures.contains(failure)) failures.add(failure);
       }
     }
   }
@@ -819,11 +879,13 @@ Future<String> wildDreamHtmlGet(
 /// Adds/removes a WildDream favorite through the site's own
 /// toggle (`GET /art/artwork/addfav/artworkid/<id>` /
 /// `deletefav/artworkid/<id>`, HAR 2026-12-11), which answers
-/// the text `1` on success. www only — the session [cookie]
+/// the text `1` on success, sent in the HAR's ajax shape
+/// from the artwork page. www only — the session [cookie]
 /// never travels to the mirror, so there is no fallback host
-/// for a write. Anything but `1` (a login page, a wall, an
-/// error status) is a readable [WildDreamException] asking
-/// to reconnect the session.
+/// for a write; a walled first try retries once with the
+/// transport/clearance cookies stripped. Anything but `1`
+/// after that (a login page, a wall, an error status) is a
+/// readable [WildDreamException] asking to reconnect.
 Future<void> wildDreamSetFavorite(
   Dio dio, {
   required int id,
@@ -832,35 +894,42 @@ Future<void> wildDreamSetFavorite(
   CancelToken? cancelToken,
 }) async {
   final String action = favorite ? 'addfav' : 'deletefav';
-  final Response response;
-  try {
-    response = await dio.get(
-      '$wildDreamBaseUrl/art/artwork/$action/artworkid/$id',
-      cancelToken: cancelToken,
-      options: Options(
-        responseType: ResponseType.plain,
-        validateStatus: (status) => status != null && status < 500,
-        headers: {'cookie': cookie},
-      ),
-    );
-  } on DioException catch (e) {
-    if (e.type == DioExceptionType.cancel) rethrow;
-    throw WildDreamException(
-      'WildDream did not answer the favorite toggle '
-      '(${e.message ?? e.type.name}). $wildDreamUnavailableHelp',
-      statusCode: e.response?.statusCode,
-    );
+  final String stripped = wildDreamSessionOnlyCookie(cookie);
+  final List<String> jars = [
+    cookie,
+    if (stripped.isNotEmpty && stripped != cookie) stripped,
+  ];
+  int status = 0;
+  for (final String jar in jars) {
+    final Response response;
+    try {
+      response = await dio.get(
+        '$wildDreamBaseUrl/art/artwork/$action/artworkid/$id',
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.plain,
+          validateStatus: (status) => status != null && status < 500,
+          headers: {..._wildDreamAjaxHeaders(id), 'cookie': jar},
+        ),
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      throw WildDreamException(
+        'WildDream did not answer the favorite toggle '
+        '(${e.message ?? e.type.name}). $wildDreamUnavailableHelp',
+        statusCode: e.response?.statusCode,
+      );
+    }
+    status = response.statusCode ?? 200;
+    final String body = response.data?.toString().trim() ?? '';
+    if (status < 400 && body == '1') return;
   }
-  final int status = response.statusCode ?? 200;
-  final String body = response.data?.toString().trim() ?? '';
-  if (status >= 400 || body != '1') {
-    throw WildDreamException(
-      'WildDream did not ${favorite ? 'favorite' : 'unfavorite'} '
-      'that post (HTTP $status). The website session may have '
-      'expired — reconnect it in Edit account and try again.',
-      statusCode: status,
-    );
-  }
+  throw WildDreamException(
+    'WildDream did not ${favorite ? 'favorite' : 'unfavorite'} '
+    'that post (HTTP $status). The website session may have '
+    'expired — reconnect it in Edit account and try again.',
+    statusCode: status,
+  );
 }
 
 /// Fetches the post a WildDream link points at as guest, for

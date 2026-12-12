@@ -125,6 +125,30 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         ),
       );
     }
+    if (isWildDreamHost(client.host)) {
+      // WildDream Collection (Comic) folders are its pools.
+      return AdaptiveScaffold(
+        appBar: const DefaultAppBar(
+          title: Text('Pools'),
+          actions: [ContextDrawerButton()],
+        ),
+        drawer: const RouterDrawer(),
+        body: LimitedWidthLayout(child: const WildDreamPoolsPage()),
+      );
+    }
+    if (isFListHost(client.host)) {
+      // F-List has no pools: the images linked to a
+      // character are that character's pool (Okami,
+      // 2026-12-11, e.g. Nick's images).
+      return AdaptiveScaffold(
+        appBar: const DefaultAppBar(
+          title: Text('Pools'),
+          actions: [ContextDrawerButton()],
+        ),
+        drawer: const RouterDrawer(),
+        body: LimitedWidthLayout(child: const FListPoolsPage()),
+      );
+    }
     if (isSoFurryHost(client.host)) {
       // SoFurry author folders are synthetic pools: the Pools
       // page lists the account's own folders (guest sees the
@@ -151,8 +175,6 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         : isFursuitDbHost(client.host)
         ? 'db.fursuit.me has no pools in the app. Extra suit '
               'photos are child posts in the gallery.'
-        : isWildDreamHost(client.host)
-        ? 'WildDream has no pools in the app.'
         : isBoothHost(client.host)
         ? 'BOOTH has no pools in the app. Creator shops are '
               'in the gallery (user:<shop>).'

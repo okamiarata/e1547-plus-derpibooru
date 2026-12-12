@@ -353,7 +353,7 @@ Future<List<FeedItem>> _fetchPixivFeed({
             'sec-fetch-site': 'same-origin',
             if (!ajax) 'sec-fetch-user': '?1',
             if (!ajax) 'Upgrade-Insecure-Requests': '1',
-            if (browserAgent != null) 'User-Agent': browserAgent,
+            'User-Agent': browserAgent ?? pixivBrowserUserAgent,
             if ((cookieOverride ?? cookie)?.isNotEmpty ?? false)
               'Cookie': cookieOverride ?? cookie,
           },
@@ -412,6 +412,14 @@ Future<List<FeedItem>> _fetchPixivFeed({
     final String? stripped = cookieHeaderWithoutPixivTransport(cookie);
     if (stripped != null && stripped.isNotEmpty) {
       response = await get(url, cookieOverride: stripped);
+      if (!challenged(response)) return response;
+    }
+    // Session-only retry: drop every harvested non-session
+    // cookie, keep the signed PHPSESSID (personal variants
+    // included — this is still the signed read, not guest).
+    final String? sessionOnly = pixivSessionOnlyCookieHeader(cookie);
+    if (sessionOnly != null && sessionOnly != cookie) {
+      response = await get(url, cookieOverride: sessionOnly);
       if (!challenged(response)) return response;
     }
     if (guestOk && signed) {

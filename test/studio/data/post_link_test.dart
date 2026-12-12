@@ -250,6 +250,48 @@ void main() {
       expect(resolved.post.sample, isNotNull);
     });
 
+    test('DeviantArt deviation resolves via oEmbed to Gallery post', () async {
+      // Phone 2026-12-11: Watch feed loaded but its card
+      // opened the embedded browser — DeviantArt was missing
+      // from the shared link parser/resolver.
+      const String link =
+          'https://www.deviantart.com/niphion/art/Adoptable-123456789';
+      expect(parseCharacterPublicationLink(link), (
+        host: 'deviantart.com',
+        kind: 'deviantart',
+        id: 123456789,
+      ));
+      final ({Dio dio, int Function() requests, List<String> cookies}) fake =
+          fakeDio({
+            'https://backend.deviantart.com/oembed?url='
+                'https%3A%2F%2Fwww.deviantart.com%2Fniphion%2Fart'
+                '%2FAdoptable-123456789': (
+              200,
+              {
+                'type': 'photo',
+                'title': 'Adoptable',
+                'url': 'https://images-wixmp.example/file.jpg',
+                'width': 800,
+                'height': 1000,
+                'author_name': 'niphion',
+                'safety': 'nonadult',
+                'tags': 'adoptable, wolf',
+              },
+            ),
+          });
+      final PublicationLinkResolution result = await resolvePublicationLink(
+        link,
+        dio: fake.dio,
+      );
+      expect(result, isA<PublicationLinkResolved>());
+      final PublicationLinkResolved resolved =
+          result as PublicationLinkResolved;
+      expect(resolved.host, 'deviantart.com');
+      expect(resolved.kind, 'deviantart');
+      expect(resolved.post.id, 123456789);
+      expect(resolved.post.uploaderName, 'niphion');
+    });
+
     test('a non-publication link is unsupported, with no request', () async {
       final ({Dio dio, int Function() requests, List<String> cookies}) fake =
           fakeDio({});

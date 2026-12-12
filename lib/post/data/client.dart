@@ -1395,7 +1395,44 @@ class PostClient {
   Future<Post> get({required int id, CancelToken? cancelToken}) async {
     if (_isFList) {
       final Post? cached = _fListPosts[id];
-      if (cached != null) return cached;
+      if (cached != null) {
+        // The list post cannot know the bookmark state (a
+        // search result reads unfavorited even when the
+        // character is bookmarked, so the heart lied and a
+        // "like" on an already-bookmarked character looked
+        // lost). Read it fresh from the profile, best
+        // effort: failure keeps the cached post.
+        if (hasFListSession(identity.headers) && cached.sources.isNotEmpty) {
+          try {
+            final String? cookie = customHostCookieHeader(identity.headers);
+            final Response<dynamic> profile = await dio.get<dynamic>(
+              cached.sources.first,
+              options: Options(
+                responseType: ResponseType.plain,
+                headers: {
+                  HttpHeaders.cookieHeader: cookie == null || cookie.isEmpty
+                      ? 'warning=1'
+                      : 'warning=1; $cookie',
+                  'Referer': cached.sources.first,
+                  ...fListJsonXhrHeaders,
+                },
+              ),
+              cancelToken: cancelToken,
+            );
+            final bool? bookmarked = fListBookmarkActionFromProfileHtml(
+              '${profile.data ?? ''}',
+            ).isBookmarked;
+            if (bookmarked != null && bookmarked != cached.isFavorited) {
+              final Post updated = cached.copyWith(isFavorited: bookmarked);
+              _fListPosts[id] = updated;
+              return updated;
+            }
+          } on Object {
+            // Keep the cached post; the toggle re-reads anyway.
+          }
+        }
+        return cached;
+      }
       throw UnsupportedError(
         'That F-List image is not loaded yet. Open it from a '
         'Gallery search first.',
@@ -5269,21 +5306,21 @@ class PostClient {
           options: Options(headers: headers),
           cancelToken: cancelToken,
         );
-        final List<String> ids = fListBookmarkCharacterIds(
-          bookmarks.data,
-        ).skip(paging.skip).take(paging.take).toList();
-        if (ids.isEmpty) return [];
-        final Response<dynamic> images = await dio.get<dynamic>(
-          fListCharacterImagesUrl(ids),
-          options: Options(headers: headers),
-          cancelToken: cancelToken,
-        );
-        // These characters are bookmarked, so the existing
-        // like (heart) shows filled and un-liking removes
-        // the bookmark — no separate Bookmark button.
-        final List<Post> posts = fListGalleryPostsFromImages(
-          images.data,
-        ).map((post) => post.copyWith(isFavorited: true)).toList();
+        final List<({String id, String name})> characters =
+            fListBookmarkCharacters(
+              bookmarks.data,
+            ).skip(paging.skip).take(paging.take).toList();
+        if (characters.isEmpty) return [];
+        // Favorites is the real bookmarks list, as pools:
+        // one profile-cover post per bookmarked character,
+        // in bookmark order (phone 2026-12-11: every image
+        // of the first 10 characters buried the 11th
+        // bookmark, so a fresh like never showed; Okami
+        // then asked for the pools in bookmarks with the
+        // profile image as cover). The heart shows filled;
+        // un-liking removes the bookmark. No linked-images
+        // fetch: the cover is the profile image itself.
+        final List<Post> posts = fListBookmarkRepresentativePosts(characters);
         for (final Post post in posts) {
           _fListPosts[post.id] = post;
         }
@@ -5389,7 +5426,10 @@ class PostClient {
       final action = fListBookmarkActionFromProfileHtml(
         '${profile.data ?? ''}',
       );
-      if (action.isBookmarked == bookmark) return;
+      if (action.isBookmarked == bookmark) {
+        _fListPosts[postId] = post.copyWith(isFavorited: bookmark);
+        return;
+      }
       if (action.characterId == null || action.csrf == null) {
         throw UnsupportedError(
           'F-List did not serve a bookmark action for this '
@@ -5420,10 +5460,158 @@ class PostClient {
           'again.',
         );
       }
+      // The bookmark is the character's, so every cached
+      // image of that character shares the heart state.
+      for (final MapEntry<int, Post> entry in _fListPosts.entries.toList()) {
+        if (entry.value.sources.isNotEmpty &&
+            entry.value.sources.first == profileUrl) {
+          _fListPosts[entry.key] = entry.value.copyWith(
+            isFavorited: state == 'yes',
+          );
+        }
+      }
       _fListPosts[postId] = post.copyWith(isFavorited: state == 'yes');
     } on DioException catch (e) {
       throw UnsupportedError(
         'F-List bookmark did not answer (${e.type.name}). '
+        'Reconnect the F-List website session in Characters '
+        'sources and try again.',
+      );
+    }
+  }
+
+  Map<String, String> _fListHeaders(String referer) {
+    final String? cookie = customHostCookieHeader(identity.headers);
+    return {
+      HttpHeaders.cookieHeader: cookie == null || cookie.isEmpty
+          ? 'warning=1'
+          : 'warning=1; $cookie',
+      'Referer': referer,
+      ...fListJsonXhrHeaders,
+    };
+  }
+
+  /// Pools page discovery for F-List (Okami, 2026-12-11):
+  /// each character's linked images are that character's
+  /// pool. Bookmarked characters first (exact ids, session
+  /// only — Nick is there), then characters on the general
+  /// image browser's first page, deduped by name. One side
+  /// failing never hides the other; both failing is honest.
+  Future<List<FListCharacterPool>> fListPools({
+    CancelToken? cancelToken,
+  }) async {
+    if (!_isFList) {
+      throw UnsupportedError('Character pools are only on F-List.');
+    }
+    final Map<String, FListCharacterPool> pools = {};
+    Object? firstError;
+    if (hasFListSession(identity.headers)) {
+      try {
+        final Response<dynamic> bookmarks = await dio.get<dynamic>(
+          'https://www.f-list.net/json/getBookmarks.json',
+          queryParameters: {'offset': 0, 'amount': 50},
+          options: Options(
+            headers: _fListHeaders('https://www.f-list.net/bookmarks.php'),
+          ),
+          cancelToken: cancelToken,
+        );
+        for (final ({String id, String name}) character
+            in fListBookmarkCharacters(bookmarks.data)) {
+          if (character.name.isEmpty) continue;
+          pools[character.name.toLowerCase()] = FListCharacterPool(
+            name: character.name,
+            characterId: character.id,
+            bookmarked: true,
+          );
+        }
+      } on Object catch (error) {
+        firstError ??= error;
+      }
+    }
+    try {
+      final Response<dynamic> browse = await dio.get<dynamic>(
+        'https://www.f-list.net/experimental/gallery.php',
+        queryParameters: {'offset': 0},
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: _fListHeaders(
+            'https://www.f-list.net/experimental/gallery.php',
+          ),
+        ),
+        cancelToken: cancelToken,
+      );
+      for (final FListCharacterPool pool in fListCharacterPoolsFromPosts(
+        fListGalleryPostsFromBrowseHtml('${browse.data ?? ''}'),
+      )) {
+        pools.putIfAbsent(pool.name.toLowerCase(), () => pool);
+      }
+    } on Object catch (error) {
+      firstError ??= error;
+    }
+    if (pools.isEmpty && firstError != null) throw firstError;
+    return pools.values.toList();
+  }
+
+  /// Loads one character pool whole: every image linked to
+  /// that character (getCharacterImages for its exact id).
+  /// A pool known only by name resolves the id from the
+  /// profile page's own bookmark action — never from a
+  /// name search, which would mix Nick with Another Nick
+  /// Wilde.
+  Future<({FListCharacterPool pool, List<Post> posts})> fListCharacterPool({
+    required FListCharacterPool pool,
+    CancelToken? cancelToken,
+  }) async {
+    if (!_isFList) {
+      throw UnsupportedError('Character pools are only on F-List.');
+    }
+    String? characterId = pool.characterId;
+    try {
+      if (characterId == null || characterId.isEmpty) {
+        final Response<dynamic> profile = await dio.get<dynamic>(
+          pool.url,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: _fListHeaders(pool.url),
+          ),
+          cancelToken: cancelToken,
+        );
+        characterId = fListBookmarkActionFromProfileHtml(
+          '${profile.data ?? ''}',
+        ).characterId;
+        if (characterId == null || characterId.isEmpty) {
+          throw UnsupportedError(
+            'F-List did not serve ${pool.name}\'s character id. '
+            'Reconnect the F-List website session in Characters '
+            'sources and try again.',
+          );
+        }
+      }
+      final Response<dynamic> images = await dio.get<dynamic>(
+        fListCharacterImagesUrl([characterId]),
+        options: Options(headers: _fListHeaders(pool.url)),
+        cancelToken: cancelToken,
+      );
+      final FListCharacterPool resolved = pool.copyWith(
+        characterId: characterId,
+      );
+      // Cover and first image are the profile image
+      // (Okami, 2026-12-11), then the linked images.
+      final List<Post> posts = fListCharacterPoolPostsWithProfile(
+        fListCharacterPoolPosts(
+          fListGalleryPostsFromImages(images.data),
+          pool.name,
+        ),
+        resolved,
+      );
+      for (final Post post in posts) {
+        _fListPosts[post.id] = post;
+      }
+      return (pool: resolved.copyWith(count: posts.length), posts: posts);
+    } on DioException catch (e) {
+      throw UnsupportedError(
+        'F-List character pool did not answer (${e.type.name}'
+        '${e.response?.statusCode == null ? '' : ' ${e.response!.statusCode}'}). '
         'Reconnect the F-List website session in Characters '
         'sources and try again.',
       );
@@ -5522,29 +5710,51 @@ class PostClient {
         shop: translated.shop,
       ),
     };
-    if (posts.isEmpty &&
-        pageNumber <= 1 &&
+    final bool boothListingKind =
         translated.kind != BoothQueryKind.favorites &&
         translated.kind != BoothQueryKind.following &&
         translated.kind != BoothQueryKind.library &&
-        translated.kind != BoothQueryKind.history &&
-        !hasPixivFamilySession(identity.headers, 'booth.pm') &&
-        url.contains('adult=')) {
-      // Without a BOOTH session cookie the adult=include/only
-      // listing answers an age-gate page with no cards (phone
-      // 2026-12-11: Edit account said connected from the
-      // Pixiv cookie alone, Gallery served nothing). The safe
-      // listing is public: serve it instead of an empty error;
-      // R18 items return once BOOTH is opened during capture.
+        translated.kind != BoothQueryKind.history;
+    if (posts.isEmpty && pageNumber <= 1 && boothListingKind) {
+      // The adult=include listing answers an age-gate page
+      // with no cards when the browser age confirmation is
+      // missing — without a session (phone 2026-12-11) and
+      // still with one after signing in on BOOTH itself
+      // (phone 2026-12-11 night: session saved, "served no
+      // items"). The safe listing is public: serve it
+      // instead of an empty error, session or not. An
+      // explicit rating:e search is not silently downgraded
+      // to safe items the rating filter would drop anyway.
       final String safeUrl = url
           .replaceAll('&adult=include', '')
           .replaceAll('&adult=only', '')
           .replaceAll('?adult=include&', '?')
           .replaceAll('?adult=only&', '?');
-      posts = boothPostsFromHtml(
-        await boothHtmlGet(dio, safeUrl, cancelToken: cancelToken),
-        shop: translated.shop,
-      );
+      if (safeUrl != url && translated.rating != 'e') {
+        posts = boothPostsFromHtml(
+          await boothHtmlGet(dio, safeUrl, cancelToken: cancelToken),
+          shop: translated.shop,
+        );
+      }
+      if (posts.isEmpty &&
+          translated.rating != 'e' &&
+          hasPixivFamilySession(identity.headers, 'booth.pm')) {
+        // Still empty with the saved session: the session
+        // cookie itself may be what BOOTH walls (stale mint,
+        // age confirmation bound to the browser jar). The
+        // public listing needs no cookie — retry as a real
+        // guest, stored session untouched, instead of
+        // reporting an empty shop.
+        posts = boothPostsFromHtml(
+          await boothHtmlGet(
+            dio,
+            safeUrl,
+            cancelToken: cancelToken,
+            guest: true,
+          ),
+          shop: translated.shop,
+        );
+      }
     }
     if (posts.isEmpty && pageNumber <= 1) {
       throw BoothException(switch (translated.kind) {
@@ -5565,13 +5775,16 @@ class PostClient {
               'during capture.',
         _ =>
           hasPixivFamilySession(identity.headers, 'booth.pm')
-              ? 'BOOTH served no items for this listing. The '
-                    'shop may be empty or the search may have '
-                    'no results.'
-              : 'BOOTH served no items and no Pixiv session '
-                    'is saved for it. Reconnect the Pixiv '
-                    'website session opening BOOTH during '
-                    'capture, then try again.',
+              ? 'BOOTH served no items for this listing, even '
+                    'signed in and as guest. The shop may be '
+                    'empty, the search may have no results, or '
+                    'BOOTH may be holding its adult age '
+                    'confirmation — open BOOTH in the session '
+                    'capture and confirm it there.'
+              : 'BOOTH served no items and no BOOTH session '
+                    'is saved for it. Connect the BOOTH '
+                    'website session (its own link in Edit '
+                    'account), then try again.',
       });
     }
     for (final Post post in posts) {
@@ -7375,8 +7588,13 @@ class PostClient {
         path = '/art/userpage/gallery';
         queryParameters = {
           'userpagename': translated.username!,
+          // Collection (Comic) folder = pool (HAR 2026-12-11:
+          // gallery/userpagename/<name>/folderid/<id>).
+          if (translated.folderId != null) 'folderid': translated.folderId,
           // The gallery's own sorts (HAR 2026-12-11):
-          // dateline newest, favcount most favorited.
+          // dateline newest, favcount most favorited. Folder
+          // pages keep reading order (dateline ascending is
+          // not served; newest first is the gallery order).
           'sort': translated.sort == 'newest' ? 'dateline' : 'favcount',
           'page': pageNumber,
         };
@@ -7433,6 +7651,64 @@ class PostClient {
               post.rating.name == translated.rating,
         )
         .toList();
+  }
+
+  /// Comic folders (pools) linked from [username]'s gallery.
+  Future<List<WildDreamComicFolder>> wildDreamComicFolders({
+    required String username,
+    CancelToken? cancelToken,
+  }) async {
+    final String html = await wildDreamHtmlGet(
+      dio,
+      '/art/userpage/gallery',
+      queryParameters: {'userpagename': username, 'page': 1},
+      cancelToken: cancelToken,
+      preferredHost: _wildDreamPreferredHost,
+      cookie: _wildDreamCookie,
+    );
+    return wildDreamComicFoldersFromHtml(html, username: username);
+  }
+
+  /// Pools page discovery: own comic folders first, then
+  /// folders of artists on the Comic index (`typeid=8`, HAR
+  /// nav) — bounded, deduped by folder id, one artist failing
+  /// never hides the rest.
+  Future<List<WildDreamComicFolder>> wildDreamPools({
+    CancelToken? cancelToken,
+  }) async {
+    final Map<int, WildDreamComicFolder> folders = {};
+    final Set<String> artists = {};
+    final String? own = identity.username;
+    if (own != null && own.isNotEmpty) artists.add(own);
+    try {
+      final List<Post> comics = await _searchWildDream(
+        page: 1,
+        query: {'tags': 'type:comic'},
+        cancelToken: cancelToken,
+      );
+      for (final Post post in comics) {
+        final String? name = post.uploaderName;
+        if (name != null && name.isNotEmpty) artists.add(name);
+        if (artists.length >= 13) break;
+      }
+    } on Object {
+      if (artists.isEmpty) rethrow;
+    }
+    Object? firstError;
+    for (final String artist in artists) {
+      try {
+        for (final WildDreamComicFolder folder in await wildDreamComicFolders(
+          username: artist,
+          cancelToken: cancelToken,
+        )) {
+          folders.putIfAbsent(folder.id, () => folder);
+        }
+      } on Object catch (error) {
+        firstError ??= error;
+      }
+    }
+    if (folders.isEmpty && firstError != null) throw firstError;
+    return folders.values.toList();
   }
 
   // ----------------------------------------------------------------

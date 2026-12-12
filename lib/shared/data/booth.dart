@@ -47,6 +47,17 @@ bool isBoothHost(String host) {
 
 const String boothBaseUrl = 'https://booth.pm';
 
+/// Browser agent for BOOTH reads when no captured WebView
+/// agent is stored: the app agent got an empty listing on
+/// Okami's phone even after signing in on BOOTH itself
+/// (2026-12-11, "served no items" with the session saved),
+/// while the browser HAR shape serves cards. A captured
+/// agent still wins — a session is bound to the agent it
+/// was minted under (the WildDream lesson, §57).
+const String boothBrowserUserAgent =
+    'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36';
+
 String boothItemUrl(int id) => '$boothBaseUrl/en/items/$id';
 
 String boothShopUrl(String shop) =>

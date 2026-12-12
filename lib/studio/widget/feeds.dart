@@ -43,6 +43,63 @@ Future<Map<String, String>?> fanboxSessionHeaders(BuildContext context) async {
   }
 }
 
+/// Saved F-List headers for Groups threads: prefer a named
+/// identity carrying the website session, like the Feeds
+/// subscription load. Only the Cookie header travels, only to
+/// f-list.net (filtered in the data layer).
+Future<Map<String, String>?> fListSessionHeaders(BuildContext context) async {
+  try {
+    Identity? identity;
+    for (final Identity e in await context.read<IdentityClient>().all()) {
+      if (!isFListHost(e.host)) continue;
+      if (identity == null ||
+          (hasFListSession(e.headers) && !hasFListSession(identity.headers)) ||
+          (hasFListSession(e.headers) == hasFListSession(identity.headers) &&
+              identity.username == null &&
+              e.username != null)) {
+        identity = e;
+      }
+    }
+    return identity?.headers;
+  } on Object catch (_) {
+    return null;
+  }
+}
+
+/// Resolves an excerpt feed item to its full interpreted
+/// body. An F-List Groups thread card only knows its title
+/// until opened: it resolves through the shared Groups
+/// parser with the saved session (all posts, pagination
+/// included), never the placeholder text and never a bare
+/// WebView of thread.php. Other excerpts use the generic
+/// article extraction.
+Future<FeedItem> resolveFeedItemForReader(
+  BuildContext context,
+  FeedItem item,
+) async {
+  final String? threadId = parseFListThreadId(item.link);
+  if (threadId != null) {
+    final Dio dio = Dio();
+    try {
+      final FeedItem full = await fetchFListThreadFeedItem(
+        dio,
+        threadId,
+        headers: context.mounted ? await fListSessionHeaders(context) : null,
+        feedTitle: item.feedTitle,
+        feedUrl: item.feedUrl,
+      );
+      return full.copyWith(
+        summary: item.summary ?? full.summary,
+        tags: item.tags.isEmpty ? full.tags : item.tags,
+        nsfw: item.nsfw || full.nsfw,
+      );
+    } finally {
+      dio.close();
+    }
+  }
+  return FeedClient().fetchFullArticle(item);
+}
+
 /// "Search Creators and tags" (HAR 2026-12-11): returns the
 /// picked creator or tag feed URL, or null.
 Future<String?> showFanboxSearch(
@@ -241,8 +298,15 @@ class FanboxHomeBody extends StatefulWidget {
     super.key,
     this.onSubscribe,
     this.readerContentBuilder,
+    this.loadSubscribedCreators,
   });
   final Future<void> Function(String url, String title)? onSubscribe;
+
+  /// Creators subscribed locally in FluffyHoof (the normal
+  /// Feeds subscriptions): they belong in this dedicated
+  /// section too, not only in the merged stream (phone
+  /// 2026-12-11: subscribed users showed only outside).
+  final Future<List<FanboxCreator>> Function()? loadSubscribedCreators;
   final Widget Function(BuildContext context, FeedItem item)?
   readerContentBuilder;
   @override
@@ -285,19 +349,67 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
   Future<void> refresh() async {
     if (mounted) setState(() => _loading = true);
     final Map<String, String>? headers = await fanboxSessionHeaders(context);
+    // Local subscriptions paint first and merge into Follows:
+    // subscribing in the app must show here even while the
+    // FANBOX-account follows cannot load (no FANBOX cookie).
+    List<FanboxCreator> subscribed = const [];
     try {
-      _following = await fetchFanboxFollowing(headers: headers);
+      subscribed = await widget.loadSubscribedCreators?.call() ?? const [];
+    } on Object catch (_) {
+      subscribed = const [];
+    }
+    if (subscribed.isNotEmpty) {
+      _following = subscribed;
+      _followedIds.addAll(subscribed.map((c) => c.creatorId));
+      if (mounted) setState(() {});
+    }
+    try {
+      final List<FanboxCreator> api = await fetchFanboxFollowing(
+        headers: headers,
+      );
+      final Set<String> apiIds = {for (final c in api) c.creatorId};
+      _following = [
+        ...api,
+        for (final FanboxCreator c in subscribed)
+          if (!apiIds.contains(c.creatorId)) c,
+      ];
       _followedIds.addAll(_following.map((c) => c.creatorId));
       _followingError = null;
     } on Object catch (e) {
-      _followingError = '$e';
+      _following = subscribed;
+      // Subscribed creators are shown; the account-follows
+      // failure only blocks the column when nothing local
+      // can stand in for it.
+      _followingError = subscribed.isEmpty ? '$e' : null;
     }
     if (mounted) setState(() {});
     try {
       _newPosts = await fetchFanboxFeed(fanboxHomeFeedUrl, headers: headers);
       _newError = null;
     } on Object catch (e) {
-      _newError = '$e';
+      // New falls back to the subscribed creators' own feeds,
+      // the same posts the normal Feeds stream already shows.
+      final List<FeedItem> fallback = [];
+      for (final FanboxCreator c in subscribed.take(10)) {
+        try {
+          fallback.addAll(
+            await fetchFanboxFeed(
+              fanboxCreatorFeedUrl(c.creatorId),
+              headers: headers,
+            ),
+          );
+        } on Object catch (_) {
+          // One creator failing never hides the others.
+        }
+      }
+      final Set<String> seen = {};
+      _newPosts = fallback.where((i) => seen.add(i.link)).toList()
+        ..sort(
+          (a, b) => (b.published ?? DateTime(0)).compareTo(
+            a.published ?? DateTime(0),
+          ),
+        );
+      _newError = _newPosts.isEmpty ? '$e' : null;
     }
     if (mounted) setState(() {});
     try {
@@ -394,9 +506,9 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       title: Text(c.name),
       subtitle: Text('@${c.creatorId}${c.hasAdultContent ? ' · NSFW' : ''}'),
       trailing: followed
-          ? const Chip(
-              avatar: Icon(Icons.check, size: 16),
-              label: Text('Following'),
+          ? Chip(
+              avatar: const Icon(Icons.check, size: 16),
+              label: Text(c.userId.isEmpty ? 'Subscribed' : 'Following'),
             )
           : FilledButton.tonal(
               onPressed: () => _follow(c),
@@ -498,9 +610,11 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                           '@${c.creatorId}'
                           '${c.hasAdultContent ? ' · NSFW' : ''}',
                         ),
-                        trailing: const Chip(
-                          avatar: Icon(Icons.check, size: 16),
-                          label: Text('Following'),
+                        trailing: Chip(
+                          avatar: const Icon(Icons.check, size: 16),
+                          label: Text(
+                            c.userId.isEmpty ? 'Subscribed' : 'Following',
+                          ),
                         ),
                         onTap: () {
                           Navigator.of(dialogContext).pop();
@@ -845,6 +959,9 @@ class FanboxCreatorPage extends StatelessWidget {
             appBar: AppBar(
               title: Text(creator?.name ?? '@$creatorId'),
               actions: [
+                // Browse + Copy link on top (Okami 2026-12-11):
+                // the creator's FANBOX page, one tap away.
+                BrowseCopyLinkActions(url: fanboxCreatorUrl(creatorId)),
                 if (creator != null)
                   Builder(
                     builder: (context) {
@@ -944,6 +1061,7 @@ class FanboxCreatorPage extends StatelessWidget {
                             ListTile(
                               leading: const Icon(Icons.link),
                               title: Text(link),
+                              trailing: BrowseCopyLinkActions(url: link),
                               onTap: () => openInlineLink(context, link),
                             ),
                           for (final FeedItem item in snapshot.data!.posts)
@@ -1555,25 +1673,14 @@ class _FeedsPageState extends State<FeedsPage> {
               }
               final String? fListPage = fListGroupsFeedPageUrl(feed.url);
               if (fListPage != null) {
-                final IdentityClient identityClient = context
-                    .read<IdentityClient>();
                 try {
-                  final List<Identity> identities = await identityClient.all();
-                  Identity? identity;
-                  for (final Identity e in identities) {
-                    if (!isFListHost(e.host)) continue;
-                    if (identity == null ||
-                        (e.username != null && hasFListSession(e.headers))) {
-                      identity = e;
-                    }
-                  }
                   final Dio dio = Dio();
                   try {
                     final FListGroupListing listing =
                         await fetchFListGroupListing(
                           dio,
                           fListPage,
-                          headers: identity?.headers,
+                          headers: await fListSessionHeaders(context),
                         );
                     return _FeedLoad(
                       feed: feed,
@@ -1847,6 +1954,24 @@ class _FeedsPageState extends State<FeedsPage> {
           ? FanboxHomeBody(
               key: _fanboxHomeKey,
               readerContentBuilder: widget.readerContentBuilder,
+              loadSubscribedCreators: () async => [
+                for (final FeedSubscription feed in await _repository.all())
+                  if (fanboxFeedCreatorId(feed.url) case final String id)
+                    FanboxCreator(
+                      creatorId: id,
+                      userId: '',
+                      name:
+                          (feed.title ?? '')
+                              .replaceFirst('$fanboxFeedTitle @', '')
+                              .trim()
+                              .isEmpty
+                          ? id
+                          : (feed.title ?? '')
+                                .replaceFirst('$fanboxFeedTitle @', '')
+                                .trim(),
+                      isFollowed: true,
+                    ),
+              ],
               onSubscribe: (url, title) async {
                 final ScaffoldMessengerState messenger = ScaffoldMessenger.of(
                   context,
@@ -2596,9 +2721,10 @@ class _FeedsPageState extends State<FeedsPage> {
             Text(
               widget.fanboxOnly
                   ? 'Creators you follow on FANBOX appear here '
-                        'once your Pixiv session includes FANBOX '
-                        '(reconnect opening FANBOX during the '
-                        'capture). You can also search, follow '
+                        'once you connect the FANBOX website '
+                        'session (its own link in Edit account: '
+                        'sign in on FANBOX itself with the same '
+                        'Pixiv account). You can also search, follow '
                         'and add creators by URL, @creator or '
                         'creatorId.'
                   : 'Subscribe to a news site, a YouTube channel, a '
@@ -2774,7 +2900,9 @@ class _FeedsPageState extends State<FeedsPage> {
                 onPressed: () => _addSessionSource(load, initialSource),
                 icon: const Icon(Icons.add),
                 label: Text(
-                  fanboxSessionError ? 'Reconnect Pixiv session' : 'Add source',
+                  fanboxSessionError
+                      ? 'Reconnect FANBOX session'
+                      : 'Add source',
                 ),
               ),
             ],
@@ -2801,6 +2929,47 @@ class _FeedsPageState extends State<FeedsPage> {
   }
 
   void _addSessionSource(_FeedLoad load, String? initialSource) {
+    // FANBOX has its own website-session link (Okami
+    // 2026-12-11): open the FANBOX capture itself, never
+    // the Pixiv one. Same account, distinct session.
+    if (isFanboxFeedUrl(load.feed.url)) {
+      () async {
+        final List<Identity> identities = await context
+            .read<IdentityClient>()
+            .all();
+        Identity? target;
+        for (final Identity e in identities) {
+          if ((isPixivHost(e.host) || isBoothHost(e.host)) &&
+              e.username != null) {
+            target = e;
+            break;
+          }
+        }
+        if (!mounted) return;
+        if (target == null) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) =>
+                  const IdentityPage(initialHost: 'https://www.pixiv.net'),
+            ),
+          );
+          return;
+        }
+        final Identity shown = target;
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => philomenaDesktopWebView
+                ? PixivDesktopSessionCapturePage(
+                    identity: shown,
+                    service: 'fanbox',
+                  )
+                : pixivWebSessionCapturePage(context, shown, service: 'fanbox'),
+          ),
+        );
+        if (mounted) _refresh();
+      }();
+      return;
+    }
     if (load.feed.url == tailspaceFeedUrl) {
       if (!context.read<Settings>().customHostsEnabled.value) {
         showIdentitySwitcherSheet(context);
@@ -2814,9 +2983,7 @@ class _FeedsPageState extends State<FeedsPage> {
       );
       return;
     }
-    final String? host = isFanboxFeedUrl(load.feed.url)
-        ? 'https://www.pixiv.net'
-        : soFurryFeedVariantForUrl(load.feed.url) != null
+    final String? host = soFurryFeedVariantForUrl(load.feed.url) != null
         ? 'https://sofurry.com'
         : load.feed.url == furAffinityFeedUrl
         ? 'https://furaffinity.net'
@@ -3219,6 +3386,19 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
         ).showSnackBar(SnackBar(content: Text(message)));
         return;
       }
+      if (parseDeviantArtLink(openLink)?.kind == 'deviation') {
+        // DeviantArt deviation: Gallery viewer or an honest
+        // error — never the embedded browser reader
+        // (phone 2026-12-11, Watch feed card).
+        if (!mounted) return;
+        final String message = resolution is PublicationLinkFailed
+            ? resolution.message
+            : 'That DeviantArt post could not be loaded.';
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+        return;
+      }
       if (furAffinityId != null) {
         // FurAffinity post: Gallery viewer or an honest error —
         // never the embedded browser reader.
@@ -3488,9 +3668,12 @@ class _FeedItemActionsState extends State<FeedItemActions>
         // Fall back to whatever snapshot the item already has.
       }
     }
-    if (widget.item.isExcerpt) {
+    if (widget.item.isExcerpt || parseFListThreadId(widget.item.link) != null) {
       try {
-        final FeedItem full = await FeedClient().fetchFullArticle(widget.item);
+        final FeedItem full = await resolveFeedItemForReader(
+          context,
+          widget.item,
+        );
         if (full.content != null && full.content!.isNotEmpty) {
           return full.content;
         }

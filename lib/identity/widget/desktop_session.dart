@@ -51,6 +51,7 @@ class DesktopSessionCapturePage extends StatefulWidget {
     required this.notSignedInMessage,
     required this.saveSession,
     this.expectedUsername,
+    this.pixivFamilyService = 'pixiv',
   }) : assert(
          (signInPath == null) != (signInUrl == null),
          'Give exactly one of signInPath / signInUrl',
@@ -83,6 +84,10 @@ class DesktopSessionCapturePage extends StatefulWidget {
   /// Username the signed-in page should name (Custom Host
   /// website sessions).
   final String? expectedUsername;
+
+  /// Pixiv-family service this capture signs in on
+  /// ('pixiv'/'fanbox'/'booth'): own link, own session.
+  final String pixivFamilyService;
 
   @override
   State<DesktopSessionCapturePage> createState() =>
@@ -133,28 +138,51 @@ class FurAffinityDesktopSessionCapturePage extends DesktopSessionCapturePage {
        );
 }
 
-/// The desktop capture page for Pixiv: sign-in on the website,
-/// session is the PHPSESSID cookie. Guest browsing needs none.
-/// The login page lives on accounts.pixiv.net (same URL mobile
-/// opens); `www.pixiv.net/login` is a 404 (desktop evidence
-/// 2026-12-08).
+/// The desktop capture page for one Pixiv-family service:
+/// each has its OWN sign-in link (Okami 2026-12-11) —
+/// FANBOX starts on fanbox.cc, BOOTH on booth.pm, Pixiv on
+/// accounts.pixiv.net. Same Pixiv account, distinct session.
 class PixivDesktopSessionCapturePage extends DesktopSessionCapturePage {
-  const PixivDesktopSessionCapturePage({super.key, required super.identity})
-    : super(
-        signInUrl: pixivLoginUrl,
-        sessionCookieNames: pixivFamilySessionCookieNames,
-        instructions:
-            'Sign in with your Pixiv account in the browser '
-            'window that just opened (solve the bot check if it '
-            'appears). FANBOX, BOOTH and pixivision use this same '
-            'sign-in: open them from Pixiv in that window and '
-            'their sessions save together. When the Confirm '
-            'button lights up, tap it to save the session.',
-        notSignedInMessage:
-            'No website session found yet — sign in on the '
-            'website first, then tap Confirm.',
-        saveSession: savePixivDesktopWebSession,
-      );
+  PixivDesktopSessionCapturePage({
+    super.key,
+    required super.identity,
+    String service = 'pixiv',
+  }) : super(
+         signInUrl: switch (service) {
+           'fanbox' => fanboxHomeUrl,
+           'booth' => boothHomeUrl,
+           _ => pixivLoginUrl,
+         },
+         sessionCookieNames: pixivFamilySessionCookieNames,
+         pixivFamilyService: service,
+         instructions: switch (service) {
+           'fanbox' =>
+             'Sign in on FANBOX itself in the browser window '
+                 'that just opened, with your Pixiv account '
+                 '(same account, distinct session — signing '
+                 'in on Pixiv alone does not sign you in on '
+                 'FANBOX). When the Confirm button lights up, '
+                 'tap it to save the FANBOX session.',
+           'booth' =>
+             'Sign in on BOOTH itself in the browser window '
+                 'that just opened, with your Pixiv account '
+                 '(same account, distinct session — signing '
+                 'in on Pixiv alone does not sign you in on '
+                 'BOOTH). When the Confirm button lights up, '
+                 'tap it to save the BOOTH session.',
+           _ =>
+             'Sign in with your Pixiv account in the browser '
+                 'window that just opened (solve the bot check '
+                 'if it appears). FANBOX and BOOTH each have '
+                 'their own website-session link in Edit '
+                 'account. When the Confirm button lights up, '
+                 'tap it to save the session.',
+         },
+         notSignedInMessage:
+             'No website session found yet — sign in on the '
+             'website first, then tap Confirm.',
+         saveSession: savePixivDesktopWebSession,
+       );
 }
 
 /// The desktop capture page for Reddit: sign-in on the website,
@@ -287,7 +315,12 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     }
     if (isPixivHost(widget.identity.host) ||
         isBoothHost(widget.identity.host)) {
-      return pixivCaptureSessionReady(cookies: _cookies, pageHtml: html);
+      return pixivFamilyServiceCaptureReady(
+        service: widget.pixivFamilyService,
+        cookies: _cookies,
+        pageHtml: html,
+        pageUrl: _pageUrl,
+      );
     }
     if (isRedditHost(widget.identity.host)) {
       return redditCaptureSessionReady(

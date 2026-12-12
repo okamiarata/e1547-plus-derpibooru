@@ -292,6 +292,10 @@ class AccountClient with Disposable {
           final Response response = await dio.get(
             '$pixivBaseUrl/',
             options: Options(
+              // A session proof must never fall back to a
+              // guest answer: the guest home proves nothing
+              // and read as an expired session.
+              extra: const {'pixivNoGuestFallback': true},
               responseType: ResponseType.plain,
               headers: const {
                 'Referer': '$pixivBaseUrl/',
@@ -347,16 +351,52 @@ class AccountClient with Disposable {
         pixivAvailable.value = true;
         pixivSessionExpired.value = false;
         return;
-      } on PixivSessionExpiredException {
-        pixivAvailable.value = false;
-        pixivSessionExpired.value = true;
-        rethrow;
-      } on PixivException {
-        pixivAvailable.value = false;
-        rethrow;
-      } on DioException {
-        pixivAvailable.value = false;
-        rethrow;
+      } on Exception catch (error) {
+        // The home navigation is not the transport Gallery
+        // and likes use: phone 2026-12-11 the drawer said
+        // Pixiv did not answer while Gallery ajax and
+        // bookmark writes worked (the family jar's
+        // FANBOX/BOOTH cookies rode to pixiv.net and the
+        // home read was challenged). Before reporting the
+        // session dead/unanswered, prove it on the ajax
+        // transport itself: private bookmarks (rest=hide)
+        // only the signed-in owner can read.
+        final int? userId = pixivUserIdFromSession(identity.headers);
+        if (identity.username != null && userId != null) {
+          try {
+            await pixivAjaxGet(
+              dio,
+              '/ajax/user/$userId/illusts/bookmarks',
+              queryParameters: const {
+                'tag': '',
+                'offset': 0,
+                'limit': 1,
+                'rest': 'hide',
+                'lang': 'en',
+              },
+            );
+            pixivAvailable.value = true;
+            pixivSessionExpired.value = false;
+            return;
+          } on Object {
+            // Fall through to the original failure below.
+          }
+        }
+        if (error is PixivSessionExpiredException) {
+          pixivAvailable.value = false;
+          pixivSessionExpired.value = true;
+        } else if (error is DioException &&
+            (error.response == null ||
+                (error.response!.statusCode ?? 0) >= 500)) {
+          // No answer / server error is transient (the
+          // FurAffinity rule): leave the last result
+          // standing instead of flipping the drawer to
+          // "did not answer" over one dropped probe.
+        } else {
+          pixivAvailable.value = false;
+        }
+        // ignore: only_throw_errors, use_rethrow_when_possible
+        throw error;
       }
     }
     if (isBlueskyHost(identity.host)) {

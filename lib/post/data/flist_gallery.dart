@@ -33,7 +33,8 @@ const Map<String, String> fListJsonXhrHeaders = {
 /// search query, or null when the query asks for a non-image
 /// type (F-List Gallery is images only).
 ///
-/// - `artist:<name>` / `user:<name>` / `character:<name>`
+/// - `artist:<name>` / `user:<name>` / `uploader:<name>` /
+///   `character:<name>`
 ///   (underscores become spaces) searches that character name.
 /// - `kink:<words>` / `custom_fetish:<words>` builds the
 ///   site's kink field `(custom_fetish: (<words>))` (HAR
@@ -68,7 +69,7 @@ String? fListGallerySearchQuery(String tags) {
   if (kept.isEmpty) return '';
   final String joined = kept.join(' ');
   final RegExpMatch? artist = RegExp(
-    r'^(?:artist|user|character):(.+)$',
+    r'^(?:artist|user|uploader|character):(.+)$',
     caseSensitive: false,
   ).firstMatch(joined);
   if (artist != null) {
@@ -140,18 +141,15 @@ Object? fListDecodeJson(Object? data) {
 
 /// Bookmarks paging (HARs flist-bookmarks1/2): the site
 /// only ever asks getBookmarks.json for amount=20 (profile
-/// widget) or amount=50 (bookmarks.php); Gallery pages are
-/// 10 characters, so one amount=50 answer serves five
-/// Gallery pages. Returns the request offset for [page]
-/// (1-based) and the 10-id chunk to take from that answer.
+/// widget) or amount=50 (bookmarks.php). Gallery Favorites
+/// mirrors bookmarks.php itself: one page is 50 bookmarked
+/// characters, one representative image each — not every
+/// image of the first 10 characters, which buried the 11th
+/// bookmark (Stolas) behind pages of Nick Wilde images and
+/// read as "not my bookmarks" (phone 2026-12-11).
 ({int offset, int amount, int skip, int take}) fListBookmarksPage(int page) {
   final int index = page < 1 ? 0 : page - 1;
-  return (
-    offset: (index ~/ 5) * 50,
-    amount: 50,
-    skip: (index % 5) * 10,
-    take: 10,
-  );
+  return (offset: index * 50, amount: 50, skip: 0, take: 50);
 }
 
 /// getCharacterImages.json URL exactly as the site builds
@@ -160,10 +158,9 @@ String fListCharacterImagesUrl(List<String> ids) =>
     'https://www.f-list.net/json/getCharacterImages.json?'
     '${ids.map((id) => 'ids%5B%5D=${Uri.encodeQueryComponent(id)}').join('&')}';
 
-/// Bookmarked character ids from one getBookmarks.json
-/// response (same endpoint Characters sources uses; entries
-/// carry `character_id`, display `name`, `friendlyname`).
-List<String> fListBookmarkCharacterIds(Object? rawData) {
+/// Bookmarked characters (id + display name, site order)
+/// from one getBookmarks.json response.
+List<({String id, String name})> fListBookmarkCharacters(Object? rawData) {
   final Object? data = fListDecodeJson(rawData);
   if (data is! Map) {
     throw UnsupportedError(
@@ -184,15 +181,96 @@ List<String> fListBookmarkCharacterIds(Object? rawData) {
   final List<dynamic> characters = rawCharacters is List
       ? rawCharacters
       : const [];
-  final List<String> ids = [];
+  final List<({String id, String name})> result = [];
   final Set<String> seen = {};
   for (final dynamic entry in characters) {
     if (entry is! Map) continue;
     final String id = '${entry['character_id'] ?? entry['id'] ?? ''}'.trim();
-    if (id.isNotEmpty && seen.add(id)) ids.add(id);
+    if (id.isEmpty || !seen.add(id)) continue;
+    result.add((id: id, name: '${entry['name'] ?? ''}'.trim()));
   }
-  return ids;
+  return result;
 }
+
+/// Bookmarked character ids from one getBookmarks.json
+/// response (same endpoint Characters sources uses; entries
+/// carry `character_id`, display `name`, `friendlyname`).
+List<String> fListBookmarkCharacterIds(Object? rawData) =>
+    fListBookmarkCharacters(rawData).map((c) => c.id).toList();
+
+/// The character's profile image as a post (Okami,
+/// 2026-12-11): every character pool has the profile image
+/// as its cover and as its first image, and a bookmarked
+/// character appears in Favorites as that pool cover.
+/// Negative id (the character id) never collides with a
+/// real image id; without a known id, a stable negative
+/// hash of the name stands in.
+Post fListCharacterProfilePost({
+  required String name,
+  String? characterId,
+  bool bookmarked = false,
+}) {
+  final String trimmed = name.trim();
+  final String avatar = fListAvatarUrl(trimmed);
+  final int? id = int.tryParse(characterId ?? '');
+  return Post(
+    id: id != null && id > 0
+        ? -id
+        : -(trimmed.toLowerCase().hashCode.abs() + 1),
+    file: avatar,
+    sample: avatar,
+    preview: avatar,
+    width: 0,
+    height: 0,
+    ext: 'png',
+    size: 0,
+    variants: null,
+    tags: {
+      'artist': [customHostNormalizeTag(trimmed)],
+      'character': [customHostNormalizeTag(trimmed)],
+    },
+    uploaderId: 0,
+    uploaderName: trimmed.isEmpty ? null : trimmed,
+    createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+    updatedAt: null,
+    score: 0,
+    vote: null,
+    isDeleted: false,
+    rating: Rating.e,
+    favCount: 0,
+    isFavorited: bookmarked,
+    commentCount: 0,
+    description: '$trimmed profile image',
+    sources: ['https://www.f-list.net/c/${Uri.encodeComponent(trimmed)}/'],
+    pools: const [],
+    relationships: const Relationships(
+      parentId: null,
+      hasChildren: false,
+      hasActiveChildren: null,
+      children: [],
+    ),
+  );
+}
+
+/// One pool-cover post per bookmarked character, in
+/// bookmark order: the profile image itself, so Favorites
+/// shows the bookmarked characters' pools with their
+/// profile covers (Okami, 2026-12-11), not a gallery image
+/// that reads as an unrelated post. Opening it shows the
+/// profile image first; its Pools section opens the
+/// character pool. No linked-images fetch is needed, so a
+/// character with no images still appears.
+List<Post> fListBookmarkRepresentativePosts(
+  List<({String id, String name})> characters,
+) => [
+  for (final ({String id, String name}) character in characters)
+    if (character.name.trim().isNotEmpty)
+      fListCharacterProfilePost(
+        name: character.name,
+        characterId: character.id,
+        bookmarked: true,
+      ),
+];
 
 /// Character ids from one searchCharacters2.json response.
 List<String> fListGalleryCharacterIds(Object? rawData) {
@@ -403,6 +481,120 @@ fListBookmarkActionFromProfileHtml(String html) {
       doc.querySelector('#Character_PageAdd') != null ||
       title.toLowerCase().contains(name.toLowerCase());
   return (exists: exists, name: name);
+}
+
+/// One F-List character as a synthetic pool (Okami,
+/// 2026-12-11): F-List has no pools, so the images linked
+/// to a character are that character's pool — e.g. Nick's
+/// pool is every image on Nick's profile, not the images
+/// of every Nick-like character a name search returns.
+/// [characterId] is exact when known (bookmarks, profile);
+/// a pool opened from a post knows only the name and
+/// resolves the id from the profile page itself.
+class FListCharacterPool {
+  const FListCharacterPool({
+    required this.name,
+    this.characterId,
+    this.count,
+    this.bookmarked = false,
+  });
+
+  final String name;
+  final String? characterId;
+  final int? count;
+  final bool bookmarked;
+
+  String get poolKey => 'flist-character:${Uri.encodeComponent(name.trim())}';
+  String get url =>
+      'https://www.f-list.net/c/${Uri.encodeComponent(name.trim())}/';
+  String get avatar => fListAvatarUrl(name);
+
+  /// The pool cover is always the character's profile
+  /// image (Okami, 2026-12-11) — never a linked gallery
+  /// image, on any surface (Pools grid, detail Pools tile,
+  /// About, New Comics, bookmarks).
+  String get cover => avatar;
+
+  FListCharacterPool copyWith({
+    String? characterId,
+    int? count,
+    bool? bookmarked,
+  }) => FListCharacterPool(
+    name: name,
+    characterId: characterId ?? this.characterId,
+    count: count ?? this.count,
+    bookmarked: bookmarked ?? this.bookmarked,
+  );
+}
+
+/// Parses a `flist-character:<encoded name>` pool key.
+FListCharacterPool? fListCharacterPoolFromKey(String poolKey, {String? title}) {
+  if (!poolKey.startsWith('flist-character:')) return null;
+  final String encoded = poolKey.substring('flist-character:'.length).trim();
+  if (encoded.isEmpty) return null;
+  String name;
+  try {
+    name = Uri.decodeComponent(encoded).trim();
+  } on Object {
+    return null;
+  }
+  if (name.isEmpty) return null;
+  return FListCharacterPool(
+    name: (title == null || title.isEmpty || title == poolKey) ? name : title,
+  );
+}
+
+/// Character pools from posts that each name their character
+/// (general browser page): one pool per character, profile
+/// image as cover, served order kept.
+List<FListCharacterPool> fListCharacterPoolsFromPosts(List<Post> posts) {
+  final Map<String, FListCharacterPool> pools = {};
+  for (final Post post in posts) {
+    final String name = (post.uploaderName ?? '').trim();
+    if (name.isEmpty) continue;
+    pools.putIfAbsent(name.toLowerCase(), () => FListCharacterPool(name: name));
+  }
+  return pools.values.toList();
+}
+
+/// Only [name]'s own linked images from a
+/// getCharacterImages answer. The endpoint is asked for
+/// one character id, but a name mismatch must never mix
+/// another character's images into the pool (Nick vs
+/// Another Nick Wilde); if no image carries the name
+/// (served shape changed), the answer stands as served.
+List<Post> fListCharacterPoolPosts(List<Post> posts, String name) {
+  final String wanted = name.trim().toLowerCase();
+  final List<Post> own = [
+    for (final Post post in posts)
+      if ((post.uploaderName ?? '').trim().toLowerCase() == wanted) post,
+  ];
+  return own.isEmpty ? posts : own;
+}
+
+/// A character pool's posts whole: the profile image
+/// first (Okami, 2026-12-11 — cover and first image are
+/// the profile image), then every linked image. A linked
+/// image that is the avatar itself is not duplicated, and
+/// a character with no linked images still has its
+/// profile image as the pool's only page.
+List<Post> fListCharacterPoolPostsWithProfile(
+  List<Post> posts,
+  FListCharacterPool pool,
+) {
+  final Post profile = fListCharacterProfilePost(
+    name: pool.name,
+    characterId: pool.characterId,
+    bookmarked: pool.bookmarked,
+  );
+  return [
+    profile,
+    for (final Post post in posts)
+      if (post.id != profile.id &&
+          post.file != profile.file &&
+          post.preview != profile.preview)
+        post,
+  ];
 }
 
 /// F-List avatar for a character name (bookmarks.php serves

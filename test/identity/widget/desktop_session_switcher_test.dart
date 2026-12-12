@@ -27,12 +27,27 @@ void main() {
       username: '4242',
       headers: null,
     );
-    const PixivDesktopSessionCapturePage page = PixivDesktopSessionCapturePage(
+    final PixivDesktopSessionCapturePage page = PixivDesktopSessionCapturePage(
       identity: identity,
     );
     expect(page.signInUrl, 'https://accounts.pixiv.net/login');
     expect(page.signInUrl, pixivLoginUrl);
     expect(page.signInPath, isNull);
+    // FANBOX/BOOTH own links, not Pixiv (Okami 2026-12-11).
+    expect(
+      PixivDesktopSessionCapturePage(
+        identity: identity,
+        service: 'fanbox',
+      ).signInUrl,
+      fanboxHomeUrl,
+    );
+    expect(
+      PixivDesktopSessionCapturePage(
+        identity: identity,
+        service: 'booth',
+      ).signInUrl,
+      boothHomeUrl,
+    );
   });
 
   test('desktop cookie selection prefers www and signed session', () {

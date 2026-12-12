@@ -549,6 +549,82 @@ void main() {
       expect(second.hasMore, isFalse);
     });
 
+    test('Fimfiction challenge page retries latest, never empty', () async {
+      // Phone 2026-12-11: "twilight sparkle" said "No fanfics
+      // found" with no error — a challenge/shell page parsed
+      // to zero cards. It must retry the HAR order=latest
+      // navigation and surface results or a legible error.
+      final _FakeAdapter adapter = _FakeAdapter((options) {
+        if (options.uri.queryParameters['order'] == 'latest') {
+          return _html(
+            '<html><body><form id="browse_form"></form>'
+            '<article class="story_container" data-story="77">'
+            '<a class="story_name" href="/story/77/x">Twilight Tale</a>'
+            '</article></body></html>',
+          );
+        }
+        return _html(
+          '<html><head><title>Just a moment...</title></head>'
+          '<body>Verify you are human</body></html>',
+        );
+      });
+      final FanficClient client = FanficClient(dio: _dio(adapter));
+      final FanficSearchPage page = await client.search(
+        'twilight sparkle',
+        sources: {fimfictionSource},
+      );
+      expect(page.errors, isEmpty);
+      expect(page.results.map((r) => r.externalId), ['77']);
+      expect(adapter.requests.map((r) => r.uri.queryParameters['order']), [
+        'relevance',
+        'latest',
+      ]);
+      expect(adapter.requests.first.headers['sec-fetch-mode'], 'navigate');
+      expect(htmlIsBotChallenge('<title>Just a moment...</title>'), isTrue);
+      expect(
+        fimfictionSearchPageLooksValid('<form id="browse_form"></form>'),
+        isTrue,
+      );
+      expect(fimfictionSearchPageLooksValid('<html></html>'), isFalse);
+    });
+
+    test('Fimfiction unrecognised page is an error, not empty', () async {
+      final _FakeAdapter adapter = _FakeAdapter(
+        (options) => _html('<html><body>shell</body></html>'),
+      );
+      final FanficClient client = FanficClient(dio: _dio(adapter));
+      final FanficSearchPage page = await client.search(
+        'twilight sparkle',
+        sources: {fimfictionSource},
+      );
+      expect(page.results, isEmpty);
+      expect(page.errors[fimfictionSource], contains('did not answer'));
+    });
+
+    test('WildDream answered empty index is empty, not an error', () async {
+      // Phone 2026-12-11: keyword search is verbatim (tags
+      // mostly Chinese); an index that answers with no
+      // article cards is an honest empty.
+      final _FakeAdapter adapter = _FakeAdapter(
+        (options) => _html(
+          '<html><head><title>WildDream</title></head><body>'
+          '<div id="footer"><a href="/journal/view/4">'
+          'Wilddream Platform</a></div></body></html>',
+        ),
+      );
+      final FanficClient client = FanficClient(dio: _dio(adapter));
+      final FanficSearchPage page = await client.search(
+        'twilight sparkle',
+        sources: {wildDreamSource},
+      );
+      expect(page.errors, isEmpty);
+      expect(page.results, isEmpty);
+      expect(
+        adapter.requests.first.uri.path.toLowerCase(),
+        '/art/index/index/typeid/2',
+      );
+    });
+
     test('WildDream article search typeid=2 keyword index', () async {
       String page(List<int> ids) =>
           '<html><head><title>WildDream</title></head><body>'
@@ -570,8 +646,7 @@ void main() {
       expect(result.results.map((r) => r.externalId), ['526', '527']);
       expect(result.hasMore, isTrue);
       final RequestOptions sent = adapter.requests.first;
-      expect(sent.uri.path.toLowerCase(), '/art/index/index');
-      expect(sent.uri.queryParameters['typeid'], '2');
+      expect(sent.uri.path.toLowerCase(), '/art/index/index/typeid/2');
       expect(sent.uri.queryParameters['keyword'], 'twilight');
     });
   });

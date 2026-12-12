@@ -331,6 +331,36 @@ class PoolDisplay extends StatelessWidget {
         ],
       );
     }
+    if (isFListHost(client.host)) {
+      // The images linked to this character are its pool
+      // (Okami, 2026-12-11).
+      final String? name = post.uploaderName?.trim();
+      if (name == null || name.isEmpty) return const SizedBox.shrink();
+      final FListCharacterPool pool = FListCharacterPool(name: name);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const RelationHeader(title: 'Pools'),
+          ListTile(
+            // Pool cover is the character's profile image,
+            // not this linked image (Okami, 2026-12-11).
+            leading: _poolCover(pool.cover, kind: postMediaKind(post)),
+            title: Text(pool.name, maxLines: 2),
+            subtitle: const Text('Character pool · Open pool'),
+            trailing: const Icon(Icons.arrow_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => Provider<Client>.value(
+                  value: client,
+                  child: FListCharacterPoolPage(pool: pool),
+                ),
+              ),
+            ),
+          ),
+          const Divider(),
+        ],
+      );
+    }
     final List<int> pools = post.pools ?? const [];
     if (pools.isEmpty) return const SizedBox.shrink();
     return Column(

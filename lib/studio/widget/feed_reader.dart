@@ -474,9 +474,46 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
         !feedContentIsExcerpt(saved, item.link)) {
       item = item.copyWith(content: saved, isExcerpt: false);
     }
-    if (item.isExcerpt) {
+    final String? fListThreadId = parseFListThreadId(item.link);
+    if (fListThreadId != null &&
+        (item.isExcerpt ||
+            !item.hasContent ||
+            (item.content ?? '').contains('Open the thread to read it'))) {
+      // An F-List Groups thread card (forum subscription,
+      // Favorites, a pasted thread link) interprets its real
+      // posts with the saved session — never the listing
+      // placeholder and never thread.php in a bare WebView.
       try {
-        item = await FeedClient().fetchFullArticle(item);
+        item = await resolveFeedItemForReader(context, item);
+      } on Object catch (error) {
+        item = item.copyWith(
+          content: '<p>${item.summary ?? item.title}</p><p>$error</p>',
+          isExcerpt: false,
+        );
+      }
+    }
+    final String? fanboxPostId = fanboxPostIdFromLink(item.link);
+    if (fanboxPostId != null && !item.hasContent) {
+      // A FANBOX post reached outside the FANBOX section
+      // (normal Feeds, Favorites, downloads) interprets via
+      // post.info exactly like inside it — never the
+      // embedded browser loading fanbox.cc.
+      try {
+        item = await fetchFanboxPost(
+          fanboxPostId,
+          headers: mounted ? await fanboxSessionHeaders(context) : null,
+        );
+      } on Object catch (_) {
+        // Keep the card snapshot; _loadInitial still renders
+        // it interpreted below instead of webviewing FANBOX.
+        item = item.copyWith(
+          content: '<p>${item.summary ?? item.title}</p>',
+          isExcerpt: false,
+        );
+      }
+    } else if (item.isExcerpt) {
+      try {
+        item = await resolveFeedItemForReader(context, item);
       } on Object catch (_) {
         // Keep the excerpt if the article page cannot be read.
       }
@@ -545,8 +582,8 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
               direction: Axis.horizontal,
               contentSnapshotLoader: () async {
                 FeedItem item = _item;
-                if (item.isExcerpt) {
-                  item = await FeedClient().fetchFullArticle(item);
+                if (item.isExcerpt || parseFListThreadId(item.link) != null) {
+                  item = await resolveFeedItemForReader(context, item);
                   if (mounted) setState(() => _item = item);
                 }
                 return item.content;
@@ -652,8 +689,10 @@ class _FeedReaderDesktopState extends State<_FeedReaderDesktop> {
           !feedContentIsExcerpt(mark.content, item.link)) {
         item = item.copyWith(content: mark.content, isExcerpt: false);
       }
-      if (item.isExcerpt) {
-        item = await FeedClient().fetchFullArticle(item);
+      if (item.isExcerpt ||
+          (parseFListThreadId(item.link) != null &&
+              (item.content ?? '').contains('Open the thread to read it'))) {
+        item = await resolveFeedItemForReader(context, item);
       }
     } on Object catch (_) {
       // Open whatever body the feed carried.

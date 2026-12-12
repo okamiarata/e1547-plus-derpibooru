@@ -3006,6 +3006,16 @@ void main() {
       const headers = {'Cookie': 'PHPSESSID=p; FANBOXSESSID=f'};
       final following = await fetchFanboxFollowing(dio: dio, headers: headers);
       expect(following.single.creatorId, 'a');
+      // Signed-in reads go in HAR browser-XHR shape, cookie
+      // scoped to FANBOX only (phone 2026-12-11: guest
+      // search/recommended loaded, follows/new did not).
+      final followingRequest = adapter.requests.firstWhere(
+        (o) => o.uri.path == '/creator.listFollowing',
+      );
+      expect(followingRequest.headers['Cookie'], 'FANBOXSESSID=f');
+      expect(followingRequest.headers['sec-fetch-mode'], 'cors');
+      expect(followingRequest.headers['User-Agent'], contains('Mozilla'));
+      expect(fanboxCreatorUrl('kaboozy'), 'https://www.fanbox.cc/@kaboozy');
       expect(following.single.isFollowed, isTrue);
       final recommended = await fetchFanboxRecommended(
         dio: dio,
@@ -3036,176 +3046,17 @@ void main() {
         followFanboxCreator(recommended.single, dio: dio),
         throwsA(isA<FanboxException>()),
       );
-    });
-
-    test('fanbox HAR: home/search/profile/post/like', () async {
-      Map<String, Object?> post(String id, String creator) => {
-        'id': id,
-        'title': 'Post $id',
-        'creatorId': creator,
-        'feeRequired': 0,
-        'excerpt': 'Excerpt $id',
-        'cover': {
-          'type': 'cover_image',
-          'url': 'https://pixiv.pximg.net/c.jpg',
-        },
-        'tags': ['furry'],
-        'user': {'userId': '1', 'name': 'Creator', 'iconUrl': ''},
-        'publishedDatetime': '2026-12-01T00:00:00+09:00',
-        'hasAdultContent': false,
-        'isRestricted': false,
-      };
-      final _FakeAdapter adapter = _FakeAdapter([
-        (
-          (o) =>
-              o.uri.path == '/post.listHome' &&
-              o.uri.queryParameters['maxId'] == null,
-          (o) => _json({
-            'body': {
-              'items': [post('1', 'a')],
-              'nextUrl':
-                  'https://api.fanbox.cc/post.listHome?maxPublishedDatetime=2026-12-01%2000%3A00%3A00&maxId=1&limit=10',
-            },
-          }),
-        ),
-        (
-          (o) => o.uri.path == '/post.listHome',
-          (o) => _json({
-            'body': {
-              'items': [post('2', 'b')],
-              'nextUrl': null,
-            },
-          }),
-        ),
-        (
-          (o) => o.uri.path == '/creator.search',
-          (o) => _json({
-            'body': {
-              'creators': [
-                {
-                  'creatorId': 'a',
-                  'user': {'userId': '1', 'name': 'A', 'iconUrl': ''},
-                  'hasBoothShop': true,
-                },
-              ],
-              'count': 1,
-              'nextPage': null,
-            },
-          }),
-        ),
-        (
-          (o) => o.uri.path == '/tag.search',
-          (o) => _json({
-            'body': [
-              {'value': 'furry', 'count': 245},
-            ],
-          }),
-        ),
-        (
-          (o) => o.uri.path == '/creator.get',
-          (o) => _json({
-            'body': {
-              'creatorId': 'a',
-              'user': {'userId': '1', 'name': 'A', 'iconUrl': ''},
-              'description': 'Hi',
-              'hasBoothShop': true,
-              'profileLinks': [],
-            },
-          }),
-        ),
-        (
-          (o) => o.uri.path == '/plan.listCreator',
-          (o) => _json({
-            'body': {
-              'plans': [
-                {'title': 'Basic', 'fee': 500, 'description': 'Plan'},
-              ],
-            },
-          }),
-        ),
-        (
-          (o) => o.uri.host == 'api.booth.pm',
-          (o) => _json({
-            'error': false,
-            'body': {
-              'url': 'https://a.booth.pm/',
-              'items': [
-                {
-                  'name': 'Item',
-                  'url': 'https://a.booth.pm/items/9',
-                  'image': 'https://booth.pximg.net/i.png',
-                  'price_str': '¥500',
-                  'adult': false,
-                },
-              ],
-            },
-          }),
-        ),
-        (
-          (o) => o.uri.path == '/post.info',
-          (o) => _json({
-            'body': {
-              'post': {
-                ...post('1', 'a'),
-                'type': 'article',
-                'coverImageUrl': 'https://pixiv.pximg.net/c.jpg',
-                'body': {
-                  'blocks': [
-                    {'type': 'p', 'text': 'Hello <b>'},
-                    {'type': 'image', 'imageId': 'im1'},
-                  ],
-                  'imageMap': {
-                    'im1': {
-                      'originalUrl': 'https://downloads.fanbox.cc/im1.png',
-                    },
-                  },
-                  'fileMap': {},
-                  'embedMap': {},
-                  'urlEmbedMap': {},
-                },
-              },
-            },
-          }),
-        ),
-        (
-          (o) => o.uri.host == 'www.fanbox.cc',
-          (o) => _html('<script>{"csrfToken":"tok123"}</script>'),
-        ),
-        ((o) => o.uri.path == '/post.likePost', (o) => _json({'body': null})),
-      ]);
-      final Dio dio = Dio()..httpClientAdapter = adapter;
-      const headers = {'Cookie': 'PHPSESSID=p; FANBOXSESSID=f'};
-      final home = await fetchFanboxFeed(
-        fanboxHomeFeedUrl,
-        dio: dio,
-        headers: headers,
-      );
-      expect(home.map((e) => e.title), ['Post 1', 'Post 2']);
-      expect(home.first.imageUrl, 'https://pixiv.pximg.net/c.jpg');
-      expect(home.first.tags, ['furry']);
-      final search = await searchFanbox('furry', dio: dio, headers: headers);
-      expect(search.creators.single.creatorId, 'a');
-      expect(search.tags.single.count, 245);
-      final profile = await fetchFanboxCreatorProfile(
-        'a',
-        dio: dio,
-        headers: headers,
-      );
-      expect(profile.plans.single.fee, 500);
-      expect(profile.shopItems.single.url, 'https://a.booth.pm/items/9');
-      final full = await fetchFanboxPost('1', dio: dio, headers: headers);
-      expect(full.content, contains('Hello &lt;b&gt;'));
-      expect(full.content, contains('downloads.fanbox.cc/im1.png'));
-      expect(fanboxPostIdFromLink(full.link), '1');
-      await likeFanboxPost('1', dio: dio, headers: headers);
-      final like = adapter.requests.lastWhere(
-        (o) => o.uri.path == '/post.likePost',
-      );
-      expect(like.headers['x-csrf-token'], 'tok123');
-      expect(like.headers['Cookie'], 'FANBOXSESSID=f');
-      // No session: home errors honestly, no separate login.
+      // A non-HAR body (rejected session) is an honest
+      // error, never a silent empty follows list.
+      final Dio rejected = Dio()
+        ..httpClientAdapter = _FakeAdapter([
+          (
+            (o) => o.uri.path == '/creator.listFollowing',
+            (o) => _json({'error': 'unauthorized'}),
+          ),
+        ]);
       await expectLater(
-        fetchFanboxFeed(fanboxHomeFeedUrl, dio: dio),
+        fetchFanboxFollowing(dio: rejected, headers: headers),
         throwsA(isA<FanboxException>()),
       );
     });
@@ -3380,13 +3231,215 @@ void main() {
         fetchFanboxFeed(fanboxHomeFeedUrl, dio: dio),
         throwsA(isA<FanboxException>()),
       );
+    });
+
+    test('fanbox HAR: home/search/profile/post/like', () async {
+      Map<String, Object?> post(String id, String creator) => {
+        'id': id,
+        'title': 'Post $id',
+        'creatorId': creator,
+        'feeRequired': 0,
+        'excerpt': 'Excerpt $id',
+        'cover': {
+          'type': 'cover_image',
+          'url': 'https://pixiv.pximg.net/c.jpg',
+        },
+        'tags': ['furry'],
+        'user': {'userId': '1', 'name': 'Creator', 'iconUrl': ''},
+        'publishedDatetime': '2026-12-01T00:00:00+09:00',
+        'hasAdultContent': false,
+        'isRestricted': false,
+      };
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (o) =>
+              o.uri.path == '/post.listHome' &&
+              o.uri.queryParameters['maxId'] == null,
+          (o) => _json({
+            'body': {
+              'items': [post('1', 'a')],
+              'nextUrl':
+                  'https://api.fanbox.cc/post.listHome?maxPublishedDatetime=2026-12-01%2000%3A00%3A00&maxId=1&limit=10',
+            },
+          }),
+        ),
+        (
+          (o) => o.uri.path == '/post.listHome',
+          (o) => _json({
+            'body': {
+              'items': [post('2', 'b')],
+              'nextUrl': null,
+            },
+          }),
+        ),
+        (
+          (o) => o.uri.path == '/creator.search',
+          (o) => _json({
+            'body': {
+              'creators': [
+                {
+                  'creatorId': 'a',
+                  'user': {'userId': '1', 'name': 'A', 'iconUrl': ''},
+                  'hasBoothShop': true,
+                },
+              ],
+              'count': 1,
+              'nextPage': null,
+            },
+          }),
+        ),
+        (
+          (o) => o.uri.path == '/tag.search',
+          (o) => _json({
+            'body': [
+              {'value': 'furry', 'count': 245},
+            ],
+          }),
+        ),
+        (
+          (o) => o.uri.path == '/creator.get',
+          (o) => _json({
+            'body': {
+              'creatorId': 'a',
+              'user': {'userId': '1', 'name': 'A', 'iconUrl': ''},
+              'description': 'Hi',
+              'hasBoothShop': true,
+              'profileLinks': [],
+            },
+          }),
+        ),
+        (
+          (o) => o.uri.path == '/plan.listCreator',
+          (o) => _json({
+            'body': {
+              'plans': [
+                {'title': 'Basic', 'fee': 500, 'description': 'Plan'},
+              ],
+            },
+          }),
+        ),
+        (
+          (o) => o.uri.host == 'api.booth.pm',
+          (o) => _json({
+            'error': false,
+            'body': {
+              'url': 'https://a.booth.pm/',
+              'items': [
+                {
+                  'name': 'Item',
+                  'url': 'https://a.booth.pm/items/9',
+                  'image': 'https://booth.pximg.net/i.png',
+                  'price_str': '¥500',
+                  'adult': false,
+                },
+              ],
+            },
+          }),
+        ),
+        (
+          (o) => o.uri.path == '/post.info',
+          (o) => _json({
+            'body': {
+              'post': {
+                ...post('1', 'a'),
+                'type': 'article',
+                'coverImageUrl': 'https://pixiv.pximg.net/c.jpg',
+                'body': {
+                  'blocks': [
+                    {'type': 'p', 'text': 'Hello <b>'},
+                    {'type': 'image', 'imageId': 'im1'},
+                  ],
+                  'imageMap': {
+                    'im1': {
+                      'originalUrl': 'https://downloads.fanbox.cc/im1.png',
+                    },
+                  },
+                  'fileMap': {},
+                  'embedMap': {},
+                  'urlEmbedMap': {},
+                },
+              },
+            },
+          }),
+        ),
+        (
+          (o) => o.uri.host == 'www.fanbox.cc',
+          (o) => _html('<script>{"csrfToken":"tok123"}</script>'),
+        ),
+        ((o) => o.uri.path == '/post.likePost', (o) => _json({'body': null})),
+      ]);
+      final Dio dio = Dio()..httpClientAdapter = adapter;
+      const headers = {'Cookie': 'PHPSESSID=p; FANBOXSESSID=f'};
+      final home = await fetchFanboxFeed(
+        fanboxHomeFeedUrl,
+        dio: dio,
+        headers: headers,
+      );
+      expect(home.map((e) => e.title), ['Post 1', 'Post 2']);
+      expect(home.first.imageUrl, 'https://pixiv.pximg.net/c.jpg');
+      expect(home.first.tags, ['furry']);
+      final search = await searchFanbox('furry', dio: dio, headers: headers);
+      expect(search.creators.single.creatorId, 'a');
+      expect(search.tags.single.count, 245);
+      final profile = await fetchFanboxCreatorProfile(
+        'a',
+        dio: dio,
+        headers: headers,
+      );
+      expect(profile.plans.single.fee, 500);
+      expect(profile.shopItems.single.url, 'https://a.booth.pm/items/9');
+      final full = await fetchFanboxPost('1', dio: dio, headers: headers);
+      expect(full.content, contains('Hello &lt;b&gt;'));
+      expect(full.content, contains('downloads.fanbox.cc/im1.png'));
+      expect(fanboxPostIdFromLink(full.link), '1');
+      await likeFanboxPost('1', dio: dio, headers: headers);
+      final like = adapter.requests.lastWhere(
+        (o) => o.uri.path == '/post.likePost',
+      );
+      expect(like.headers['x-csrf-token'], 'tok123');
+      expect(like.headers['Cookie'], 'FANBOXSESSID=f');
+      // No session: home errors honestly, no separate login.
+      await expectLater(
+        fetchFanboxFeed(fanboxHomeFeedUrl, dio: dio),
+        throwsA(isA<FanboxException>()),
+      );
+    });
+
+    test('fanbox restricted post still interpreted content', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (o) => o.uri.path == '/post.info',
+          (o) => _json({
+            'body': {
+              'post': {
+                'id': '9',
+                'title': 'Locked',
+                'creatorId': 'a',
+                'feeRequired': 500,
+                'isRestricted': true,
+                'excerpt': 'Public excerpt',
+                'cover': {'url': 'https://pixiv.pximg.net/c.jpg'},
+                'user': {'name': 'Creator'},
+                'body': null,
+              },
+            },
+          }),
+        ),
+      ]);
+      final Dio dio = Dio()..httpClientAdapter = adapter;
+      final full = await fetchFanboxPost('9', dio: dio);
+      // Never null content: reader would webview fanbox.cc.
+      expect(full.content, contains('Public excerpt'));
+      expect(full.content, contains('Supporters-only'));
+      expect(full.content, contains('pixiv.pximg.net/c.jpg'));
     });
 
     test('Pixiv family shares one session, cookies per host', () {
       const headers = {
         'Cookie':
             'PHPSESSID=4242_token; FANBOXSESSID=fan; '
-            '_plaza_session_nktz7u=booth; cf_clearance=cf',
+            '_plaza_session_nktz7u=booth; cf_clearance=cf; '
+            'fanbox_analytics=foreign; booth_pref=foreign',
       };
       expect(isPixivFamilyHost('www.fanbox.cc'), isTrue);
       expect(isPixivFamilyHost('shop.booth.pm'), isTrue);
@@ -3518,6 +3571,51 @@ void main() {
         expect(adapter.requests[1].headers['Cookie'], isNull);
       },
     );
+
+    test('stacc Mine retries session-only past harvested cookies', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          // §65: device_token never travels to pixiv.net at
+          // all; the challenged first try carries session +
+          // transport, the retry is session-only.
+          (options) =>
+              '${options.headers['Cookie'] ?? ''}'.contains('cf_clearance'),
+          (_) => _html('Just a moment...', status: 403),
+        ),
+        (
+          (options) => options.uri.path.endsWith('.json'),
+          (_) => _json(staccJson()),
+        ),
+        ((options) => true, (_) => _html(staccShell)),
+      ]);
+      final items = await fetchPixivFeed(
+        headers: const {
+          'Cookie':
+              'PHPSESSID=4242_token; cf_clearance=abc; device_token=stale',
+        },
+        dio: _dio(adapter),
+        variant: pixivFeedVariants[3],
+      );
+      expect(items.single.title, 'Moonlit wolf');
+      // session+transport -> session-only, never guest
+      // for Mine; harvested device_token never sent.
+      expect(
+        adapter.requests.map((r) => '${r.headers['Cookie']}'),
+        contains('PHPSESSID=4242_token'),
+      );
+      expect(
+        adapter.requests.every(
+          (r) =>
+              '${r.headers['Cookie']}'.contains('PHPSESSID') &&
+              !'${r.headers['Cookie']}'.contains('device_token'),
+        ),
+        isTrue,
+      );
+      expect(
+        adapter.requests.first.headers['User-Agent'],
+        pixivBrowserUserAgent,
+      );
+    });
 
     test('stacc personal challenge names the saved session', () async {
       final _FakeAdapter adapter = _FakeAdapter([

@@ -109,11 +109,25 @@ Dio createDefaultDio(
         HttpHeaders.userAgentHeader: isRedditHost(identity.host)
             ? (philomenaBrowserUserAgent(identity.headers) ??
                   redditBrowserUserAgent)
+            // WildDream's www walls the app agent outright (403
+            // on like/Favorites, phone 2026-12-11): captured
+            // agent when there is one, a browser agent otherwise.
+            : isWildDreamHost(identity.host)
+            ? (philomenaBrowserUserAgent(identity.headers) ??
+                  wildDreamBrowserUserAgent)
+            // BOOTH likewise: signed in on BOOTH itself, the
+            // app agent still got an empty listing on the
+            // phone (2026-12-11); captured agent wins, a
+            // browser agent otherwise.
+            : isBoothHost(identity.host)
+            ? (philomenaBrowserUserAgent(identity.headers) ??
+                  boothBrowserUserAgent)
+            : isPixivHost(identity.host)
+            ? philomenaBrowserUserAgent(identity.headers) ??
+                  pixivBrowserUserAgent
             : isPhilomenaHost(identity.host) ||
                   isFurAffinityHost(identity.host) ||
-                  isPixivHost(identity.host) ||
                   isFListHost(identity.host) ||
-                  isWildDreamHost(identity.host) ||
                   isCustomHostWebsiteSessionHost(identity.host)
             ? philomenaBrowserUserAgent(identity.headers) ??
                   AppInfo.instance.userAgent
@@ -590,7 +604,13 @@ Dio createDefaultDio(
         stripped = '';
         guestFallback = true;
       }
-      if (stripped == null) return null;
+      if (stripped == null) {
+        // No transport cookies, but harvested extras may
+        // still be the fingerprint: session-only retry.
+        final String? sessionOnly = pixivSessionOnlyCookieHeader(current);
+        if (sessionOnly == null || sessionOnly == current) return null;
+        stripped = sessionOnly;
+      }
       final RequestOptions retryOptions = options.copyWith(
         headers: {
           ...options.headers,
@@ -639,6 +659,31 @@ Dio createDefaultDio(
                 guestStatus < 400 &&
                 !pixivResponseChallenged(guest)) {
               return guest;
+            }
+          } on Object {
+            return null;
+          }
+        }
+        // Session-only retry (personal reads included): the
+        // harvested non-session cookies may be the challenged
+        // fingerprint; keep only the signed PHPSESSID.
+        final String? sessionOnly = pixivSessionOnlyCookieHeader(current);
+        if (!guestFallback && sessionOnly != null && sessionOnly != stripped) {
+          try {
+            final Response sessionResponse = await dio.fetch(
+              options.copyWith(
+                headers: {
+                  ...options.headers,
+                  HttpHeaders.cookieHeader: sessionOnly,
+                },
+                extra: {...options.extra, 'pixivTransportRetry': true},
+              ),
+            );
+            final int sessionStatus = sessionResponse.statusCode ?? 0;
+            if (sessionStatus >= 200 &&
+                sessionStatus < 400 &&
+                !pixivResponseChallenged(sessionResponse)) {
+              return sessionResponse;
             }
           } on Object {
             return null;

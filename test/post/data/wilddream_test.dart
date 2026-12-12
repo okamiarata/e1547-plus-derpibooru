@@ -219,6 +219,30 @@ void main() {
       );
     });
 
+    test('hash title and site tagline are not the description', () {
+      // Phone 2026-12-11, post 47502: the detail served its
+      // file hash as title and the site tagline as body.
+      final String html = loadHtml('detail-47320.html')
+          .replaceAll(
+            'Amarillo in the big 26 by MockeryLloyd',
+            'A15D5668641D6D039C74EC872CFF7E2C by hobgixsxad',
+          )
+          .replaceAll(
+            '<h1>Amarillo in the big 26</h1>',
+            '<h1>A15D5668641D6D039C74EC872CFF7E2C</h1>',
+          )
+          .replaceAll(
+            RegExp(r'genuinely realized[^<]*'),
+            'An original art site and communication platform '
+            'about animal, anthro and fantasy creature '
+            'for all ages',
+          );
+      final Post post = wildDreamPostFromDetailHtml(html, id: 47320);
+      expect(post.description, isNot(contains('A15D5668')));
+      expect(post.description, isNot(contains('original art site')));
+      expect(post.description, 'WildDream artwork 47320');
+    });
+
     test('a wall page is a readable error', () {
       expect(
         () => wildDreamPostFromDetailHtml(
@@ -714,6 +738,56 @@ void main() {
       expect(adapter.requests.last.headers['cookie'], '');
     });
 
+    test('walled signed www retries without clearance cookies', () async {
+      // Phone 2026-12-11: www 403 on Favorites and like with
+      // the full captured jar; the session alone must retry,
+      // in the HAR browser/ajax shape, cookie www-only.
+      const Identity jarred = Identity(
+        id: 4,
+        host: 'https://www.wilddream.net',
+        username: 'someone',
+        headers: {'cookie': 'session=abc; cf_clearance=xyz; _ga=1'},
+      );
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) =>
+              options.uri.path == '/art/userpage/fav' &&
+              (options.headers['cookie'] as String).contains('cf_'),
+          (_) => _html('blocked', status: 403),
+        ),
+        (
+          (options) => options.uri.path == '/art/userpage/fav',
+          (_) => _html(loadHtml('gallery-vilani.html')),
+        ),
+        (
+          (options) =>
+              options.uri.path.contains('addfav') &&
+              (options.headers['cookie'] as String).contains('cf_'),
+          (_) => _html('blocked', status: 403),
+        ),
+        ((options) => options.uri.path.contains('addfav'), (_) => _html('1')),
+      ]);
+      final PostClient client = postClient(adapter, as: jarred);
+      final List<Post> favs = await client.favorites();
+      expect(favs.first.id, 12049);
+      expect(adapter.requests[0].headers['sec-fetch-mode'], 'navigate');
+      expect(adapter.requests[0].headers['Accept'], contains('text/html'));
+      expect(adapter.requests[1].headers['cookie'], 'session=abc');
+      await client.addFavorite(12049);
+      final RequestOptions like = adapter.requests.last;
+      expect(like.headers['cookie'], 'session=abc');
+      expect(like.headers['Accept'], '*/*');
+      expect(like.headers['sec-fetch-mode'], 'cors');
+      expect(
+        like.headers['Referer'],
+        'https://www.wilddream.net/Art/view/12049',
+      );
+      expect(
+        wildDreamSessionOnlyCookie('a=1; cf_bm=x; _gid=y; b=2'),
+        'a=1; b=2',
+      );
+    });
+
     test('public favorites without session fail legibly', () async {
       final _FakeAdapter adapter = _FakeAdapter([
         ((_) => true, (_) => _html('blocked', status: 403)),
@@ -898,6 +972,34 @@ void main() {
         throwsUnsupportedError,
       );
       expect(adapter.requests, isEmpty);
+    });
+  });
+  group('comic folders are pools', () {
+    test('gallery sidebar folder links parse, tags excluded', () {
+      const String html =
+          '<a href="/art/userpage/gallery?userpagename=dorm305&folderid=&tagname=furry">furry</a>'
+          '<a href="/art/userpage/gallery/userpagename/dorm305/folderid/679">Bethellium</a>'
+          '<a href="/art/userpage/gallery?userpagename=dorm305&folderid=679">dup</a>'
+          '<a href="/Art/Userpage/addfolder">New Collection</a>'
+          '<a href="/art/userpage/comic_reader/folderid/700">Reader comic</a>';
+      final folders = wildDreamComicFoldersFromHtml(html, username: 'dorm305');
+      expect(folders.map((f) => f.id), [679, 700]);
+      expect(folders.first.name, 'Bethellium');
+      expect(folders.first.searchTags, 'user:dorm305 folder:679');
+      expect(
+        folders.first.readerUrl,
+        'https://www.wilddream.net/art/userpage/comic_reader/folderid/679',
+      );
+    });
+
+    test('folder search needs artist and carries folder id', () {
+      final query = wildDreamSearchQuery('user:dorm305 folder:679');
+      expect(query.kind, WildDreamQueryKind.user);
+      expect(query.folderId, 679);
+      expect(
+        () => wildDreamSearchQuery('folder:679'),
+        throwsA(isA<WildDreamException>()),
+      );
     });
   });
 }

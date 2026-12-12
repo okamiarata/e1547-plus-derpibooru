@@ -79,6 +79,8 @@ class PoolClient {
 
   bool get _isSoFurry => isSoFurryHost(identity.host);
 
+  bool get _isFList => isFListHost(identity.host);
+
   /// Query parameters authenticating a Philomena request, or empty
   /// when anonymous.
   Map<String, String> get _philomenaAuth =>
@@ -139,7 +141,14 @@ class PoolClient {
       );
     }
     if (_isWildDream) {
-      throw UnsupportedError('Pools are not available on WildDream.');
+      throw UnsupportedError(
+        'WildDream pools are Collection (Comic) folders on the Pools page.',
+      );
+    }
+    if (_isFList) {
+      throw UnsupportedError(
+        'F-List pools are character image pools on the Pools page.',
+      );
     }
     if (_isBooth) {
       throw UnsupportedError('Pools are not available on BOOTH.');
@@ -206,7 +215,14 @@ class PoolClient {
       );
     }
     if (_isWildDream) {
-      throw UnsupportedError('Pools are not available on WildDream.');
+      throw UnsupportedError(
+        'WildDream pools are Collection (Comic) folders on the Pools page.',
+      );
+    }
+    if (_isFList) {
+      throw UnsupportedError(
+        'F-List pools are character image pools on the Pools page.',
+      );
     }
     if (_isBooth) {
       throw UnsupportedError('Pools are not available on BOOTH.');

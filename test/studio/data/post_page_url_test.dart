@@ -194,6 +194,38 @@ void main() {
       );
     });
 
+    test('F-List Browse/Copy URL is the character profile, not root', () {
+      final Post post = samplePost(id: 12345).copyWith(
+        uploaderName: 'Nick',
+        sources: const ['https://www.f-list.net/c/Nick/'],
+      );
+      expect(
+        postPageUrl(post: post, host: 'https://www.f-list.net'),
+        'https://www.f-list.net/c/Nick/',
+      );
+      // Name with spaces, no source: built from the uploader.
+      final Post noSource = samplePost(
+        id: 12346,
+      ).copyWith(uploaderName: 'Greg Knight Dogman', sources: const []);
+      expect(
+        postPageUrl(post: noSource, host: 'f-list.net'),
+        'https://www.f-list.net/c/Greg%20Knight%20Dogman/',
+      );
+      // Encoded source canonicalises, foreign sources ignored.
+      final Post encoded = samplePost(id: 12347).copyWith(
+        uploaderName: null,
+        sources: const [
+          'https://example.com/c/Someone/',
+          'https://www.f-list.net/c/Jack%20-/',
+        ],
+      );
+      expect(
+        postPageUrl(post: encoded, host: 'www.f-list.net'),
+        'https://www.f-list.net/c/Jack%20-/',
+      );
+      expect(uploaderSearchTag('https://www.f-list.net', 'Nick'), 'user:Nick');
+    });
+
     test('saved URLs round-trip through parsePublishedPostUrl', () {
       for (final (String host, int id) in [
         ('derpibooru.org', 3942850),

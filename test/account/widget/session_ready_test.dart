@@ -220,6 +220,76 @@ void main() {
     });
   });
 
+  group('pixivFamilyCaptureStatus', () {
+    test('Pixiv sign-in alone leaves FANBOX/BOOTH pending', () {
+      // Phone 2026-12-11: same account, separate sign-ins —
+      // FANBOX home stayed locked after a Pixiv-only capture.
+      final status = pixivFamilyCaptureStatus(const {
+        'PHPSESSID': '4242_token',
+      });
+      expect(status.pixiv, isTrue);
+      expect(status.fanbox, isFalse);
+      expect(status.booth, isFalse);
+    });
+
+    test('own-link capture ready only with own cookie on own page', () {
+      // Okami 2026-12-11: FANBOX/BOOTH website session has
+      // its own link, not Pixiv's — same account, distinct
+      // session. A Pixiv cookie alone never lights them.
+      expect(
+        pixivFamilyServiceCaptureReady(
+          service: 'fanbox',
+          cookies: const {'PHPSESSID': '4242_token'},
+          pageHtml: '<html><body>home</body></html>',
+          pageUrl: fanboxHomeUrl,
+        ),
+        isFalse,
+      );
+      expect(
+        pixivFamilyServiceCaptureReady(
+          service: 'fanbox',
+          cookies: const {'FANBOXSESSID': 'fan'},
+          pageHtml: '<html><body>home</body></html>',
+          pageUrl: fanboxHomeUrl,
+        ),
+        isTrue,
+      );
+      expect(
+        pixivFamilyServiceCaptureReady(
+          service: 'booth',
+          cookies: const {'_plaza_session_nktz7u': 'booth'},
+          pageHtml: '<html><body>home</body></html>',
+          pageUrl: boothHomeUrl,
+        ),
+        isTrue,
+      );
+      expect(
+        pixivFamilyServiceCaptureReady(
+          service: 'booth',
+          cookies: const {'_plaza_session_nktz7u': 'booth'},
+          pageHtml:
+              '<form id="login-form">'
+              '<input type="password"></form>',
+          pageUrl: boothHomeUrl,
+        ),
+        isFalse,
+      );
+    });
+
+    test('each service counts only its own cookie', () {
+      final status = pixivFamilyCaptureStatus(const {
+        'PHPSESSID': 'guest',
+        'FANBOXSESSID': 'fan',
+        '_plaza_session_nktz7u': 'booth',
+      });
+      expect(status.pixiv, isFalse);
+      expect(status.fanbox, isTrue);
+      expect(status.booth, isTrue);
+      expect(fanboxHomeUrl, 'https://www.fanbox.cc/');
+      expect(boothHomeUrl, 'https://booth.pm/');
+    });
+  });
+
   group('redditCaptureSessionReady', () {
     const String signedIn =
         '<html><body><span class="user"> '

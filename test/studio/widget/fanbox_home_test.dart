@@ -29,4 +29,30 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Manage follows'), findsWidgets);
   });
+
+  testWidgets('subscribed creators show in dedicated Follows', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FanboxHomeBody(
+            loadSubscribedCreators: () async => const [
+              FanboxCreator(
+                creatorId: 'kaboozy',
+                userId: '',
+                name: 'Kaboozy',
+                isFollowed: true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    // Local subscription is in Follows (not only normal Feeds),
+    // even with no FANBOX-account session in the test.
+    expect(find.text('Kaboozy'), findsOneWidget);
+    expect(find.text('Subscribed'), findsOneWidget);
+    expect(find.text('Your FANBOX follows could not load'), findsNothing);
+  });
 }

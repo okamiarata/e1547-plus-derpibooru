@@ -435,7 +435,12 @@ FListGroupThread parseFListGroupThread(
       forumUrl = fListGroupUrlFromInput(href) ?? href;
     }
   }
-  final String title = _text(document.querySelector('#Thread_Subject'));
+  String title = _text(document.querySelector('#Thread_Subject'));
+  if (title.isEmpty) {
+    title = _text(
+      document.querySelector('title'),
+    ).replaceFirst(RegExp(r'^F-list\s*-\s*', caseSensitive: false), '').trim();
+  }
   final List<FListGroupPost> posts = [];
   for (final dom.Element post in document.querySelectorAll('.Thread_Post')) {
     final String postId = (post.id).replaceFirst('Thread_Post', '');
@@ -448,7 +453,18 @@ FListGroupThread parseFListGroupThread(
     final RegExpMatch? dateMatch = RegExp(
       r'(\d{1,2}\s+\w+\s+\d{4}[^A-Za-z]*\d{0,2}:?\d{0,2})',
     ).firstMatch(headerText);
-    if (dateMatch != null) dateText = dateMatch.group(1)!.trim();
+    if (dateMatch != null) {
+      dateText = dateMatch.group(1)!.trim();
+    } else {
+      // Current thread pages date posts relatively
+      // ("Posted 8y, 9mo, 6d ago by …", phone screenshot
+      // 2026-12-11), not with the HAR's absolute date.
+      final RegExpMatch? relative = RegExp(
+        r'((?:\d+\s*(?:y|mo|w|d|h|m|s),?\s*)+ago)',
+        caseSensitive: false,
+      ).firstMatch(headerText);
+      if (relative != null) dateText = relative.group(1)!.trim();
+    }
     posts.add(
       FListGroupPost(
         id: postId,
@@ -456,7 +472,12 @@ FListGroupThread parseFListGroupThread(
         authorUrl: authorLink == null
             ? ''
             : _absolute(authorLink.attributes['href'] ?? ''),
-        avatarUrl: post.querySelector('img.Thread_Avatar')?.attributes['src'],
+        avatarUrl: () {
+          final String? src = post
+              .querySelector('img.Thread_Avatar')
+              ?.attributes['src'];
+          return src == null || src.isEmpty ? null : _absolute(src);
+        }(),
         bodyHtml: body.innerHtml.trim(),
         bodyText: _text(body),
         dateText: dateText,
@@ -500,15 +521,92 @@ List<FeedItem> fListGroupFeedItems(
       title: thread.title,
       link: thread.url,
       summary: thread.forumName.isEmpty ? listing.title : thread.forumName,
-      content:
-          '<p>${thread.title}</p><p>Open the thread to read it, '
-          'or import it as a fanfic from Gallery → Forum.</p>',
+      // Placeholder only: opening the card resolves the real
+      // thread posts in the reader (fetchFListThreadFeedItem),
+      // exactly like a FANBOX post outside its section. It is
+      // an excerpt so download/save paths resolve it too, and
+      // never renders as if it were the thread itself.
+      content: '<p>${_escapeHtml(thread.title)}</p>',
+      isExcerpt: true,
       tags: const ['f-list', 'groups'],
       nsfw: true,
       feedTitle: listing.title,
       feedUrl: feedUrl,
     ),
 ];
+
+String _escapeHtml(String value) => value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+
+/// A thread interpreted as a feed-reader article: breadcrumb,
+/// then every post with its author (selectable character
+/// link), avatar, date and real FormattedBlock body. This is
+/// what opening a Groups feed card renders — the listing
+/// itself only knows thread titles, so the card is an excerpt
+/// until this resolves (phone report 2026-12-11: forum
+/// 1313 / thread 181259 opened to a placeholder instead of
+/// the thread the site shows).
+FeedItem fListThreadFeedItem(
+  FListGroupThread thread, {
+  List<FListGroupPost>? posts,
+  String? feedTitle,
+  String? feedUrl,
+}) {
+  final List<FListGroupPost> all = posts ?? thread.posts;
+  final String breadcrumb = [
+    if (thread.groupName.isNotEmpty)
+      thread.groupUrl.isEmpty
+          ? _escapeHtml(thread.groupName)
+          : '<a href="${_escapeHtml(thread.groupUrl)}">'
+                '${_escapeHtml(thread.groupName)}</a>',
+    if (thread.forumName.isNotEmpty)
+      thread.forumUrl.isEmpty
+          ? _escapeHtml(thread.forumName)
+          : '<a href="${_escapeHtml(thread.forumUrl)}">'
+                '${_escapeHtml(thread.forumName)}</a>',
+  ].join(' &rarr; ');
+  final StringBuffer content = StringBuffer();
+  if (breadcrumb.isNotEmpty) content.write('<p>$breadcrumb</p>');
+  for (final FListGroupPost post in all) {
+    content.write('<hr>');
+    if (post.avatarUrl != null && post.avatarUrl!.isNotEmpty) {
+      content.write(
+        '<p><img src="${_escapeHtml(post.avatarUrl!)}" '
+        'alt="${_escapeHtml(post.author)}"></p>',
+      );
+    }
+    final String author = post.author.isEmpty
+        ? 'F-List character'
+        : _escapeHtml(post.author);
+    content.write(
+      '<p><strong>${post.authorUrl.isEmpty ? author : '<a href="${_escapeHtml(post.authorUrl)}">$author</a>'}</strong>'
+      '${post.dateText.isEmpty ? '' : ' &middot; ${_escapeHtml(post.dateText)}'}</p>',
+    );
+    content.write(post.bodyHtml);
+  }
+  final String summary = [
+    if (thread.groupName.isNotEmpty) thread.groupName,
+    if (thread.forumName.isNotEmpty) thread.forumName,
+  ].join(' — ');
+  return FeedItem(
+    title: thread.title,
+    link: thread.url,
+    summary: summary.isEmpty ? null : summary,
+    content: content.toString(),
+    imageUrl: all.isEmpty ? null : all.first.avatarUrl,
+    tags: const ['f-list', 'groups'],
+    nsfw: true,
+    feedTitle: feedTitle ?? (summary.isEmpty ? 'F-List Groups' : summary),
+    feedUrl:
+        feedUrl ??
+        fListGroupsFeedUrl(
+          thread.forumUrl.isEmpty ? thread.url : thread.forumUrl,
+        ),
+  );
+}
 
 /// Fetches one group/forum/thread page with the saved F-List
 /// website session. Only the Cookie header rides, only to
@@ -603,6 +701,50 @@ Future<FListGroupThread> fetchFListGroupThread(
     );
   }
   return thread;
+}
+
+/// Resolves a thread link/id to its interpreted reader item,
+/// following pagination offsets like fanfic import (bounded,
+/// deduped by post id). Only the saved session cookie rides,
+/// only to f-list.net (see [fetchFListGroupHtml]).
+Future<FeedItem> fetchFListThreadFeedItem(
+  Dio dio,
+  String linkOrId, {
+  Map<String, String>? headers,
+  String? feedTitle,
+  String? feedUrl,
+}) async {
+  final String? id =
+      parseFListThreadId(linkOrId) ??
+      (RegExp(r'^\d+$').hasMatch(linkOrId.trim()) ? linkOrId.trim() : null);
+  if (id == null) {
+    throw const FListGroupException('That is not an F-List thread link.');
+  }
+  final List<FListGroupPost> posts = [];
+  final Set<String> seen = {};
+  FListGroupThread? first;
+  int offset = 0;
+  for (int page = 0; page < 20; page++) {
+    final FListGroupThread thread = await fetchFListGroupThread(
+      dio,
+      id,
+      headers: headers,
+      offset: offset,
+    );
+    first ??= thread;
+    for (final FListGroupPost post in thread.posts) {
+      if (post.id.isEmpty || seen.add(post.id)) posts.add(post);
+    }
+    final int? next = thread.nextOffset;
+    if (next == null || next <= offset) break;
+    offset = next;
+  }
+  return fListThreadFeedItem(
+    first!,
+    posts: posts,
+    feedTitle: feedTitle,
+    feedUrl: feedUrl,
+  );
 }
 
 /// Loads the group_browse.php index with the saved session.

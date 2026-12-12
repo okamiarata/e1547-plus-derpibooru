@@ -41,6 +41,18 @@ class FanboxException implements Exception {
 const String fanboxHomeFeedUrl = 'fanbox://home';
 const String fanboxFeedTitle = 'pixivFANBOX';
 
+/// Public creator page (Browse/Copy link target).
+String fanboxCreatorUrl(String creatorId) =>
+    'https://www.fanbox.cc/@${creatorId.trim()}';
+
+/// Browser agent fallback when the capture stored none: the
+/// HAR reads are browser XHRs, never app-agent requests
+/// (phone 2026-12-11: guest search/recommended loaded while
+/// the signed-in follows/new surfaces failed).
+const String fanboxBrowserUserAgent =
+    'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36';
+
 String fanboxCreatorFeedUrl(String creatorId) =>
     'fanbox://creator/${creatorId.trim().toLowerCase()}';
 
@@ -198,6 +210,7 @@ Future<Object?> _fanboxGet(
   String path, {
   Map<String, Object?>? query,
   String? cookie,
+  Map<String, String>? headers,
   String host = 'api.fanbox.cc',
 }) async {
   final Response response;
@@ -208,8 +221,17 @@ Future<Object?> _fanboxGet(
       options: Options(
         responseType: ResponseType.plain,
         headers: {
+          // HAR shape: browser XHR from www.fanbox.cc, with
+          // the agent the capture was solved under.
+          'Accept': 'application/json, text/plain, */*',
+          'Accept-Language': 'en-US,en;q=0.9,ja;q=0.8',
           'Origin': 'https://www.fanbox.cc',
           'Referer': 'https://www.fanbox.cc/',
+          'sec-fetch-dest': 'empty',
+          'sec-fetch-mode': 'cors',
+          'sec-fetch-site': 'same-site',
+          'User-Agent':
+              philomenaBrowserUserAgent(headers) ?? fanboxBrowserUserAgent,
           if (cookie != null && host.endsWith('fanbox.cc')) 'Cookie': cookie,
         },
         validateStatus: (status) => status != null && status < 500,
@@ -225,7 +247,13 @@ Future<Object?> _fanboxGet(
   }
   if (response.statusCode != 200) {
     throw FanboxException(
-      'FANBOX answered HTTP ${response.statusCode} for $path.',
+      response.statusCode == 401 || response.statusCode == 403
+          ? 'FANBOX rejected the saved session (HTTP '
+                '${response.statusCode}): connect the FANBOX '
+                'website session (its own link in Edit '
+                'account) and sign in on FANBOX itself with '
+                'the same account.'
+          : 'FANBOX answered HTTP ${response.statusCode} for $path.',
     );
   }
   try {
@@ -262,6 +290,7 @@ Future<List<FeedItem>> _fetchFanboxFeed(
       '/post.listCreator',
       query: {'creatorId': creatorId, 'limit': 20},
       cookie: cookie,
+      headers: headers,
     );
     final List<FeedItem> items = fanboxFeedItemsFromJson(
       payload,
@@ -281,6 +310,7 @@ Future<List<FeedItem>> _fetchFanboxFeed(
       '/post.listTagged',
       query: {'tag': tag},
       cookie: cookie,
+      headers: headers,
     );
     final List<FeedItem> items = fanboxFeedItemsFromJson(payload, creatorId: '')
         .map(
@@ -298,11 +328,13 @@ Future<List<FeedItem>> _fetchFanboxFeed(
   if (url == fanboxHomeFeedUrl) {
     if (cookie == null) {
       throw const FanboxException(
-        'The FANBOX home needs the FANBOX cookie from your '
-        'Pixiv sign-in, which is only minted by opening '
-        'FANBOX once while signed in. Reconnect the Pixiv '
-        'website session and open FANBOX during the capture; '
-        'creator and tag feeds keep working meanwhile.',
+        'The FANBOX home needs a FANBOX sign-in: FANBOX '
+        'uses your Pixiv account, but signing in on Pixiv '
+        'alone does not sign you in on FANBOX. Reconnect '
+        'the Pixiv website session, tap FANBOX in the '
+        'capture page and sign in on FANBOX itself with '
+        'the same account; creator and tag feeds keep '
+        'working meanwhile.',
       );
     }
     Object? payload = await _fanboxGet(
@@ -310,6 +342,7 @@ Future<List<FeedItem>> _fetchFanboxFeed(
       '/post.listHome',
       query: {'limit': 10},
       cookie: cookie,
+      headers: headers,
     );
     final List<FeedItem> items = fanboxFeedItemsFromJson(
       payload,
@@ -325,6 +358,7 @@ Future<List<FeedItem>> _fetchFanboxFeed(
         next.path,
         query: next.queryParameters,
         cookie: cookie,
+        headers: headers,
       );
       final Set<String> seen = {for (final item in items) item.link};
       items.addAll(
@@ -336,9 +370,11 @@ Future<List<FeedItem>> _fetchFanboxFeed(
     }
     if (items.isEmpty) {
       throw const FanboxException(
-        'FANBOX home served no posts. Follow some creators '
-        'on FANBOX, or reconnect the Pixiv session opening '
-        'FANBOX during the capture.',
+        'FANBOX home served no posts: the saved session may '
+        'not be signed in on FANBOX itself. Connect the '
+        'FANBOX website session (its own link in Edit '
+        'account) and sign in on FANBOX with the same account, '
+        'or follow some creators on FANBOX.',
       );
     }
     return items
@@ -436,12 +472,14 @@ Future<FanboxSearchResults> _searchFanbox(
     '/creator.search',
     query: {'q': query.trim(), 'page': 0},
     cookie: cookie,
+    headers: headers,
   );
   final Object? tagsPayload = await _fanboxGet(
     client,
     '/tag.search',
     query: {'q': query.trim()},
     cookie: cookie,
+    headers: headers,
   );
   final Object? cBody = creatorsPayload is Map ? creatorsPayload['body'] : null;
   final Object? tBody = tagsPayload is Map ? tagsPayload['body'] : null;
@@ -476,7 +514,8 @@ List<FanboxCreator> _fanboxCreatorsFromPayload(Object? payload) {
 /// the FANBOX section recognizes them instead of starting
 /// empty (Okami 2026-12-11). Needs the FANBOX cookie from
 /// the shared Pixiv capture; without it, a readable error
-/// says to reconnect opening FANBOX, never a separate login.
+/// says to reconnect signing in on FANBOX itself with
+/// the same Pixiv account (separate sign-in, same account).
 Future<List<FanboxCreator>> fetchFanboxFollowing({
   Dio? dio,
   Map<String, String>? headers,
@@ -484,18 +523,33 @@ Future<List<FanboxCreator>> fetchFanboxFollowing({
   final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
   if (cookie == null) {
     throw const FanboxException(
-      'Your followed FANBOX creators need the FANBOX cookie '
-      'from your Pixiv sign-in, which is only minted by '
-      'opening FANBOX once while signed in. Reconnect the '
-      'Pixiv website session and open FANBOX during the '
-      'capture.',
+      'Your followed FANBOX creators need a FANBOX '
+      'sign-in: FANBOX uses your Pixiv account, but '
+      'signing in on Pixiv alone does not sign you in on '
+      'FANBOX. Connect the FANBOX website session (its '
+      'own link in Edit account) and sign in on FANBOX '
+      'itself with the same account.',
     );
   }
   final Object? payload = await _fanboxGet(
     dio ?? Dio(),
     '/creator.listFollowing',
     cookie: cookie,
+    headers: headers,
   );
+  // HAR shape is body.creators; anything else (error body,
+  // guest shell) is a rejected session, never a silent
+  // empty follows list (phone 2026-12-11: search and
+  // recommended loaded, follows/new did not).
+  final Object? body = payload is Map ? payload['body'] : null;
+  if (body is! Map || body['creators'] is! List) {
+    throw const FanboxException(
+      'FANBOX did not recognize the saved session for your '
+      'follows: reconnect the Pixiv website session, tap '
+      'FANBOX in the capture page and sign in on FANBOX '
+      'itself with the same account.',
+    );
+  }
   return _fanboxCreatorsFromPayload(payload);
 });
 
@@ -511,6 +565,7 @@ Future<List<FanboxCreator>> fetchFanboxRecommended({
     dio ?? Dio(),
     '/creator.listRecommended',
     cookie: cookie,
+    headers: headers,
   );
   return _fanboxCreatorsFromPayload(payload);
 });
@@ -571,6 +626,7 @@ Future<FanboxCreatorProfile> fetchFanboxCreatorProfile(
     '/creator.get',
     query: {'creatorId': creatorId},
     cookie: cookie,
+    headers: headers,
   );
   final FanboxCreator? creator = fanboxCreatorFromJson(
     payload is Map ? payload['body'] : null,
@@ -583,6 +639,7 @@ Future<FanboxCreatorProfile> fetchFanboxCreatorProfile(
     '/plan.listCreator',
     query: {'creatorId': creatorId},
     cookie: cookie,
+    headers: headers,
   );
   final Object? pBody = plansPayload is Map ? plansPayload['body'] : null;
   final List<FanboxPlan> plans = [
@@ -714,6 +771,7 @@ Future<FeedItem> fetchFanboxPost(
     '/post.info',
     query: {'postId': postId},
     cookie: cookie,
+    headers: headers,
   );
   final Object? body = payload is Map ? payload['body'] : null;
   final Object? post = body is Map ? body['post'] : null;
@@ -727,7 +785,22 @@ Future<FeedItem> fetchFanboxPost(
   }, creatorId: _string(post['creatorId']));
   if (items.isEmpty) throw FanboxException('FANBOX served no post $postId.');
   final String html = fanboxPostBodyHtml(post);
-  return items.first.copyWith(content: html.isEmpty ? null : html);
+  if (html.isNotEmpty) return items.first.copyWith(content: html);
+  // Restricted / body-less post: still interpreted in the
+  // reader (cover + public excerpt + supporters-only note),
+  // never handed to the embedded browser (phone 2026-12-11:
+  // outside the FANBOX section it opened as a browser page).
+  final FeedItem item = items.first;
+  final StringBuffer fallback = StringBuffer();
+  if (item.imageUrl != null) {
+    fallback.write('<p><img src="${_escapeHtml(item.imageUrl!)}"></p>');
+  }
+  for (final String line in (item.summary ?? '').split('\n')) {
+    if (line.trim().isNotEmpty) {
+      fallback.write('<p>${_escapeHtml(line.trim())}</p>');
+    }
+  }
+  return item.copyWith(content: fallback.toString());
 }
 
 /// Shared FANBOX write: session cookie + the `csrfToken`
@@ -743,8 +816,9 @@ Future<void> _fanboxPost(
   final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
   if (cookie == null) {
     throw FanboxException(
-      'Reconnect the Pixiv website session opening FANBOX '
-      'during the capture to $action on FANBOX.',
+      'Connect the FANBOX website session (its own link '
+      'in Edit account) and sign in on FANBOX itself '
+      'with the same account to $action on FANBOX.',
     );
   }
   final Dio client = dio ?? Dio();
@@ -752,7 +826,14 @@ Future<void> _fanboxPost(
     'https://www.fanbox.cc/',
     options: Options(
       responseType: ResponseType.plain,
-      headers: {'Cookie': cookie},
+      headers: {
+        'Accept':
+            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9,ja;q=0.8',
+        'User-Agent':
+            philomenaBrowserUserAgent(headers) ?? fanboxBrowserUserAgent,
+        'Cookie': cookie,
+      },
       validateStatus: (status) => status != null && status < 500,
     ),
   );
@@ -761,8 +842,9 @@ Future<void> _fanboxPost(
   ).firstMatch(page.data?.toString() ?? '')?.group(1);
   if (csrf == null) {
     throw const FanboxException(
-      'FANBOX session expired: reconnect the Pixiv website '
-      'session opening FANBOX during the capture.',
+      'FANBOX session expired: reconnect the FANBOX website '
+      'session (its own link in Edit account) and sign in '
+      'on FANBOX itself with the same account.',
     );
   }
   final Response response = await client.post(
@@ -772,8 +854,15 @@ Future<void> _fanboxPost(
       responseType: ResponseType.plain,
       headers: {
         'Content-Type': 'application/json',
+        'Accept': 'application/json, text/plain, */*',
+        'Accept-Language': 'en-US,en;q=0.9,ja;q=0.8',
         'Origin': 'https://www.fanbox.cc',
         'Referer': 'https://www.fanbox.cc/',
+        'sec-fetch-dest': 'empty',
+        'sec-fetch-mode': 'cors',
+        'sec-fetch-site': 'same-site',
+        'User-Agent':
+            philomenaBrowserUserAgent(headers) ?? fanboxBrowserUserAgent,
         'Cookie': cookie,
         'x-csrf-token': csrf,
       },
@@ -849,6 +938,7 @@ Future<List<FeedItem>> searchFanboxPosts(
       '/post.listTagged',
       query: {'tag': tag},
       cookie: cookie,
+      headers: headers,
     );
     return fanboxFeedItemsFromJson(payload, creatorId: '')
         .map(
@@ -867,6 +957,7 @@ Future<List<FeedItem>> searchFanboxPosts(
       '/tag.search',
       query: {'q': q},
       cookie: cookie,
+      headers: headers,
     );
     final Object? body = payload is Map ? payload['body'] : null;
     final List<String> tags = [

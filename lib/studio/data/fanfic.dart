@@ -1033,6 +1033,17 @@ List<FanficSearchResult> wildDreamArticleResultsFromHtml(String html) {
       caseSensitive: false,
     ).firstMatch(anchor.attributes['href'] ?? '');
     if (match == null) continue;
+    // The footer carries a platform journal link on every
+    // page (HAR: /journal/view/4 "Wilddream Platform…") —
+    // chrome, never a search result.
+    bool inFooter = false;
+    for (dom.Element? node = anchor.parent; node != null; node = node.parent) {
+      if (node.id == 'footer') {
+        inFooter = true;
+        break;
+      }
+    }
+    if (inFooter) continue;
     final String id = match.group(1)!;
     String title = anchor.attributes['title']?.trim() ?? '';
     if (title.isEmpty) {
@@ -1040,6 +1051,22 @@ List<FanficSearchResult> wildDreamArticleResultsFromHtml(String html) {
     }
     if (title.isEmpty) {
       title = anchor.querySelector('img')?.attributes['alt']?.trim() ?? '';
+    }
+    if (title.isEmpty) {
+      // Article cards can carry the title beside a bare
+      // cover anchor: take the card's heading/first line.
+      dom.Element? card = anchor.parent;
+      for (int depth = 0; card != null && depth < 3; depth++) {
+        title =
+            card
+                .querySelector('h1, h2, h3, h4')
+                ?.text
+                .replaceAll(RegExp(r'\s+'), ' ')
+                .trim() ??
+            '';
+        if (title.isNotEmpty) break;
+        card = card.parent;
+      }
     }
     if (title.isEmpty || byId.containsKey(id)) continue;
     byId[id] = FanficSearchResult(
@@ -1544,13 +1571,7 @@ List<String> fimfictionTagsFromHtml(String html) {
 /// the chapter body when present, else the cleaned document
 /// body. Returns empty for challenge/login pages.
 List<JournalBlock> fimfictionChapterBlocksFromHtml(String html) {
-  if (html.trim().isEmpty) return const [];
-  final String lower = html.toLowerCase();
-  if (lower.contains('just a moment') ||
-      lower.contains('cf-challenge') ||
-      lower.contains('attention required')) {
-    return const [];
-  }
+  if (html.trim().isEmpty || htmlIsBotChallenge(html)) return const [];
   final dom.Document document = html_parser.parse(html);
   for (final String selector in const [
     '.chapter-body',
@@ -2425,30 +2446,40 @@ class FanficClient {
 
   /// Public HTML through plain HTTP, then the hidden WebView
   /// document reader (the real browser on the phone). Null
-  /// when both refuse — never a fake body.
-  Future<String?> _fetchHtml(String url) async =>
-      await _fetchPlainHtml(url) ?? await _fetchWebViewHtml(url);
+  /// when both refuse — never a fake body. A Cloudflare
+  /// challenge served with HTTP 200 is a refusal, not a page:
+  /// accepting it made Fimfiction search parse zero cards and
+  /// report "No fanfics found" on the phone (2026-12-11).
+  Future<String?> _fetchHtml(
+    String url, {
+    Map<String, String>? headers,
+  }) async =>
+      await _fetchPlainHtml(url, headers: headers) ??
+      await _fetchWebViewHtml(url);
 
-  Future<String?> _fetchPlainHtml(String url) async {
+  Future<String?> _fetchPlainHtml(
+    String url, {
+    Map<String, String>? headers,
+  }) async {
     try {
       final Response<String> response = await _dio.get<String>(
         url,
         options: Options(
           responseType: ResponseType.plain,
-          headers: const {
-            'Accept': 'text/html,application/xhtml+xml',
-            'User-Agent':
-                'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
-                '(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36',
-          },
+          headers:
+              headers ??
+              const {
+                'Accept': 'text/html,application/xhtml+xml',
+                'User-Agent':
+                    'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+                    '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
+              },
           validateStatus: (status) => status != null && status < 500,
         ),
       );
       final String body = response.data ?? '';
       final int status = response.statusCode ?? 200;
-      if (status < 400 &&
-          body.isNotEmpty &&
-          !body.toLowerCase().contains('just a moment')) {
+      if (status < 400 && body.isNotEmpty && !htmlIsBotChallenge(body)) {
         return body;
       }
     } on DioException {
@@ -2466,8 +2497,7 @@ class FanficClient {
         host: '${uri.scheme}://${uri.host}',
         url: url,
       );
-      if (html.isEmpty) return null;
-      if (html.toLowerCase().contains('just a moment')) return null;
+      if (html.isEmpty || htmlIsBotChallenge(html)) return null;
       return html;
     } on Object {
       return null;
@@ -2974,17 +3004,44 @@ class FanficClient {
   ) async {
     // HAR 2026-12-11 (fimfiction-search-twilight-sparkle):
     // the site search form is GET /stories?order=relevance
-    // &q=<terms> (browse keeps q with order=latest), 10
-    // story_container cards per page, and pagination is a
-    // cursor link (/stories?...&after=<ts>&id=<last id>),
-    // never &page=N. Walk the cursor chain to the asked
-    // page; no baseline/candidate guessing.
+    // &q=<terms> (browse keeps q with order=latest — the HAR
+    // navigation itself is order=latest with a same-origin
+    // Referer), 10 story_container cards per page, and
+    // pagination is a cursor link
+    // (/stories?...&after=<ts>&id=<last id>), never &page=N.
+    // Walk the cursor chain to the asked page.
+    //
+    // Phone 2026-12-11: "twilight sparkle" answered "No
+    // fanfics found" with no error — a page that was not a
+    // search page at all (challenge/shell) parsed to zero
+    // cards and was reported as an honest empty. Reads now
+    // use the HAR browser-navigation shape, an unrecognised
+    // page retries once as the HAR's own order=latest, and
+    // still-unrecognised is a legible error, never empty.
+    final String encoded = Uri.encodeQueryComponent(query);
     String? url =
-        'https://www.fimfiction.net/stories?order=relevance'
-        '&q=${Uri.encodeQueryComponent(query)}';
+        'https://www.fimfiction.net/stories?order=relevance&q=$encoded';
+    bool retriedLatest = false;
     for (int current = 1; current <= page; current++) {
-      final String? html = url == null ? null : await _fetchHtml(url);
-      if (html == null) {
+      String? html = url == null
+          ? null
+          : await _fetchHtml(url, headers: fimfictionNavHeaders(url));
+      List<FanficSearchResult> results = html == null
+          ? const <FanficSearchResult>[]
+          : fimfictionSearchResultsFromHtml(html);
+      if (results.isEmpty &&
+          !retriedLatest &&
+          current == 1 &&
+          (html == null || !fimfictionSearchPageLooksValid(html))) {
+        retriedLatest = true;
+        url = 'https://www.fimfiction.net/stories?order=latest&q=$encoded';
+        html = await _fetchHtml(url, headers: fimfictionNavHeaders(url));
+        results = html == null
+            ? const <FanficSearchResult>[]
+            : fimfictionSearchResultsFromHtml(html);
+      }
+      if (html == null ||
+          (results.isEmpty && !fimfictionSearchPageLooksValid(html))) {
         throw const FanficException(
           'Fimfiction search did not answer with results '
           '(Cloudflare may refuse the app transport). Import by '
@@ -2992,9 +3049,6 @@ class FanficClient {
           'needed for that.',
         );
       }
-      final List<FanficSearchResult> results = fimfictionSearchResultsFromHtml(
-        html,
-      );
       final String? next = fimfictionSearchNextUrl(html);
       if (current == page) {
         return (results: results, hasMore: next != null);
@@ -3255,27 +3309,60 @@ class FanficClient {
     // therefore the same index with typeid=2; the journal
     // module guesses stay only as fallback when that page
     // carries no /journal/view/ anchors at all.
-    try {
-      final String html = await wildDreamHtmlGet(
-        _dio,
-        '/Art/index/index',
-        queryParameters: {
-          'sort': 'newest',
-          'typeid': 2,
-          'speciesid': 0,
-          'categoryid': 0,
-          'keyword': query,
-          if (page > 1) 'page': page,
-        },
-      );
-      final List<FanficSearchResult> results = wildDreamArticleResultsFromHtml(
-        html,
-      );
-      if (results.isNotEmpty) {
-        return (results: results, hasMore: html.contains('page=${page + 1}'));
+    // Phone 2026-12-11: "twilight sparkle" answered "article
+    // search did not answer" — the index had answered, just
+    // with no article cards (keyword search is verbatim and
+    // tags are mostly Chinese), and an answered empty was
+    // reported as a failure. The nav's own Article link is
+    // the path form /Art/index/index/typeid/2 (HAR), while
+    // pagination links carry typeid= as a query parameter:
+    // try the path form first, then the query form. Either
+    // answering with a usable index page settles it — empty
+    // is then an honest empty, never an error.
+    bool indexAnswered = false;
+    for (final ({String path, Map<String, Object?> queryParameters}) attempt
+        in [
+          (
+            path: '/Art/index/index/typeid/2',
+            queryParameters: <String, Object?>{
+              'sort': 'newest',
+              'speciesid': 0,
+              'categoryid': 0,
+              'keyword': query,
+              if (page > 1) 'page': page,
+            },
+          ),
+          (
+            path: '/Art/index/index',
+            queryParameters: <String, Object?>{
+              'sort': 'newest',
+              'typeid': 2,
+              'speciesid': 0,
+              'categoryid': 0,
+              'keyword': query,
+              if (page > 1) 'page': page,
+            },
+          ),
+        ]) {
+      try {
+        final String html = await wildDreamHtmlGet(
+          _dio,
+          attempt.path,
+          queryParameters: attempt.queryParameters,
+        );
+        if (!wildDreamHtmlLooksUsable(html)) continue;
+        indexAnswered = true;
+        final List<FanficSearchResult> results =
+            wildDreamArticleResultsFromHtml(html);
+        if (results.isNotEmpty) {
+          return (results: results, hasMore: html.contains('page=${page + 1}'));
+        }
+      } on WildDreamException {
+        // Try the other index form, then the fallbacks.
       }
-    } on WildDreamException {
-      // Fall through to the journal-module candidates.
+    }
+    if (indexAnswered) {
+      return (results: const <FanficSearchResult>[], hasMore: false);
     }
     if (page > 1) {
       return (results: const <FanficSearchResult>[], hasMore: false);
@@ -3491,6 +3578,55 @@ List<FanficSearchResult> mlpFictionsSearchResultsFromHtml(
   }
   return byId.values.toList();
 }
+
+/// Whether [html] is a bot-challenge/interstitial page rather
+/// than the page asked for. Cloudflare serves these with
+/// HTTP 200 too, so status alone never proves a real page.
+/// The Turnstile script alone is NOT a marker: normal
+/// Fimfiction pages embed it (HAR 2026-12-11).
+bool htmlIsBotChallenge(String html) {
+  final String lower = html.toLowerCase();
+  return lower.contains('just a moment') ||
+      lower.contains('verify you are human') ||
+      lower.contains('attention required') ||
+      lower.contains('checking your browser') ||
+      lower.contains('cf-challenge') ||
+      lower.contains('challenge-platform') ||
+      lower.contains('_cf_chl') ||
+      lower.contains('enable javascript and cookies to continue');
+}
+
+/// Browser-navigation headers in the Fimfiction HAR shape
+/// (2026-12-11): full Accept, Accept-Language, same-origin
+/// Referer and sec-fetch-* — a bare Dio read scores as a bot
+/// (the WildDream/BOOTH lesson). No sec-ch-ua hints: they
+/// must agree with the agent or read as a contradiction.
+Map<String, String> fimfictionNavHeaders(String url) => {
+  'Accept':
+      'text/html,application/xhtml+xml,application/xml;q=0.9,'
+      'image/avif,image/webp,image/apng,*/*;q=0.8,'
+      'application/signed-exchange;v=b3;q=0.7',
+  'Accept-Language': 'es-MX,es-US;q=0.9,es;q=0.8,en-US;q=0.7,en;q=0.6',
+  'Referer': url,
+  'User-Agent':
+      'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
+  'sec-fetch-dest': 'document',
+  'sec-fetch-mode': 'navigate',
+  'sec-fetch-site': 'same-origin',
+  'sec-fetch-user': '?1',
+  'Upgrade-Insecure-Requests': '1',
+};
+
+/// Whether [html] is recognisably a Fimfiction stories/search
+/// page (HAR: #browse_form + #site-search, story_container
+/// cards), so an empty parse is an honest empty — not a
+/// challenge or shell misreported as "No fanfics found".
+bool fimfictionSearchPageLooksValid(String html) =>
+    !htmlIsBotChallenge(html) &&
+    (html.contains('browse_form') ||
+        html.contains('site-search') ||
+        html.contains('story_container'));
 
 /// The cursor next-page URL of a Fimfiction search page
 /// (`/stories?...&after=<ts>&id=<last id>`, HAR 2026-12-11),

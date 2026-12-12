@@ -25,6 +25,8 @@ class CookieCapturePage extends StatefulWidget {
     this.captureUrls,
     this.expectedUsername,
     this.targetIdentity,
+    this.navigationShortcuts = const [],
+    this.pixivFamilyService = 'pixiv',
   });
 
   final Widget? title;
@@ -85,6 +87,20 @@ class CookieCapturePage extends StatefulWidget {
   /// Cloudflare page and the Nitter resolver.
   final Identity? targetIdentity;
 
+  /// In-page navigation buttons above the WebView (Pixiv
+  /// family: Pixiv / FANBOX / BOOTH). The capture WebView has
+  /// no address bar, so without these the instruction "open
+  /// FANBOX during the capture" was impossible to follow
+  /// (phone 2026-12-11).
+  final List<({String label, String url})> navigationShortcuts;
+
+  /// Which Pixiv-family service this capture signs in on:
+  /// 'pixiv', 'fanbox' or 'booth'. Same account, distinct
+  /// session — FANBOX/BOOTH captures start on their own
+  /// site and prove readiness with their own cookie, never
+  /// Pixiv's (Okami 2026-12-11).
+  final String pixivFamilyService;
+
   @override
   State<CookieCapturePage> createState() => _CookieCapturePageState();
 }
@@ -103,6 +119,15 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   // [_refreshReadiness]). The check button is opaque and disabled
   // until this is true; nothing ever saves or closes on its own.
   bool _sessionReady = false;
+
+  // Pixiv-family per-service state from the last readiness
+  // probe, shown as chips so FANBOX/BOOTH sign-in is visible
+  // before saving instead of discovered locked afterwards.
+  ({bool pixiv, bool fanbox, bool booth}) _familyStatus = (
+    pixiv: false,
+    fanbox: false,
+    booth: false,
+  );
 
   // Whether a readiness refresh is already running, so the poll
   // and page-finished callbacks cannot interleave cookie reads.
@@ -378,6 +403,12 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         }
         byName[cookie.name] = value;
       }
+      if (isPixivHost(host) || isBoothHost(host)) {
+        final status = pixivFamilyCaptureStatus(byName);
+        if (mounted && status != _familyStatus) {
+          setState(() => _familyStatus = status);
+        }
+      }
       String? url = finishedUrl;
       if (url == null) {
         try {
@@ -408,7 +439,12 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             pageHtml: html,
           );
         } else if (isPixivHost(host) || isBoothHost(host)) {
-          ready = pixivCaptureSessionReady(cookies: byName, pageHtml: html);
+          ready = pixivFamilyServiceCaptureReady(
+            service: widget.pixivFamilyService,
+            cookies: byName,
+            pageHtml: html,
+            pageUrl: url,
+          );
         } else if (isRedditHost(host)) {
           if (!_redditOldRedirected &&
               redditCaptureNeedsOldReddit(
@@ -513,6 +549,50 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         );
         return;
       }
+      // Same account, separate sign-ins: saving with only
+      // Pixiv signed in leaves FANBOX/BOOTH locked, which
+      // read as a broken feed afterwards (phone 2026-12-11).
+      // Warn once; saving anyway stays possible (Pixiv-only
+      // use is legitimate), nothing auto-saves or closes.
+      if (widget.pixivFamilyService == 'pixiv' &&
+          (isPixivHost(_targetHost) || isBoothHost(_targetHost)) &&
+          (!_familyStatus.fanbox || !_familyStatus.booth)) {
+        final String missing = [
+          if (!_familyStatus.fanbox) 'FANBOX',
+          if (!_familyStatus.booth) 'BOOTH',
+        ].join(' and ');
+        final bool? saveAnyway = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text('$missing not signed in yet'),
+            content: Text(
+              '$missing uses your Pixiv account, but needs its '
+              'own sign-in on $missing itself before its '
+              'session can be saved. Tap the $missing button '
+              'above, sign in there with the same Pixiv '
+              'account, then tap the check again — or save '
+              'only Pixiv now.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: Text('Go to $missing'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('Save Pixiv only'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted) return;
+        if (saveAnyway != true) {
+          await controller.loadRequest(
+            Uri.parse(!_familyStatus.fanbox ? fanboxHomeUrl : boothHomeUrl),
+          );
+          return;
+        }
+      }
       final NavigatorState navigator = Navigator.of(context);
       bool saved = false;
       try {
@@ -558,6 +638,44 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
               child: widget.instructions!,
+            ),
+          if (widget.navigationShortcuts.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final shortcut in widget.navigationShortcuts)
+                    OutlinedButton(
+                      onPressed: () => unawaited(
+                        controller.loadRequest(Uri.parse(shortcut.url)),
+                      ),
+                      child: Text(shortcut.label),
+                    ),
+                ],
+              ),
+            ),
+          if (isPixivHost(_targetHost) || isBoothHost(_targetHost))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  for (final (label, done) in [
+                    ('Pixiv', _familyStatus.pixiv),
+                    ('FANBOX', _familyStatus.fanbox),
+                    ('BOOTH', _familyStatus.booth),
+                  ])
+                    Chip(
+                      avatar: Icon(
+                        done ? Icons.check_circle : Icons.circle_outlined,
+                        size: 18,
+                      ),
+                      label: Text(done ? '$label signed in' : '$label pending'),
+                    ),
+                ],
+              ),
             ),
           Expanded(child: WebViewWidget(controller: controller)),
         ],

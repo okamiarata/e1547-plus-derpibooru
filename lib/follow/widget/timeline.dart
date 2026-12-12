@@ -1129,6 +1129,7 @@ class _NewComicsPageState extends State<NewComicsPage> {
             !tag.startsWith('fa-folder:') &&
             !tag.startsWith('sf-folder:') &&
             !tag.startsWith('yerf-artist:') &&
+            !tag.startsWith('flist-character:') &&
             !tag.startsWith('tailspace:')) {
           continue;
         }
@@ -1257,6 +1258,15 @@ class _NewComicsPageState extends State<NewComicsPage> {
               cover = preview.cover;
               title = preview.name;
               count = preview.count;
+            }
+          } else if (r.poolKey.startsWith('flist-character:')) {
+            final FListCharacterPool? pool = fListCharacterPoolFromKey(
+              r.poolKey,
+              title: r.title,
+            );
+            if (pool != null) {
+              cover = pool.avatar;
+              title = pool.name;
             }
           } else {
             final int id = int.tryParse(r.poolKey.split(':').last) ?? 0;
@@ -1787,6 +1797,26 @@ class _NewComicsPageState extends State<NewComicsPage> {
           ),
         );
       }
+    } else if (r.poolKey.startsWith('flist-character:')) {
+      final FListCharacterPool? pool = fListCharacterPoolFromKey(
+        r.poolKey,
+        title: r.title,
+      );
+      if (pool != null) {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => _wrapRecord(
+              context,
+              matchedIdentity,
+              FListCharacterPoolPage(
+                // Cover is the profile image, derived from
+                // the name; a stored cover never overrides it.
+                pool: FListCharacterPool(name: pool.name, count: r.count),
+              ),
+            ),
+          ),
+        );
+      }
     } else if (r.poolKey.startsWith('comic:') ||
         r.poolKey.startsWith('series:')) {
       Navigator.of(context).push(
@@ -1859,6 +1889,7 @@ String poolSubscriptionTitle(String poolKey, {String? stored}) {
     'fa-folder' => 'FurAffinity folder ${rest.split(':').last}',
     'sf-folder' => 'SoFurry folder ${rest.split(':').last}',
     'yerf-artist' => rest,
+    'flist-character' => Uri.decodeComponent(rest),
     _ => poolKey,
   };
 }

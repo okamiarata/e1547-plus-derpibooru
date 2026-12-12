@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:e1547/studio/data/fanfic.dart';
 import 'package:e1547/studio/data/flist_groups.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -213,7 +214,74 @@ void main() {
       final items = fListGroupFeedItems(listing, feedUrl: 'flist-groups://x');
       expect(items, hasLength(2));
       expect(items.every((item) => item.nsfw), isTrue);
+      expect(items.every((item) => item.isExcerpt), isTrue);
+      expect(items.first.content, isNot(contains('Open the thread')));
       expect(items.first.link, 'https://www.f-list.net/thread.php?thread=42');
+    });
+
+    test('thread feed item interprets posts, relative date, avatar', () async {
+      const String html = """
+<div id="GroupHeader">
+ <a href="group.php?group=shrine+of+hermaphrodite">Shrine of Hermaphrodite</a> -&gt;
+ <a href="forum.php?forum=1313">The Shrine Sanctum</a> -&gt;
+ <span id="Thread_Subject">Of Inhuman Bondage (reserved for Ping Uinita)</span>
+</div>
+<div class="Thread_Post" id="Thread_Post900">
+ <a href="#post_900"></a> Posted 8y, 9mo, 6d ago by
+ <a class="CharacterLink" href="c/Mecreal">Mecreal</a>
+ <img class="Thread_Avatar" src="/images/avatar/mecreal.png">
+ <div class="FormattedBlock"><p>To anyone who would have seen my Master</p></div>
+</div>
+<form><textarea name="reply"></textarea></form>
+""";
+      final FListGroupThread thread = parseFListGroupThread(html, id: '181259');
+      expect(thread.posts.single.dateText, '8y, 9mo, 6d ago');
+      expect(
+        thread.posts.single.avatarUrl,
+        'https://www.f-list.net/images/avatar/mecreal.png',
+      );
+      final item = fListThreadFeedItem(
+        thread,
+        feedTitle: 'Shrine of Hermaphrodite — The Shrine Sanctum',
+        feedUrl: 'flist-groups://feed?url=forum1313',
+      );
+      expect(item.isExcerpt, isFalse);
+      expect(item.nsfw, isTrue);
+      expect(item.link, 'https://www.f-list.net/thread.php?thread=181259');
+      expect(item.content, contains('The Shrine Sanctum'));
+      expect(item.content, contains('c/Mecreal'));
+      expect(item.content, contains('8y, 9mo, 6d ago'));
+      expect(item.content, contains('To anyone who would have seen'));
+      expect(item.content, isNot(contains('Open the thread')));
+      expect(item.content, isNot(contains('textarea')));
+
+      final Dio dio = Dio();
+      String? seenUrl;
+      String? seenCookie;
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            seenUrl = options.uri.toString();
+            seenCookie = options.headers['Cookie'] as String?;
+            handler.resolve(
+              Response<String>(
+                requestOptions: options,
+                statusCode: 200,
+                data: html,
+              ),
+            );
+          },
+        ),
+      );
+      final fetched = await fetchFListThreadFeedItem(
+        dio,
+        'https://www.f-list.net/thread.php?thread=181259',
+        headers: const {'Cookie': 'session=redacted', 'X-Other': 'no'},
+      );
+      dio.close();
+      expect(seenUrl, 'https://www.f-list.net/thread.php?thread=181259');
+      expect(seenCookie, 'session=redacted');
+      expect(fetched.content, contains('To anyone'));
     });
   });
 }
