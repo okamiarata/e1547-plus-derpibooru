@@ -6,6 +6,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/links.dart';
+import 'package:e1547/studio/widget/tag_actions.dart';
 import 'package:e1547/ticket/ticket.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:e1547/user/user.dart';
@@ -407,6 +408,43 @@ class UserInfo extends StatelessWidget {
               child: ContentMarkButtons(
                 host: client.identity.host,
                 artist: user.name,
+              ),
+            ),
+            // Subscribe/Save on the creator profile itself,
+            // every Gallery source (Okami 2026-12-12): the
+            // shared follow/bookmark mechanisms keyed by the
+            // uploader tag that lists their uploads.
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    TagListActions(
+                      tag: uploaderSearchTag(client.host, user.name),
+                      showComicsActions: false,
+                      profileMode: true,
+                    ),
+                    const SizedBox(width: 8),
+                    // Send this creator to Contacts with the
+                    // Artist category preselected (Okami
+                    // 2026-12-12), deduped by tag/profile.
+                    FilledButton.tonalIcon(
+                      onPressed: () => showSendCreatorToContacts(
+                        context,
+                        name: user.name,
+                        host: client.identity.host,
+                        profileUrl: isSoFurryHost(client.identity.host)
+                            ? soFurryUserUrl(user.name)
+                            : client.withHost(user.link),
+                        artistTag: uploaderSearchTag(client.host, user.name),
+                        avatarUrl: user.avatarUrl,
+                      ),
+                      icon: const Icon(Icons.person_add_alt),
+                      label: const Text('Send to Contacts'),
+                    ),
+                  ],
+                ),
               ),
             ),
             if (user.about?.bio case final bio? when bio.isNotEmpty)

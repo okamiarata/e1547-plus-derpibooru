@@ -297,3 +297,91 @@ Future<void> showAddTagToContactDialog(
     ).showSnackBar(SnackBar(content: Text('Could not link the tag: $e')));
   }
 }
+
+/// "Send to Contacts" for a creator profile (Okami
+/// 2026-12-12): opens the existing contact editor with the
+/// Artist category preselected and the creator's name,
+/// avatar, profile link and source already filled — nothing
+/// invented beyond what the profile serves. When a contact
+/// already carries this artist tag/source or profile link,
+/// offers to edit that contact instead of duplicating it.
+Future<void> showSendCreatorToContacts(
+  BuildContext context, {
+  required String name,
+  required String host,
+  required String profileUrl,
+  required String artistTag,
+  String? avatarUrl,
+}) async {
+  final ContactRepository repository = ContactRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+  final String source = tagActionHost(host);
+  final List<Contact> contacts = await repository.all();
+  if (!context.mounted) return;
+  Contact? existing;
+  for (final Contact contact in contacts) {
+    final bool sameTag =
+        contact.artistTag == artistTag && contact.artistTagSource == source;
+    final bool samePage =
+        contact.artistPages.contains(profileUrl) ||
+        contact.methods.any((method) => method.value == profileUrl);
+    if (sameTag || samePage) {
+      existing = contact;
+      break;
+    }
+  }
+  if (existing != null) {
+    final bool? edit = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Already in Contacts'),
+        content: Text(
+          '"${existing!.name}" already carries this creator '
+          'profile. Edit that contact instead of creating a '
+          'duplicate?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Edit contact'),
+          ),
+        ],
+      ),
+    );
+    if (edit != true || !context.mounted) return;
+    await showContactEditDialog(context, repository, existing);
+    return;
+  }
+  final bool? saved = await showContactEditDialog(
+    context,
+    repository,
+    Contact(
+      name: name,
+      category: ContactCategory.artist,
+      isArtist: true,
+      image: avatarUrl == null || avatarUrl.isEmpty
+          ? null
+          : CharacterImage.url(avatarUrl),
+      methods: [
+        ContactMethodEntry(
+          type: ContactMethod.social,
+          network: source,
+          value: profileUrl,
+        ),
+      ],
+      artistPages: [profileUrl],
+      artistTag: artistTag,
+      artistTagSource: source,
+      artistTagLink: profileUrl,
+    ),
+  );
+  if (saved != true || !context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text('Sent "$name" to Contacts as Artist.')),
+  );
+}

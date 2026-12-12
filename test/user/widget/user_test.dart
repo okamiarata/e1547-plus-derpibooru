@@ -161,6 +161,13 @@ void main() {
     expect(tile.post.isDeleted, isTrue);
   });
 
+  displayTest('a profile shows Subscribe and Save buttons', (tester) async {
+    await show(tester);
+    expect(find.text('Subscribe'), findsOneWidget);
+    expect(find.text('Save'), findsOneWidget);
+    expect(find.text('Send to Contacts'), findsOneWidget);
+  });
+
   displayTest('a profile shows when its user keeps favorites private', (
     tester,
   ) async {

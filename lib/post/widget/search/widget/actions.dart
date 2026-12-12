@@ -15,7 +15,14 @@ class TagListActions extends StatelessWidget {
     super.key,
     required this.tag,
     this.showComicsActions = true,
+    this.profileMode = false,
   });
+
+  /// Creator profile (Okami 2026-12-12): the same follow/
+  /// bookmark mechanisms, labelled Subscribe/Save on the
+  /// profile itself — not only on the artist tag. Wiki/
+  /// comics/contact extras hide; Block stays.
+  final bool profileMode;
 
   final String tag;
 
@@ -106,9 +113,11 @@ class TagListActions extends StatelessWidget {
                             icon: following
                                 ? const Icon(Icons.person_remove_alt_1)
                                 : const Icon(Icons.person_add_alt_1),
-                            label: following
-                                ? const Text('Unfollow')
-                                : const Text('Follow'),
+                            label: Text(
+                              profileMode
+                                  ? (following ? 'Unsubscribe' : 'Subscribe')
+                                  : (following ? 'Unfollow' : 'Follow'),
+                            ),
                             onTap: () => applyFollowMutation(FollowType.update),
                           ),
                           CrossFade(
@@ -136,9 +145,11 @@ class TagListActions extends StatelessWidget {
                             icon: bookmarked
                                 ? const Icon(Icons.turned_in)
                                 : const Icon(Icons.turned_in_not),
-                            label: bookmarked
-                                ? const Text('Unbookmark')
-                                : const Text('Bookmark'),
+                            label: Text(
+                              profileMode
+                                  ? (bookmarked ? 'Saved' : 'Save')
+                                  : (bookmarked ? 'Unbookmark' : 'Bookmark'),
+                            ),
                             onTap: () =>
                                 applyFollowMutation(FollowType.bookmark),
                           ),
@@ -148,11 +159,12 @@ class TagListActions extends StatelessWidget {
                           // (see [openTagWikiPage]); a tag with
                           // no wiki page shows a message, never
                           // a browser and never a crash.
-                          ActionButton(
-                            icon: const Icon(Icons.menu_book),
-                            label: const Text('Watch in wiki'),
-                            onTap: () => openTagWikiPage(context, tag: tag),
-                          ),
+                          if (!profileMode)
+                            ActionButton(
+                              icon: const Icon(Icons.menu_book),
+                              label: const Text('Watch in wiki'),
+                              onTap: () => openTagWikiPage(context, tag: tag),
+                            ),
                           // Pool/comic/series tags: send the
                           // whole pool to Creator Comics
                           // (Derpibooru/Furbooru/Tantabus/
@@ -299,7 +311,7 @@ class TagListActions extends StatelessWidget {
                     // made the tag dialog's header OverflowBar wrap
                     // the actions below the title on desktop
                     // (prompt_test: actions beside the name).
-                    if (!tag.startsWith('pool:')) ...[
+                    if (!profileMode && !tag.startsWith('pool:')) ...[
                       IconButton(
                         icon: const Icon(Icons.pets),
                         tooltip: 'Add to Characters',
