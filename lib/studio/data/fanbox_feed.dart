@@ -39,6 +39,16 @@ class FanboxException implements Exception {
 }
 
 const String fanboxHomeFeedUrl = 'fanbox://home';
+
+/// How to fix a missing/rejected FANBOX session (Okami
+/// 2026-12-11): same Pixiv account, distinct session, its
+/// own website-session link — never the Pixiv capture.
+const String fanboxSignInHelp =
+    'FANBOX uses your Pixiv account, but signing in on '
+    'Pixiv alone does not sign you in on FANBOX. Connect '
+    'the FANBOX website session (its own link in Edit '
+    'account) and sign in on FANBOX itself with the same '
+    'account.';
 const String fanboxFeedTitle = 'pixivFANBOX';
 
 /// Public creator page (Browse/Copy link target).
@@ -328,12 +338,8 @@ Future<List<FeedItem>> _fetchFanboxFeed(
   if (url == fanboxHomeFeedUrl) {
     if (cookie == null) {
       throw const FanboxException(
-        'The FANBOX home needs a FANBOX sign-in: FANBOX '
-        'uses your Pixiv account, but signing in on Pixiv '
-        'alone does not sign you in on FANBOX. Reconnect '
-        'the Pixiv website session, tap FANBOX in the '
-        'capture page and sign in on FANBOX itself with '
-        'the same account; creator and tag feeds keep '
+        'The FANBOX home needs a FANBOX sign-in: '
+        '$fanboxSignInHelp Creator and tag feeds keep '
         'working meanwhile.',
       );
     }
@@ -524,11 +530,7 @@ Future<List<FanboxCreator>> fetchFanboxFollowing({
   if (cookie == null) {
     throw const FanboxException(
       'Your followed FANBOX creators need a FANBOX '
-      'sign-in: FANBOX uses your Pixiv account, but '
-      'signing in on Pixiv alone does not sign you in on '
-      'FANBOX. Connect the FANBOX website session (its '
-      'own link in Edit account) and sign in on FANBOX '
-      'itself with the same account.',
+      'sign-in: $fanboxSignInHelp',
     );
   }
   final Object? payload = await _fanboxGet(
@@ -545,9 +547,7 @@ Future<List<FanboxCreator>> fetchFanboxFollowing({
   if (body is! Map || body['creators'] is! List) {
     throw const FanboxException(
       'FANBOX did not recognize the saved session for your '
-      'follows: reconnect the Pixiv website session, tap '
-      'FANBOX in the capture page and sign in on FANBOX '
-      'itself with the same account.',
+      'follows: $fanboxSignInHelp',
     );
   }
   return _fanboxCreatorsFromPayload(payload);
@@ -667,13 +667,15 @@ Future<FanboxCreatorProfile> fetchFanboxCreatorProfile(
       );
       final Object? sBody = shop is Map ? shop['body'] : null;
       if (sBody is Map) {
-        shopUrl = _string(sBody['url']).isEmpty ? null : _string(sBody['url']);
+        shopUrl = _string(sBody['url']).isEmpty
+            ? null
+            : boothEnglishUrl(_string(sBody['url']));
         shopItems = [
           for (final Object? e in (sBody['items'] as List?) ?? const [])
             if (e is Map && _string(e['url']).isNotEmpty)
               FanboxShopItem(
                 name: _string(e['name']),
-                url: _string(e['url']),
+                url: boothEnglishUrl(_string(e['url'])),
                 imageUrl: _string(e['image']).isEmpty
                     ? null
                     : _string(e['image']),

@@ -60,8 +60,11 @@ const String boothBrowserUserAgent =
 
 String boothItemUrl(int id) => '$boothBaseUrl/en/items/$id';
 
+/// Shop pages carry the locale too: without it BOOTH
+/// redirects to /ja (phone 2026-12-11 night, a post/shop
+/// opened in Japanese instead of /en).
 String boothShopUrl(String shop) =>
-    'https://${shop.trim().toLowerCase()}.booth.pm';
+    'https://${shop.trim().toLowerCase()}.booth.pm/en';
 
 String boothShopItemsUrl(String shop, {int page = 1}) =>
     '${boothShopUrl(shop)}/items?page=$page';
@@ -102,6 +105,32 @@ BoothLink? parseBoothLink(String link) {
     }
   }
   return null;
+}
+
+/// A BOOTH URL as served (shop API, a creator's link)
+/// rewritten to the English locale: item and shop links
+/// without a locale, or with /ja, open in Japanese
+/// (phone 2026-12-11 night). Non-BOOTH URLs pass through.
+String boothEnglishUrl(String url) {
+  final BoothLink? parsed = parseBoothLink(url);
+  if (parsed?.kind == 'item' && parsed!.itemId != null) {
+    return boothItemUrl(parsed.itemId!);
+  }
+  if (parsed?.kind == 'shop' && parsed!.shop != null) {
+    return boothShopUrl(parsed.shop!);
+  }
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || !isBoothHost(uri.host)) return url;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  const Set<String> locales = {'ja', 'en', 'ko', 'zh-cn', 'zh-tw'};
+  if (segments.isNotEmpty && locales.contains(segments.first)) {
+    segments[0] = 'en';
+  } else {
+    segments.insert(0, 'en');
+  }
+  return uri.replace(pathSegments: segments).toString();
 }
 
 /// Whether [shop] is a usable BOOTH shop subdomain.

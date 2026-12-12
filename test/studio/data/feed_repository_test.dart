@@ -2,8 +2,10 @@ import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/app/data/storage.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:notified_preferences/notified_preferences.dart';
 
 /// Repository tests for the round-24 feeds tables (`feeds` and
 /// `useful_pages`, schema v16) and the useful-pages description
@@ -16,6 +18,7 @@ void main() {
   late UsefulPagesRepository pages;
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     database = AppDatabase(NativeDatabase.memory());
     feeds = FeedRepository(database: database);
     pages = UsefulPagesRepository(database: database);
@@ -75,6 +78,33 @@ void main() {
       expect(feed.displayTitle, 'https://example.com/feed');
     });
 
+    test('NSFW flag and element mark stay together (F-List Groups)', () async {
+      const String url =
+          'flist-groups://feed?url=https%3A%2F%2Fwww.f-list.net%2Fforum.php%3Fforum%3D1313';
+      final int id = await feeds.insert(
+        FeedSubscription(url: url, title: 'F-List Groups', nsfw: true),
+      );
+      // The NSFW section lists element marks: a virtual
+      // feed subscribed as NSFW must carry its mark.
+      expect(ContentMarks.instance.isElementNsfw('feed-source:$url'), isTrue);
+      expect(
+        ContentMarks.instance.markedElements(),
+        contains('feed-source:$url'),
+      );
+
+      await feeds.update((await feeds.all()).single.copyWith(nsfw: false));
+      expect(ContentMarks.instance.isElementNsfw('feed-source:$url'), isFalse);
+
+      // A stored NSFW flag without a mark (subscribed
+      // before the mark existed) reconciles on read.
+      await feeds.update((await feeds.all()).single.copyWith(nsfw: true));
+      await ContentMarks.instance.setElementNsfw('feed-source:$url', false);
+      await feeds.all();
+      expect(ContentMarks.instance.isElementNsfw('feed-source:$url'), isTrue);
+
+      await feeds.delete(id);
+      expect(ContentMarks.instance.isElementNsfw('feed-source:$url'), isFalse);
+    });
     test('updating without an id throws', () async {
       expect(
         feeds.update(FeedSubscription(url: 'https://example.com/feed')),

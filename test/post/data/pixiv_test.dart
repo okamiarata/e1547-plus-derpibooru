@@ -1426,6 +1426,151 @@ void main() {
       expect(fallback.map((post) => post.id), [123456789]);
     });
 
+    test('home all/image/reading paginate past page 1', () async {
+      // All/Image/Reading ended at "No more posts" after
+      // one Discovery batch (Okami 2026-12-11, capturas
+      // 916/915/914): page 2+ returned empty. Discovery
+      // re-requests serve mostly-new batches (HAR
+      // pixiv-discovery.har), deduped against the walk;
+      // Discovery novels repeats whole (HAR
+      // pixiv-discovery-novels.har), so Reading continues
+      // on newest novels.
+      int artworkCalls = 0;
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/ajax/discovery/artworks',
+          (_) {
+            artworkCalls++;
+            final List<int> ids = switch (artworkCalls) {
+              1 => [1, 2],
+              2 => [2, 3],
+              _ => [3, 4],
+            };
+            return _json({
+              'error': false,
+              'body': {
+                'recommendedIllusts': [
+                  for (final int id in ids) {'illustId': id},
+                ],
+                'thumbnails': {
+                  'illust': [for (final int id in ids) listItem(id: id)],
+                },
+              },
+            });
+          },
+        ),
+        (
+          (options) => options.uri.path == '/ajax/discovery/novels',
+          (_) => _json({
+            'error': false,
+            'body': {
+              'recommendedNovelIds': [5],
+              'thumbnails': {
+                'novel': [novelBrief(id: 5)],
+              },
+            },
+          }),
+        ),
+        (
+          (options) => options.uri.path == '/ajax/novel/new',
+          (_) => _json({
+            'error': false,
+            'body': {
+              'novels': [novelBrief(id: 6)],
+              'lastId': '6',
+            },
+          }),
+        ),
+      ]);
+      final PostClient client = postClient(adapter, signedIn: true);
+      expect((await client.page()).map((post) => post.id), [
+        1,
+        pixivNovelPostId(5),
+        2,
+      ]);
+      // Page 2: artworks batch [2,3] dedupes to [3], the
+      // repeated novels batch dedupes away.
+      expect((await client.page(page: 2)).map((post) => post.id), [3]);
+      // Image chip paginates on its own walk.
+      expect(
+        (await client.page(query: {'tags': 'type:image'})).map((p) => p.id),
+        [3, 4],
+      );
+      // Reading: page 1 Discovery, page 2 newest novels.
+      expect(
+        (await client.page(
+          query: {'tags': 'type:reading'},
+        )).map((post) => post.id),
+        [pixivNovelPostId(5)],
+      );
+      expect(
+        (await client.page(
+          query: {'tags': 'type:reading'},
+          page: 2,
+        )).map((post) => post.id),
+        [pixivNovelPostId(6)],
+      );
+      expect(
+        adapter.requests
+            .where((r) => r.uri.path == '/ajax/discovery/artworks')
+            .length,
+        3,
+      );
+    });
+
+    test('home video reads all ugoira-tag posts, not discovery', () async {
+      // Discovery carries 1-2 ugoira per 60 works, so the
+      // Video chip showed 2 posts and "No more posts"
+      // (Okami 2026-12-11, captura 913). Home Video and
+      // Newest-by-users Video read the paginated ugoira-tag
+      // search instead.
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path.startsWith('/ajax/search/artworks/'),
+          (_) => _json({
+            'error': false,
+            'body': {
+              'illustManga': {
+                'data': [
+                  listItem(id: 11, illustType: 2),
+                  listItem(id: 12, illustType: 0),
+                  listItem(id: 13, illustType: 2),
+                ],
+              },
+            },
+          }),
+        ),
+      ]);
+      final List<Post> home = await postClient(
+        adapter,
+        signedIn: true,
+      ).page(query: {'tags': 'type:video'}, page: 2);
+      expect(home.map((post) => post.id), [11, 13]);
+      expect(home.every((post) => post.ext == 'ugoira'), isTrue);
+      expect(adapter.requests.single.uri.path, '/ajax/search/artworks/ugoira');
+      expect(adapter.requests.single.uri.queryParameters, {
+        'word': 'ugoira',
+        'order': 'date_d',
+        'mode': 'all',
+        'p': '2',
+        's_mode': 's_tag',
+        'type': 'ugoira',
+        'lang': 'en',
+      });
+      final List<Post> newest = await postClient(
+        adapter,
+        signedIn: true,
+      ).page(query: {'tags': 'pixiv:newest-by-users type:video'});
+      expect(newest.map((post) => post.id), [11, 13]);
+      expect(adapter.requests, hasLength(2));
+      expect(
+        adapter.requests.any(
+          (request) => request.uri.path == '/ajax/discovery/artworks',
+        ),
+        isFalse,
+      );
+    });
+
     test('bookmarks tag filter sends the site exact parameters', () async {
       final _FakeAdapter adapter = _FakeAdapter([
         (
@@ -1446,22 +1591,32 @@ void main() {
       final RequestOptions request = adapter.requests.single;
       expect(request.uri.queryParameters['tag'], '未分類');
       expect(request.uri.queryParameters['rest'], 'show');
-      // A tagged request must not carry the all-bookmarks
-      // mode: on the phone it won over the tag and showed
-      // the unfiltered list (Okami 2026-12-11).
-      expect(request.uri.queryParameters.containsKey('order'), isFalse);
-      expect(request.uri.queryParameters.containsKey('mode'), isFalse);
+      // The tagged request keeps the site's own shape
+      // (order/mode, HAR pixiv-user-bookmarks.har) with the
+      // tag set — dropping them left 未分類 showing the
+      // unfiltered list (Okami 2026-12-11, captura 917).
+      expect(request.uri.queryParameters['order'], 'desc');
+      expect(request.uri.queryParameters['mode'], 'all');
       expect(request.uri.queryParameters['offset'], '0');
       expect(request.uri.queryParameters['limit'], '48');
-      // Unfiltered keeps the site HAR shape order/mode.
-      await postClient(
+      // All favourites for the owner merges public +
+      // private (rest=show + rest=hide), so All differs
+      // from the one public tag; the fake serves id 7 on
+      // both legs and the merge dedupes it.
+      final List<Post> all = await postClient(
         adapter,
         signedIn: true,
       ).page(query: {'tags': 'fav:4242'});
-      final RequestOptions unfiltered = adapter.requests.last;
-      expect(unfiltered.uri.queryParameters['tag'], '');
-      expect(unfiltered.uri.queryParameters['order'], 'desc');
-      expect(unfiltered.uri.queryParameters['mode'], 'all');
+      expect(all.map((post) => post.id), [7]);
+      final List<RequestOptions> unfiltered = adapter.requests.sublist(1);
+      expect(unfiltered.map((r) => r.uri.queryParameters['rest']), [
+        'show',
+        'hide',
+      ]);
+      expect(
+        unfiltered.every((r) => r.uri.queryParameters['tag'] == ''),
+        isTrue,
+      );
     });
 
     test('r18 source home, search and favorites stay r18', () async {
@@ -1558,6 +1713,148 @@ void main() {
       );
     });
 
+    test('r18 home/video/reading paginate and stay explicit', () async {
+      // Pixiv R-18 (Okami 2026-12-11, capturas 922 All,
+      // 921 Video "No posts", 920 Image, 919 Reading):
+      // the R-18 Discovery batch is small, repeats and
+      // mixes safe works in, so All/Image/Reading ended
+      // at "No more posts" and Video filtered it to
+      // nothing. Home/Reading keep explicit-only and a
+      // dry batch continues on newest (r18=true), page 1
+      // included; Video reads the ugoira-tag search with
+      // mode=r18.
+      int artworkCalls = 0;
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/ajax/discovery/artworks',
+          (_) {
+            artworkCalls++;
+            // Same mixed batch every time: one explicit,
+            // one safe that must never show in R-18.
+            return _json({
+              'error': false,
+              'body': {
+                'recommendedIllusts': [
+                  {'illustId': 1},
+                  {'illustId': 2},
+                ],
+                'thumbnails': {
+                  'illust': [
+                    listItem(id: 1, xRestrict: 1),
+                    listItem(id: 2, xRestrict: 0),
+                  ],
+                },
+              },
+            });
+          },
+        ),
+        (
+          (options) => options.uri.path == '/ajax/discovery/novels',
+          (_) => _json({
+            'error': false,
+            'body': {
+              'recommendedNovelIds': [5, 6],
+              'thumbnails': {
+                'novel': [
+                  novelBrief(id: 5, xRestrict: 1),
+                  novelBrief(id: 6, xRestrict: 0),
+                ],
+              },
+            },
+          }),
+        ),
+        (
+          (options) => options.uri.path == '/ajax/illust/new',
+          (_) => _json({
+            'error': false,
+            'body': {
+              'illusts': [listItem(id: 3, xRestrict: 1)],
+              'lastId': '3',
+            },
+          }),
+        ),
+        (
+          (options) => options.uri.path == '/ajax/novel/new',
+          (_) => _json({
+            'error': false,
+            'body': {
+              'novels': [novelBrief(id: 7, xRestrict: 1)],
+              'lastId': '7',
+            },
+          }),
+        ),
+        (
+          (options) => options.uri.path.startsWith('/ajax/search/artworks/'),
+          (_) => _json({
+            'error': false,
+            'body': {
+              'illustManga': {
+                'data': [
+                  listItem(id: 11, illustType: 2, xRestrict: 1),
+                  listItem(id: 12, illustType: 2, xRestrict: 0),
+                ],
+              },
+            },
+          }),
+        ),
+      ]);
+      final PostClient client = postClient(adapter, signedIn: true, r18: true);
+      // All page 1: explicit artwork + explicit novel only.
+      expect((await client.page()).map((post) => post.id), [
+        1,
+        pixivNovelPostId(5),
+      ]);
+      // All page 2: repeated batch is dry, newest r18
+      // artworks continue the grid instead of ending it.
+      expect((await client.page(page: 2)).map((post) => post.id), [3]);
+      expect(
+        adapter.requests
+            .where((r) => r.uri.path == '/ajax/illust/new')
+            .every((r) => r.uri.queryParameters['r18'] == 'true'),
+        isTrue,
+      );
+      // Image chip: same walk shape on its own key.
+      expect(
+        (await client.page(query: {'tags': 'type:image'})).map((p) => p.id),
+        [1],
+      );
+      expect(
+        (await client.page(
+          query: {'tags': 'type:image'},
+          page: 2,
+        )).map((p) => p.id),
+        [3],
+      );
+      // Reading: explicit novel, then newest r18 novels.
+      expect(
+        (await client.page(
+          query: {'tags': 'type:reading'},
+        )).map((post) => post.id),
+        [pixivNovelPostId(5)],
+      );
+      expect(
+        (await client.page(
+          query: {'tags': 'type:reading'},
+          page: 2,
+        )).map((post) => post.id),
+        [pixivNovelPostId(7)],
+      );
+      expect(
+        adapter.requests
+            .where((r) => r.uri.path == '/ajax/novel/new')
+            .every((r) => r.uri.queryParameters['r18'] == 'true'),
+        isTrue,
+      );
+      // Video: ugoira-tag search, mode=r18, explicit only.
+      final List<Post> video = await client.page(query: {'tags': 'type:video'});
+      expect(video.map((post) => post.id), [11]);
+      final RequestOptions search = adapter.requests.last;
+      expect(search.uri.path, '/ajax/search/artworks/ugoira');
+      expect(search.uri.queryParameters['mode'], 'r18');
+      expect(search.uri.queryParameters['type'], 'ugoira');
+      expect(artworkCalls, greaterThan(1));
+    });
+
     test(
       'home is discovery signed in and guest, followed is separate',
       () async {
@@ -1585,7 +1882,7 @@ void main() {
               'body': {
                 'recommendedNovelIds': [26849016],
                 'thumbnails': {
-                  'novel': [novelBrief()],
+                  'novel': [novelBrief(xRestrict: 1)],
                 },
               },
             }),
@@ -1973,8 +2270,21 @@ void main() {
           signedIn: true,
         ).favorites(page: 2);
         expect(posts.single.id, 7);
-        expect(adapter.requests.single.uri.queryParameters['offset'], '48');
-        expect(adapter.requests.single.uri.queryParameters['limit'], '48');
+        // All favourites merges public + private legs, both
+        // paginating by the same offset.
+        expect(adapter.requests, hasLength(2));
+        expect(adapter.requests.map((r) => r.uri.queryParameters['rest']), [
+          'show',
+          'hide',
+        ]);
+        expect(
+          adapter.requests.every(
+            (r) =>
+                r.uri.queryParameters['offset'] == '48' &&
+                r.uri.queryParameters['limit'] == '48',
+          ),
+          isTrue,
+        );
 
         final _FakeAdapter blocked = _FakeAdapter([]);
         await expectLater(
@@ -3215,7 +3525,7 @@ void main() {
         headers: headers,
       );
       expect(profile.plans.single.fee, 500);
-      expect(profile.shopItems.single.url, 'https://a.booth.pm/items/9');
+      expect(profile.shopItems.single.url, 'https://booth.pm/en/items/9');
       final full = await fetchFanboxPost('1', dio: dio, headers: headers);
       expect(full.content, contains('Hello &lt;b&gt;'));
       expect(full.content, contains('downloads.fanbox.cc/im1.png'));
@@ -3387,7 +3697,7 @@ void main() {
         headers: headers,
       );
       expect(profile.plans.single.fee, 500);
-      expect(profile.shopItems.single.url, 'https://a.booth.pm/items/9');
+      expect(profile.shopItems.single.url, 'https://booth.pm/en/items/9');
       final full = await fetchFanboxPost('1', dio: dio, headers: headers);
       expect(full.content, contains('Hello &lt;b&gt;'));
       expect(full.content, contains('downloads.fanbox.cc/im1.png'));

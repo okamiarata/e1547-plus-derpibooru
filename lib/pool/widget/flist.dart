@@ -7,7 +7,8 @@ import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
 typedef FListPoolsLoader =
-    Future<List<FListCharacterPool>> Function(CancelToken cancelToken);
+    Future<({List<FListCharacterPool> pools, bool hasMore, String? warning})>
+    Function(int page, CancelToken cancelToken);
 typedef FListCharacterPoolLoader =
     Future<({FListCharacterPool pool, List<Post> posts})> Function(
       FListCharacterPool pool,
@@ -18,8 +19,11 @@ typedef FListCharacterPoolLoader =
 /// no pools, so the images linked to a character are that
 /// character's pool — Nick's pool is Nick's images.
 /// Bookmarked characters first, then the general browser's
-/// characters; grid, never a list, avatar covers so each
-/// pool visibly is its character.
+/// characters, walking further browser pages as the grid
+/// scrolls (one browser page dedupes to only a handful of
+/// characters, so a single page read as "few pools and
+/// nothing more loads"); grid, never a list, avatar covers
+/// so each pool visibly is its character.
 class FListPoolsPage extends StatefulWidget {
   const FListPoolsPage({super.key, this.loader});
 
@@ -30,13 +34,36 @@ class FListPoolsPage extends StatefulWidget {
 }
 
 class _FListPoolsPageState extends State<FListPoolsPage> {
+  /// Keep fetching browser pages until at least this many
+  /// pools are on screen, so a page that dedupes to a
+  /// handful of characters never leaves the grid short.
+  static const int _fillTarget = 24;
+
   Client? _client;
-  Future<List<FListCharacterPool>>? _future;
+  final ScrollController _scrollController = ScrollController();
+  List<FListCharacterPool> _pools = const [];
+  String? _warning;
+  Object? _error;
+  Object? _loadMoreError;
+  bool _loading = true;
+  bool _loadingMore = false;
+  bool _hasMore = false;
+  int _page = 0;
+  int _generation = 0;
   CancelToken? _cancelToken;
   String _query = '';
 
   @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  @override
   void dispose() {
+    _generation++;
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
     _cancelToken?.cancel('F-List pools closed.');
     super.dispose();
   }
@@ -45,7 +72,7 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (widget.loader != null) {
-      if (_future == null) _load();
+      if (_page == 0 && _loading) _load();
       return;
     }
     final Client client = context.read<Client>();
@@ -55,21 +82,108 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
     }
   }
 
-  void _load() {
+  void _onScroll() {
+    if (!_scrollController.hasClients || _query.trim().isNotEmpty) return;
+    final ScrollPosition position = _scrollController.position;
+    if (position.pixels >= position.maxScrollExtent - 600) {
+      _loadMore();
+    }
+  }
+
+  FListPoolsLoader get _loader =>
+      widget.loader ??
+      (page, cancelToken) => context.read<Client>().posts.fListPools(
+        page: page,
+        cancelToken: cancelToken,
+      );
+
+  Future<void> _load() async {
+    final int generation = ++_generation;
     _cancelToken?.cancel('Reloading F-List pools.');
     final CancelToken token = CancelToken();
     _cancelToken = token;
-    final FListPoolsLoader loader =
-        widget.loader ??
-        (cancelToken) =>
-            context.read<Client>().posts.fListPools(cancelToken: cancelToken);
     setState(() {
-      _future = loader(token);
+      _loading = true;
+      _loadingMore = false;
+      _error = null;
+      _loadMoreError = null;
+      _warning = null;
+      _pools = const [];
+      _hasMore = false;
+      _page = 0;
     });
+    await _fetchPage(generation, token, first: true);
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading || _loadingMore || !_hasMore) return;
+    final CancelToken token = _cancelToken ?? CancelToken();
+    _cancelToken = token;
+    await _fetchPage(_generation, token, first: false);
+  }
+
+  Future<void> _fetchPage(
+    int generation,
+    CancelToken token, {
+    required bool first,
+  }) async {
+    setState(() {
+      if (first) {
+        _loading = true;
+      } else {
+        _loadingMore = true;
+        _loadMoreError = null;
+      }
+    });
+    try {
+      final int nextPage = _page + 1;
+      final ({List<FListCharacterPool> pools, bool hasMore, String? warning})
+      result = await _loader(nextPage, token);
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        final Set<String> seen = {
+          for (final FListCharacterPool pool in _pools) pool.name.toLowerCase(),
+        };
+        _pools = [
+          ..._pools,
+          for (final FListCharacterPool pool in result.pools)
+            if (seen.add(pool.name.toLowerCase())) pool,
+        ];
+        _page = nextPage;
+        _hasMore = result.hasMore;
+        _warning = result.warning ?? _warning;
+        _loading = false;
+        _loadingMore = false;
+      });
+      // A browser page can dedupe to a handful of
+      // characters; keep walking until the grid is full
+      // instead of stopping at a few pools.
+      if (_hasMore && _pools.length < _fillTarget && _page < 20) {
+        await _loadMore();
+      }
+    } on Object catch (error) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _loading = false;
+        _loadingMore = false;
+        if (first && _pools.isEmpty) {
+          _error = error;
+        } else {
+          _loadMoreError = error;
+        }
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final String query = _query.trim().toLowerCase();
+    final List<FListCharacterPool> pools = [
+      for (final FListCharacterPool pool in _pools)
+        if (query.isEmpty || pool.name.toLowerCase().contains(query)) pool,
+    ];
+    final bool showFooter =
+        query.isEmpty && (_hasMore || _loadingMore || _loadMoreError != null);
     return Column(
       children: [
         Padding(
@@ -83,18 +197,21 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
             onChanged: (value) => setState(() => _query = value),
           ),
         ),
+        if (_warning != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: Text(
+              _warning!,
+              style: TextStyle(color: dimTextColor(context)),
+            ),
+          ),
         Expanded(
-          child: FutureBuilder<List<FListCharacterPool>>(
-            future: _future,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState != ConnectionState.done) {
-                return const Center(child: HexagonalLoadingIndicator());
-              }
-              if (snapshot.hasError) {
-                return IconMessage(
+          child: _loading && _pools.isEmpty
+              ? const Center(child: HexagonalLoadingIndicator())
+              : _error != null && _pools.isEmpty
+              ? IconMessage(
                   title: Text(
-                    'Failed to load F-List character pools: '
-                    '${snapshot.error}',
+                    'Failed to load F-List character pools: $_error',
                     textAlign: TextAlign.center,
                   ),
                   icon: const Icon(Icons.warning_amber),
@@ -102,17 +219,9 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
                     onPressed: _load,
                     child: const Text('Try again'),
                   ),
-                );
-              }
-              final String query = _query.trim().toLowerCase();
-              final List<FListCharacterPool> pools = [
-                for (final FListCharacterPool pool
-                    in snapshot.data ?? const <FListCharacterPool>[])
-                  if (query.isEmpty || pool.name.toLowerCase().contains(query))
-                    pool,
-              ];
-              if (pools.isEmpty) {
-                return const IconMessage(
+                )
+              : pools.isEmpty
+              ? const IconMessage(
                   title: Text(
                     'No F-List character pools found yet. '
                     'Bookmarked characters and characters from '
@@ -120,25 +229,50 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
                     textAlign: TextAlign.center,
                   ),
                   icon: Icon(Icons.auto_stories),
-                );
-              }
-              return RefreshIndicator(
-                onRefresh: () async => _load(),
-                child: GridView.builder(
-                  padding: const EdgeInsets.all(12),
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 220,
-                    childAspectRatio: 0.72,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
+                )
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: GridView.builder(
+                    controller: _scrollController,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(12),
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 220,
+                          childAspectRatio: 0.72,
+                          crossAxisSpacing: 12,
+                          mainAxisSpacing: 12,
+                        ),
+                    itemCount: pools.length + (showFooter ? 1 : 0),
+                    itemBuilder: (context, index) {
+                      if (index >= pools.length) {
+                        return Center(
+                          child: _loadMoreError != null
+                              ? Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text(
+                                      'Failed to load more pools.',
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    FilledButton(
+                                      onPressed: _loadMore,
+                                      child: const Text('Retry'),
+                                    ),
+                                  ],
+                                )
+                              : _loadingMore
+                              ? const HexagonalLoadingIndicator()
+                              : FilledButton(
+                                  onPressed: _loadMore,
+                                  child: const Text('Load more'),
+                                ),
+                        );
+                      }
+                      return _FListPoolTile(pool: pools[index]);
+                    },
                   ),
-                  itemCount: pools.length,
-                  itemBuilder: (context, index) =>
-                      _FListPoolTile(pool: pools[index]),
                 ),
-              );
-            },
-          ),
         ),
       ],
     );

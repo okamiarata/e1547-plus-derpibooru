@@ -43,6 +43,39 @@ Future<Map<String, String>?> fanboxSessionHeaders(BuildContext context) async {
   }
 }
 
+/// Opens the FANBOX website-session capture itself (its
+/// own link, Okami 2026-12-11) for the saved Pixiv-family
+/// identity; with none saved, the Pixiv identity page.
+Future<void> reconnectFanboxSession(BuildContext context) async {
+  final NavigatorState navigator = Navigator.of(context);
+  final List<Identity> identities = await context.read<IdentityClient>().all();
+  Identity? target;
+  for (final Identity e in identities) {
+    if ((isPixivHost(e.host) || isBoothHost(e.host)) && e.username != null) {
+      target = e;
+      break;
+    }
+  }
+  if (!context.mounted) return;
+  if (target == null) {
+    await navigator.push(
+      MaterialPageRoute(
+        builder: (context) =>
+            const IdentityPage(initialHost: 'https://www.pixiv.net'),
+      ),
+    );
+    return;
+  }
+  final Identity shown = target;
+  await navigator.push(
+    MaterialPageRoute(
+      builder: (context) => philomenaDesktopWebView
+          ? PixivDesktopSessionCapturePage(identity: shown, service: 'fanbox')
+          : pixivWebSessionCapturePage(context, shown, service: 'fanbox'),
+    ),
+  );
+}
+
 /// Saved F-List headers for Groups threads: prefer a named
 /// identity carrying the website session, like the Feeds
 /// subscription load. Only the Cookie header travels, only to
@@ -489,6 +522,32 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
     }
   }
 
+  Future<void> _reconnect() async {
+    await reconnectFanboxSession(context);
+    if (mounted) await refresh();
+  }
+
+  /// Column error with the way out attached: a session
+  /// failure offers the FANBOX capture itself, not just
+  /// text telling the user to go find Edit account
+  /// (phone 2026-12-11).
+  Widget _errorTile(String title, String error) => ListTile(
+    leading: const Icon(Icons.warning_amber),
+    title: Text(title),
+    subtitle: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(error),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          onPressed: _reconnect,
+          icon: const Icon(Icons.add),
+          label: const Text('Reconnect FANBOX session'),
+        ),
+      ],
+    ),
+  );
+
   Widget _creatorTile(FanboxCreator c) {
     final bool followed = c.isFollowed || _followedIds.contains(c.creatorId);
     return ListTile(
@@ -625,6 +684,15 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                 ),
         ),
         actions: [
+          if (_followingError != null && _following.isEmpty)
+            FilledButton.icon(
+              onPressed: () async {
+                Navigator.of(dialogContext).pop();
+                await _reconnect();
+              },
+              icon: const Icon(Icons.add),
+              label: const Text('Reconnect FANBOX session'),
+            ),
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
             child: const Text('Close'),
@@ -666,11 +734,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
 
   List<Widget> _followsChildren() => [
     if (_followingError != null)
-      ListTile(
-        leading: const Icon(Icons.warning_amber),
-        title: const Text('Your FANBOX follows could not load'),
-        subtitle: Text(_followingError!),
-      ),
+      _errorTile('Your FANBOX follows could not load', _followingError!),
     for (final FanboxCreator c in _following) _followTile(c),
     if (_following.isEmpty && _followingError == null && !_loading)
       const ListTile(
@@ -683,11 +747,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
 
   List<Widget> _newChildren() => [
     if (_newError != null)
-      ListTile(
-        leading: const Icon(Icons.warning_amber),
-        title: const Text('New FANBOX posts could not load'),
-        subtitle: Text(_newError!),
-      ),
+      _errorTile('New FANBOX posts could not load', _newError!),
     for (final FeedItem item in _newPosts)
       FeedItemCard(
         item: item,
@@ -2934,38 +2994,7 @@ class _FeedsPageState extends State<FeedsPage> {
     // the Pixiv one. Same account, distinct session.
     if (isFanboxFeedUrl(load.feed.url)) {
       () async {
-        final List<Identity> identities = await context
-            .read<IdentityClient>()
-            .all();
-        Identity? target;
-        for (final Identity e in identities) {
-          if ((isPixivHost(e.host) || isBoothHost(e.host)) &&
-              e.username != null) {
-            target = e;
-            break;
-          }
-        }
-        if (!mounted) return;
-        if (target == null) {
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (context) =>
-                  const IdentityPage(initialHost: 'https://www.pixiv.net'),
-            ),
-          );
-          return;
-        }
-        final Identity shown = target;
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (context) => philomenaDesktopWebView
-                ? PixivDesktopSessionCapturePage(
-                    identity: shown,
-                    service: 'fanbox',
-                  )
-                : pixivWebSessionCapturePage(context, shown, service: 'fanbox'),
-          ),
-        );
+        await reconnectFanboxSession(context);
         if (mounted) _refresh();
       }();
       return;

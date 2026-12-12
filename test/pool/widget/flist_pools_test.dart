@@ -18,10 +18,14 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: FListPoolsPage(
-            loader: (token) async => const [
-              FListCharacterPool(name: 'Nick', bookmarked: true),
-              FListCharacterPool(name: 'Stolas'),
-            ],
+            loader: (page, token) async => (
+              pools: const [
+                FListCharacterPool(name: 'Nick', bookmarked: true),
+                FListCharacterPool(name: 'Stolas'),
+              ],
+              hasMore: false,
+              warning: null,
+            ),
           ),
         ),
       ),
@@ -68,5 +72,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Nick'), findsWidgets);
     expect(find.text('3 images · Open character'), findsOneWidget);
+  });
+
+  testWidgets('F-List pools keep loading more pages', (tester) async {
+    final List<int> pages = [];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FListPoolsPage(
+            loader: (page, token) async {
+              pages.add(page);
+              return switch (page) {
+                1 => (
+                  pools: const [
+                    FListCharacterPool(name: 'Nick', bookmarked: true),
+                    FListCharacterPool(name: 'Fat Doggy Dad'),
+                  ],
+                  hasMore: true,
+                  warning: null,
+                ),
+                2 => (
+                  pools: const [
+                    // Duplicate of page 1 dedupes away.
+                    FListCharacterPool(name: 'Fat Doggy Dad'),
+                    FListCharacterPool(name: 'Greg Knight Dogman'),
+                  ],
+                  hasMore: true,
+                  warning: null,
+                ),
+                _ => (
+                  pools: [
+                    for (int i = 0; i < 24; i++)
+                      FListCharacterPool(name: 'Character $i'),
+                  ],
+                  hasMore: true,
+                  warning: null,
+                ),
+              };
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // A short first page does not stop at a few pools: it
+    // walks browser pages until the grid fills.
+    expect(pages, [1, 2, 3]);
+    expect(find.text('Nick'), findsOneWidget);
+    expect(find.text('Fat Doggy Dad'), findsOneWidget);
   });
 }

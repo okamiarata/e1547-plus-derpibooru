@@ -151,7 +151,9 @@ class PoolClient {
       );
     }
     if (_isBooth) {
-      throw UnsupportedError('Pools are not available on BOOTH.');
+      throw UnsupportedError(
+        'BOOTH pools are multi-image items on the post detail.',
+      );
     }
     if (_isSoFurry) {
       throw UnsupportedError(
@@ -225,7 +227,9 @@ class PoolClient {
       );
     }
     if (_isBooth) {
-      throw UnsupportedError('Pools are not available on BOOTH.');
+      throw UnsupportedError(
+        'BOOTH pools are multi-image items on the post detail.',
+      );
     }
     if (_isSoFurry) {
       throw UnsupportedError(

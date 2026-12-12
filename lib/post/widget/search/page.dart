@@ -255,9 +255,10 @@ class GalleryContentTypeBar extends StatelessWidget {
                 if (isBoothHost(client.identity.host)) {
                   // BOOTH browse categories onto existing
                   // chips (HAR 2026-12-11): Image=
-                  // Illustration, Music=Music, Reading=
-                  // Novels & Books. Video/Web have no BOOTH
-                  // category and keep the local filter.
+                  // Illustration, Music=Music (General),
+                  // Reading=Novels & Books, Video=Animation,
+                  // Web=Software. All server-side; the local
+                  // ext filter is off for BOOTH (list.dart).
                   final params = context.read<PostParamsController>();
                   final List<String> tags = (params.value.tags ?? '')
                       .split(RegExp(r'\s+'))
@@ -271,6 +272,8 @@ class GalleryContentTypeBar extends StatelessWidget {
                     GalleryContentType.image => 'type:image',
                     GalleryContentType.music => 'type:music',
                     GalleryContentType.reading => 'type:reading',
+                    GalleryContentType.video => 'type:video',
+                    GalleryContentType.web => 'type:web',
                     _ => null,
                   };
                   if (token != null) tags.add(token);

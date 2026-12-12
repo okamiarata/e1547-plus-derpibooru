@@ -176,8 +176,9 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         ? 'db.fursuit.me has no pools in the app. Extra suit '
               'photos are child posts in the gallery.'
         : isBoothHost(client.host)
-        ? 'BOOTH has no pools in the app. Creator shops are '
-              'in the gallery (user:<shop>).'
+        ? 'BOOTH pools are multi-image items: open one in '
+              'the gallery and its images are the pool. '
+              'Creator shops are in the gallery (user:<shop>).'
         : isAnthroArtHost(client.host)
         ? 'anthro.art has no pools in the app. Comic pages are '
               'ordinary posts in the gallery.'

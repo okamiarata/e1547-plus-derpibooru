@@ -227,6 +227,23 @@ class PostClient {
   /// section key + page, so page N+1 can continue the
   /// /ajax/illust/new chain (HAR 2026-12-10).
   final Map<String, String> _pixivNewestCursors = {};
+
+  /// Post ids already returned per Pixiv Discovery walk
+  /// (key -> ids): Discovery has no page parameter — the
+  /// site re-requests the same contract on scroll and each
+  /// batch is mostly new works with a few repeats (HAR
+  /// pixiv-discovery.har: three 60-item batches overlapping
+  /// by 2-3) — so pages dedupe by id across the walk, the
+  /// same pattern as the FurAffinity walks. Cleared when a
+  /// walk restarts (page 1).
+  final Map<String, Set<int>> _pixivDiscoverySeenIds = {};
+
+  /// First logical page where a Discovery walk ran dry
+  /// (a batch repeated whole, as Discovery novels does —
+  /// HAR pixiv-discovery-novels.har served the identical
+  /// 50 twice): from there the walk continues on the
+  /// newest-by-users stream instead of ending.
+  final Map<String, int> _pixivDiscoveryFallbackStart = {};
   static final Map<String, Future<List<Post>>> _tailspaceComicFetches = {};
   final Map<String, Set<int>> _tailspaceSeenIds = {};
 
@@ -5493,19 +5510,26 @@ class PostClient {
 
   /// Pools page discovery for F-List (Okami, 2026-12-11):
   /// each character's linked images are that character's
-  /// pool. Bookmarked characters first (exact ids, session
-  /// only — Nick is there), then characters on the general
-  /// image browser's first page, deduped by name. One side
-  /// failing never hides the other; both failing is honest.
-  Future<List<FListCharacterPool>> fListPools({
-    CancelToken? cancelToken,
-  }) async {
+  /// pool. Page 1 is bookmarked characters first (exact
+  /// ids, session only — Nick is there), then characters
+  /// on the general image browser, deduped by name; later
+  /// pages keep walking the browser (50 thumbs per page
+  /// by offset, the same paging Gallery uses), because one
+  /// browser page dedupes to only a handful of characters
+  /// (phone 2026-12-11: 8 pools and nothing more loaded).
+  /// One side failing never hides the other, but the
+  /// failure is surfaced as a warning instead of silently
+  /// dropping the bookmarks; both failing is honest.
+  Future<({List<FListCharacterPool> pools, bool hasMore, String? warning})>
+  fListPools({int page = 1, CancelToken? cancelToken}) async {
     if (!_isFList) {
       throw UnsupportedError('Character pools are only on F-List.');
     }
+    final int pageNumber = page < 1 ? 1 : page;
     final Map<String, FListCharacterPool> pools = {};
+    String? warning;
     Object? firstError;
-    if (hasFListSession(identity.headers)) {
+    if (pageNumber == 1 && hasFListSession(identity.headers)) {
       try {
         final Response<dynamic> bookmarks = await dio.get<dynamic>(
           'https://www.f-list.net/json/getBookmarks.json',
@@ -5526,12 +5550,14 @@ class PostClient {
         }
       } on Object catch (error) {
         firstError ??= error;
+        warning = 'Bookmarked character pools could not load: $error';
       }
     }
+    bool hasMore = false;
     try {
       final Response<dynamic> browse = await dio.get<dynamic>(
         'https://www.f-list.net/experimental/gallery.php',
-        queryParameters: {'offset': 0},
+        queryParameters: {'offset': (pageNumber - 1) * 50},
         options: Options(
           responseType: ResponseType.plain,
           headers: _fListHeaders(
@@ -5540,16 +5566,24 @@ class PostClient {
         ),
         cancelToken: cancelToken,
       );
+      final List<Post> posts = fListGalleryPostsFromBrowseHtml(
+        '${browse.data ?? ''}',
+      );
+      // A full browser page means another offset follows,
+      // even when its thumbs dedupe to few characters.
+      hasMore = posts.length >= 50;
       for (final FListCharacterPool pool in fListCharacterPoolsFromPosts(
-        fListGalleryPostsFromBrowseHtml('${browse.data ?? ''}'),
+        posts,
       )) {
         pools.putIfAbsent(pool.name.toLowerCase(), () => pool);
       }
     } on Object catch (error) {
+      if (pageNumber > 1) rethrow;
       firstError ??= error;
+      warning ??= 'More character pools could not load: $error';
     }
     if (pools.isEmpty && firstError != null) throw firstError;
-    return pools.values.toList();
+    return (pools: pools.values.toList(), hasMore: hasMore, warning: warning);
   }
 
   /// Loads one character pool whole: every image linked to
@@ -5623,32 +5657,47 @@ class PostClient {
   // ----------------------------------------------------------------
 
   Future<Post> _getBooth(int id, {CancelToken? cancelToken}) async {
+    // A multi-image item's image pages carry synthetic
+    // negative ids; the detail JSON serves every image.
+    final ({int itemId, int page})? imagePage = boothDecodeItemImagePostId(id);
+    final int itemId = imagePage?.itemId ?? id;
     Post post;
     try {
       // Detail JSON (HAR open-post/music-post): shop, tags,
       // wish state and music sound/tracks.
       final Object? json = await boothJsonGet(
         dio,
-        '$boothBaseUrl/en/items/$id.json',
+        '$boothBaseUrl/en/items/$itemId.json',
         cancelToken: cancelToken,
       );
-      post = boothPostFromDetailJson(json, id: id, listPost: _boothPosts[id]);
+      post = boothPostFromDetailJson(
+        json,
+        id: itemId,
+        listPost: _boothPosts[itemId],
+        page: imagePage?.page ?? 0,
+      );
     } on Object {
+      if (imagePage != null) rethrow;
       final String html = await boothHtmlGet(
         dio,
-        boothItemUrl(id),
+        boothItemUrl(itemId),
         cancelToken: cancelToken,
       );
-      post = boothPostFromDetailHtml(html, id: id, listPost: _boothPosts[id]);
+      post = boothPostFromDetailHtml(
+        html,
+        id: itemId,
+        listPost: _boothPosts[itemId],
+      );
     }
-    _boothPosts[id] = post;
+    _boothPosts[post.id] = post;
     return post;
   }
 
   Future<void> _boothSetWish(int postId) async {
+    // An image page wishes its item.
     final ({int count, bool wished}) result = await boothAddToWishList(
       dio,
-      postId,
+      boothDecodeItemImagePostId(postId)?.itemId ?? postId,
     );
     final Post? cached = _boothPosts[postId];
     if (cached != null) {
@@ -5682,10 +5731,12 @@ class PostClient {
     final String key = boothListingUrl(translated, page: 1);
     final Set<int> seen = _boothSeenIds.putIfAbsent(key, () => {});
     if (pageNumber <= 1) seen.clear();
+    bool boothAgeGate = false;
     List<Post> posts = switch (translated.kind) {
-      BoothQueryKind.favorites => boothPostsFromItemListJson(
-        await boothJsonGet(dio, url, cancelToken: cancelToken),
-        favorited: true,
+      BoothQueryKind.favorites => await boothWishListPosts(
+        dio,
+        page: pageNumber,
+        cancelToken: cancelToken,
       ),
       BoothQueryKind.history =>
         pageNumber > 1
@@ -5705,24 +5756,35 @@ class PostClient {
             : boothPostsFromLibraryHtml(
                 await boothHtmlGet(dio, url, cancelToken: cancelToken),
               ),
-      _ => boothPostsFromHtml(
-        await boothHtmlGet(dio, url, cancelToken: cancelToken),
-        shop: translated.shop,
-      ),
+      _ => await () async {
+        final String html = await boothHtmlGet(
+          dio,
+          url,
+          cancelToken: cancelToken,
+        );
+        boothAgeGate = isBoothAgeGateHtml(html);
+        // The gate's recommended safe cards are not the
+        // listing (phone 2026-12-11 night: a dozen cards,
+        // then "No more posts").
+        return boothAgeGate
+            ? const <Post>[]
+            : boothPostsFromHtml(html, shop: translated.shop);
+      }(),
     };
     final bool boothListingKind =
         translated.kind != BoothQueryKind.favorites &&
         translated.kind != BoothQueryKind.following &&
         translated.kind != BoothQueryKind.library &&
         translated.kind != BoothQueryKind.history;
-    if (posts.isEmpty && pageNumber <= 1 && boothListingKind) {
-      // The adult=include listing answers an age-gate page
-      // with no cards when the browser age confirmation is
-      // missing — without a session (phone 2026-12-11) and
-      // still with one after signing in on BOOTH itself
-      // (phone 2026-12-11 night: session saved, "served no
-      // items"). The safe listing is public: serve it
-      // instead of an empty error, session or not. An
+    if ((posts.isEmpty || boothAgeGate) && boothListingKind) {
+      // The adult=include listing answers the age gate when
+      // the confirmation cookie is missing — without a
+      // session (phone 2026-12-11) and still with one after
+      // signing in on BOOTH itself. The request now carries
+      // adult=t (boothAdultCookieName), so this is the
+      // fallback if BOOTH still gates: the safe listing is
+      // public, serve its same page instead of an empty
+      // error or a one-page home, session or not. An
       // explicit rating:e search is not silently downgraded
       // to safe items the rating filter would drop anyway.
       final String safeUrl = url
@@ -5731,56 +5793,62 @@ class PostClient {
           .replaceAll('?adult=include&', '?')
           .replaceAll('?adult=only&', '?');
       if (safeUrl != url && translated.rating != 'e') {
-        posts = boothPostsFromHtml(
-          await boothHtmlGet(dio, safeUrl, cancelToken: cancelToken),
-          shop: translated.shop,
+        final String html = await boothHtmlGet(
+          dio,
+          safeUrl,
+          cancelToken: cancelToken,
         );
+        boothAgeGate = isBoothAgeGateHtml(html);
+        posts = boothAgeGate
+            ? const []
+            : boothPostsFromHtml(html, shop: translated.shop);
       }
       if (posts.isEmpty &&
           translated.rating != 'e' &&
           hasPixivFamilySession(identity.headers, 'booth.pm')) {
         // Still empty with the saved session: the session
-        // cookie itself may be what BOOTH walls (stale mint,
-        // age confirmation bound to the browser jar). The
-        // public listing needs no cookie — retry as a real
-        // guest, stored session untouched, instead of
-        // reporting an empty shop.
-        posts = boothPostsFromHtml(
-          await boothHtmlGet(
-            dio,
-            safeUrl,
-            cancelToken: cancelToken,
-            guest: true,
-          ),
-          shop: translated.shop,
+        // cookie itself may be what BOOTH walls. The public
+        // listing needs no cookie — retry as a real guest,
+        // stored session untouched, instead of reporting an
+        // empty shop.
+        final String html = await boothHtmlGet(
+          dio,
+          safeUrl,
+          cancelToken: cancelToken,
+          guest: true,
         );
+        boothAgeGate = isBoothAgeGateHtml(html);
+        posts = boothAgeGate
+            ? const []
+            : boothPostsFromHtml(html, shop: translated.shop);
       }
     }
     if (posts.isEmpty && pageNumber <= 1) {
       throw BoothException(switch (translated.kind) {
         BoothQueryKind.favorites =>
-          'Your BOOTH wish list is empty, or the Pixiv '
-              'session needs reconnecting opening BOOTH '
-              'during capture.',
+          'Your BOOTH wish list is empty. If it should not '
+              'be, connect the BOOTH website session (its '
+              'own link in Edit account).',
         BoothQueryKind.following =>
-          'No followed BOOTH shops with items, or the '
-              'Pixiv session needs reconnecting opening '
-              'BOOTH during capture.',
+          'No followed BOOTH shops with items. If there '
+              'should be, connect the BOOTH website session '
+              '(its own link in Edit account).',
         BoothQueryKind.library =>
           'Your BOOTH library has no downloadable items '
               'yet (bought/gift/free downloads live there).',
         BoothQueryKind.history =>
-          'No recently viewed BOOTH items, or the Pixiv '
-              'session needs reconnecting opening BOOTH '
-              'during capture.',
+          'No recently viewed BOOTH items. If there should '
+              'be, connect the BOOTH website session (its '
+              'own link in Edit account).',
         _ =>
           hasPixivFamilySession(identity.headers, 'booth.pm')
               ? 'BOOTH served no items for this listing, even '
                     'signed in and as guest. The shop may be '
                     'empty, the search may have no results, or '
                     'BOOTH may be holding its adult age '
-                    'confirmation — open BOOTH in the session '
-                    'capture and confirm it there.'
+                    'confirmation — connect the BOOTH website '
+                    'session (its own link in Edit account) '
+                    'and confirm it there.'
               : 'BOOTH served no items and no BOOTH session '
                     'is saved for it. Connect the BOOTH '
                     'website session (its own link in Edit '
@@ -7943,6 +8011,193 @@ class PostClient {
     return pixivNovelsFromRanking(json);
   }
 
+  /// One page of newest ugoira for an empty Video query
+  /// (Home chip / Newest by users). Discovery and the
+  /// newest-illust stream only carry 1-2 ugoira per 60/20
+  /// works (HAR pixiv-discovery.har), so filtering them
+  /// left the Video chip with 2 posts and "No more posts"
+  /// (Okami 2026-12-11, captura 913). Pixiv's advanced
+  /// search is the ugoira surface (Okami 2026-12-10): all
+  /// posts with the ugoira tag (Okami 2026-12-11) plus
+  /// `type=ugoira`, newest first,
+  /// paginated by `p` like every word search. The local
+  /// ext filter keeps the chip honest if a non-ugoira ever
+  /// slips into the page.
+  Future<List<Post>> _pixivUgoiraPage({
+    required String mode,
+    required int pageNumber,
+    CancelToken? cancelToken,
+  }) async {
+    const String word = 'ugoira';
+    final Map<String, dynamic> json = await pixivAjaxGet(
+      dio,
+      '/ajax/search/artworks/${Uri.encodeComponent(word)}',
+      queryParameters: {
+        'word': word,
+        'order': 'date_d',
+        'mode': mode,
+        'p': pageNumber,
+        's_mode': 's_tag',
+        'type': 'ugoira',
+        'lang': 'en',
+      },
+      cancelToken: cancelToken,
+    );
+    return _pixivModePosts(
+      pixivPostsFromSearch(json),
+      mode,
+    ).where((post) => post.ext == 'ugoira').toList();
+  }
+
+  /// Drops Discovery posts already returned on this walk,
+  /// recording the survivors. Page 1 restarts the walk.
+  List<Post> _pixivDiscoveryFresh(
+    String key,
+    List<Post> posts,
+    int pageNumber, {
+    bool restart = true,
+  }) {
+    final Set<int> seen = _pixivDiscoverySeenIds.putIfAbsent(key, () => {});
+    if (pageNumber <= 1 && restart) {
+      seen.clear();
+      _pixivDiscoveryFallbackStart.remove(key);
+    }
+    return posts.where((post) => seen.add(post.id)).toList();
+  }
+
+  /// Keeps a Pixiv page inside its translated mode. The
+  /// R-18 source's Discovery batch is small and can mix
+  /// safe works in (Okami 2026-12-11, capturas 922/919:
+  /// All/Reading showed safe-looking novels and then
+  /// "No more posts"), and author/bookmark lists already
+  /// filtered explicit-only — Home, Reading, Video and
+  /// word search now do the same. `mode=all` (general
+  /// source, NSFW+safe) passes through untouched.
+  List<Post> _pixivModePosts(List<Post> posts, String mode) => mode == 'r18'
+      ? posts.where((post) => post.rating == Rating.e).toList()
+      : posts;
+
+  /// Logical page on the newest-by-users stream for a
+  /// Discovery walk that ran dry at [pageNumber]: the first
+  /// dry page reads newest page 1, the next newest page 2…
+  int _pixivDiscoveryFallbackPage(String key, int pageNumber) {
+    final int start = _pixivDiscoveryFallbackStart.putIfAbsent(
+      key,
+      () => pageNumber,
+    );
+    return pageNumber - start + 1;
+  }
+
+  /// One newest-by-users illust page (`/ajax/illust/new`,
+  /// HAR pixiv-newest-by-users*.har), cursor-chained by
+  /// `body.lastId`; a cold jump walks the chain (bounded).
+  /// Shared by the Newest by users section and by a
+  /// Discovery walk that ran dry.
+  Future<List<Post>> _pixivNewestIllustPage({
+    required String type,
+    required String mode,
+    required int pageNumber,
+    String cursorKeyPrefix = 'illust',
+    CancelToken? cancelToken,
+  }) async {
+    final String key = '$cursorKeyPrefix:$type:$mode';
+    String lastId = pageNumber <= 1
+        ? '0'
+        : (_pixivNewestCursors['$key:$pageNumber'] ?? '');
+    if (pageNumber > 1 && lastId.isEmpty) {
+      String cursor = '0';
+      for (int p = 1; p < pageNumber && p <= 50; p++) {
+        final Map<String, dynamic> walk = await pixivAjaxGet(
+          dio,
+          '/ajax/illust/new',
+          queryParameters: {
+            'lastId': cursor,
+            'limit': 20,
+            'type': type,
+            'r18': mode == 'r18',
+            'lang': 'en',
+          },
+          cancelToken: cancelToken,
+        );
+        final String? next = pixivNewestLastId(walk);
+        if (next == null) return [];
+        _pixivNewestCursors['$key:${p + 1}'] = next;
+        cursor = next;
+      }
+      lastId = cursor;
+    }
+    final Map<String, dynamic> json = await pixivAjaxGet(
+      dio,
+      '/ajax/illust/new',
+      queryParameters: {
+        'lastId': lastId,
+        'limit': 20,
+        'type': type,
+        'r18': mode == 'r18',
+        'lang': 'en',
+      },
+      cancelToken: cancelToken,
+    );
+    final String? nextCursor = pixivNewestLastId(json);
+    if (nextCursor != null) {
+      _pixivNewestCursors['$key:${pageNumber + 1}'] = nextCursor;
+    }
+    return pixivPostsFromNewest(json);
+  }
+
+  /// One newest-by-users novel page (`/ajax/novel/new`,
+  /// HAR pixiv-newest-by-users-novel*.har), cursor-chained
+  /// like illust. Shared by the Newest by users section
+  /// and by a Discovery novels walk that ran dry.
+  Future<List<Post>> _pixivNewestNovelPage({
+    required String mode,
+    required int pageNumber,
+    String cursorKeyPrefix = 'novel',
+    CancelToken? cancelToken,
+  }) async {
+    final String key = '$cursorKeyPrefix:$mode';
+    String lastId = pageNumber <= 1
+        ? '0'
+        : (_pixivNewestCursors['$key:$pageNumber'] ?? '');
+    if (pageNumber > 1 && lastId.isEmpty) {
+      String cursor = '0';
+      for (int p = 1; p < pageNumber && p <= 50; p++) {
+        final Map<String, dynamic> walk = await pixivAjaxGet(
+          dio,
+          '/ajax/novel/new',
+          queryParameters: {
+            'lastId': cursor,
+            'limit': 20,
+            'r18': mode == 'r18',
+            'lang': 'en',
+          },
+          cancelToken: cancelToken,
+        );
+        final String? next = pixivNewestLastId(walk);
+        if (next == null) return [];
+        _pixivNewestCursors['$key:${p + 1}'] = next;
+        cursor = next;
+      }
+      lastId = cursor;
+    }
+    final Map<String, dynamic> json = await pixivAjaxGet(
+      dio,
+      '/ajax/novel/new',
+      queryParameters: {
+        'lastId': lastId,
+        'limit': 20,
+        'r18': mode == 'r18',
+        'lang': 'en',
+      },
+      cancelToken: cancelToken,
+    );
+    final String? nextCursor = pixivNewestLastId(json);
+    if (nextCursor != null) {
+      _pixivNewestCursors['$key:${pageNumber + 1}'] = nextCursor;
+    }
+    return pixivNovelsFromNewest(json);
+  }
+
   /// Interleaves two post pages 1:1 (first list first), deduped
   /// by post id: the combined Pixiv Hot merge (daily +
   /// daily_r18) and the Home merge (Discovery artworks +
@@ -8077,28 +8332,82 @@ class PostClient {
         // section), not ranking, and not the index-base
         // street mix (POST /ajax/street/v2/main, which
         // does not show NSFW). In the R-18 source Discovery
-        // reads mode=r18. One 60-item payload, no
-        // pagination contract captured — later pages are
-        // empty rather than a silent ranking fallback.
+        // reads mode=r18. Discovery has no page parameter:
+        // the site re-requests the same 60-item contract on
+        // scroll and each batch is mostly new works (HAR
+        // pixiv-discovery.har: three batches overlapping by
+        // 2-3), so every logical page re-reads Discovery and
+        // dedupes against the walk — returning empty after
+        // page 1 left All/Image/Reading at "No more posts"
+        // (Okami 2026-12-11, capturas 916/915/914). A batch
+        // that repeats whole continues on the newest-by-users
+        // stream instead of ending the grid.
         // Discovery serves illustration, manga and ugoira
         // (HAR pixiv-discovery.har: three 60-item pages,
-        // illustType 0/1/2 — ugoira only 1–2 per page), so
-        // the Video chip on Home works but can come back
-        // sparse. Novels on Home read the separate
-        // discovery contract (/ajax/discovery/novels, HAR
+        // illustType 0/1/2 — ugoira only 1-2 per page), so
+        // filtering it for the Video chip left Home with
+        // 2 videos and "No more posts" (Okami 2026-12-11,
+        // captura 913). The Video chip reads the paginated
+        // ugoira search instead ([_pixivUgoiraPage]); All /
+        // Image keep Discovery. Novels on Home read the
+        // separate discovery contract
+        // (/ajax/discovery/novels, HAR
         // pixiv-discovery-novels.har) in [_pixivNovels].
-        if (pageNumber > 1) return [];
+        if (translated.ugoira) {
+          return _pixivUgoiraPage(
+            mode: translated.mode,
+            pageNumber: pageNumber,
+            cancelToken: cancelToken,
+          );
+        }
+        final String artworksKey =
+            'artworks:${translated.mode}:${translated.workType}';
         final Map<String, dynamic> json = await pixivAjaxGet(
           dio,
           '/ajax/discovery/artworks',
           queryParameters: {'mode': translated.mode, 'limit': 60, 'lang': 'en'},
           cancelToken: cancelToken,
         );
-        final List<Post> artworks = pixivPostsFromThumbnails(
-          json,
-          workType: translated.workType,
-          orderIds: pixivDiscoveryIds(json),
+        List<Post> artworks = _pixivDiscoveryFresh(
+          artworksKey,
+          _pixivModePosts(
+            pixivPostsFromThumbnails(
+              json,
+              workType: translated.workType,
+              orderIds: pixivDiscoveryIds(json),
+            ),
+            translated.mode,
+          ),
+          pageNumber,
         );
+        // A dry batch continues on newest-by-users — also
+        // on page 1, where an empty page would end the
+        // grid before page 2 is ever requested (R-18
+        // Discovery repeats/mixes its small batch, Okami
+        // 2026-12-11, capturas 922/920). Bounded: a newest
+        // page that dedupes whole (already in the walk)
+        // tries the next one instead of ending the grid.
+        for (int attempt = 0; artworks.isEmpty && attempt < 3; attempt++) {
+          final List<Post> newest = _pixivModePosts(
+            await _pixivNewestIllustPage(
+              type: translated.workType == 'manga' ? 'manga' : 'illust',
+              mode: translated.mode,
+              pageNumber:
+                  _pixivDiscoveryFallbackPage(artworksKey, pageNumber) +
+                  attempt,
+              cursorKeyPrefix: 'discovery-fallback-illust',
+              cancelToken: cancelToken,
+            ),
+            translated.mode,
+          );
+          if (newest.isEmpty) break;
+          artworks = _pixivDiscoveryFresh(
+            artworksKey,
+            newest,
+            pageNumber,
+            restart: false,
+          );
+        }
         // Home on All (Okami 2026-12-11) combines Discovery
         // artworks and Discovery novels (`/ajax/discovery/novels`,
         // HAR pixiv-discovery-novels.har), interleaved 1:1 like
@@ -8119,7 +8428,18 @@ class PostClient {
             },
             cancelToken: cancelToken,
           );
-          novels = pixivNovelsFromDiscovery(novelsJson);
+          // Discovery novels repeats its batch whole (HAR
+          // pixiv-discovery-novels.har), so later All pages
+          // dedupe to artworks-only until that leg runs dry
+          // too; Reading alone continues on newest novels.
+          novels = _pixivDiscoveryFresh(
+            'novels-all:${translated.mode}',
+            _pixivModePosts(
+              pixivNovelsFromDiscovery(novelsJson),
+              translated.mode,
+            ),
+            pageNumber,
+          );
         } catch (e) {
           _pixivHotLogger.warn(
             'Pixiv Home is artworks-only: the Discovery novels '
@@ -8157,10 +8477,13 @@ class PostClient {
           },
           cancelToken: cancelToken,
         );
-        return pixivPostsFromThumbnails(
-          followedJson,
-          workType: translated.workType,
-          orderIds: pixivPageIds(followedJson),
+        return _pixivModePosts(
+          pixivPostsFromThumbnails(
+            followedJson,
+            workType: translated.workType,
+            orderIds: pixivPageIds(followedJson),
+          ),
+          translated.mode,
         );
       case PixivQueryKind.newestByUsers:
         // "Newest by users" (/new_illust.php): everyone's
@@ -8168,63 +8491,31 @@ class PostClient {
         // new accounts. HAR pixiv-newest-by-users*.har:
         // /ajax/illust/new?lastId=&limit=20&type=illust|manga
         // &r18=false|true, cursor-chained by body.lastId.
-        // No ugoira variant was captured, so the Video chip
-        // keeps only ugoira from the illust stream (sparse,
-        // never invented).
+        // No ugoira variant was captured and filtering the
+        // illust stream left the Video chip with a couple
+        // of posts, so Video reads the paginated ugoira
+        // search ([_pixivUgoiraPage]), same as Home.
         if (translated.mode == 'r18' && !hasPixivSession(identity.headers)) {
           throw const PixivException(
             'Pixiv R-18 newest needs sign-in. $pixivSessionHelp',
           );
         }
-        final String type = translated.workType == 'manga' ? 'manga' : 'illust';
-        final String key = 'illust:$type:${translated.mode}';
-        String lastId = pageNumber <= 1
-            ? '0'
-            : (_pixivNewestCursors['$key:$pageNumber'] ?? '');
-        if (pageNumber > 1 && lastId.isEmpty) {
-          // Cold jump to a later page: walk the cursor
-          // chain from page 1 (bounded).
-          String cursor = '0';
-          for (int p = 1; p < pageNumber && p <= 50; p++) {
-            final Map<String, dynamic> walk = await pixivAjaxGet(
-              dio,
-              '/ajax/illust/new',
-              queryParameters: {
-                'lastId': cursor,
-                'limit': 20,
-                'type': type,
-                'r18': translated.mode == 'r18',
-                'lang': 'en',
-              },
-              cancelToken: cancelToken,
-            );
-            final String? next = pixivNewestLastId(walk);
-            if (next == null) return [];
-            _pixivNewestCursors['$key:${p + 1}'] = next;
-            cursor = next;
-          }
-          lastId = cursor;
+        if (translated.ugoira) {
+          return _pixivUgoiraPage(
+            mode: translated.mode,
+            pageNumber: pageNumber,
+            cancelToken: cancelToken,
+          );
         }
-        final Map<String, dynamic> json = await pixivAjaxGet(
-          dio,
-          '/ajax/illust/new',
-          queryParameters: {
-            'lastId': lastId,
-            'limit': 20,
-            'type': type,
-            'r18': translated.mode == 'r18',
-            'lang': 'en',
-          },
-          cancelToken: cancelToken,
+        return _pixivModePosts(
+          await _pixivNewestIllustPage(
+            type: translated.workType == 'manga' ? 'manga' : 'illust',
+            mode: translated.mode,
+            pageNumber: pageNumber,
+            cancelToken: cancelToken,
+          ),
+          translated.mode,
         );
-        final String? nextCursor = pixivNewestLastId(json);
-        if (nextCursor != null) {
-          _pixivNewestCursors['$key:${pageNumber + 1}'] = nextCursor;
-        }
-        final List<Post> posts = pixivPostsFromNewest(json);
-        return translated.workType == 'ugoira'
-            ? posts.where((post) => post.ext == 'ugoira').toList()
-            : posts;
       case PixivQueryKind.legacyR18:
         // Mobile R-18 tabs (HAR 2026-12-10): New and
         // Following are legacy phone pages, read as mobile.
@@ -8379,44 +8670,60 @@ class PostClient {
             .where((post) => !r18Only || post.rating == Rating.e)
             .toList();
       case PixivQueryKind.bookmarks:
-        final int offset = (pageNumber - 1) * 48;
-        final Map<String, dynamic> json = await pixivAjaxGet(
-          dio,
-          '/ajax/user/${translated.userId}/illusts/bookmarks',
-          queryParameters: {
-            'tag': translated.bookmarkTag ?? '',
-            'offset': offset,
-            'limit': 48,
-            'rest': translated.bookmarkPrivate ? 'hide' : 'show',
-            // Unfiltered, the site's own bookmarks request
-            // (HAR pixiv-user-bookmarks.har 2026-12-10) also
-            // sends `order=desc&mode=all`. With a favourite
-            // tag selected the phone still showed the
-            // unfiltered list (Okami 2026-12-11, 未分類 716):
-            // `mode=all` is the all-bookmarks mode and wins
-            // over `tag`, so a tagged request sends only the
-            // documented tag contract (`tag` joined with
-            // `,`, offset/limit/rest) — the shape other
-            // bookmark-tag clients use. The payload carries
-            // artwork tags only — no bookmark tags — so a
-            // local filter by post tags would be wrong (and
-            // `未分類` would match nothing); filtering stays
-            // server-side.
-            if (translated.bookmarkTag == null) ...{
+        // Favourite tag (Okami 2026-12-11, captura 917):
+        // 未分類 (721) showed the same grid as All
+        // favourites. Two causes: the tagged request had
+        // dropped the site's own `order=desc&mode=all`
+        // (HAR pixiv-user-bookmarks.har) on the theory that
+        // `mode=all` won over `tag`, and "All" only ever
+        // read the public list (`rest=show`), so All and
+        // the one public tag were the same list. The tagged
+        // request keeps the site shape with `tag` set, and
+        // All for the signed-in owner merges public +
+        // private bookmarks (interleaved, deduped); another
+        // user's All stays public-only, and a failed private
+        // leg still serves the public list.
+        Future<List<Post>> bookmarksLeg(String rest) async {
+          final Map<String, dynamic> json = await pixivAjaxGet(
+            dio,
+            '/ajax/user/${translated.userId}/illusts/bookmarks',
+            queryParameters: {
+              'tag': translated.bookmarkTag ?? '',
+              'offset': (pageNumber - 1) * 48,
+              'limit': 48,
+              'rest': rest,
               'order': 'desc',
               'mode': 'all',
+              'lang': 'en',
             },
-            'lang': 'en',
-          },
-          cancelToken: cancelToken,
-        );
-        final List<Post> posts = pixivPostsFromBookmarks(
-          json,
-          workType: translated.workType,
-        );
-        return posts
-            .where((post) => !r18Only || post.rating == Rating.e)
-            .toList();
+            cancelToken: cancelToken,
+          );
+          return pixivPostsFromBookmarks(
+            json,
+            workType: translated.workType,
+          ).where((post) => !r18Only || post.rating == Rating.e).toList();
+        }
+
+        if (translated.bookmarkTag != null) {
+          return bookmarksLeg(translated.bookmarkPrivate ? 'hide' : 'show');
+        }
+        final List<Post> public = await bookmarksLeg('show');
+        final bool ownBookmarks =
+            translated.userId != null &&
+            translated.userId == _pixivSelfId() &&
+            hasPixivSession(identity.headers);
+        if (!ownBookmarks) return public;
+        List<Post> private;
+        try {
+          private = await bookmarksLeg('hide');
+        } catch (e) {
+          _pixivHotLogger.warn(
+            'Pixiv All favourites is public-only: the private '
+            'bookmarks leg failed ($e).',
+          );
+          return public;
+        }
+        return _interleavePixivPosts(public, private);
       case PixivQueryKind.novels:
         return _pixivNovels(
           translated,
@@ -8439,7 +8746,7 @@ class PostClient {
           },
           cancelToken: cancelToken,
         );
-        return pixivPostsFromSearch(json);
+        return _pixivModePosts(pixivPostsFromSearch(json), translated.mode);
     }
   }
 
@@ -8492,66 +8799,48 @@ class PostClient {
           'Pixiv R-18 newest needs sign-in. $pixivSessionHelp',
         );
       }
-      final String key = 'novel:${translated.mode}';
-      String lastId = page <= 1
-          ? '0'
-          : (_pixivNewestCursors['$key:$page'] ?? '');
-      if (page > 1 && lastId.isEmpty) {
-        String cursor = '0';
-        for (int p = 1; p < page && p <= 50; p++) {
-          final Map<String, dynamic> walk = await pixivAjaxGet(
-            dio,
-            '/ajax/novel/new',
-            queryParameters: {
-              'lastId': cursor,
-              'limit': 20,
-              'r18': translated.mode == 'r18',
-              'lang': 'en',
-            },
-            cancelToken: cancelToken,
-          );
-          final String? next = pixivNewestLastId(walk);
-          if (next == null) return [];
-          _pixivNewestCursors['$key:${p + 1}'] = next;
-          cursor = next;
-        }
-        lastId = cursor;
-      }
-      final Map<String, dynamic> json = await pixivAjaxGet(
-        dio,
-        '/ajax/novel/new',
-        queryParameters: {
-          'lastId': lastId,
-          'limit': 20,
-          'r18': translated.mode == 'r18',
-          'lang': 'en',
-        },
+      return _pixivNewestNovelPage(
+        mode: translated.mode,
+        pageNumber: page,
         cancelToken: cancelToken,
       );
-      final String? nextCursor = pixivNewestLastId(json);
-      if (nextCursor != null) {
-        _pixivNewestCursors['$key:${page + 1}'] = nextCursor;
-      }
-      return pixivNovelsFromNewest(json);
     }
     if (translated.novelBookmarks && translated.userId != null) {
-      final int offset = (page - 1) * 48;
-      final Map<String, dynamic> json = await pixivAjaxGet(
-        dio,
-        '/ajax/user/${translated.userId}/novels/bookmarks',
-        queryParameters: {
-          'tag': '',
-          'offset': offset,
-          'limit': 48,
-          'rest': 'show',
-          'lang': 'en',
-        },
-        cancelToken: cancelToken,
-      );
-      return _pixivNovelRatingFilter(
-        pixivNovelsFromBookmarks(json),
-        translated,
-      );
+      // Same All-favourites merge as artworks: the owner's
+      // private novel bookmarks belong in All too.
+      Future<List<Post>> novelsLeg(String rest) async {
+        final Map<String, dynamic> json = await pixivAjaxGet(
+          dio,
+          '/ajax/user/${translated.userId}/novels/bookmarks',
+          queryParameters: {
+            'tag': '',
+            'offset': (page - 1) * 48,
+            'limit': 48,
+            'rest': rest,
+            'lang': 'en',
+          },
+          cancelToken: cancelToken,
+        );
+        return _pixivNovelRatingFilter(
+          pixivNovelsFromBookmarks(json),
+          translated,
+        );
+      }
+
+      final List<Post> public = await novelsLeg('show');
+      final bool ownBookmarks =
+          translated.userId == _pixivSelfId() &&
+          hasPixivSession(identity.headers);
+      if (!ownBookmarks) return public;
+      try {
+        return _interleavePixivPosts(public, await novelsLeg('hide'));
+      } catch (e) {
+        _pixivHotLogger.warn(
+          'Pixiv All favourite novels is public-only: the '
+          'private leg failed ($e).',
+        );
+        return public;
+      }
     }
     if (translated.userId != null && translated.word.isEmpty) {
       final Map<String, dynamic> top = await pixivAjaxGet(
@@ -8648,14 +8937,43 @@ class PostClient {
       return _interleavePixivPosts(safe, spicy);
     }
     if (translated.word.isEmpty) {
-      if (page > 1) return [];
+      // Reading on Home is Discovery novels, paginated like
+      // Discovery artworks: re-read per page and dedupe
+      // against the walk instead of ending at page 1
+      // ("No more posts", Okami 2026-12-11, captura 914).
+      // This batch repeats whole (HAR
+      // pixiv-discovery-novels.har served the identical 50
+      // twice), so a dry page continues on the newest
+      // novels stream (general, mode as translated).
+      final String key = 'novels-reading:${translated.mode}';
       final Map<String, dynamic> json = await pixivAjaxGet(
         dio,
         '/ajax/discovery/novels',
         queryParameters: {'mode': translated.mode, 'limit': 100, 'lang': 'en'},
         cancelToken: cancelToken,
       );
-      return pixivNovelsFromDiscovery(json);
+      List<Post> fresh = _pixivDiscoveryFresh(
+        key,
+        _pixivModePosts(pixivNovelsFromDiscovery(json), translated.mode),
+        page,
+      );
+      // Dry batch (repeated whole, or safe-only in the
+      // R-18 source) continues on newest novels — page 1
+      // included, bounded like the artworks walk above.
+      for (int attempt = 0; fresh.isEmpty && attempt < 3; attempt++) {
+        final List<Post> newest = _pixivModePosts(
+          await _pixivNewestNovelPage(
+            mode: translated.mode,
+            pageNumber: _pixivDiscoveryFallbackPage(key, page) + attempt,
+            cursorKeyPrefix: 'discovery-fallback-novel',
+            cancelToken: cancelToken,
+          ),
+          translated.mode,
+        );
+        if (newest.isEmpty) break;
+        fresh = _pixivDiscoveryFresh(key, newest, page, restart: false);
+      }
+      return fresh;
     }
     final String word = translated.word;
     final Map<String, dynamic> json = await pixivAjaxGet(
@@ -8671,7 +8989,7 @@ class PostClient {
       },
       cancelToken: cancelToken,
     );
-    return pixivNovelsFromSearch(json);
+    return _pixivModePosts(pixivNovelsFromSearch(json), translated.mode);
   }
 
   /// An author's works: profile/top lists the work ids, then

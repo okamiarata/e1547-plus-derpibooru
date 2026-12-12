@@ -34,7 +34,31 @@ class FeedRepository {
     final List<QueryRow> rows = await database
         .customSelect('SELECT * FROM feeds ORDER BY created_at ASC, id ASC')
         .get();
-    return rows.map((row) => FeedSubscription.fromRow(row.data)).toList();
+    final List<FeedSubscription> feeds = rows
+        .map((row) => FeedSubscription.fromRow(row.data))
+        .toList();
+    // Reconcile the NSFW element marks with the stored
+    // flags: a subscription marked NSFW before its mark
+    // existed (virtual feeds like F-List Groups, phone
+    // 2026-12-11: NSFW Feeds read empty although the feed
+    // was marked) gains its mark here, so the NSFW
+    // section and the hide-while-off filter agree.
+    for (final FeedSubscription feed in feeds) {
+      await _syncNsfwMark(feed);
+    }
+    return feeds;
+  }
+
+  /// The subscription's NSFW flag and its local element
+  /// mark (`feed-source:<url>`, what the NSFW section
+  /// lists) are one fact in two stores; every write keeps
+  /// them together so no subscribe path can create a
+  /// marked feed the NSFW section cannot see.
+  Future<void> _syncNsfwMark(FeedSubscription feed) async {
+    final String key = 'feed-source:${feed.url}';
+    if (ContentMarks.instance.isElementNsfw(key) != feed.nsfw) {
+      await ContentMarks.instance.setElementNsfw(key, feed.nsfw);
+    }
   }
 
   /// Inserts [feed] and returns its new id. The URL is unique:
@@ -57,6 +81,7 @@ class FeedRepository {
     final QueryRow row = await database
         .customSelect('SELECT last_insert_rowid() AS id')
         .getSingle();
+    await _syncNsfwMark(stored);
     version.value++;
     return row.read<int>('id');
   }
@@ -71,11 +96,24 @@ class FeedRepository {
       'WHERE id = ?',
       [feed.url, feed.title, feed.category.name, if (feed.nsfw) 1 else 0, id],
     );
+    await _syncNsfwMark(feed);
     version.value++;
   }
 
   Future<void> delete(int id) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT url FROM feeds WHERE id = ?',
+          variables: [Variable.withInt(id)],
+        )
+        .get();
     await database.customStatement('DELETE FROM feeds WHERE id = ?', [id]);
+    if (rows.isNotEmpty) {
+      await ContentMarks.instance.setElementNsfw(
+        'feed-source:${rows.first.read<String>('url')}',
+        false,
+      );
+    }
     version.value++;
   }
 

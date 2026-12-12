@@ -361,6 +361,53 @@ class PoolDisplay extends StatelessWidget {
         ],
       );
     }
+    if (isBoothHost(client.host)) {
+      // A multi-image BOOTH item is a pool (Okami,
+      // 2026-12-11 night, item 8483779): its images chain
+      // in the shared pool reader, like a multi-image
+      // Pixiv work. The item stays a normal post too.
+      final int? rootId = post.relationships.children.isNotEmpty
+          ? post.id
+          : post.relationships.parentId;
+      if (rootId == null) return const SizedBox.shrink();
+      final int imageCount = post.relationships.children.isNotEmpty
+          ? post.relationships.children.length + 1
+          : 0;
+      final String title = post.description.split('\n').first.trim().isEmpty
+          ? 'BOOTH item'
+          : post.description.split('\n').first.trim();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const RelationHeader(title: 'Pools'),
+          ListTile(
+            leading: _poolCover(
+              post.preview ?? post.sample,
+              kind: postMediaKind(post),
+            ),
+            title: Text(title, maxLines: 2),
+            subtitle: Text(
+              imageCount > 0 ? '$imageCount images · Open pool' : 'Open pool',
+            ),
+            trailing: const Icon(Icons.arrow_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => Provider<Client>.value(
+                  value: client,
+                  child: SyntheticChainPoolPage(
+                    title: title,
+                    rootId: rootId,
+                    poolKey: 'booth-item:$rootId',
+                    shareUrl: boothItemUrl(rootId),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const Divider(),
+        ],
+      );
+    }
     final List<int> pools = post.pools ?? const [];
     if (pools.isEmpty) return const SizedBox.shrink();
     return Column(

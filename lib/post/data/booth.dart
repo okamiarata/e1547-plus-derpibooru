@@ -287,8 +287,12 @@ BoothSearchQuery boothSearchQuery(String tags) {
       // Music parent of Music (General)). No new category.
       category = switch (lower.substring(5)) {
         'image' => 'Illustration',
-        'music' => 'Music',
+        // No bare browse/Music in the HAR category nav;
+        // Music (General) is the served category.
+        'music' => 'Music (General)',
         'reading' => 'Novels & Books',
+        'video' => 'Animation',
+        'web' => 'Software',
         'comics' || 'manga' => 'Comics',
         'goods' => 'Goods',
         _ => category,
@@ -412,7 +416,10 @@ Post _boothPost({
   int favCount = 0,
   bool isFavorited = false,
   DateTime? createdAt,
+  int? itemId,
+  Relationships? relationships,
 }) {
+  final int boothId = itemId ?? id;
   final String description = [
     title,
     if (price.isNotEmpty) 'Price: $price',
@@ -420,7 +427,7 @@ Post _boothPost({
     if (shop.isNotEmpty) 'Shop: ${boothShopUrl(shop)}',
     if (category != null && category.isNotEmpty) 'Category: $category',
     if (extra.isNotEmpty) extra,
-    'Buy on BOOTH (manual checkout${adult ? ', adult item' : ''}): ${boothItemUrl(id)}',
+    'Buy on BOOTH (manual checkout${adult ? ', adult item' : ''}): ${boothItemUrl(boothId)}',
   ].join('\n');
   return Post(
     id: id,
@@ -456,14 +463,16 @@ Post _boothPost({
     isFavorited: isFavorited,
     commentCount: 0,
     description: description,
-    sources: [boothItemUrl(id), if (shop.isNotEmpty) boothShopUrl(shop)],
+    sources: [boothItemUrl(boothId), if (shop.isNotEmpty) boothShopUrl(shop)],
     pools: const [],
-    relationships: const Relationships(
-      parentId: null,
-      hasChildren: false,
-      hasActiveChildren: null,
-      children: [],
-    ),
+    relationships:
+        relationships ??
+        const Relationships(
+          parentId: null,
+          hasChildren: false,
+          hasActiveChildren: null,
+          children: [],
+        ),
   );
 }
 
@@ -635,13 +644,34 @@ List<Post> boothPostsFromHtml(String html, {String? shop}) {
   return posts;
 }
 
+/// Synthetic post id for image [page] (1-based beyond the
+/// cover) of a multi-image BOOTH item: negative, so it can
+/// never collide with a real item id. The item's images
+/// are its pool (Okami, 2026-12-11 night, item 8483779),
+/// like a multi-image Pixiv work.
+int boothItemImagePostId(int itemId, int page) =>
+    page <= 0 ? itemId : -(itemId * 1000 + page);
+
+({int itemId, int page})? boothDecodeItemImagePostId(int postId) {
+  if (postId >= 0) return null;
+  final int raw = -postId;
+  final int page = raw % 1000;
+  if (page <= 0) return null;
+  return (itemId: raw ~/ 1000, page: page);
+}
+
 /// Item detail from `/en/items/<id>.json` (HAR open-post +
 /// music-post): name, price, shop subdomain, is_adult,
 /// published_at, description, tags, category, images,
 /// wish count/state and, for music, `sound` preview mp3 +
 /// track list. The audio file is the post file (cover as
 /// preview) so the shared audio viewer plays it.
-Post boothPostFromDetailJson(Object? raw, {required int id, Post? listPost}) {
+Post boothPostFromDetailJson(
+  Object? raw, {
+  required int id,
+  Post? listPost,
+  int page = 0,
+}) {
   final Map<dynamic, dynamic> item = raw is Map ? raw : const {};
   final Map<dynamic, dynamic> shopMap = item['shop'] is Map
       ? item['shop'] as Map
@@ -651,10 +681,16 @@ Post boothPostFromDetailJson(Object? raw, {required int id, Post? listPost}) {
   final List<dynamic> images = item['images'] is List
       ? item['images'] as List
       : const [];
-  String? cover;
-  if (images.isNotEmpty && images.first is Map) {
-    cover = (images.first as Map)['original']?.toString();
-  }
+  final List<String> imageUrls = [
+    for (final Object? image in images)
+      if (image is Map && image['original'] != null)
+        image['original'].toString(),
+  ];
+  final int pageIndex = page.clamp(
+    0,
+    imageUrls.isEmpty ? 0 : imageUrls.length - 1,
+  );
+  final String? cover = imageUrls.isEmpty ? null : imageUrls[pageIndex];
   final Map<dynamic, dynamic> sound = item['sound'] is Map
       ? item['sound'] as Map
       : const {};
@@ -686,11 +722,33 @@ Post boothPostFromDetailJson(Object? raw, {required int id, Post? listPost}) {
   final String description = (item['description']?.toString() ?? '')
       .replaceAll(RegExp(r'<[^>]+>'), '')
       .trim();
+  final bool multiImage = imageUrls.length > 1;
   return _boothPost(
-    id: id,
+    id: boothItemImagePostId(id, pageIndex),
+    itemId: id,
     title: item['name']?.toString() ?? 'BOOTH item $id',
     cover: cover ?? listPost?.preview,
-    file: (audio == null || audio.isEmpty) ? null : audio,
+    // Only the cover post carries the music preview; an
+    // image page is that image.
+    file: pageIndex == 0 && audio != null && audio.isNotEmpty ? audio : cover,
+    relationships: multiImage
+        ? Relationships(
+            parentId: pageIndex > 0 ? id : null,
+            hasChildren: pageIndex + 1 < imageUrls.length,
+            hasActiveChildren: pageIndex + 1 < imageUrls.length ? true : null,
+            // The root lists every image (pool count and
+            // Children); an image page chains to the next
+            // so the shared pool reader walks them in order.
+            children: pageIndex == 0
+                ? [
+                    for (int i = 1; i < imageUrls.length; i++)
+                      boothItemImagePostId(id, i),
+                  ]
+                : pageIndex + 1 < imageUrls.length
+                ? [boothItemImagePostId(id, pageIndex + 1)]
+                : const [],
+          )
+        : null,
     price: item['price']?.toString() ?? '',
     shop: shop,
     shopName: shopMap['name']?.toString() ?? '',
@@ -858,20 +916,23 @@ bool isBoothPartialPost(Post post) =>
     post.createdAt.millisecondsSinceEpoch == 0 && post.width == 0;
 
 /// Whether [html] is BOOTH's adult age-confirmation gate
-/// instead of a listing: served with HTTP 200 and no item
-/// cards when `adult=include/only` is read without the
-/// confirmation the browser flow sets — including with a
-/// saved session (phone 2026-12-11: signed in on BOOTH
-/// itself, listing still empty). Named so the caller can
-/// fall back to the safe listing instead of reporting an
-/// empty shop.
+/// instead of a listing: served with HTTP 200 when
+/// `adult=include/only` is read without the confirmation
+/// cookie (`adult=t`, see boothAdultCookieName) —
+/// including with a saved session. The gate page carries
+/// recommended safe cards, so item cards do not clear it:
+/// serving those dozen cards as the listing was the
+/// phone 2026-12-11 night home (incomplete, safe instead
+/// of All, then "No more posts" when page 2 deduped).
+/// Named so the caller can fall back to the safe listing
+/// instead of reporting an empty shop.
 bool isBoothAgeGateHtml(String html) {
-  if (html.contains('item-card')) return false;
   final String lower = html.toLowerCase();
-  return lower.contains('age confirmation') ||
+  return lower.contains('id="age-confirmation"') ||
+      lower.contains("id='age-confirmation'") ||
+      lower.contains('age confirmation') ||
       lower.contains('are you over 18') ||
-      lower.contains('over 18 years') ||
-      lower.contains('adult content') && lower.contains('confirm');
+      lower.contains('over 18 years');
 }
 
 /// HTML GET for BOOTH pages, with readable errors. The
@@ -888,8 +949,12 @@ Future<String> boothHtmlGet(
   String url, {
   CancelToken? cancelToken,
   bool guest = false,
+  String? referer,
+  String? csrfToken,
 }) async {
-  final bool json = Uri.tryParse(url)?.path.endsWith('.json') ?? false;
+  final Uri? uri = Uri.tryParse(url);
+  final bool json = uri?.path.endsWith('.json') ?? false;
+  final bool accounts = uri?.host == 'accounts.booth.pm';
   final Response response;
   try {
     response = await dio.get(
@@ -900,15 +965,20 @@ Future<String> boothHtmlGet(
         headers: {
           'Accept-Language': 'en-US,en;q=0.9',
           'Accept': json
-              ? 'application/json, text/javascript, */*; q=0.01'
+              ? 'application/json'
               : 'text/html,application/xhtml+xml,application/xml;'
                     'q=0.9,image/avif,image/webp,*/*;q=0.8',
-          'Referer': '$boothBaseUrl/',
+          if (json) 'Content-Type': 'application/json',
+          // HAR shape: a navigation to accounts.booth.pm
+          // comes from booth.pm (same-site); its XHRs refer
+          // to the accounts page itself (same-origin).
+          'Referer': referer ?? '$boothBaseUrl/',
           'sec-fetch-dest': json ? 'empty' : 'document',
           'sec-fetch-mode': json ? 'cors' : 'navigate',
-          'sec-fetch-site': 'same-origin',
+          'sec-fetch-site': accounts && !json ? 'same-site' : 'same-origin',
           if (!json) 'sec-fetch-user': '?1',
           if (!json) 'Upgrade-Insecure-Requests': '1',
+          if (csrfToken != null) 'X-CSRF-Token': csrfToken,
           if (guest) 'Cookie': '',
         },
         extra: {if (guest) 'pixivTransportRetry': true},
@@ -921,6 +991,14 @@ Future<String> boothHtmlGet(
       'Could not reach BOOTH'
       '${status != null ? ' (HTTP $status)' : ''}. '
       'Check your connection and try again.',
+    );
+  }
+  if (response.statusCode == 401 || response.statusCode == 403) {
+    throw BoothException(
+      'BOOTH needs your sign-in for this (HTTP '
+      '${response.statusCode}). Connect the BOOTH website '
+      'session (its own link in Edit account), then try '
+      'again.',
     );
   }
   if (response.statusCode != 200) {
@@ -941,17 +1019,51 @@ Future<Object?> boothJsonGet(
   Dio dio,
   String url, {
   CancelToken? cancelToken,
+  String? referer,
+  String? csrfToken,
 }) async {
-  final String body = await boothHtmlGet(dio, url, cancelToken: cancelToken);
+  final String body = await boothHtmlGet(
+    dio,
+    url,
+    cancelToken: cancelToken,
+    referer: referer,
+    csrfToken: csrfToken,
+  );
   try {
     return jsonDecode(body);
   } on Object {
     throw const BoothException(
       'BOOTH did not answer with data. If this needs your '
-      'account, reconnect the Pixiv session opening BOOTH '
-      'during capture, then try again.',
+      'account, connect the BOOTH website session (its own '
+      'link in Edit account), then try again.',
     );
   }
+}
+
+/// The signed-in wish list (Favorites): the JSON is an XHR
+/// from the wish_lists page carrying that page's CSRF
+/// token (HAR booth-my-likes); asking for it bare answered
+/// HTTP 401 on the phone (2026-12-11 night). Read the page
+/// first, then the JSON in the HAR shape.
+Future<List<Post>> boothWishListPosts(
+  Dio dio, {
+  required int page,
+  CancelToken? cancelToken,
+}) async {
+  const String wishListsUrl = 'https://accounts.booth.pm/wish_lists';
+  final String html = await boothHtmlGet(
+    dio,
+    wishListsUrl,
+    cancelToken: cancelToken,
+  );
+  final Object? json = await boothJsonGet(
+    dio,
+    'https://accounts.booth.pm/wish_list_name_items.json?page=$page',
+    cancelToken: cancelToken,
+    referer: wishListsUrl,
+    csrfToken: boothCsrfToken(html),
+  );
+  return boothPostsFromItemListJson(json, favorited: true);
 }
 
 /// CSRF token from a BOOTH page meta (never logged).

@@ -174,7 +174,7 @@ void main() {
 <h3>General</h3>Just general chat.</div>
 <span id="Forum_LabelForum">Thread</span>
 <div class="Forum_Thread Forum_ActiveThread ">
- <span class="Forum_ThreadPostCount">3</span>
+ <span class="Forum_ThreadPostCount">3</span><span class="Forum_LastPostInfo">1d, 21h ago</span>
  <a href="thread.php?thread=42">A Tale</a> by
  <a class="CharacterLink" href="c/Author One">Author One</a> 3mo ago
 </div>
@@ -184,9 +184,25 @@ void main() {
  <a class="CharacterLink" href="c/Author Two">Author Two</a> 1y ago
 </div>
 ''';
+      final DateTime now = DateTime(2026, 12, 11, 23, 24);
       final FListGroupListing forum = parseFListGroupListing(
         forumHtml,
         url: group.forums.first.url,
+        now: now,
+      );
+      // Last-post info is the card date (phone: F-List
+      // feed cards had no date at all).
+      expect(
+        forum.threads.first.published,
+        now.subtract(const Duration(days: 1, hours: 21)),
+      );
+      expect(
+        fListGroupFeedItems(forum, feedUrl: 'flist-groups://x').first.published,
+        forum.threads.first.published,
+      );
+      expect(
+        fListRelativeDate('8y, 9mo, 6d ago', now: now),
+        now.subtract(const Duration(days: 8 * 365 + 9 * 30 + 6)),
       );
       expect(forum.title, 'Story Group — General');
       expect(forum.groupName, 'Story Group');

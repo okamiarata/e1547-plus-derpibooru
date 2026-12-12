@@ -538,7 +538,7 @@ void main() {
       expect(first.hasMore, isTrue);
       final Uri sent = adapter.requests.first.uri;
       expect(sent.path, '/stories');
-      expect(sent.queryParameters['order'], 'relevance');
+      expect(sent.queryParameters['order'], 'latest');
       expect(sent.queryParameters['q'], 'twilight');
       final FanficSearchPage second = await client.search(
         'twilight',
@@ -549,13 +549,13 @@ void main() {
       expect(second.hasMore, isFalse);
     });
 
-    test('Fimfiction challenge page retries latest, never empty', () async {
+    test('Fimfiction challenge page retries relevance, never empty', () async {
       // Phone 2026-12-11: "twilight sparkle" said "No fanfics
       // found" with no error — a challenge/shell page parsed
       // to zero cards. It must retry the HAR order=latest
       // navigation and surface results or a legible error.
       final _FakeAdapter adapter = _FakeAdapter((options) {
-        if (options.uri.queryParameters['order'] == 'latest') {
+        if (options.uri.queryParameters['order'] == 'relevance') {
           return _html(
             '<html><body><form id="browse_form"></form>'
             '<article class="story_container" data-story="77">'
@@ -576,8 +576,8 @@ void main() {
       expect(page.errors, isEmpty);
       expect(page.results.map((r) => r.externalId), ['77']);
       expect(adapter.requests.map((r) => r.uri.queryParameters['order']), [
-        'relevance',
         'latest',
+        'relevance',
       ]);
       expect(adapter.requests.first.headers['sec-fetch-mode'], 'navigate');
       expect(htmlIsBotChallenge('<title>Just a moment...</title>'), isTrue);
@@ -619,13 +619,15 @@ void main() {
       );
       expect(page.errors, isEmpty);
       expect(page.results, isEmpty);
+      // HAR exact search form first: no typeid.
+      expect(adapter.requests.first.uri.path, '/Art/index/index');
       expect(
-        adapter.requests.first.uri.path.toLowerCase(),
-        '/art/index/index/typeid/2',
+        adapter.requests.first.uri.queryParameters.containsKey('typeid'),
+        isFalse,
       );
     });
 
-    test('WildDream article search typeid=2 keyword index', () async {
+    test('WildDream article search HAR keyword index with session', () async {
       String page(List<int> ids) =>
           '<html><head><title>WildDream</title></head><body>'
           '${ids.map((id) => '<a href="/journal/view/$id" title="Article $id"></a>').join()}'
@@ -637,7 +639,12 @@ void main() {
         }
         return _html(page([1, 2]));
       });
-      final FanficClient client = FanficClient(dio: _dio(adapter));
+      final FanficClient client = FanficClient(
+        dio: _dio(adapter),
+        sessions: const FanficSessions(
+          wildDreamHeaders: {'cookie': 'wd_session=abc'},
+        ),
+      );
       final FanficSearchPage result = await client.search(
         'twilight',
         sources: {wildDreamSource},
@@ -646,8 +653,11 @@ void main() {
       expect(result.results.map((r) => r.externalId), ['526', '527']);
       expect(result.hasMore, isTrue);
       final RequestOptions sent = adapter.requests.first;
-      expect(sent.uri.path.toLowerCase(), '/art/index/index/typeid/2');
+      expect(sent.uri.path, '/Art/index/index');
       expect(sent.uri.queryParameters['keyword'], 'twilight');
+      expect(sent.uri.queryParameters.containsKey('typeid'), isFalse);
+      // Saved Gallery session travels to www only.
+      expect(sent.headers['cookie'], 'wd_session=abc');
     });
   });
 }

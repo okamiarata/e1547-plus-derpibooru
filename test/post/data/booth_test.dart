@@ -68,7 +68,7 @@ void main() {
       );
       expect(
         boothListingUrl(boothSearchQuery('user:sake-n'), page: 3),
-        'https://sake-n.booth.pm/items?page=3',
+        'https://sake-n.booth.pm/en/items?page=3',
       );
     });
   });
@@ -186,8 +186,34 @@ void main() {
     );
     expect(
       boothListingUrl(boothSearchQuery('type:music'), page: 1),
-      contains('/en/browse/Music'),
+      contains('/en/browse/Music%20(General)'),
     );
+    expect(
+      boothListingUrl(boothSearchQuery('type:video'), page: 1),
+      contains('/en/browse/Animation'),
+    );
+    expect(
+      boothListingUrl(boothSearchQuery('type:web'), page: 1),
+      contains('/en/browse/Software'),
+    );
+    expect(
+      boothListingUrl(boothSearchQuery('type:reading'), page: 1),
+      contains('/en/browse/Novels%20%26%20Books'),
+    );
+    // Served BOOTH links open in English, not /ja.
+    expect(
+      boothEnglishUrl('https://booth.pm/ja/items/111'),
+      'https://booth.pm/en/items/111',
+    );
+    expect(
+      boothEnglishUrl('https://sake-n.booth.pm/items/111'),
+      'https://booth.pm/en/items/111',
+    );
+    expect(
+      boothEnglishUrl('https://sake-n.booth.pm/'),
+      'https://sake-n.booth.pm/en',
+    );
+    expect(boothShopUrl('sake-n'), 'https://sake-n.booth.pm/en');
     expect(
       boothListingUrl(boothSearchQuery('furry tag:Original'), page: 2),
       contains('tags%5B%5D=Original'),
@@ -270,10 +296,16 @@ void main() {
         '<html><body>Age confirmation: are you over 18? '
         'Confirm to view adult content.</body></html>';
     expect(isBoothAgeGateHtml(gate), isTrue);
+    // The gate carries recommended safe cards; they do
+    // not clear it (phone home: a dozen cards, then end).
     expect(
-      isBoothAgeGateHtml('<div class="item-card">adult confirm</div>'),
-      isFalse,
+      isBoothAgeGateHtml(
+        '<div id="age-confirmation">confirm</div>'
+        '<div class="item-card" data-product-id="1"></div>',
+      ),
+      isTrue,
     );
+    expect(isBoothAgeGateHtml('<div class="item-card">adult</div>'), isFalse);
     // Phone 2026-12-11 night: signed in on BOOTH itself,
     // session saved, adult listing still empty. The safe
     // retry must run even with a session, and if the saved
@@ -330,6 +362,89 @@ void main() {
     expect(adapter.requests[1].uri.queryParameters['adult'], isNull);
     expect(adapter.requests.last.headers['Cookie'], '');
     expect(adapter.requests.last.extra['pixivTransportRetry'], isTrue);
+  });
+  test('adult confirmation cookie travels only to BOOTH', () {
+    const headers = {'Cookie': '_plaza_session_nktz7u=z; PHPSESSID=p'};
+    // Adult-asking request, jar never harvested it.
+    expect(
+      pixivFamilyCookieHeader(headers, 'booth.pm', boothAdultConfirmed: true),
+      contains('adult=t'),
+    );
+    expect(
+      pixivFamilyCookieHeader(headers, 'booth.pm'),
+      isNot(contains('adult=')),
+    );
+    // Harvested confirmation wins and stays BOOTH-only.
+    const confirmed = {'Cookie': '_plaza_session_nktz7u=z; adult=t'};
+    expect(
+      pixivFamilyCookieHeader(confirmed, 'accounts.booth.pm'),
+      contains('adult=t'),
+    );
+    expect(
+      pixivFamilyCookieHeader(confirmed, 'www.pixiv.net'),
+      isNot(contains('adult=')),
+    );
+    // Age confirmation alone is not a session.
+    expect(
+      hasPixivFamilySession(const {'Cookie': 'adult=t'}, 'booth.pm'),
+      isFalse,
+    );
+  });
+
+  test('wish list reads page CSRF then JSON in HAR shape', () async {
+    final _FakeAdapter adapter = _FakeAdapter([
+      (
+        (options) => options.uri.path == '/wish_lists',
+        (_) => _html('<meta name="csrf-token" content="tok">'),
+      ),
+      (
+        (options) => options.uri.path == '/wish_list_name_items.json',
+        (options) => options.headers['X-CSRF-Token'] == 'tok'
+            ? _html(
+                '{"items":[{"id":111,"name":"Stand","price":"100 JPY",'
+                '"is_adult":false,"shop":{"name":"S",'
+                '"url":"https://sake-n.booth.pm/"},'
+                '"thumbnail_image_urls":["https://booth.pximg.net/a.jpg"]}],'
+                '"pagination":{}}',
+              )
+            : _html('unauthorized', status: 401),
+      ),
+    ]);
+    final Dio dio = Dio(BaseOptions(baseUrl: 'https://booth.pm'))
+      ..httpClientAdapter = adapter;
+    final List<Post> posts = await boothWishListPosts(dio, page: 1);
+    expect(posts.single.id, 111);
+    expect(posts.single.isFavorited, isTrue);
+    final RequestOptions json = adapter.requests.last;
+    expect(json.headers['Accept'], 'application/json');
+    expect(json.headers['Referer'], 'https://accounts.booth.pm/wish_lists');
+    expect(json.headers['sec-fetch-site'], 'same-origin');
+    expect(adapter.requests.first.headers['sec-fetch-site'], 'same-site');
+  });
+  test('multi-image item is a pool of its images', () {
+    final Map<String, Object?> item = {
+      'name': 'Set',
+      'price': '1,000 JPY',
+      'is_adult': false,
+      'shop': {'name': 'S', 'subdomain': 'sake-n'},
+      'images': [
+        {'original': 'https://booth.pximg.net/1.jpg'},
+        {'original': 'https://booth.pximg.net/2.jpg'},
+        {'original': 'https://booth.pximg.net/3.jpg'},
+      ],
+    };
+    final Post root = boothPostFromDetailJson(item, id: 8483779);
+    expect(root.id, 8483779);
+    expect(root.relationships.children, hasLength(2));
+    final Post page1 = boothPostFromDetailJson(item, id: 8483779, page: 1);
+    expect(page1.id, boothItemImagePostId(8483779, 1));
+    expect(page1.file, 'https://booth.pximg.net/2.jpg');
+    expect(page1.relationships.parentId, 8483779);
+    expect(page1.relationships.children, [boothItemImagePostId(8483779, 2)]);
+    expect(page1.sources.first, 'https://booth.pm/en/items/8483779');
+    expect(boothDecodeItemImagePostId(page1.id)?.page, 1);
+    final Post page2 = boothPostFromDetailJson(item, id: 8483779, page: 2);
+    expect(page2.relationships.children, isEmpty);
   });
 }
 

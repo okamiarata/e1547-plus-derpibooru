@@ -172,6 +172,12 @@ Future<FanficSessions> resolveFanficSessions(BuildContext context) async {
     hasFListSession,
     activeId,
   );
+  final Identity? wildDreamIdentity = _choose(
+    all,
+    isWildDreamHost,
+    hasWildDreamSession,
+    activeId,
+  );
   final Identity? pixivIdentity = _choose(
     all,
     isPixivHost,
@@ -186,6 +192,7 @@ Future<FanficSessions> resolveFanficSessions(BuildContext context) async {
     furAffinityUsername: furAffinityIdentity?.username,
     fListHeaders: fListIdentity?.headers,
     pixivHeaders: pixivIdentity?.headers,
+    wildDreamHeaders: wildDreamIdentity?.headers,
     deviantArtUsername:
         deviantArtStore?.session?.username ?? deviantArtIdentity?.username,
     soFurryUsername:

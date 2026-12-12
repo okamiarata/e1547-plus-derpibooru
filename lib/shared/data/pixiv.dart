@@ -71,6 +71,23 @@ const Set<String> boothSessionCookieNames = {
   '_booth_session',
 };
 
+/// BOOTH's age-confirmation cookie (`adult=t`): without it
+/// an `adult=include` listing answers the age-confirmation
+/// page (a dozen recommended safe cards, then nothing —
+/// phone 2026-12-11 night: home incomplete, safe instead
+/// of All) even signed in. It is a display preference the
+/// browser sets when the user confirms, not a session: it
+/// never proves sign-in (capture readiness stays on the
+/// plaza session above), travels only to booth.pm hosts,
+/// and is harvested from the BOOTH origin when the user
+/// confirmed there. When the jar has none and a request
+/// itself asks for adult content (`adult=include/only`,
+/// which only happens with the app NSFW switch on or an
+/// explicit rating:e), the request carries `adult=t`
+/// ephemerally — the local NSFW policy, never written to
+/// the BOOTH account.
+const String boothAdultCookieName = 'adult';
+
 /// Every session cookie name in the family jar.
 const Set<String> pixivFamilySessionCookieNames = {
   ...pixivSessionCookieNames,
@@ -120,7 +137,7 @@ Set<String> pixivFamilySessionCookieNamesForHost(String host) {
     return fanboxSessionCookieNames;
   }
   if (name == 'booth.pm' || name.endsWith('.booth.pm')) {
-    return boothSessionCookieNames;
+    return {...boothSessionCookieNames, boothAdultCookieName};
   }
   return const {};
 }
@@ -135,25 +152,43 @@ Set<String> pixivFamilySessionCookieNamesForHost(String host) {
 /// 2026-12-11: drawer said Pixiv did not answer while
 /// Gallery ajax and likes worked through the retry
 /// ladder). Other hosts get only their own session.
-String? pixivFamilyCookieHeader(Map<String, String>? headers, String host) {
+String? pixivFamilyCookieHeader(
+  Map<String, String>? headers,
+  String host, {
+  bool boothAdultConfirmed = false,
+}) {
   final Map<String, String> jar = _parseCookieHeader(
     _storedCookieHeader(headers),
   );
-  if (jar.isEmpty) return null;
   final Set<String> allowed = pixivFamilySessionCookieNamesForHost(host);
   final bool pixiv = allowed == pixivSessionCookieNames;
+  final bool booth = allowed.contains(boothAdultCookieName);
   final List<String> pairs = [
     for (final MapEntry<String, String> entry in jar.entries)
       if (allowed.contains(entry.key) ||
           (pixiv && pixivTransportCookieNames.contains(entry.key)))
         '${entry.key}=${entry.value}',
+    // The request itself asks for adult content and the
+    // jar never harvested the confirmation: carry it
+    // ephemerally (see boothAdultCookieName).
+    if (booth && boothAdultConfirmed && !jar.containsKey(boothAdultCookieName))
+      '$boothAdultCookieName=t',
   ];
   return pairs.isEmpty ? null : pairs.join('; ');
 }
 
-/// Whether the family jar holds a session for [host].
-bool hasPixivFamilySession(Map<String, String>? headers, String host) =>
-    pixivFamilyCookieHeader(headers, host) != null;
+/// Whether the family jar holds a session for [host]. The
+/// BOOTH age-confirmation cookie alone is not a session.
+bool hasPixivFamilySession(Map<String, String>? headers, String host) {
+  final Map<String, String> jar = _parseCookieHeader(
+    _storedCookieHeader(headers),
+  );
+  final String name = _bareHostName(host);
+  final Set<String> session = name == 'booth.pm' || name.endsWith('.booth.pm')
+      ? boothSessionCookieNames
+      : pixivFamilySessionCookieNamesForHost(host);
+  return session.any((cookie) => (jar[cookie] ?? '').isNotEmpty);
+}
 
 /// Per-service sign-in state of a Pixiv-family capture in
 /// progress, from the cookies the WebView currently holds.
@@ -178,7 +213,7 @@ bool hasPixivFamilySession(Map<String, String>? headers, String host) =>
 const String fanboxHomeUrl = 'https://www.fanbox.cc/';
 
 /// BOOTH's own home, same idea as [fanboxHomeUrl].
-const String boothHomeUrl = 'https://booth.pm/';
+const String boothHomeUrl = 'https://booth.pm/en/';
 
 const String pixivChallengeHelp =
     'Pixiv answered with a bot check instead of content. '

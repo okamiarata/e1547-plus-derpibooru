@@ -144,6 +144,7 @@ class FanficSessions {
     this.furAffinityUsername,
     this.fListHeaders,
     this.pixivHeaders,
+    this.wildDreamHeaders,
     this.flush,
   });
 
@@ -165,6 +166,13 @@ class FanficSessions {
   /// Saved Gallery Pixiv identity headers, reused for novel
   /// import (cookies only to pixiv.net).
   final Map<String, String>? pixivHeaders;
+
+  /// Saved Gallery WildDream identity headers, reused for
+  /// article search/import (cookie only to www.wilddream.net,
+  /// filtered in the transport; phone 2026-12-11: guest
+  /// article search was walled while Gallery, carrying the
+  /// session, loaded).
+  final Map<String, String>? wildDreamHeaders;
   final Future<void> Function()? flush;
 
   bool get deviantArtSignedIn => deviantArt?.hasSession ?? false;
@@ -173,6 +181,7 @@ class FanficSessions {
       soFurryWebsiteCookie != null && soFurryWebsiteCookie!.isNotEmpty;
   bool get furAffinitySignedIn => hasFurAffinitySession(furAffinityHeaders);
   bool get pixivSignedIn => hasPixivSession(pixivHeaders);
+  bool get wildDreamSignedIn => hasWildDreamSession(wildDreamHeaders);
 }
 
 /// One chapter of a remote fanfic. [blocks] carries the real
@@ -2039,6 +2048,9 @@ class FanficClient {
   final Dio _dio;
   final FanficSessions sessions;
 
+  String? get _wildDreamCookie =>
+      wildDreamCookieHeader(sessions.wildDreamHeaders);
+
   /// Fetches the story [input] names (Fimfiction URL/ID,
   /// DeviantArt deviation URL, or SoFurry submission URL),
   /// with chapter text and tags when the source serves them.
@@ -2204,7 +2216,11 @@ class FanficClient {
 
   Future<FanficStory> _fetchWildDream(String id) async {
     try {
-      final String html = await wildDreamHtmlGet(_dio, '/journal/view/$id');
+      final String html = await wildDreamHtmlGet(
+        _dio,
+        '/journal/view/$id',
+        cookie: _wildDreamCookie,
+      );
       return wildDreamArticleFromHtml(html, id: id);
     } on WildDreamException catch (error) {
       throw FanficException(error.message);
@@ -2497,7 +2513,17 @@ class FanficClient {
         host: '${uri.scheme}://${uri.host}',
         url: url,
       );
-      if (html.isEmpty || htmlIsBotChallenge(html)) return null;
+      if (html.isEmpty || htmlIsBotChallenge(html)) {
+        // First navigation may only solve the challenge;
+        // the second lands on the real page (the clearance
+        // the first one minted is live in the WebView).
+        final String retry = await reader(
+          host: '${uri.scheme}://${uri.host}',
+          url: url,
+        );
+        if (retry.isEmpty || htmlIsBotChallenge(retry)) return null;
+        return retry;
+      }
       return html;
     } on Object {
       return null;
@@ -3019,8 +3045,10 @@ class FanficClient {
     // page retries once as the HAR's own order=latest, and
     // still-unrecognised is a legible error, never empty.
     final String encoded = Uri.encodeQueryComponent(query);
-    String? url =
-        'https://www.fimfiction.net/stories?order=relevance&q=$encoded';
+    // HAR order first: the captured navigation is
+    // order=latest (phone 2026-12-11: relevance-first
+    // answered no results); relevance is the retry.
+    String? url = 'https://www.fimfiction.net/stories?order=latest&q=$encoded';
     bool retriedLatest = false;
     for (int current = 1; current <= page; current++) {
       String? html = url == null
@@ -3034,7 +3062,7 @@ class FanficClient {
           current == 1 &&
           (html == null || !fimfictionSearchPageLooksValid(html))) {
         retriedLatest = true;
-        url = 'https://www.fimfiction.net/stories?order=latest&q=$encoded';
+        url = 'https://www.fimfiction.net/stories?order=relevance&q=$encoded';
         html = await _fetchHtml(url, headers: fimfictionNavHeaders(url));
         results = html == null
             ? const <FanficSearchResult>[]
@@ -3320,15 +3348,21 @@ class FanficClient {
     // answering with a usable index page settles it — empty
     // is then an honest empty, never an error.
     bool indexAnswered = false;
+    // HAR exact search form first (wilddream-search-water:
+    // keyword+speciesid+categoryid+sort, no typeid — phone
+    // 2026-12-11 the typeid forms answered nothing while
+    // Gallery search, in this shape, loaded), then the
+    // typeid query form; article cards are filtered from
+    // either. The path form stays last.
     for (final ({String path, Map<String, Object?> queryParameters}) attempt
         in [
           (
-            path: '/Art/index/index/typeid/2',
+            path: '/Art/index/index',
             queryParameters: <String, Object?>{
-              'sort': 'newest',
+              'keyword': query,
               'speciesid': 0,
               'categoryid': 0,
-              'keyword': query,
+              'sort': 'newest',
               if (page > 1) 'page': page,
             },
           ),
@@ -3343,12 +3377,23 @@ class FanficClient {
               if (page > 1) 'page': page,
             },
           ),
+          (
+            path: '/Art/index/index/typeid/2',
+            queryParameters: <String, Object?>{
+              'sort': 'newest',
+              'speciesid': 0,
+              'categoryid': 0,
+              'keyword': query,
+              if (page > 1) 'page': page,
+            },
+          ),
         ]) {
       try {
         final String html = await wildDreamHtmlGet(
           _dio,
           attempt.path,
           queryParameters: attempt.queryParameters,
+          cookie: _wildDreamCookie,
         );
         if (!wildDreamHtmlLooksUsable(html)) continue;
         indexAnswered = true;
@@ -3378,6 +3423,7 @@ class FanficClient {
           _dio,
           path,
           queryParameters: {'keyword': query},
+          cookie: _wildDreamCookie,
         );
       } on WildDreamException {
         continue;
@@ -3607,7 +3653,7 @@ Map<String, String> fimfictionNavHeaders(String url) => {
       'image/avif,image/webp,image/apng,*/*;q=0.8,'
       'application/signed-exchange;v=b3;q=0.7',
   'Accept-Language': 'es-MX,es-US;q=0.9,es;q=0.8,en-US;q=0.7,en;q=0.6',
-  'Referer': url,
+  'Referer': 'https://www.fimfiction.net/stories',
   'User-Agent':
       'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',

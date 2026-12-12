@@ -377,10 +377,14 @@ class SliverPostList extends StatelessWidget {
     builder: (context, state, query) {
       // SoFurry already filtered server-side by browse
       // category; re-filtering loaded pages would drop
-      // category content (e.g. Video, 3D, games).
+      // category content (e.g. Video, 3D, games). BOOTH
+      // likewise: its chips are browse categories and a
+      // music/reading item's card is a JPG cover, so the
+      // local ext filter emptied Music/Reading (phone
+      // 2026-12-11 night).
       final String host = context.watch<Client>().identity.host;
       final bool serverFiltered =
-          isSoFurryHost(host) || isFurAffinityHost(host);
+          isSoFurryHost(host) || isFurAffinityHost(host) || isBoothHost(host);
       final GalleryContentType filter = serverFiltered
           ? GalleryContentType.all
           : context.watch<GalleryContentTypeController?>()?.value ??

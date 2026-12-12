@@ -286,7 +286,7 @@ void main() {
       expect(status.fanbox, isTrue);
       expect(status.booth, isTrue);
       expect(fanboxHomeUrl, 'https://www.fanbox.cc/');
-      expect(boothHomeUrl, 'https://booth.pm/');
+      expect(boothHomeUrl, 'https://booth.pm/en/');
     });
   });
 

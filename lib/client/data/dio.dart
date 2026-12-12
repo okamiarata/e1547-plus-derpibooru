@@ -336,6 +336,12 @@ Dio createDefaultDio(
           final String? scoped = pixivFamilyCookieHeader(
             identity.headers,
             options.uri.host,
+            // BOOTH age confirmation rides only on requests
+            // that ask for adult content (NSFW switch on /
+            // rating:e); see boothAdultCookieName.
+            boothAdultConfirmed:
+                options.uri.queryParameters['adult'] == 'include' ||
+                options.uri.queryParameters['adult'] == 'only',
           );
           if (scoped == null) {
             options.headers.remove(HttpHeaders.cookieHeader);

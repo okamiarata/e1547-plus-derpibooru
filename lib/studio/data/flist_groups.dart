@@ -29,11 +29,47 @@ class FListThreadSummary {
     required this.title,
     required this.url,
     this.forumName = '',
+    this.published,
   });
   final String id;
   final String title;
   final String url;
   final String forumName;
+
+  /// Last activity from the listing row's relative date
+  /// (`.Forum_LastPostInfo`, e.g. "1d, 21h ago"), so feed
+  /// cards carry a date and sort by activity instead of
+  /// reading undated (phone 2026-12-11).
+  final DateTime? published;
+}
+
+/// Parses an F-List relative date ("8y, 9mo, 6d ago",
+/// "1d, 21h ago") into the moment it names, relative to
+/// [now]. Months/years are the site's approximations, so
+/// 30/365 days stand in — close enough for a card date.
+DateTime? fListRelativeDate(String text, {DateTime? now}) {
+  final RegExpMatch? match = RegExp(
+    r'((?:\d+\s*(?:y|mo|w|d|h|m|s),?\s*)+)ago',
+    caseSensitive: false,
+  ).firstMatch(text);
+  if (match == null) return null;
+  Duration age = Duration.zero;
+  for (final RegExpMatch part in RegExp(
+    r'(\d+)\s*(y|mo|w|d|h|m|s)',
+    caseSensitive: false,
+  ).allMatches(match.group(1)!)) {
+    final int value = int.parse(part.group(1)!);
+    age += switch (part.group(2)!.toLowerCase()) {
+      'y' => Duration(days: value * 365),
+      'mo' => Duration(days: value * 30),
+      'w' => Duration(days: value * 7),
+      'd' => Duration(days: value),
+      'h' => Duration(hours: value),
+      'm' => Duration(minutes: value),
+      _ => Duration(seconds: value),
+    };
+  }
+  return (now ?? DateTime.now()).subtract(age);
 }
 
 /// One discussion forum inside a group (HAR 2026-12-10:
@@ -306,10 +342,13 @@ List<FListForumSummary> parseFListGroupForums(String html) {
 /// subscription while Foro navigates group → forum → topic.
 /// Navigation labels share the thread route, so they are
 /// excluded and summaries dedupe by thread id.
-List<FListThreadSummary> parseFListGroupListingThreads(String html) {
+List<FListThreadSummary> parseFListGroupListingThreads(
+  String html, {
+  DateTime? now,
+}) {
   final dom.Document document = html_parser.parse(html);
   final Map<String, FListThreadSummary> byId = {};
-  void add(dom.Element anchor, {String forumName = ''}) {
+  void add(dom.Element anchor, {String forumName = '', dom.Element? row}) {
     final String? id = parseFListThreadId(
       _absolute(anchor.attributes['href'] ?? ''),
     );
@@ -324,13 +363,33 @@ List<FListThreadSummary> parseFListGroupListingThreads(String html) {
         ).hasMatch(title)) {
       return;
     }
+    // The row's last-post info is the thread's activity
+    // date; a group row carries it as trailing relative
+    // text after the last-post thread link.
+    final DateTime? published = row == null
+        ? null
+        : fListRelativeDate(
+            _text(row.querySelector('.Forum_LastPostInfo')).isNotEmpty
+                ? _text(row.querySelector('.Forum_LastPostInfo'))
+                : _text(row),
+            now: now,
+          );
     final FListThreadSummary? existing = byId[id];
     if (existing == null || title.length > existing.title.length) {
       byId[id] = FListThreadSummary(
         id: id,
         title: title,
         url: fListThreadUrl(id),
-        forumName: forumName,
+        forumName: forumName.isNotEmpty ? forumName : existing?.forumName ?? '',
+        published: published ?? existing?.published,
+      );
+    } else if (existing.published == null && published != null) {
+      byId[id] = FListThreadSummary(
+        id: existing.id,
+        title: existing.title,
+        url: existing.url,
+        forumName: existing.forumName,
+        published: published,
       );
     }
   }
@@ -339,7 +398,7 @@ List<FListThreadSummary> parseFListGroupListingThreads(String html) {
   if (rows.isNotEmpty) {
     for (final dom.Element row in rows) {
       for (final dom.Element anchor in row.querySelectorAll('a[href]')) {
-        add(anchor);
+        add(anchor, row: row);
       }
     }
     return byId.values.toList();
@@ -355,7 +414,7 @@ List<FListThreadSummary> parseFListGroupListingThreads(String html) {
         }
       }
       for (final dom.Element anchor in row.querySelectorAll('a[href]')) {
-        add(anchor, forumName: forumName);
+        add(anchor, forumName: forumName, row: row);
       }
     }
     return byId.values.toList();
@@ -366,7 +425,11 @@ List<FListThreadSummary> parseFListGroupListingThreads(String html) {
   return byId.values.toList();
 }
 
-FListGroupListing parseFListGroupListing(String html, {required String url}) {
+FListGroupListing parseFListGroupListing(
+  String html, {
+  required String url,
+  DateTime? now,
+}) {
   final dom.Document document = html_parser.parse(html);
   final dom.Element? header = document.querySelector('#GroupHeader');
   String groupName = '';
@@ -399,7 +462,7 @@ FListGroupListing parseFListGroupListing(String html, {required String url}) {
   return FListGroupListing(
     title: title.isEmpty ? 'F-List Groups' : title,
     url: url,
-    threads: parseFListGroupListingThreads(html),
+    threads: parseFListGroupListingThreads(html, now: now),
     forums: isForumPage ? const [] : parseFListGroupForums(html),
     groupName: groupName,
     groupUrl: groupUrl,
@@ -521,6 +584,7 @@ List<FeedItem> fListGroupFeedItems(
       title: thread.title,
       link: thread.url,
       summary: thread.forumName.isEmpty ? listing.title : thread.forumName,
+      published: thread.published,
       // Placeholder only: opening the card resolves the real
       // thread posts in the reader (fetchFListThreadFeedItem),
       // exactly like a FANBOX post outside its section. It is
@@ -596,6 +660,10 @@ FeedItem fListThreadFeedItem(
     link: thread.url,
     summary: summary.isEmpty ? null : summary,
     content: content.toString(),
+    published: all.isEmpty
+        ? null
+        : fListRelativeDate(all.last.dateText) ??
+              fListRelativeDate(all.first.dateText),
     imageUrl: all.isEmpty ? null : all.first.avatarUrl,
     tags: const ['f-list', 'groups'],
     nsfw: true,

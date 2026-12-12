@@ -25,9 +25,41 @@ bool nsfwElementBelongsToMode(String key, String mode) {
   return (prefixes[mode] ?? const []).any(key.startsWith);
 }
 
-class NsfwSectionPage extends StatelessWidget {
+class NsfwSectionPage extends StatefulWidget {
   const NsfwSectionPage({super.key, required this.mode});
   final String mode;
+
+  @override
+  State<NsfwSectionPage> createState() => _NsfwSectionPageState();
+}
+
+class _NsfwSectionPageState extends State<NsfwSectionPage> {
+  /// Feed titles by subscription URL, so a marked feed
+  /// source reads as its name (F-List Groups), not its
+  /// virtual URL.
+  Map<String, String> _feedTitles = const {};
+
+  String get mode => widget.mode;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (mode != 'Feeds' || _feedTitles.isNotEmpty) return;
+    // Reading the subscriptions reconciles their NSFW
+    // flags into element marks (FeedRepository.all), so a
+    // feed marked NSFW before its mark existed appears
+    // here instead of an empty section.
+    final AppStorage storage = context.read<AppStorage>();
+    FeedRepository(database: storage.sqlite).all().then((feeds) {
+      if (!mounted) return;
+      setState(() {
+        _feedTitles = {
+          for (final FeedSubscription feed in feeds)
+            feed.url: feed.displayTitle,
+        };
+      });
+    }, onError: (_) {});
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -116,7 +148,9 @@ class NsfwSectionPage extends StatelessWidget {
 
   String _title(String key) {
     final String value = key.substring(key.indexOf(':') + 1);
-    if (key.startsWith('feed-source:')) return 'Feed source · $value';
+    if (key.startsWith('feed-source:')) {
+      return _feedTitles[value] ?? 'Feed source · $value';
+    }
     if (key.startsWith('feed:')) return 'Feed article · $value';
     if (key.startsWith('lore:')) return 'Lore entry #$value';
     if (key.startsWith('story:')) return 'Story #$value';
