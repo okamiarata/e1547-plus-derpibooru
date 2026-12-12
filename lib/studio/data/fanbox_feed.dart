@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -215,6 +216,20 @@ List<FeedItem> fanboxFeedItemsFromJson(
   return items;
 }
 
+/// FANBOX reads through the family gate with an honest
+/// timeout error (§151): never an endless spinner, and the
+/// queue behind a hung read keeps moving.
+Future<T> _fanboxGate<T>(Future<T> Function() run) async {
+  try {
+    return await pixivFamilyGate(run);
+  } on TimeoutException {
+    throw const FanboxException(
+      'FANBOX took too long to answer. Check your '
+      'connection and try again.',
+    );
+  }
+}
+
 Future<Object?> _fanboxGet(
   Dio client,
   String path, {
@@ -229,6 +244,11 @@ Future<Object?> _fanboxGet(
       'https://$host$path',
       queryParameters: query,
       options: Options(
+        // §151: bounded reads — a stalled FANBOX request ends
+        // in an honest timeout, never an endless spinner.
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 20),
+        sendTimeout: const Duration(seconds: 15),
         responseType: ResponseType.plain,
         headers: {
           // HAR shape: browser XHR from www.fanbox.cc, with
@@ -249,6 +269,14 @@ Future<Object?> _fanboxGet(
     );
   } on DioException catch (e) {
     final int? status = e.response?.statusCode;
+    if (e.type == DioExceptionType.connectionTimeout ||
+        e.type == DioExceptionType.receiveTimeout ||
+        e.type == DioExceptionType.sendTimeout) {
+      throw const FanboxException(
+        'FANBOX took too long to answer. Check your '
+        'connection and try again.',
+      );
+    }
     throw FanboxException(
       'Could not reach FANBOX'
       '${status != null ? ' (HTTP $status)' : ''}. '
@@ -290,14 +318,14 @@ Future<Object?> _fanboxWebViewJson(String path) async {
     final String home = await reader(
       host: 'www.fanbox.cc',
       url: 'https://www.fanbox.cc/',
-    );
+    ).timeout(const Duration(seconds: 15));
     if (!RegExp(r'isLoggedIn(?:&quot;|\\"|")?\s*[:=]\s*true').hasMatch(home)) {
       return null;
     }
     final String document = await reader(
       host: 'api.fanbox.cc',
       url: 'https://api.fanbox.cc$path',
-    );
+    ).timeout(const Duration(seconds: 15));
     return fanboxJsonFromDocument(document);
   } on Object {
     return null;
@@ -333,7 +361,7 @@ Future<List<FeedItem>> fetchFanboxFeed(
   String url, {
   Dio? dio,
   Map<String, String>? headers,
-}) => pixivFamilyGate(() => _fetchFanboxFeed(url, dio: dio, headers: headers));
+}) => _fanboxGate(() => _fetchFanboxFeed(url, dio: dio, headers: headers));
 
 Future<List<FeedItem>> _fetchFanboxFeed(
   String url, {
@@ -531,7 +559,7 @@ Future<FanboxSearchResults> searchFanbox(
   String query, {
   Dio? dio,
   Map<String, String>? headers,
-}) => pixivFamilyGate(() => _searchFanbox(query, dio: dio, headers: headers));
+}) => _fanboxGate(() => _searchFanbox(query, dio: dio, headers: headers));
 
 Future<FanboxSearchResults> _searchFanbox(
   String query, {
@@ -592,7 +620,7 @@ List<FanboxCreator> _fanboxCreatorsFromPayload(Object? payload) {
 Future<List<FanboxCreator>> fetchFanboxFollowing({
   Dio? dio,
   Map<String, String>? headers,
-}) => pixivFamilyGate(() async {
+}) => _fanboxGate(() async {
   final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
   Object? payload;
   if (cookie == null) {
@@ -648,7 +676,7 @@ Future<List<FanboxCreator>> fetchFanboxFollowing({
 Future<List<FanboxCreator>> fetchFanboxRecommended({
   Dio? dio,
   Map<String, String>? headers,
-}) => pixivFamilyGate(() async {
+}) => _fanboxGate(() async {
   final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
   final Object? payload = await _fanboxGet(
     dio ?? Dio(),
@@ -972,7 +1000,7 @@ Future<void> likeFanboxPost(
   String postId, {
   Dio? dio,
   Map<String, String>? headers,
-}) => pixivFamilyGate(
+}) => _fanboxGate(
   () => _fanboxPost(
     '/post.likePost',
     {'postId': postId},
@@ -998,7 +1026,7 @@ Future<void> followFanboxCreator(
       'so they cannot be followed from here.',
     );
   }
-  return pixivFamilyGate(
+  return _fanboxGate(
     () => _fanboxPost(
       '/follow.create',
       {'creatorUserId': creator.userId},
@@ -1019,7 +1047,7 @@ Future<List<FeedItem>> searchFanboxPosts(
   String query, {
   Dio? dio,
   Map<String, String>? headers,
-}) => pixivFamilyGate(() async {
+}) => _fanboxGate(() async {
   final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
   final Dio client = dio ?? Dio();
   final String q = query.trim();

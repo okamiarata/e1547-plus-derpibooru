@@ -218,27 +218,29 @@ class _JournalPageState extends State<JournalPage> {
                                 setState(() => _query = value),
                           ),
                           const SizedBox(height: 8),
-                          HorizontalWheelScrollView(
-                            child: Row(
-                              children: [
-                                ChoiceChip(
-                                  label: const Text('All'),
-                                  selected: _typeFilter == null,
-                                  onSelected: (_) =>
-                                      setState(() => _typeFilter = null),
-                                ),
-                                for (final StudioNoteType type
-                                    in StudioNoteType.values) ...[
-                                  const SizedBox(width: 8),
-                                  ChoiceChip(
-                                    label: Text(type.label),
-                                    selected: _typeFilter == type,
-                                    onSelected: (_) =>
-                                        setState(() => _typeFilter = type),
-                                  ),
-                                ],
-                              ],
-                            ),
+                          // §150: All / Journal / Notes segmented
+                          // like the character columns.
+                          CategorySegmentedButton<StudioNoteType?>(
+                            segments: const [
+                              (
+                                value: null,
+                                label: 'All',
+                                icon: Icons.select_all,
+                              ),
+                              (
+                                value: StudioNoteType.journal,
+                                label: 'Journal',
+                                icon: Icons.book_outlined,
+                              ),
+                              (
+                                value: StudioNoteType.note,
+                                label: 'Notes',
+                                icon: Icons.note_outlined,
+                              ),
+                            ],
+                            selected: _typeFilter,
+                            onChanged: (value) =>
+                                setState(() => _typeFilter = value),
                           ),
                           const SizedBox(height: 8),
                           FutureBuilder<List<StudioWork>>(

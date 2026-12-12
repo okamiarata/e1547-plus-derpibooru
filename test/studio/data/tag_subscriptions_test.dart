@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -315,6 +316,36 @@ void main() {
       final NewSubmissionsLoad load = await source.fetchPage(1);
       expect(load.posts.map((p) => p.post.id), [9]);
       expect(load.errors.keys, ['derpibooru.org']);
+    });
+
+    test('hung source times out, others paint partial (§153)', () async {
+      final NewSubmissionsSource source = NewSubmissionsSource(
+        storage: _storage(sqlite),
+        subscriptions: tags,
+        identities: identities,
+        fetcher:
+            ({
+              required Identity identity,
+              required List<String> tags,
+              required int page,
+            }) {
+              if (identity.host.contains('derpibooru')) {
+                return Completer<List<Post>>().future;
+              }
+              return Future.value([samplePost(id: 9)]);
+            },
+      );
+      final List<NewSubmissionsLoad> partials = [];
+      final NewSubmissionsLoad load = await source.fetchPage(
+        1,
+        onPartial: partials.add,
+        sourceTimeout: const Duration(milliseconds: 50),
+      );
+      expect(load.posts.map((p) => p.post.id), [9]);
+      expect(load.errors.keys, ['derpibooru.org']);
+      expect(load.errors.values.single, contains('too long'));
+      // The fast source painted before the hung one timed out.
+      expect(partials.first.posts.map((p) => p.post.id), [9]);
     });
 
     test('addToFeedOnly keeps OFF tags out of the main feed', () async {

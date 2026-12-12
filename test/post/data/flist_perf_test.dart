@@ -234,20 +234,17 @@ void main() {
     expect(detail.description, contains('A wolf.'));
   });
 
-  test('grid loads the real thumbnail when sample is the file (§138)', () {
+  test('sample-is-file posts are flagged for thumb placeholder (§145)', () {
     final posts = fListGalleryPostsFromBrowseHtml(
       '<a href="https://www.f-list.net/c/Wolf/"><img class="ThumbnailImage" '
       'src="https://static.f-list.net/images/charthumb/42.jpg"></a>',
     );
+    // No intermediate F-List size: grid loads the sample
+    // (decode capped at tile cache size) and the charthumb
+    // only bridges while it arrives, never the final tile.
     expect(posts.single.sample, posts.single.file);
-    expect(
-      gridPostImageSize(posts.single, PostImageSize.sample),
-      PostImageSize.preview,
-    );
-    expect(
-      gridPostImageSize(posts.single, PostImageSize.file),
-      PostImageSize.file,
-    );
+    expect(posts.single.preview, contains('charthumb'));
+    expect(postSampleIsFile(posts.single), isTrue);
   });
 
   test('WildDream uploads and comic folders get the reader menu (§105)', () {

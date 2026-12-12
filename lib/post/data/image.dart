@@ -6,22 +6,19 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 enum PostImageSize { preview, sample, file }
 
-/// Size a grid/pool tile actually loads (§138): sources
-/// with only a thumbnail and the full file (F-List
-/// charthumb/charimage) set sample = file, so the grid
-/// downloaded and decoded every full image and the app
-/// stuttered scrolling Gallery. The real thumbnail
-/// stands in; detail/reader keep sample/file as before.
-PostImageSize gridPostImageSize(PostSummary post, PostImageSize requested) {
-  if (requested == PostImageSize.sample &&
-      post.sample != null &&
-      post.sample == post.file &&
-      post.preview != null &&
-      post.preview != post.file) {
-    return PostImageSize.preview;
-  }
-  return requested;
-}
+/// True when a source serves only a small thumbnail and
+/// the full file (F-List charthumb/charimage), so sample
+/// is the file itself. §138 made grid/pool tiles load the
+/// charthumb alone and they came out blurry at tile size
+/// (Okami, 2026-12-12 §145): F-List serves no intermediate
+/// size, so the tile loads the sample again — decoded at
+/// the tile cache size, never full resolution — with the
+/// charthumb as the low-res placeholder while it arrives.
+bool postSampleIsFile(PostSummary post) =>
+    post.sample != null &&
+    post.sample == post.file &&
+    post.preview != null &&
+    post.preview != post.file;
 
 /// Read-down tier for pool/Gallery pages (§141): sample is
 /// enough at display width; a cropped `-mini` sample (the

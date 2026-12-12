@@ -2214,54 +2214,65 @@ class _FeedsPageState extends State<FeedsPage> {
                           // Shortcuts to the saved sections (the same
                           // pages the drawer entries open): three small
                           // buttons above the stream, no clutter.
+                          // §150: shortcuts as a segmented button
+                          // (character style), not yellow outlined
+                          // buttons. No segment stays selected:
+                          // each opens its page.
                           HorizontalWheelScrollView(
-                            child: Row(
-                              children: [
-                                OutlinedButton.icon(
-                                  onPressed: () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (context) =>
-                                          const FeedFavoritesPage(),
-                                    ),
-                                  ),
-                                  icon: const Icon(Icons.favorite, size: 18),
-                                  label: const Text('Favorites'),
+                            child: SegmentedButton<String>(
+                              segments: [
+                                const ButtonSegment(
+                                  value: 'favorites',
+                                  icon: Icon(Icons.favorite),
+                                  label: Text('Favorites'),
                                 ),
-                                const SizedBox(width: 8),
-                                OutlinedButton.icon(
-                                  onPressed: () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (context) =>
-                                          const FeedHistoryPage(),
-                                    ),
-                                  ),
-                                  icon: const Icon(Icons.history, size: 18),
-                                  label: const Text('History'),
+                                const ButtonSegment(
+                                  value: 'history',
+                                  icon: Icon(Icons.history),
+                                  label: Text('History'),
                                 ),
-                                const SizedBox(width: 8),
-                                OutlinedButton.icon(
-                                  onPressed: () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (context) =>
-                                          const FeedSavedPage(),
-                                    ),
-                                  ),
-                                  icon: const Icon(Icons.download, size: 18),
-                                  label: const Text('Saved'),
+                                const ButtonSegment(
+                                  value: 'saved',
+                                  icon: Icon(Icons.download),
+                                  label: Text('Saved'),
                                 ),
-                                if (!nsfwHiddenSwitch.value) ...[
-                                  const SizedBox(width: 8),
-                                  OutlinedButton.icon(
-                                    onPressed: () =>
-                                        openNsfwSection(context, 'Feeds'),
-                                    icon: const Icon(
-                                      Icons.visibility_off_outlined,
-                                      size: 18,
-                                    ),
-                                    label: const Text('NSFW'),
+                                if (!nsfwHiddenSwitch.value)
+                                  const ButtonSegment(
+                                    value: 'nsfw',
+                                    icon: Icon(Icons.visibility_off_outlined),
+                                    label: Text('NSFW'),
                                   ),
-                                ],
                               ],
+                              selected: const {},
+                              emptySelectionAllowed: true,
+                              onSelectionChanged: (selection) {
+                                if (selection.isEmpty) return;
+                                switch (selection.single) {
+                                  case 'favorites':
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (context) =>
+                                            const FeedFavoritesPage(),
+                                      ),
+                                    );
+                                  case 'history':
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (context) =>
+                                            const FeedHistoryPage(),
+                                      ),
+                                    );
+                                  case 'saved':
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (context) =>
+                                            const FeedSavedPage(),
+                                      ),
+                                    );
+                                  case 'nsfw':
+                                    openNsfwSection(context, 'Feeds');
+                                }
+                              },
                             ),
                           ),
                           const SizedBox(height: 8),
@@ -2909,51 +2920,47 @@ class _FeedsPageState extends State<FeedsPage> {
   }
 
   Widget _filterChips(List<FeedCategory> present) {
+    // §150: feed categories segmented like character columns,
+    // on their own line below the shortcuts.
+    final List<FeedCategory> categories = <FeedCategory>[
+      ...FeedCategory.values.where(present.contains),
+      ...present.where((category) => category.isCustom),
+    ];
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: Wrap(
-        spacing: 8,
-        children: [
-          ChoiceChip(
-            label: const Text('All'),
-            selected: _filter == null && !_savedOnly,
-            onSelected: (_) => setState(() {
-              _filter = null;
-              _savedOnly = false;
-            }),
-          ),
-          for (final FeedCategory category in <FeedCategory>[
-            ...FeedCategory.values.where(present.contains),
-            ...present.where((category) => category.isCustom),
-          ])
-            ChoiceChip(
-              avatar: category.custom == null
-                  ? Icon(_feedCategoryIcon(category), size: 18)
-                  : CustomCategoryIcon(category: category.custom!, size: 18),
-              label: Text(category.label),
-              selected: _filter == category && !_savedOnly,
-              onSelected: (_) => setState(() {
-                _filter = category;
-                _savedOnly = false;
-              }),
+      child: CategorySegmentedButton<String>(
+        segments: [
+          (value: 'all', label: 'All', icon: Icons.select_all),
+          for (final FeedCategory category in categories)
+            (
+              value: 'cat:${category.name}',
+              label: category.label,
+              icon: _feedCategoryIcon(category),
             ),
-          // Saved is a view, not a category: always present,
-          // and picking it clears the category filter (a saved
-          // mark carries no feed category).
-          ChoiceChip(
-            label: const Text('Saved'),
-            selected: _savedOnly,
-            onSelected: (_) {
-              if (!_savedOnly) {
-                setState(() {
-                  _savedOnly = true;
-                  _filter = null;
-                  _savedMarksFuture = _studioRepository.listSavedFeedMarks();
-                });
-              }
-            },
-          ),
+          (value: 'saved', label: 'Saved', icon: Icons.download),
         ],
+        selected: _savedOnly
+            ? 'saved'
+            : _filter == null
+            ? 'all'
+            : 'cat:${_filter!.name}',
+        onChanged: (value) => setState(() {
+          if (value == 'saved') {
+            if (!_savedOnly) {
+              _savedOnly = true;
+              _filter = null;
+              _savedMarksFuture = _studioRepository.listSavedFeedMarks();
+            }
+          } else if (value == 'all') {
+            _filter = null;
+            _savedOnly = false;
+          } else {
+            _filter = categories.firstWhere(
+              (category) => 'cat:${category.name}' == value,
+            );
+            _savedOnly = false;
+          }
+        }),
       ),
     );
   }

@@ -294,17 +294,36 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
       _loading = true;
       _page = 0;
     });
-    final NewSubmissionsLoad load = await _source.fetchPage(1);
-    final bool hasSubscriptions = (await _tagRepository.all()).isNotEmpty;
-    if (!mounted) return;
-    setState(() {
-      _posts = load.posts;
-      _errors = load.errors;
-      _hasSubscriptions = hasSubscriptions;
-      _loading = false;
-      _page = 1;
-      _hasMore = load.posts.isNotEmpty;
-    });
+    try {
+      final bool hasSubscriptions = (await _tagRepository.all()).isNotEmpty;
+      if (mounted) setState(() => _hasSubscriptions = hasSubscriptions);
+      // §153: paint each source as it lands; a hung source
+      // times out into its error card instead of holding the
+      // spinner over everything.
+      final NewSubmissionsLoad load = await _source.fetchPage(
+        1,
+        onPartial: (partial) {
+          if (!mounted) return;
+          setState(() {
+            _posts = partial.posts;
+            _errors = partial.errors;
+          });
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _posts = load.posts;
+        _errors = load.errors;
+        _hasSubscriptions = hasSubscriptions;
+        _page = 1;
+        _hasMore = load.posts.isNotEmpty;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _errors = {'New Submissions': '$error'});
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   /// Appends the next page of every source, deduped against
@@ -312,7 +331,18 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
   Future<void> _loadMore() async {
     if (_loadingMore || !_hasMore) return;
     setState(() => _loadingMore = true);
-    final NewSubmissionsLoad load = await _source.fetchPage(_page + 1);
+    final NewSubmissionsLoad load;
+    try {
+      load = await _source.fetchPage(_page + 1);
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _loadingMore = false;
+          _errors = {'New Submissions': '$error'};
+        });
+      }
+      return;
+    }
     if (!mounted) return;
     final Set<String> seen = _posts
         .map((item) => '${item.identity.host}:${item.post.id}')
@@ -359,7 +389,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
   }
 
   Widget _body(BuildContext context) {
-    if (_loading) {
+    if (_loading && _posts.isEmpty && _errors.isEmpty) {
       return const Center(child: HexagonalLoadingIndicator());
     }
     return TileLayout(
@@ -380,6 +410,8 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                 // The top button is redundant while the empty
                 // state shows its own — it only renders once a
                 // subscription exists.
+                if (_loading)
+                  const SliverToBoxAdapter(child: LinearProgressIndicator()),
                 if (_hasSubscriptions)
                   SliverToBoxAdapter(
                     child: Padding(
@@ -1082,7 +1114,13 @@ class _NewComicsPageState extends State<NewComicsPage> {
   Future<void> _refresh() async {
     if (!mounted) return;
     setState(() => _loading = true);
-    final NewSubmissionsLoad load = await _source.fetchPage(1);
+    final NewSubmissionsLoad load;
+    try {
+      load = await _source.fetchPage(1);
+    } on Object {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
     if (!mounted) return;
     final Set<String> seen = {};
     final List<SourcedPost> items = [];
@@ -1147,13 +1185,26 @@ class _NewComicsPageState extends State<NewComicsPage> {
         );
       }
     } on Object catch (_) {}
+    // §153: paint what we have before the cover backfill —
+    // a hung backfill read kept New Comics on the spinner.
+    if (!mounted) return;
+    setState(() {
+      _items = items;
+      _records = _visibleRecords(records);
+      _loading = false;
+    });
     // Backfill legacy records without cover/title from the
-    // saved identity for their host (first page cover).
+    // saved identity for their host (first page cover), each
+    // with a deadline, updating the grid as covers land.
     try {
       final List<Identity> identities = await context
           .read<IdentityClient>()
           .all();
+      final DateTime backfillDeadline = DateTime.now().add(
+        const Duration(seconds: 30),
+      );
       for (int i = 0; i < records.length; i++) {
+        if (DateTime.now().isAfter(backfillDeadline)) break;
         final PoolSubscriptionRecord r = records[i];
         if (r.cover != null &&
             r.cover!.isNotEmpty &&
@@ -1293,6 +1344,9 @@ class _NewComicsPageState extends State<NewComicsPage> {
             await ContentMarks.instance.updatePoolSubscriptionRecord(
               records[i],
             );
+            if (mounted) {
+              setState(() => _records = _visibleRecords(records));
+            }
           }
         } on Object {
           continue;
@@ -1302,26 +1356,30 @@ class _NewComicsPageState extends State<NewComicsPage> {
     if (!mounted) return;
     setState(() {
       _items = items;
-      _records = records
-          .where(
-            (r) =>
-                !(nsfwHiddenSwitch.value &&
-                    ContentMarks.instance.isPoolMarked(
-                      host: r.host,
-                      poolKey: r.poolKey,
-                      ai: false,
-                    )) &&
-                !(aiHiddenSwitch.value &&
-                    ContentMarks.instance.isPoolMarked(
-                      host: r.host,
-                      poolKey: r.poolKey,
-                      ai: true,
-                    )),
-          )
-          .toList();
+      _records = _visibleRecords(records);
       _loading = false;
     });
   }
+
+  List<PoolSubscriptionRecord> _visibleRecords(
+    List<PoolSubscriptionRecord> records,
+  ) => records
+      .where(
+        (r) =>
+            !(nsfwHiddenSwitch.value &&
+                ContentMarks.instance.isPoolMarked(
+                  host: r.host,
+                  poolKey: r.poolKey,
+                  ai: false,
+                )) &&
+            !(aiHiddenSwitch.value &&
+                ContentMarks.instance.isPoolMarked(
+                  host: r.host,
+                  poolKey: r.poolKey,
+                  ai: true,
+                )),
+      )
+      .toList();
 
   String _humanTitle(SourcedPost item, String key) {
     final String first = item.post.description.split('\n').first.trim();

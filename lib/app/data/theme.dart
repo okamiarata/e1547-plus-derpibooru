@@ -627,6 +627,15 @@ extension M2ThemeData on ThemeData {
 
   static ThemeData prepareTheme(ThemeData theme) => theme.copyWith(
     extensions: [AppStyle.from(theme)],
+    // §150: secondary chip rows (tags and the like) keep their
+    // chips, with the selected one in the theme accent color.
+    chipTheme: theme.chipTheme.copyWith(
+      selectedColor: theme.colorScheme.primary,
+      checkmarkColor: theme.colorScheme.onPrimary,
+      secondaryLabelStyle: theme.chipTheme.secondaryLabelStyle?.copyWith(
+        color: theme.colorScheme.onPrimary,
+      ),
+    ),
     applyElevationOverlayColor: false,
     appBarTheme: theme.appBarTheme.copyWith(
       surfaceTintColor:

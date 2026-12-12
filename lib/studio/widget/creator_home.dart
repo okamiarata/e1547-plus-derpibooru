@@ -63,6 +63,8 @@ class _CreatorHomeData {
     required this.materials,
     required this.manual,
     required this.artistRequests,
+    required this.comics,
+    required this.folders,
   });
 
   final List<StudioActivity> activity;
@@ -77,6 +79,12 @@ class _CreatorHomeData {
 
   /// Outgoing requests made to artist contacts.
   final List<ArtistRequest> artistRequests;
+
+  /// Creator-scope comics, stored order (newest last).
+  final List<CreatorComic> comics;
+
+  /// Every section folder, stored order (newest last).
+  final List<SectionFolder> folders;
 }
 
 class _CreatorHomePageState extends State<CreatorHomePage> {
@@ -95,6 +103,8 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       List<StudioMaterial> materials,
       List<ManualPublishedWork> manual,
       List<ArtistRequest> artistRequests,
+      List<CreatorComic> comics,
+      List<SectionFolder> folders,
     ) = await (
       _repository.allActivity(),
       _repository.allWorks(),
@@ -103,6 +113,8 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       _repository.allMaterials(),
       _repository.allManualPublished(),
       _repository.allArtistRequests(),
+      CreatorComicsStore.all(scope: 'creator'),
+      SectionFoldersStore.all(),
     ).wait;
     return _CreatorHomeData(
       activity: activity,
@@ -112,6 +124,8 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       materials: materials,
       manual: manual,
       artistRequests: artistRequests,
+      comics: comics,
+      folders: folders,
     );
   }
 
@@ -120,12 +134,16 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
     super.initState();
     StudioRepository.version.addListener(_refresh);
     ContactRepository.version.addListener(_refresh);
+    CreatorComicsStore.version.addListener(_refresh);
+    SectionFoldersStore.version.addListener(_refresh);
   }
 
   @override
   void dispose() {
     StudioRepository.version.removeListener(_refresh);
     ContactRepository.version.removeListener(_refresh);
+    CreatorComicsStore.version.removeListener(_refresh);
+    SectionFoldersStore.version.removeListener(_refresh);
     super.dispose();
   }
 
@@ -263,18 +281,23 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                     materials: [],
                     manual: [],
                     artistRequests: [],
+                    comics: [],
+                    folders: [],
                   );
-              final int openWorks = data.works
-                  .where((work) => work.isOpen)
+              final int openRequests = data.works
+                  .where(
+                    (work) =>
+                        work.isOpen && work.kind != StudioWorkKind.project,
+                  )
+                  .length;
+              final int openProjects = data.works
+                  .where(
+                    (work) =>
+                        work.isOpen && work.kind == StudioWorkKind.project,
+                  )
                   .length;
               final int finishedWorks = data.works
                   .where((work) => work.isFinished)
-                  .length;
-              final int noteCount = data.notes
-                  .where((note) => !note.isJournal)
-                  .length;
-              final int journalCount = data.notes
-                  .where((note) => note.isJournal)
                   .length;
               final bool empty =
                   data.activity.isEmpty &&
@@ -283,7 +306,9 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                   data.notes.isEmpty &&
                   data.materials.isEmpty &&
                   data.manual.isEmpty &&
-                  data.artistRequests.isEmpty;
+                  data.artistRequests.isEmpty &&
+                  data.comics.isEmpty &&
+                  data.folders.isEmpty;
               if (empty) {
                 return Center(
                   child: Padding(
@@ -360,14 +385,31 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                         runSpacing: 8,
                         children: [
                           _SummaryCard(
-                            icon: Icons.pending_actions,
-                            label: 'Open works',
-                            count: openWorks,
+                            icon: Icons.mark_email_unread_outlined,
+                            label: 'Open Requests',
+                            count: openRequests,
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (context) => const WorksPage(
-                                  kinds: StudioWorkKind.values,
-                                  title: 'Works',
+                                  kinds: [
+                                    StudioWorkKind.request,
+                                    StudioWorkKind.trade,
+                                    StudioWorkKind.personal,
+                                  ],
+                                  title: 'Requests',
+                                ),
+                              ),
+                            ),
+                          ),
+                          _SummaryCard(
+                            icon: Icons.assignment_outlined,
+                            label: 'Open Projects',
+                            count: openProjects,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (context) => const WorksPage(
+                                  kinds: [StudioWorkKind.project],
+                                  title: 'Projects',
                                 ),
                               ),
                             ),
@@ -389,38 +431,6 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (context) => const ReferencesPage(),
-                              ),
-                            ),
-                          ),
-                          _SummaryCard(
-                            icon: Icons.book,
-                            label: 'Journal / Notes',
-                            count: data.notes.length,
-                            subtitle:
-                                '$noteCount ${noteCount == 1 ? 'note' : 'notes'} • '
-                                '$journalCount ${journalCount == 1 ? 'journal' : 'journals'}',
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) => const JournalPage(),
-                              ),
-                            ),
-                          ),
-                          if (!hideNsfw)
-                            _SummaryCard(
-                              icon: Icons.visibility_off_outlined,
-                              label: 'NSFW',
-                              count: ContentMarks.instance
-                                  .markedElements()
-                                  .length,
-                              onTap: () => openNsfwSection(context, 'Creator'),
-                            ),
-                          _SummaryCard(
-                            icon: Icons.inventory_2,
-                            label: 'Materials',
-                            count: data.materials.length,
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) => const MaterialsPage(),
                               ),
                             ),
                           ),
@@ -494,6 +504,10 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                             repository: _repository,
                           ),
                         ],
+                      ..._recentComicsSection(context, data, hideNsfw),
+                      ..._recentFoldersSection(context, data, hideNsfw),
+                      ..._recentMaterialsSection(context, data, hideNsfw),
+                      ..._recentReferencesSection(context, data, hideNsfw),
                       const SizedBox(height: 24),
                       Text(
                         'Recent activity',
@@ -526,6 +540,212 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
         ),
       ),
     );
+  }
+
+  Widget _recentSectionHeader(
+    BuildContext context,
+    String title,
+    WidgetBuilder page,
+  ) => Row(
+    children: [
+      Expanded(
+        child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+      ),
+      TextButton(
+        onPressed: () =>
+            Navigator.of(context).push(MaterialPageRoute(builder: page)),
+        child: const Text('See all'),
+      ),
+    ],
+  );
+
+  List<Widget> _recentComicsSection(
+    BuildContext context,
+    _CreatorHomeData data,
+    bool hideNsfw,
+  ) {
+    final List<CreatorComic> comics = data.comics.reversed
+        .where((comic) => !(hideNsfw && comic.nsfw))
+        .take(6)
+        .toList();
+    if (comics.isEmpty) return const [];
+    return [
+      const SizedBox(height: 24),
+      _recentSectionHeader(
+        context,
+        'Recent Comics',
+        (context) => const CreatorComicsPage(),
+      ),
+      const SizedBox(height: 8),
+      _HomeTileGrid(
+        tiles: [
+          for (final CreatorComic comic in comics)
+            _HomeTile(
+              title: comic.title,
+              subtitle:
+                  '${comic.pageCount} files · '
+                  '${comic.chapters.length} subfolders'
+                  '${comic.nsfw ? ' · NSFW' : ''}'
+                  '${comic.ai ? ' · AI' : ''}',
+              cover: comic.cover,
+              fallbackIcon: Icons.auto_stories,
+              badge: MediaKind.folder,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => CreatorComicReaderPage(comic: comic),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ];
+  }
+
+  List<Widget> _recentFoldersSection(
+    BuildContext context,
+    _CreatorHomeData data,
+    bool hideNsfw,
+  ) {
+    final List<SectionFolder> folders = _creatorFolders(data.folders)
+        .where((folder) => !(hideNsfw && folder.nsfw))
+        .toList()
+        .reversed
+        .take(6)
+        .toList();
+    if (folders.isEmpty) return const [];
+    return [
+      const SizedBox(height: 24),
+      _recentSectionHeader(
+        context,
+        'Recent Folders',
+        (context) => _CreatorFoldersPage(folders: data.folders),
+      ),
+      const SizedBox(height: 8),
+      _HomeTileGrid(
+        tiles: [
+          for (final SectionFolder folder in folders)
+            _folderTile(context, folder, data.folders),
+        ],
+      ),
+    ];
+  }
+
+  List<Widget> _recentMaterialsSection(
+    BuildContext context,
+    _CreatorHomeData data,
+    bool hideNsfw,
+  ) {
+    final List<StudioMaterial> materials = [...data.materials]
+      ..sort((a, b) {
+        final int byUpdated = b.updatedAt.compareTo(a.updatedAt);
+        return byUpdated != 0 ? byUpdated : (b.id ?? 0).compareTo(a.id ?? 0);
+      });
+    final List<StudioMaterial> recent = materials
+        .where(
+          (material) =>
+              !(hideNsfw &&
+                  ContentMarks.instance.isElementNsfw(
+                    'material:${material.id}',
+                  )),
+        )
+        .take(6)
+        .toList();
+    if (recent.isEmpty) return const [];
+    return [
+      const SizedBox(height: 24),
+      _recentSectionHeader(
+        context,
+        'Recent Materials',
+        (context) => const MaterialsPage(),
+      ),
+      const SizedBox(height: 8),
+      _HomeTileGrid(
+        tiles: [
+          for (final StudioMaterial material in recent)
+            _HomeTile(
+              title: material.name,
+              subtitle: [
+                if (material.category.isNotEmpty) material.category,
+                if (material.provider.isNotEmpty) material.provider,
+                if (material.stock <= 0)
+                  'Out of stock'
+                else
+                  'Stock: ${material.stock}',
+              ].join(' · '),
+              cover: material.mainImage == null
+                  ? null
+                  : material.mainImage!.isLocal
+                  ? NoteImage.file(material.mainImage!.path)
+                  : NoteImage.url(material.mainImage!.path),
+              fallbackIcon: Icons.inventory_2,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (context) => const MaterialsPage()),
+              ),
+            ),
+        ],
+      ),
+    ];
+  }
+
+  List<Widget> _recentReferencesSection(
+    BuildContext context,
+    _CreatorHomeData data,
+    bool hideNsfw,
+  ) {
+    final List<StudioReference> references = [...data.references]
+      ..sort((a, b) {
+        final int byCreated = b.createdAt.compareTo(a.createdAt);
+        return byCreated != 0 ? byCreated : (b.id ?? 0).compareTo(a.id ?? 0);
+      });
+    final List<StudioReference> recent = references
+        .where(
+          (reference) =>
+              !(hideNsfw &&
+                  ContentMarks.instance.isElementNsfw(
+                    'reference:${reference.id}',
+                  )),
+        )
+        .take(6)
+        .toList();
+    if (recent.isEmpty) return const [];
+    return [
+      const SizedBox(height: 24),
+      _recentSectionHeader(
+        context,
+        'Recent References',
+        (context) => const ReferencesPage(),
+      ),
+      const SizedBox(height: 8),
+      _HomeTileGrid(
+        tiles: [
+          for (final StudioReference reference in recent)
+            _HomeTile(
+              title: reference.title,
+              subtitle: reference.kind.label,
+              cover: _referenceCover(reference),
+              fallbackIcon: Icons.collections_bookmark,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (context) => const ReferencesPage()),
+              ),
+            ),
+        ],
+      ),
+    ];
+  }
+
+  static NoteImage? _referenceCover(StudioReference reference) {
+    final String? thumbnail = reference.thumbnailPath;
+    if (thumbnail != null && thumbnail.isNotEmpty) {
+      return NoteImage.file(thumbnail);
+    }
+    return switch (reference.kind) {
+      StudioReferenceKind.file =>
+        reference.path.isEmpty ? null : NoteImage.file(reference.path),
+      StudioReferenceKind.url =>
+        reference.path.isEmpty ? null : NoteImage.url(reference.path),
+      StudioReferenceKind.link || StudioReferenceKind.video =>
+        reference.path.isEmpty ? null : NoteImage.post(reference.path),
+    };
   }
 
   /// Opens a work's detail page, like the Tasks page does.
@@ -790,7 +1010,7 @@ Future<void> showAddCreatorMenu(BuildContext context) async {
               const Divider(),
               ListTile(
                 dense: true,
-                leading: const Icon(Icons.markunread_mailbox),
+                leading: const Icon(Icons.mark_email_unread_outlined),
                 title: const Text('Requests'),
                 subtitle: const Text(
                   'Create a request, trade or personal work',
@@ -799,7 +1019,7 @@ Future<void> showAddCreatorMenu(BuildContext context) async {
               ),
               ListTile(
                 dense: true,
-                leading: const Icon(Icons.folder),
+                leading: const Icon(Icons.assignment_outlined),
                 title: const Text('Projects'),
                 subtitle: const Text('Create a project'),
                 onTap: () => Navigator.of(context).pop('projects'),
@@ -1053,6 +1273,229 @@ class _HomeRecentGrid extends StatelessWidget {
               entry: entries[index],
               repository: repository,
             ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Creator-mode folder sections (§144): every folder a Creator
+/// section can hold. Fiction-only sections (characters,
+/// stories, lore) and contacts stay out of Creator Home.
+const Set<String> _creatorFolderSections = {
+  'commissions',
+  'artworks',
+  'art-trades',
+  'fan-arts',
+  'ych',
+  'projects',
+  'requests',
+  'finished',
+  'unfinished',
+  'notes',
+  'references',
+  'materials',
+  'custom-templates',
+  'comics-creator',
+};
+
+List<SectionFolder> _creatorFolders(List<SectionFolder> folders) => [
+  for (final SectionFolder folder in folders)
+    if (_creatorFolderSections.contains(folder.section) ||
+        folder.section.startsWith('creator-category:'))
+      folder,
+];
+
+String _folderSectionLabel(String section) => switch (section) {
+  'commissions' => 'Commissions',
+  'artworks' => 'Artworks',
+  'art-trades' => 'Art Trades',
+  'fan-arts' => 'Fan Arts',
+  'ych' => 'YCH',
+  'projects' => 'Projects',
+  'requests' => 'Requests',
+  'finished' => 'Finished',
+  'unfinished' => 'Unfinished',
+  'notes' => 'Journal / Notes',
+  'references' => 'References',
+  'materials' => 'Materials',
+  'custom-templates' => 'Custom Templates',
+  'comics-creator' => 'Comics',
+  _ when section.startsWith('creator-category:') => section.substring(
+    'creator-category:'.length,
+  ),
+  _ => section,
+};
+
+_HomeTile _folderTile(
+  BuildContext context,
+  SectionFolder folder,
+  List<SectionFolder> all,
+) => _HomeTile(
+  title: folder.title,
+  subtitle:
+      '${_folderSectionLabel(folder.section)} · '
+      '${folder.itemIds.length} files · '
+      '${all.where((f) => f.parentId == folder.id).length} subfolders'
+      '${folder.nsfw ? ' · NSFW' : ''}',
+  cover: folder.cover,
+  fallbackIcon: Icons.folder_outlined,
+  badge: MediaKind.folder,
+  onTap: () => Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (context) => SectionFoldersPage(
+        section: folder.section,
+        label: folder.title,
+        parentId: folder.id,
+      ),
+    ),
+  ),
+);
+
+/// "See all" of Recent Folders: every Creator folder, newest
+/// first, opening its own section folder page.
+class _CreatorFoldersPage extends StatelessWidget {
+  const _CreatorFoldersPage({required this.folders});
+
+  final List<SectionFolder> folders;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: const DefaultAppBar(title: Text('Folders')),
+      drawer: const RouterDrawer(),
+      body: ValueListenableBuilder<int>(
+        valueListenable: SectionFoldersStore.version,
+        builder: (context, _, _) => FutureBuilder<List<SectionFolder>>(
+          future: SectionFoldersStore.all(),
+          builder: (context, snapshot) {
+            final List<SectionFolder> all = snapshot.data ?? folders;
+            final List<SectionFolder> creator = _creatorFolders(
+              all,
+            ).reversed.toList();
+            if (creator.isEmpty) {
+              return const Center(child: Text('No folders yet'));
+            }
+            return ListView(
+              padding: defaultActionListPadding,
+              children: [
+                _HomeTileGrid(
+                  tiles: [
+                    for (final SectionFolder folder in creator)
+                      _folderTile(context, folder, all),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// One Recent Comics/Folders/Materials/References tile (§144),
+/// same card shape as the published-work recent grids.
+class _HomeTile extends StatelessWidget {
+  const _HomeTile({
+    required this.title,
+    required this.subtitle,
+    required this.cover,
+    required this.fallbackIcon,
+    required this.onTap,
+    this.badge,
+  });
+
+  final String title;
+  final String subtitle;
+  final NoteImage? cover;
+  final IconData fallbackIcon;
+  final VoidCallback onTap;
+  final MediaKind? badge;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (cover == null)
+                    ColoredBox(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.surfaceContainerHighest,
+                      child: Icon(fallbackIcon, size: 40),
+                    )
+                  else
+                    CoverImage(image: cover!, interactive: false),
+                  if (badge != null)
+                    Positioned(
+                      top: 0,
+                      right: 0,
+                      child: MediaKindBadge(kind: badge!),
+                    ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: '$title\n'),
+                    TextSpan(
+                      text: subtitle,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Grid shell shared by the §144 recent sections, same sizing
+/// as [_HomeRecentGrid].
+class _HomeTileGrid extends StatelessWidget {
+  const _HomeTileGrid({required this.tiles});
+
+  final List<Widget> tiles;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: context.read<Settings>().tileSize,
+      builder: (context, tileSize, _) => LayoutBuilder(
+        builder: (context, constraints) {
+          final int crossAxisCount = max(
+            2,
+            (constraints.maxWidth / tileSize).round(),
+          );
+          return GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: crossAxisCount,
+              childAspectRatio: 1 / 1.2,
+            ),
+            itemCount: tiles.length,
+            itemBuilder: (context, index) => tiles[index],
           );
         },
       ),

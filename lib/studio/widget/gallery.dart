@@ -277,27 +277,24 @@ class _CharactersPageState extends State<CharactersPage> {
                                 setState(() => _query = value),
                           ),
                           const SizedBox(height: 8),
-                          HorizontalWheelScrollView(
-                            child: Row(
-                              children: [
-                                ChoiceChip(
-                                  label: const Text('All'),
-                                  selected: _typeFilter == null,
-                                  onSelected: (_) =>
-                                      setState(() => _typeFilter = null),
+                          CategorySegmentedButton<CharacterType?>(
+                            segments: [
+                              (
+                                value: null,
+                                label: 'All',
+                                icon: Icons.select_all,
+                              ),
+                              for (final CharacterType type
+                                  in CharacterType.values)
+                                (
+                                  value: type,
+                                  label: type.label,
+                                  icon: Icons.pets,
                                 ),
-                                for (final CharacterType type
-                                    in CharacterType.values) ...[
-                                  const SizedBox(width: 8),
-                                  ChoiceChip(
-                                    label: Text(type.label),
-                                    selected: _typeFilter == type,
-                                    onSelected: (_) =>
-                                        setState(() => _typeFilter = type),
-                                  ),
-                                ],
-                              ],
-                            ),
+                            ],
+                            selected: _typeFilter,
+                            onChanged: (value) =>
+                                setState(() => _typeFilter = value),
                           ),
                           const SizedBox(height: 8),
                           // Source filter (like the galleries' source

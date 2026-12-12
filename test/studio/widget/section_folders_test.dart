@@ -1,4 +1,7 @@
 import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
@@ -334,6 +337,97 @@ void main() {
     );
   });
 
+  testWidgets('folder source post loads cover and opens (§149)', (
+    tester,
+  ) async {
+    // Artworks folder (Okami 2026-12-12): the marked source
+    // post showed a placeholder and did not open. It resolves
+    // through the identity on its host now.
+    final StudioRepository repository = StudioRepository(database: env.sqlite);
+    final IdentityClient identities = IdentityClient(database: env.sqlite);
+    addTearDown(identities.dispose);
+    final List<Identity> existing =
+        await tester.runAsync(() => identities.all()) ?? <Identity>[];
+    if (!existing.any((e) => e.username == 'user_34')) {
+      await identities.add(
+        const IdentityRequest(host: 'https://e926.net', username: 'user_34'),
+      );
+    }
+    env.fake.state.posts[0]['uploader_id'] = 3044;
+    await repository.setMark('e926.net', 1000, PublishedWorkKind.artwork);
+    final SectionFolder folder = SectionFolder(
+      id: 'artworks-source-open',
+      section: 'artworks',
+      title: 'Furry source',
+      itemIds: [publishedPostFolderItemId('e926.net', 1000)],
+    );
+    await SectionFoldersStore.add(folder);
+    addTearDown(() => SectionFoldersStore.remove(folder.id));
+
+    await tester.pumpWidget(
+      env.app(
+        const SectionFoldersPage(
+          section: 'artworks',
+          label: 'Furry source',
+          parentId: 'artworks-source-open',
+        ),
+        providers: [
+          Provider<AppStorage>.value(value: storage),
+          ChangeNotifierProvider<RouterDrawerController>.value(
+            value: RouterDrawerController(destinations: const []),
+          ),
+          ChangeNotifierProvider<IdentityClient>.value(value: identities),
+          Provider<ClientFactory>.value(
+            value: _FakeHostClientFactory(env.fake.url),
+          ),
+        ],
+      ),
+    );
+    await env.settle(tester, animating: true);
+    // Real cover image, not the placeholder icon.
+    expect(find.byType(Image), findsWidgets);
+    expect(find.textContaining('Missing item'), findsNothing);
+    await tester.tap(find.byType(Image).first);
+    await env.settle(tester, animating: true);
+    expect(find.byType(PostDetail), findsOneWidget);
+    await tester.pageBack();
+    await env.settle(tester, animating: true);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(minutes: 5, seconds: 1));
+  });
+
+  testWidgets('template in folder opens its detail (§149)', (tester) async {
+    final StudioRepository repository = StudioRepository(database: env.sqlite);
+    final int templateId = await repository.insertTemplate(
+      StudioTemplate(name: 'Wallpaper Android'),
+    );
+    final SectionFolder folder = SectionFolder(
+      id: 'templates-uwu',
+      section: 'custom-templates',
+      title: 'uwu',
+      itemIds: ['$templateId'],
+    );
+    await SectionFoldersStore.add(folder);
+    addTearDown(() => SectionFoldersStore.remove(folder.id));
+
+    await tester.pumpWidget(
+      wrap(
+        const SectionFoldersPage(
+          section: 'custom-templates',
+          label: 'uwu',
+          parentId: 'templates-uwu',
+        ),
+      ),
+    );
+    await env.settle(tester, animating: true);
+    expect(find.textContaining('Wallpaper Android'), findsOneWidget);
+    await tester.tap(find.textContaining('Wallpaper Android'));
+    await tester.pumpAndSettle();
+    // Detail dialog: type/cost rows, no Edit from a folder.
+    expect(find.text('Cost'), findsOneWidget);
+    expect(find.text('Edit'), findsNothing);
+  });
+
   testWidgets('comics folders visible and comic resolves inside (§140)', (
     tester,
   ) async {
@@ -582,4 +676,20 @@ void main() {
     await SectionFoldersStore.remove(first.id);
     await SectionFoldersStore.remove(second.id);
   });
+}
+
+/// Builds clients against the fake server while the identity
+/// keeps its real host (same pattern as published_test).
+class _FakeHostClientFactory extends ClientFactory {
+  _FakeHostClientFactory(this.fakeUrl);
+
+  final String fakeUrl;
+
+  @override
+  Client create(ClientConfig config) => Client(
+    identity: config.identity.copyWith(host: fakeUrl),
+    traits: config.traits,
+    storage: config.storage,
+    onHeadersChanged: config.onHeadersChanged,
+  );
 }

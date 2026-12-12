@@ -2,6 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/traits/traits.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
@@ -516,12 +520,16 @@ class SectionFolderItemMenuButton extends StatelessWidget {
     required this.label,
     required this.itemId,
     this.compact = false,
+    this.onOpen,
   });
 
   final String section;
   final String label;
   final String itemId;
   final bool compact;
+
+  /// Opens the item itself (§149); null hides the row.
+  final Future<void> Function(BuildContext context)? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -532,7 +540,9 @@ class SectionFolderItemMenuButton extends StatelessWidget {
           ? const BoxConstraints(minWidth: 32, minHeight: 32)
           : null,
       onSelected: (value) async {
-        if (value == 'move') {
+        if (value == 'open') {
+          await onOpen?.call(context);
+        } else if (value == 'move') {
           await moveSectionItemToFolder(
             context,
             section: section,
@@ -543,9 +553,11 @@ class SectionFolderItemMenuButton extends StatelessWidget {
           await removeSectionItemFromFolder(section: section, itemId: itemId);
         }
       },
-      itemBuilder: (context) => const [
-        PopupMenuItem(value: 'move', child: Text('Move to…')),
-        PopupMenuItem(value: 'remove', child: Text('Remove from folder')),
+      itemBuilder: (context) => [
+        if (onOpen != null)
+          const PopupMenuItem(value: 'open', child: Text('Open')),
+        const PopupMenuItem(value: 'move', child: Text('Move to…')),
+        const PopupMenuItem(value: 'remove', child: Text('Remove from folder')),
       ],
     );
   }
@@ -867,6 +879,10 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
 
   Future<List<_SectionFolderItem>>? _itemsFuture;
   final Set<String> _selected = {};
+
+  /// Resolved source posts for folder/selection tiles (§149),
+  /// keyed by folder item id, for the session.
+  static final Map<String, Post> _folderPostCache = {};
 
   @override
   void initState() {
@@ -1285,12 +1301,69 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
             icon: Icons.request_page_outlined,
             cover: template.images.isEmpty
                 ? null
-                : CharacterImageView(
-                    repository: _characterRepository,
+                : TemplateImageView(
                     image: template.images.first,
+                    repository: _studioRepository,
                   ),
+            open: (context) async {
+              if (ContentMarks.instance.isElementNsfw(
+                    'template:${template.id}',
+                  ) &&
+                  !await passNsfwGate(context)) {
+                return;
+              }
+              if (!context.mounted) return;
+              await showStudioTemplateDetail(
+                context,
+                template: template,
+                repository: _studioRepository,
+              );
+            },
           ),
     };
+  }
+
+  /// Cover of a manual work in a folder/selection tile (§149):
+  /// the same image the manual tile itself shows — hover
+  /// cover, local file, YouTube thumbnail or thumbnail URL —
+  /// never a placeholder when the work has an image.
+  Widget? _manualFolderCover(ManualPublishedWork entry) {
+    if (entry.cover != null) {
+      return CoverImage(image: entry.cover!, interactive: false);
+    }
+    if (entry.localFile != null && entry.contentType == 'image') {
+      return FutureBuilder<File?>(
+        future: _studioRepository.localManualFile(entry.localFile!),
+        builder: (context, snapshot) {
+          final File? file = snapshot.data;
+          if (file == null) {
+            return const Center(
+              child: Icon(Icons.broken_image_outlined, size: 64),
+            );
+          }
+          return Image.file(
+            file,
+            fit: BoxFit.cover,
+            errorBuilder: (context, _, _) => const Center(
+              child: Icon(Icons.broken_image_outlined, size: 64),
+            ),
+          );
+        },
+      );
+    }
+    final String? thumb =
+        youtubeThumbnailUrl(entry.url) ??
+        ((entry.thumbnailUrl ?? '').trim().isEmpty
+            ? null
+            : entry.thumbnailUrl!.trim());
+    if (thumb == null) return null;
+    return Image.network(
+      thumb,
+      headers: mediaHttpHeaders(thumb),
+      fit: BoxFit.cover,
+      errorBuilder: (context, _, _) =>
+          const Center(child: Icon(Icons.broken_image_outlined, size: 64)),
+    );
   }
 
   Future<Map<String, _SectionFolderItem>> _publishedItems() async {
@@ -1314,6 +1387,8 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
         (await _studioRepository.allPublishedMarks())
             .where((mark) => mark.kind == kind)
             .toList();
+    final Map<String, String> renamed = await _studioRepository
+        .allPublishedTitleOverrides();
     // Dedupe by post/source (§140): when a manual entry of this
     // kind already represents the marked post, the manual item
     // is the folder item and the mark adds no second copy. A
@@ -1347,12 +1422,7 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
         if (entry.nsfw) 'NSFW',
       ].join(' · '),
       icon: Icons.image_outlined,
-      cover: (entry.thumbnailUrl ?? '').trim().isEmpty
-          ? null
-          : CoverImage(
-              image: NoteImage.url(entry.thumbnailUrl!.trim()),
-              interactive: false,
-            ),
+      cover: _manualFolderCover(entry),
       open: (context) async {
         if (entry.nsfw && !await passNsfwGate(context)) return;
         if (!context.mounted) return;
@@ -1366,6 +1436,76 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
         );
       },
     );
+
+    // §149: a marked source post with no manual entry lending
+    // it a thumbnail resolves through the identity on its host
+    // — real cover, real title and a tap that opens the post —
+    // instead of the placeholder tile that neither loaded nor
+    // opened. Posts are cached per host:id for the session.
+    final Map<String, Post> resolvedPosts = {};
+    final Map<String, Identity> identityByHost = {};
+    final List<PublishedWorkMark> unresolved = [
+      for (final PublishedWorkMark mark in marks)
+        if (manualFor(mark, sameKind: true) == null) mark,
+    ];
+    if (unresolved.isNotEmpty) {
+      try {
+        final AppStorage storage = context.read<AppStorage>();
+        final ClientFactory factory = context.read<ClientFactory>();
+        final IdentityClient identities = context.read<IdentityClient>();
+        for (final Identity identity in await identities.all()) {
+          identityByHost[publishedHostKey(identity.host)] = identity;
+        }
+        final Map<String, List<PublishedWorkMark>> byHost = {};
+        for (final PublishedWorkMark mark in unresolved) {
+          final String key = publishedPostFolderItemId(mark.host, mark.postId);
+          final Post? cached = _folderPostCache[key];
+          if (cached != null) {
+            resolvedPosts[key] = cached;
+          } else {
+            byHost.putIfAbsent(publishedHostKey(mark.host), () => []).add(mark);
+          }
+        }
+        for (final MapEntry<String, List<PublishedWorkMark>> entry
+            in byHost.entries) {
+          final Identity? identity = identityByHost[entry.key];
+          if (identity == null) continue;
+          final (
+            TraitsClient traits,
+            Client client,
+          ) = await createClientForIdentity(
+            identity: identity,
+            storage: storage,
+            factory: factory,
+            identities: identities,
+          );
+          try {
+            await Future.wait([
+              for (final PublishedWorkMark mark in entry.value)
+                () async {
+                  try {
+                    final Post post = await client.posts.get(id: mark.postId);
+                    final String key = publishedPostFolderItemId(
+                      mark.host,
+                      mark.postId,
+                    );
+                    resolvedPosts[key] = post;
+                    _folderPostCache[key] = post;
+                  } on Object {
+                    // Honest placeholder below; the tap explains.
+                  }
+                }(),
+            ]);
+          } finally {
+            client.dispose();
+            traits.dispose();
+          }
+        }
+      } on Object {
+        // No identity providers (tests) or a dead source: the
+        // tiles keep their placeholder and explain on tap.
+      }
+    }
     return {
       for (final ManualPublishedWork entry in entries)
         if (entry.id != null) '${entry.id}': manualItem(entry),
@@ -1373,37 +1513,99 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
         if (manualFor(mark, sameKind: true) == null)
           publishedPostFolderItemId(mark.host, mark.postId): () {
             final ManualPublishedWork? metadata = manualFor(mark);
+            final String itemKey = publishedPostFolderItemId(
+              mark.host,
+              mark.postId,
+            );
+            final Post? post = resolvedPosts[itemKey];
+            final String? coverUrl =
+                (metadata?.thumbnailUrl ?? '').trim().isNotEmpty
+                ? metadata!.thumbnailUrl!.trim()
+                : post?.preview ?? post?.sample;
             return _SectionFolderItem(
-              id: publishedPostFolderItemId(mark.host, mark.postId),
-              title: (metadata?.title.trim().isNotEmpty ?? false)
-                  ? metadata!.title.trim()
-                  : '#${mark.postId}',
+              id: itemKey,
+              // Local rename (§148) wins over the imported
+              // name, here inside the folder too.
+              title:
+                  renamed['${publishedHostKey(mark.host)}:${mark.postId}'] ??
+                  ((metadata?.title.trim().isNotEmpty ?? false)
+                      ? metadata!.title.trim()
+                      : post != null
+                      ? publishedPostTitle(post, mark.host)
+                      : '#${mark.postId}'),
               subtitle: [
                 kind.label,
                 mark.host,
                 if (mark.nsfw) 'NSFW',
               ].join(' · '),
               icon: Icons.image_outlined,
-              cover: (metadata?.thumbnailUrl ?? '').trim().isEmpty
+              cover: coverUrl == null || coverUrl.isEmpty
                   ? null
-                  : CoverImage(
-                      image: NoteImage.url(metadata!.thumbnailUrl!.trim()),
-                      interactive: false,
+                  : Image.network(
+                      coverUrl,
+                      headers: mediaHttpHeaders(coverUrl),
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, _, _) => const Center(
+                        child: Icon(Icons.broken_image_outlined, size: 64),
+                      ),
                     ),
-              open: metadata == null
-                  ? null
-                  : (context) async {
-                      if (mark.nsfw && !await passNsfwGate(context)) return;
-                      if (!context.mounted) return;
-                      await Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => ManualWorkEditorPage(
-                            repository: _studioRepository,
-                            existing: metadata,
-                          ),
-                        ),
-                      );
-                    },
+              // §149: the tile always opens — the resolved post
+              // in the gallery detail, the manual editor when a
+              // manual entry lends the metadata, or an honest
+              // message when the source could not be read.
+              open: (context) async {
+                if (mark.nsfw && !await passNsfwGate(context)) return;
+                if (!context.mounted) return;
+                if (post != null) {
+                  final Identity? identity =
+                      identityByHost[publishedHostKey(mark.host)];
+                  if (identity == null) {
+                    await pushResolvedPostDetail(context, post);
+                    return;
+                  }
+                  final (
+                    TraitsClient traits,
+                    Client client,
+                  ) = await createClientForIdentity(
+                    identity: identity,
+                    storage: context.read<AppStorage>(),
+                    factory: context.read<ClientFactory>(),
+                    identities: context.read<IdentityClient>(),
+                  );
+                  try {
+                    if (!context.mounted) return;
+                    await pushResolvedPostDetail(
+                      context,
+                      post,
+                      clientOverride: client,
+                    );
+                  } finally {
+                    client.dispose();
+                    traits.dispose();
+                  }
+                  return;
+                }
+                if (metadata != null) {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ManualWorkEditorPage(
+                        repository: _studioRepository,
+                        existing: metadata,
+                      ),
+                    ),
+                  );
+                  return;
+                }
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Could not load post #${mark.postId} from '
+                      '${mark.host}. Check that source account and '
+                      'try again.',
+                    ),
+                  ),
+                );
+              },
             );
           }(),
       // A folder assigned by post id before the manual entry
@@ -1618,12 +1820,18 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                       label: widget.label,
                       itemId: item.id,
                       compact: true,
+                      onOpen: item.open,
                     )
                   else
                     PopupMenuButton<String>(
                       tooltip: 'Organize item',
                       onSelected: (value) => _itemAction(item, value),
                       itemBuilder: (context) => [
+                        if (item.open != null)
+                          const PopupMenuItem(
+                            value: 'open',
+                            child: Text('Open'),
+                          ),
                         PopupMenuItem(
                           value: 'up',
                           enabled: index > 0,
@@ -1660,6 +1868,9 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
   Future<void> _itemAction(_SectionFolderItem item, String value) async {
     final String itemId = item.folderItemId ?? item.id;
     switch (value) {
+      case 'open':
+        await item.open?.call(context);
+        _refreshItems();
       case 'up':
         await SectionFoldersStore.moveItemInFolder(
           folderId: widget.parentId!,

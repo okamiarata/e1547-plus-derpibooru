@@ -84,7 +84,7 @@ void main() {
     FutureOr<bool> Function() isSettled,
   ) async {
     await tester.runAsync(() async {
-      for (int i = 0; i < 60; i++) {
+      for (int i = 0; i < 180; i++) {
         await tester.pump(const Duration(milliseconds: 50));
         await Future<void>.delayed(const Duration(milliseconds: 100));
         if (await isSettled()) break;
@@ -97,7 +97,14 @@ void main() {
     await tester.pumpWidget(wrap(const LoreWikiPage()));
     await pumpUntil(
       tester,
-      () => find.text('The Old Forest').evaluate().isNotEmpty,
+      () => find.text('WikiFur article').evaluate().isNotEmpty,
+    );
+    // §150 segmented row is taller: the oldest card can sit
+    // below the fold in the lazy list.
+    await tester.scrollUntilVisible(
+      find.text('The Old Forest'),
+      200,
+      scrollable: find.byType(Scrollable).last,
     );
   }
 
@@ -147,9 +154,14 @@ void main() {
   testWidgets('lore page lists entries as cards', (tester) async {
     await pumpPage(tester);
     expect(find.text('The Old Forest'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Fandom page'),
+      -200,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('WikiFur article'), findsOneWidget);
     expect(find.text('Fandom page'), findsOneWidget);
-    // Each source label appears twice: once as a filter chip,
+    // Each source label appears twice: once in the segmented filter,
     // once on its entry's card.
     expect(find.text('Local'), findsWidgets);
     expect(find.text('Imported'), findsWidgets);
@@ -158,7 +170,14 @@ void main() {
 
   testWidgets('source filter shows only imported entries', (tester) async {
     await pumpPage(tester);
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Imported'));
+    await tester.scrollUntilVisible(
+      find.text('Fandom page'),
+      -200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(
+      find.widgetWithText(SegmentedButton<LoreSource?>, 'Imported'),
+    );
     await tester.pump();
     expect(find.text('WikiFur article'), findsOneWidget);
     expect(find.text('The Old Forest'), findsNothing);

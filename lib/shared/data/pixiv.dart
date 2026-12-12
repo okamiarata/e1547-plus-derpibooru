@@ -1454,8 +1454,17 @@ PixivSearchQuery pixivSearchQuery(String tags, {bool r18Only = false}) {
 /// load in parallel and paint progressively.
 Future<void> _pixivFamilyTail = Future<void>.value();
 
-Future<T> pixivFamilyGate<T>(Future<T> Function() run) {
-  final Future<T> result = _pixivFamilyTail.then((_) => run());
+/// §151: every gated read has a deadline. A hung WebView
+/// fallback (FANBOX Follows, §137) used to block the queue
+/// forever, so search and Recommended — which worked before
+/// — spun endlessly behind it. On timeout the caller gets
+/// an honest error and the queue moves on; the underlying
+/// read may still finish in the background, harmlessly.
+Future<T> pixivFamilyGate<T>(
+  Future<T> Function() run, {
+  Duration timeout = const Duration(seconds: 45),
+}) {
+  final Future<T> result = _pixivFamilyTail.then((_) => run()).timeout(timeout);
   _pixivFamilyTail = result.then<void>((_) {}, onError: (_) {});
   return result;
 }

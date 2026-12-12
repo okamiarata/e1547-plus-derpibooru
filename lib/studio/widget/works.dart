@@ -285,27 +285,24 @@ class _WorksPageState extends State<WorksPage> {
                                 setState(() => _query = value),
                           ),
                           const SizedBox(height: 8),
-                          HorizontalWheelScrollView(
-                            child: Row(
-                              children: [
-                                ChoiceChip(
-                                  label: const Text('All'),
-                                  selected: _statusFilter == null,
-                                  onSelected: (_) =>
-                                      setState(() => _statusFilter = null),
+                          CategorySegmentedButton<StudioWorkStatus?>(
+                            segments: [
+                              (
+                                value: null,
+                                label: 'All',
+                                icon: Icons.select_all,
+                              ),
+                              for (final StudioWorkStatus status
+                                  in StudioWorkStatus.values)
+                                (
+                                  value: status,
+                                  label: status.label,
+                                  icon: Icons.assignment_outlined,
                                 ),
-                                for (final StudioWorkStatus status
-                                    in StudioWorkStatus.values) ...[
-                                  const SizedBox(width: 8),
-                                  ChoiceChip(
-                                    label: Text(status.label),
-                                    selected: _statusFilter == status,
-                                    onSelected: (_) =>
-                                        setState(() => _statusFilter = status),
-                                  ),
-                                ],
-                              ],
-                            ),
+                            ],
+                            selected: _statusFilter,
+                            onChanged: (value) =>
+                                setState(() => _statusFilter = value),
                           ),
                           const SizedBox(height: 8),
                           HorizontalWheelScrollView(

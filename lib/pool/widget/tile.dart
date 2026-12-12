@@ -168,10 +168,13 @@ class PoolCover extends StatelessWidget {
                 post: post,
                 child: PostImageWidget(
                   post: post,
-                  size: gridPostImageSize(post, PostImageSize.sample),
+                  // §145: sharp sample, decode capped by
+                  // cacheSize, thumbnail bridges the load.
+                  size: PostImageSize.sample,
                   fit: BoxFit.cover,
                   showProgress: false,
-                  withLowRes: false,
+                  withLowRes: postSampleIsFile(post),
+                  cacheSize: context.watch<ImageCacheSize?>()?.size,
                 ),
               ),
               Positioned(

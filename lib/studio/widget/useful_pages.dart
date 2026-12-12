@@ -108,24 +108,20 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (present.length > 1) ...[
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          ChoiceChip(
-                            label: const Text('All'),
-                            selected: _filter == null,
-                            onSelected: (_) => setState(() => _filter = null),
-                          ),
+                      CategorySegmentedButton<UsefulPageCategory?>(
+                        segments: [
+                          (value: null, label: 'All', icon: Icons.select_all),
                           for (final UsefulPageCategory category
                               in UsefulPageCategory.values)
                             if (present.contains(category))
-                              ChoiceChip(
-                                label: Text(category.label),
-                                selected: _filter == category,
-                                onSelected: (_) =>
-                                    setState(() => _filter = category),
+                              (
+                                value: category,
+                                label: category.label,
+                                icon: Icons.link,
                               ),
                         ],
+                        selected: _filter,
+                        onChanged: (value) => setState(() => _filter = value),
                       ),
                       const SizedBox(height: 8),
                     ],

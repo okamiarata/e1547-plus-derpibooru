@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
@@ -4242,6 +4243,25 @@ void main() {
       // Personal variants never retry as guest.
       expect(adapter.requests.length, 1);
     });
+  });
+
+  test('family gate deadline unblocks the queue (§151)', () async {
+    final Completer<void> hung = Completer<void>();
+    await expectLater(
+      pixivFamilyGate(
+        () => hung.future,
+        timeout: const Duration(milliseconds: 50),
+      ),
+      throwsA(isA<TimeoutException>()),
+    );
+    expect(
+      await pixivFamilyGate(
+        () async => 42,
+        timeout: const Duration(seconds: 5),
+      ),
+      42,
+    );
+    hung.complete();
   });
 }
 

@@ -470,6 +470,22 @@ void main() {
       await pumpPage(tester);
 
       expect(find.text('My Wiki'), findsNothing);
+      // §152: wikis live in the sources-style mini menu beside
+      // the search bar, not a chip bar.
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Wikis'));
+      await pumpPage(tester);
+      expect(find.text('All wikis'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Manage wikis'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.text('Manage wikis'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Add wiki'),
+        -200,
+        scrollable: find.byType(Scrollable).last,
+      );
       await tester.tap(find.text('Add wiki'));
       await pumpPage(tester);
 
@@ -498,19 +514,32 @@ void main() {
       await tester.tap(find.text('Add wiki').last);
       await pumpUntil(tester, () => find.text('My Wiki').evaluate().length > 1);
 
-      // The chip appears next to the built-ins.
       expect(find.text('My Wiki'), findsWidgets);
       await tester.tap(find.text('Done'));
       await pumpPage(tester);
+      // No chip bar: the added wiki shows in the mini menu.
+      expect(find.text('My Wiki'), findsNothing);
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Wikis'));
+      await pumpPage(tester);
+      await tester.scrollUntilVisible(
+        find.text('My Wiki'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
       expect(find.text('My Wiki'), findsOneWidget);
-
-      // Delete it from the same dialog, reopened.
-      await tester.tap(find.text('Add wiki').first);
+      await tester.scrollUntilVisible(
+        find.text('Manage wikis'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Manage wikis'));
       await pumpPage(tester);
       await tester.tap(find.byIcon(Icons.delete));
       await pumpPage(tester);
       await tester.tap(find.text('Done'));
-      await pumpUntil(tester, () => find.text('My Wiki').evaluate().isEmpty);
+      await pumpPage(tester);
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Wikis'));
+      await pumpPage(tester);
       expect(find.text('My Wiki'), findsNothing);
     });
   });

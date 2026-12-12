@@ -1148,32 +1148,26 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
           onSubmitted: (_) => _busy ? null : _search(),
         ),
         const SizedBox(height: 8),
-        HorizontalWheelScrollView(
-          child: Row(
-            children: [
-              ChoiceChip(
-                label: const Text('All'),
-                selected: _sourceFilter == null,
-                onSelected: (_) => setState(() => _sourceFilter = null),
+        CategorySegmentedButton<String?>(
+          segments: [
+            (value: null, label: 'All', icon: Icons.select_all),
+            for (final String source in const [
+              fimfictionSource,
+              deviantArtSource,
+              soFurrySource,
+              furAffinitySource,
+              wildDreamSource,
+              furrySearchEngineSource,
+              mlpFictionsSource,
+            ])
+              (
+                value: source,
+                label: fanficSourceLabel(source),
+                icon: Icons.menu_book_outlined,
               ),
-              for (final String source in const [
-                fimfictionSource,
-                deviantArtSource,
-                soFurrySource,
-                furAffinitySource,
-                wildDreamSource,
-                furrySearchEngineSource,
-                mlpFictionsSource,
-              ]) ...[
-                const SizedBox(width: 8),
-                ChoiceChip(
-                  label: Text(fanficSourceLabel(source)),
-                  selected: _sourceFilter == source,
-                  onSelected: (_) => setState(() => _sourceFilter = source),
-                ),
-              ],
-            ],
-          ),
+          ],
+          selected: _sourceFilter,
+          onChanged: (value) => setState(() => _sourceFilter = value),
         ),
         const SizedBox(height: 8),
         FilledButton.tonalIcon(

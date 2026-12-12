@@ -393,7 +393,7 @@ final List<RouterDrawerDestination> rootDestintations = [
   NamedRouterDrawerDestination(
     path: '/requests',
     name: 'Requests',
-    icon: const Icon(Icons.markunread_mailbox),
+    icon: const Icon(Icons.mark_email_unread_outlined),
     builder: (context) => const WorksPage(
       kinds: [
         StudioWorkKind.request,
@@ -408,7 +408,7 @@ final List<RouterDrawerDestination> rootDestintations = [
   NamedRouterDrawerDestination(
     path: '/projects',
     name: 'Projects',
-    icon: const Icon(Icons.folder),
+    icon: const Icon(Icons.assignment_outlined),
     builder: (context) =>
         const WorksPage(kinds: [StudioWorkKind.project], title: 'Projects'),
     group: _drawerCreatorGroup,

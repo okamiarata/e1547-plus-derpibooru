@@ -25,6 +25,9 @@ void main() {
     expect(getFaviconHost('https://anthro.art/'), 'anthro.art');
     expect(getFaviconHost('https://www.wilddream.net/'), 'wilddream.net');
     expect(getFaviconHost('https://db.fursuit.me/'), 'db.fursuit.me');
+    // BOOTH showed the generic globe (Okami, 2026-12-12 §146).
+    expect(getFaviconHost('https://booth.pm/'), 'booth.pm');
+    expect(getFaviconHost('https://shop.booth.pm/'), 'booth.pm');
     // Agreed Custom Hosts resolve to bundled favicons too
     // (Tailspace showed the generic globe, 2026-12-08),
     // without becoming presets.

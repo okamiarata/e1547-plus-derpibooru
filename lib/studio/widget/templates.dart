@@ -415,21 +415,41 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
 /// The detail view of one template: all its images, its type,
 /// cost and currency, medium, software and materials, with the
 /// actions to start a request or a project from it.
+/// Opens a template's detail dialog (§149): folder and
+/// selection tiles open the same detail as the Templates
+/// page; Edit / New Request / New Project only appear when
+/// the caller wires them (the Templates page does).
+Future<void> showStudioTemplateDetail(
+  BuildContext context, {
+  required StudioTemplate template,
+  required StudioRepository repository,
+  VoidCallback? onEdit,
+  void Function(StudioWorkKind kind)? onUseAsWork,
+}) => showDialog<void>(
+  context: context,
+  builder: (context) => _TemplateDetailDialog(
+    template: template,
+    repository: repository,
+    onEdit: onEdit,
+    onUseAsWork: onUseAsWork,
+  ),
+);
+
 class _TemplateDetailDialog extends StatelessWidget {
   const _TemplateDetailDialog({
     required this.template,
     required this.repository,
-    required this.onEdit,
-    required this.onUseAsWork,
+    this.onEdit,
+    this.onUseAsWork,
   });
 
   final StudioTemplate template;
 
   final StudioRepository repository;
 
-  final VoidCallback onEdit;
+  final VoidCallback? onEdit;
 
-  final void Function(StudioWorkKind kind) onUseAsWork;
+  final void Function(StudioWorkKind kind)? onUseAsWork;
 
   @override
   Widget build(BuildContext context) {
@@ -503,23 +523,26 @@ class _TemplateDetailDialog extends StatelessWidget {
         ),
       ),
       actions: [
-        TextButton(onPressed: onEdit, child: const Text('Edit')),
-        FilledButton.tonalIcon(
-          onPressed: () {
-            Navigator.of(context).pop();
-            onUseAsWork(StudioWorkKind.request);
-          },
-          icon: const Icon(Icons.markunread_mailbox),
-          label: const Text('New Request'),
-        ),
-        FilledButton.tonalIcon(
-          onPressed: () {
-            Navigator.of(context).pop();
-            onUseAsWork(StudioWorkKind.project);
-          },
-          icon: const Icon(Icons.folder),
-          label: const Text('New Project'),
-        ),
+        if (onEdit != null)
+          TextButton(onPressed: onEdit, child: const Text('Edit')),
+        if (onUseAsWork != null) ...[
+          FilledButton.tonalIcon(
+            onPressed: () {
+              Navigator.of(context).pop();
+              onUseAsWork!(StudioWorkKind.request);
+            },
+            icon: const Icon(Icons.markunread_mailbox),
+            label: const Text('New Request'),
+          ),
+          FilledButton.tonalIcon(
+            onPressed: () {
+              Navigator.of(context).pop();
+              onUseAsWork!(StudioWorkKind.project);
+            },
+            icon: const Icon(Icons.folder),
+            label: const Text('New Project'),
+          ),
+        ],
       ],
     );
   }

@@ -58,6 +58,7 @@ const Set<String> faviconHosts = {
   'gumroad.com',
   'etsy.com',
   'fanbox.cc',
+  'booth.pm',
   'fiverr.com',
   'itch.io',
   'ko-fi.com',

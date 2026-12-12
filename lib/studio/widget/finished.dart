@@ -234,35 +234,26 @@ class _FinishedPageState extends State<FinishedPage> {
                         context,
                       ).padding.add(defaultActionListPadding),
                       children: [
-                        HorizontalWheelScrollView(
-                          child: Row(
-                            children: [
-                              ChoiceChip(
-                                label: const Text('All'),
-                                selected: _filter == _FinishedFilter.all,
-                                onSelected: (_) => setState(
-                                  () => _filter = _FinishedFilter.all,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              ChoiceChip(
-                                label: const Text('Unpublished'),
-                                selected:
-                                    _filter == _FinishedFilter.unpublished,
-                                onSelected: (_) => setState(
-                                  () => _filter = _FinishedFilter.unpublished,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              ChoiceChip(
-                                label: const Text('Published'),
-                                selected: _filter == _FinishedFilter.published,
-                                onSelected: (_) => setState(
-                                  () => _filter = _FinishedFilter.published,
-                                ),
-                              ),
-                            ],
-                          ),
+                        CategorySegmentedButton<_FinishedFilter>(
+                          segments: const [
+                            (
+                              value: _FinishedFilter.all,
+                              label: 'All',
+                              icon: Icons.select_all,
+                            ),
+                            (
+                              value: _FinishedFilter.unpublished,
+                              label: 'Unpublished',
+                              icon: Icons.visibility_off_outlined,
+                            ),
+                            (
+                              value: _FinishedFilter.published,
+                              label: 'Published',
+                              icon: Icons.publish,
+                            ),
+                          ],
+                          selected: _filter,
+                          onChanged: (value) => setState(() => _filter = value),
                         ),
                         const SizedBox(height: 8),
                         const Text(

@@ -336,94 +336,125 @@ class _StoriesPageState extends State<StoriesPage> {
                                 setState(() => _query = value),
                           ),
                           const SizedBox(height: 8),
+                          // §150: All/Local/Imported segmented on
+                          // its own row; status/rating/mark chips
+                          // below keep the normal style.
+                          CategorySegmentedButton<_StorySourceFilter>(
+                            segments: const [
+                              (
+                                value: _StorySourceFilter.all,
+                                label: 'All',
+                                icon: Icons.select_all,
+                              ),
+                              (
+                                value: _StorySourceFilter.local,
+                                label: 'Local',
+                                icon: Icons.folder_outlined,
+                              ),
+                              (
+                                value: _StorySourceFilter.imported,
+                                label: 'Imported',
+                                icon: Icons.download_outlined,
+                              ),
+                            ],
+                            selected: _sourceFilter,
+                            onChanged: (value) =>
+                                setState(() => _sourceFilter = value),
+                          ),
+                          const SizedBox(height: 8),
+                          // §150: each category line below the
+                          // other, so none hides off-screen.
                           ListenableBuilder(
                             listenable: nsfwHiddenSwitch,
-                            builder: (context, _) => HorizontalWheelScrollView(
-                              child: Row(
-                                children: [
-                                  for (final _StorySourceFilter filter
-                                      in _StorySourceFilter.values) ...[
-                                    if (filter != _StorySourceFilter.all)
-                                      const SizedBox(width: 8),
-                                    ChoiceChip(
-                                      label: Text(switch (filter) {
-                                        _StorySourceFilter.all => 'All',
-                                        _StorySourceFilter.local => 'Local',
-                                        _StorySourceFilter.imported =>
-                                          'Imported',
-                                      }),
-                                      selected: _sourceFilter == filter,
-                                      onSelected: (_) => setState(
-                                        () => _sourceFilter = filter,
-                                      ),
-                                    ),
-                                  ],
-                                  const SizedBox(width: 16),
-                                  for (final _StoryStatusFilter filter
-                                      in _StoryStatusFilter.values) ...[
-                                    if (filter != _StoryStatusFilter.all)
-                                      const SizedBox(width: 8),
-                                    ChoiceChip(
-                                      label: Text(switch (filter) {
-                                        _StoryStatusFilter.all => 'All',
-                                        _StoryStatusFilter.finished =>
-                                          'Finished',
-                                        _StoryStatusFilter.unfinished =>
-                                          'Unfinished',
-                                      }),
-                                      selected: _statusFilter == filter,
-                                      onSelected: (_) => setState(
-                                        () => _statusFilter = filter,
-                                      ),
-                                    ),
-                                  ],
-                                  const SizedBox(width: 16),
-                                  for (final _StoryRatingFilter filter
-                                      in _StoryRatingFilter.values)
-                                    if (!nsfwHiddenSwitch.value ||
-                                        filter != _StoryRatingFilter.nsfw) ...[
-                                      if (filter != _StoryRatingFilter.all)
-                                        const SizedBox(width: 8),
-                                      ChoiceChip(
-                                        label: Text(switch (filter) {
-                                          _StoryRatingFilter.all => 'All',
-                                          _StoryRatingFilter.sfw => 'SFW',
-                                          _StoryRatingFilter.nsfw => 'NSFW',
-                                        }),
-                                        selected: _ratingFilter == filter,
-                                        onSelected: (_) async {
-                                          if (filter ==
-                                                  _StoryRatingFilter.nsfw &&
-                                              !await passNsfwGate(context)) {
-                                            return;
-                                          }
-                                          setState(
-                                            () => _ratingFilter = filter,
-                                          );
-                                        },
-                                      ),
+                            builder: (context, _) => Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                HorizontalWheelScrollView(
+                                  child: Row(
+                                    children: [
+                                      for (final _StoryStatusFilter filter
+                                          in _StoryStatusFilter.values) ...[
+                                        if (filter != _StoryStatusFilter.all)
+                                          const SizedBox(width: 8),
+                                        ChoiceChip(
+                                          label: Text(switch (filter) {
+                                            _StoryStatusFilter.all => 'All',
+                                            _StoryStatusFilter.finished =>
+                                              'Finished',
+                                            _StoryStatusFilter.unfinished =>
+                                              'Unfinished',
+                                          }),
+                                          selected: _statusFilter == filter,
+                                          onSelected: (_) => setState(
+                                            () => _statusFilter = filter,
+                                          ),
+                                        ),
+                                      ],
                                     ],
-                                  const SizedBox(width: 16),
-                                  for (final _StoryMarkFilter filter
-                                      in _StoryMarkFilter.values) ...[
-                                    if (filter != _StoryMarkFilter.all)
-                                      const SizedBox(width: 8),
-                                    ChoiceChip(
-                                      label: Text(switch (filter) {
-                                        _StoryMarkFilter.all => 'All',
-                                        _StoryMarkFilter.favorites =>
-                                          'Favorites',
-                                        _StoryMarkFilter.read => 'Read',
-                                        _StoryMarkFilter.watchLater =>
-                                          'Watch Later',
-                                      }),
-                                      selected: _markFilter == filter,
-                                      onSelected: (_) =>
-                                          setState(() => _markFilter = filter),
-                                    ),
-                                  ],
-                                ],
-                              ),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                HorizontalWheelScrollView(
+                                  child: Row(
+                                    children: [
+                                      for (final _StoryRatingFilter filter
+                                          in _StoryRatingFilter.values)
+                                        if (!nsfwHiddenSwitch.value ||
+                                            filter !=
+                                                _StoryRatingFilter.nsfw) ...[
+                                          if (filter != _StoryRatingFilter.all)
+                                            const SizedBox(width: 8),
+                                          ChoiceChip(
+                                            label: Text(switch (filter) {
+                                              _StoryRatingFilter.all => 'All',
+                                              _StoryRatingFilter.sfw => 'SFW',
+                                              _StoryRatingFilter.nsfw => 'NSFW',
+                                            }),
+                                            selected: _ratingFilter == filter,
+                                            onSelected: (_) async {
+                                              if (filter ==
+                                                      _StoryRatingFilter.nsfw &&
+                                                  !await passNsfwGate(
+                                                    context,
+                                                  )) {
+                                                return;
+                                              }
+                                              setState(
+                                                () => _ratingFilter = filter,
+                                              );
+                                            },
+                                          ),
+                                        ],
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                HorizontalWheelScrollView(
+                                  child: Row(
+                                    children: [
+                                      for (final _StoryMarkFilter filter
+                                          in _StoryMarkFilter.values) ...[
+                                        if (filter != _StoryMarkFilter.all)
+                                          const SizedBox(width: 8),
+                                        ChoiceChip(
+                                          label: Text(switch (filter) {
+                                            _StoryMarkFilter.all => 'All',
+                                            _StoryMarkFilter.favorites =>
+                                              'Favorites',
+                                            _StoryMarkFilter.read => 'Read',
+                                            _StoryMarkFilter.watchLater =>
+                                              'Watch Later',
+                                          }),
+                                          selected: _markFilter == filter,
+                                          onSelected: (_) => setState(
+                                            () => _markFilter = filter,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                           const SizedBox(height: 8),

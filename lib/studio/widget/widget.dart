@@ -32,6 +32,7 @@ export 'gallery.dart';
 export 'history.dart';
 export 'image.dart';
 export 'inline_links.dart';
+export 'category_segmented.dart';
 export 'lore.dart';
 export 'manual_editor.dart';
 export 'manual_viewer.dart';

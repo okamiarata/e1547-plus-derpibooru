@@ -522,6 +522,8 @@ class NewSubmissionsSource {
   Future<NewSubmissionsLoad> fetchPage(
     int page, {
     bool addToFeedOnly = false,
+    void Function(NewSubmissionsLoad load)? onPartial,
+    Duration sourceTimeout = const Duration(seconds: 25),
   }) async {
     final List<TagSubscription> all = addToFeedOnly
         ? await subscriptions.addToFeed()
@@ -544,6 +546,29 @@ class NewSubmissionsSource {
     final TagPostsFetcher fetch = fetcher ?? _defaultFetcher;
     final List<SourcedPost> posts = [];
     final Map<String, String> errors = {};
+
+    NewSubmissionsLoad snapshot() {
+      final Set<String> seen = {};
+      final List<SourcedPost> merged =
+          [
+            for (final SourcedPost item in posts)
+              if (seen.add('${item.identity.host}:${item.post.id}')) item,
+          ]..sort((a, b) {
+            final int byDate = b.post.createdAt.compareTo(a.post.createdAt);
+            if (byDate != 0) return byDate;
+            final int byId = b.post.id.compareTo(a.post.id);
+            if (byId != 0) return byId;
+            return a.identity.host.compareTo(b.identity.host);
+          });
+      return NewSubmissionsLoad(
+        posts: merged,
+        errors: Map<String, String>.of(errors),
+      );
+    }
+
+    // §153: each source has a deadline and paints as it
+    // lands — one hung source used to keep the whole page
+    // on the spinner, hiding every source that had loaded.
     await Future.wait(
       tagsByIdentity.entries.map((entry) async {
         final Identity identity = byId[entry.key]!;
@@ -552,27 +577,21 @@ class NewSubmissionsSource {
             identity: identity,
             tags: entry.value,
             page: page,
-          );
+          ).timeout(sourceTimeout);
           for (final Post post in fetched) {
             posts.add((post: post, identity: identity));
           }
+        } on TimeoutException {
+          errors[linkToDisplay(identity.host)] =
+              'Took too long to answer. Check your connection '
+              'and try again.';
         } on Object catch (error) {
           errors[linkToDisplay(identity.host)] = error.toString();
         }
+        onPartial?.call(snapshot());
       }),
     );
-    final Set<String> seen = {};
-    posts.retainWhere(
-      (item) => seen.add('${item.identity.host}:${item.post.id}'),
-    );
-    posts.sort((a, b) {
-      final int byDate = b.post.createdAt.compareTo(a.post.createdAt);
-      if (byDate != 0) return byDate;
-      final int byId = b.post.id.compareTo(a.post.id);
-      if (byId != 0) return byId;
-      return a.identity.host.compareTo(b.identity.host);
-    });
-    return NewSubmissionsLoad(posts: posts, errors: errors);
+    return snapshot();
   }
 
   /// Whether any subscribed tag has its toggle ON: the main

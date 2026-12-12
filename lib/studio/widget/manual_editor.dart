@@ -287,6 +287,18 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
   String? _comicPickKey;
   bool _comicOptionsLoaded = false;
 
+  /// §147: folders of this work's own section (Artworks for an
+  /// artwork, …), offered next to Add to comic — Edit work only
+  /// offered comics, never the folders of its section.
+  List<SectionFolder> _folders = const [];
+  String? _folderPickId;
+  bool _foldersLoaded = false;
+
+  List<SectionFolder> get _sectionFolders => [
+    for (final SectionFolder folder in _folders)
+      if (folder.section == publishedFolderSection(_kind)) folder,
+  ];
+
   /// The stored FurAffinity session cookies, for the resolutions
   /// that need them (see [furAffinitySessionCookie]); null when
   /// there is no FA session or the load fails.
@@ -310,6 +322,23 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
         setState(() => _depicted = characters);
       });
     }
+    SectionFoldersStore.all().then((folders) {
+      if (!mounted) return;
+      setState(() {
+        _folders = folders;
+        _foldersLoaded = true;
+        if (existing?.id != null) {
+          _folderPickId = folders
+              .where(
+                (folder) =>
+                    folder.section == publishedFolderSection(_kind) &&
+                    folder.itemIds.contains('${existing!.id}'),
+              )
+              .firstOrNull
+              ?.id;
+        }
+      });
+    });
     widget.comicLinkOptions?.call(existing?.id).then((options) {
       if (!mounted) return;
       setState(() {
@@ -370,6 +399,17 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
       _requesterContactName = contact.name;
       _requesterController.text = contact.name;
     });
+  }
+
+  int _folderDepth(SectionFolder folder) {
+    int depth = 0;
+    String? parent = folder.parentId;
+    final Set<String> seen = {};
+    while (parent != null && seen.add(parent)) {
+      depth++;
+      parent = _folders.where((f) => f.id == parent).firstOrNull?.parentId;
+    }
+    return depth;
   }
 
   Future<void> _pickUploadDate() async {
@@ -532,14 +572,23 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
       if (_imageRemoved && _localFileName != null) {
         await widget.repository.deleteLocalManualFile(_localFileName);
       }
-      if (existing == null && mounted) {
-        await chooseImportFolder(
-          context,
-          section: publishedFolderSection(_kind),
-          label: _kind.label,
-          itemId: '$id',
-        );
-      }
+      // §147: the Folder selector in the form is the folder
+      // choice (root = the section itself), for new and edited
+      // works alike; recategorizing drops the old section's
+      // filing instead of leaving the work in both.
+      final String folderSection = publishedFolderSection(_kind);
+      await SectionFoldersStore.removePublishedItem(
+        '$id',
+        exceptSection: folderSection,
+      );
+      await SectionFoldersStore.assignItem(
+        section: folderSection,
+        itemId: '$id',
+        folderId: _sectionFolders.any((f) => f.id == _folderPickId)
+            ? _folderPickId
+            : null,
+        moveExisting: true,
+      );
       if (widget.onComicLinkSaved != null && _comicOptionsLoaded) {
         await widget.onComicLinkSaved!(
           id,
@@ -670,7 +719,12 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                 CreatorCategoryDropdown(
                   value: _kind,
                   outlined: true,
-                  onChanged: (value) => setState(() => _kind = value),
+                  onChanged: (value) => setState(() {
+                    _kind = value;
+                    if (!_sectionFolders.any((f) => f.id == _folderPickId)) {
+                      _folderPickId = null;
+                    }
+                  }),
                 ),
                 const SizedBox(height: 16),
                 // §143: every Creator section accepts image,
@@ -751,6 +805,34 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                   controlAffinity: ListTileControlAffinity.leading,
                   contentPadding: EdgeInsets.zero,
                 ),
+                DropdownButtonFormField<String?>(
+                  key: ValueKey<String>(
+                    'folder-${publishedFolderSection(_kind)}-$_foldersLoaded',
+                  ),
+                  initialValue:
+                      _sectionFolders.any((f) => f.id == _folderPickId)
+                      ? _folderPickId
+                      : null,
+                  decoration: InputDecoration(
+                    labelText: 'Folder (${_kind.label})',
+                    border: const OutlineInputBorder(),
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      child: Text('Not in a folder'),
+                    ),
+                    for (final SectionFolder folder in _sectionFolders)
+                      DropdownMenuItem<String?>(
+                        value: folder.id,
+                        child: Text(
+                          '${'  ' * _folderDepth(folder)}${folder.title}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) => setState(() => _folderPickId = value),
+                ),
+                const SizedBox(height: 16),
                 if (widget.comicLinkOptions != null) ...[
                   DropdownButtonFormField<String?>(
                     key: ValueKey<bool>(_comicOptionsLoaded),

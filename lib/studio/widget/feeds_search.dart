@@ -63,10 +63,19 @@ class FeedsSearchPage extends StatefulWidget {
   State<FeedsSearchPage> createState() => _FeedsSearchPageState();
 }
 
-class _FeedsSearchPageState extends State<FeedsSearchPage> {
+class _FeedsSearchPageState extends State<FeedsSearchPage>
+    with SingleTickerProviderStateMixin {
   final TextEditingController _searchController = TextEditingController();
 
   String _query = '';
+
+  late final TabController _tabs = TabController(
+    length: 3,
+    vsync: this,
+    initialIndex: widget.initialTab.index,
+  )..addListener(() => setState(() {}));
+
+  final GlobalKey<_WikiTabState> _wikiTabKey = GlobalKey<_WikiTabState>();
 
   @override
   void didChangeDependencies() {
@@ -83,68 +92,89 @@ class _FeedsSearchPageState extends State<FeedsSearchPage> {
 
   @override
   void dispose() {
+    _tabs.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 3,
-      initialIndex: widget.initialTab.index,
-      child: Scaffold(
-        appBar: const TransparentAppBar(
-          child: DefaultAppBar(title: Text('Search feeds')),
-        ),
-        // The drawer is what opens the menu (and the mode switcher
-        // lives in it): without it the hamburger button never shows
-        // on this first route and the menu is unreachable.
-        drawer: const RouterDrawer(),
-        body: LimitedWidthLayout.builder(
-          builder: (context) => Column(
-            children: [
-              // The tabs live in the body, not the app bar:
-              // DefaultAppBar has no bottom slot.
-              const TabBar(
-                tabs: [
-                  Tab(text: 'Feed items'),
-                  Tab(text: 'Wikis'),
-                  Tab(text: 'Fanfics'),
+    return Scaffold(
+      appBar: const TransparentAppBar(
+        child: DefaultAppBar(title: Text('Search feeds')),
+      ),
+      // The drawer is what opens the menu (and the mode switcher
+      // lives in it): without it the hamburger button never shows
+      // on this first route and the menu is unreachable.
+      drawer: const RouterDrawer(),
+      body: LimitedWidthLayout.builder(
+        builder: (context) => Column(
+          children: [
+            // The tabs live in the body, not the app bar:
+            // DefaultAppBar has no bottom slot.
+            TabBar(
+              controller: _tabs,
+              tabs: const [
+                Tab(text: 'Feed items'),
+                Tab(text: 'Wikis'),
+                Tab(text: 'Fanfics'),
+              ],
+            ),
+            Padding(
+              padding: LimitedWidthLayout.of(
+                context,
+              ).padding.add(defaultActionListPadding),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        hintText:
+                            'Search feed items and wikis, or paste a fanfic URL',
+                        border: OutlineInputBorder(),
+                      ),
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (value) =>
+                          setState(() => _query = value.trim()),
+                      onChanged: (value) {
+                        // Clearing the field clears the results.
+                        if (value.trim().isEmpty && _query.isNotEmpty) {
+                          setState(() => _query = '');
+                        }
+                      },
+                    ),
+                  ),
+                  // §152: the wiki picker is a sources-style
+                  // button beside the search bar, not the giant
+                  // chip bar under it.
+                  if (_tabs.index == FeedsSearchTab.wikis.index) ...[
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.menu_book_outlined),
+                      label: const Text('Wikis'),
+                      onPressed: () => _wikiTabKey.currentState?.showWikiMenu(),
+                    ),
+                  ],
                 ],
               ),
-              Padding(
-                padding: LimitedWidthLayout.of(
-                  context,
-                ).padding.add(defaultActionListPadding),
-                child: TextField(
-                  controller: _searchController,
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search),
-                    hintText:
-                        'Search feed items and wikis, or paste a fanfic URL',
-                    border: OutlineInputBorder(),
+            ),
+            Expanded(
+              child: TabBarView(
+                controller: _tabs,
+                children: [
+                  _FeedItemsTab(query: _query, client: widget.feedClient),
+                  _WikiTab(
+                    key: _wikiTabKey,
+                    query: _query,
+                    client: widget.wikiClient,
                   ),
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (value) => setState(() => _query = value.trim()),
-                  onChanged: (value) {
-                    // Clearing the field clears the results.
-                    if (value.trim().isEmpty && _query.isNotEmpty) {
-                      setState(() => _query = '');
-                    }
-                  },
-                ),
+                  FanficsTab(query: _query, client: widget.fanficClient),
+                ],
               ),
-              Expanded(
-                child: TabBarView(
-                  children: [
-                    _FeedItemsTab(query: _query, client: widget.feedClient),
-                    _WikiTab(query: _query, client: widget.wikiClient),
-                    FanficsTab(query: _query, client: widget.fanficClient),
-                  ],
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -315,7 +345,7 @@ class _FeedItemsTabState extends State<_FeedItemsTab> {
 }
 
 class _WikiTab extends StatefulWidget {
-  const _WikiTab({required this.query, this.client});
+  const _WikiTab({super.key, required this.query, this.client});
 
   final String query;
 
@@ -466,59 +496,75 @@ class _WikiTabState extends State<_WikiTab> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Padding(
-          padding: LimitedWidthLayout.of(
-            context,
-          ).padding.add(defaultActionListPadding),
-          child: HorizontalWheelScrollView(
-            child: Row(
-              children: [
-                ChoiceChip(
-                  label: const Text('All wikis'),
-                  selected: _wiki == null,
-                  onSelected: (_) {
-                    setState(() => _wiki = null);
-                    _search();
-                  },
-                ),
-                // Adding and removing wikis lives here, next to
-                // the chips (not in the manage page — the chips
-                // are where the wikis are picked).
-                ActionChip(
-                  avatar: const Icon(Icons.add, size: 18),
-                  label: const Text('Add wiki'),
-                  onPressed: () async {
-                    final bool? changed = await showDialog<bool>(
-                      context: context,
-                      builder: (context) => const _ManageWikisDialog(),
-                    );
-                    if (changed == true) _reloadCustomWikis();
-                  },
-                ),
-                const SizedBox(width: 8),
-                for (final WikiSite wiki in _allWikis) ...[
-                  ChoiceChip(
-                    label: Text(wiki.name),
-                    selected: _wiki == wiki,
-                    onSelected: (_) {
-                      setState(() => _wiki = wiki);
-                      _search();
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                ],
-              ],
-            ),
+  /// §152: mini sources-style menu for the wikis — All
+  /// wikis plus every wiki with its favicon and check, then
+  /// Add wiki (like Add sources) and Manage wikis for the
+  /// manually added ones.
+  Future<void> showWikiMenu() async {
+    final WikiSite? selected = _wiki;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => SourceMenuSheet(
+        title: 'Wikis',
+        children: [
+          SourceMenuTile(
+            leading: const Icon(Icons.select_all),
+            title: 'All wikis',
+            subtitle: 'Search every wiki',
+            selected: selected == null,
+            onTap: () {
+              Navigator.of(sheetContext).pop();
+              setState(() => _wiki = null);
+              _search();
+            },
           ),
-        ),
-        Expanded(child: _resultsView()),
-      ],
+          for (final WikiSite wiki in _allWikis)
+            SourceMenuTile(
+              leading: SiteFavicon(url: wiki.articleUrl, size: 26),
+              title: wiki.name,
+              subtitle: Uri.tryParse(wiki.articleUrl)?.host,
+              selected: selected == wiki,
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                setState(() => _wiki = wiki);
+                _search();
+              },
+            ),
+          const Divider(),
+          SourceMenuTile(
+            leading: const Icon(Icons.add),
+            title: 'Add wiki',
+            onTap: () {
+              Navigator.of(sheetContext).pop();
+              _manageWikis();
+            },
+          ),
+          SourceMenuTile(
+            leading: const Icon(Icons.manage_accounts),
+            title: 'Manage wikis',
+            subtitle: 'Wikis added manually',
+            onTap: () {
+              Navigator.of(sheetContext).pop();
+              _manageWikis();
+            },
+          ),
+        ],
+      ),
     );
   }
+
+  Future<void> _manageWikis() async {
+    final bool? changed = await showDialog<bool>(
+      context: context,
+      builder: (context) => const _ManageWikisDialog(),
+    );
+    if (changed == true) _reloadCustomWikis();
+  }
+
+  @override
+  Widget build(BuildContext context) => _resultsView();
 
   Widget _resultsView() {
     if (widget.query.isEmpty) {

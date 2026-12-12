@@ -851,6 +851,85 @@ class StudioRepository {
     _bump();
   }
 
+  /// Local rename overrides on one host (§148), keyed by
+  /// post id: the name shown in Creator instead of the
+  /// imported one (Bluesky posts have no title). Local only;
+  /// the source is never touched.
+  Future<Map<int, String>> allPublishedTitles(String host) async {
+    final List<String> variants = _markHostVariants(host);
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM studio_published_titles_table '
+          'WHERE host IN (?, ?)',
+          variables: [
+            Variable.withString(variants[0]),
+            Variable.withString(variants[1]),
+          ],
+        )
+        .get();
+    final Map<int, String> titles = {};
+    for (final String variant in variants.reversed) {
+      for (final QueryRow row in rows) {
+        if (row.data['host'] != variant) continue;
+        final String title = (row.data['title'] as String? ?? '').trim();
+        if (title.isNotEmpty) titles[row.data['post_id'] as int] = title;
+      }
+    }
+    return titles;
+  }
+
+  /// Every local rename override (§148), keyed
+  /// `canonicalHost:postId` for folder resolution.
+  Future<Map<String, String>> allPublishedTitleOverrides() async {
+    final List<QueryRow> rows = await database
+        .customSelect('SELECT * FROM studio_published_titles_table')
+        .get();
+    final Map<String, String> titles = {};
+    for (final QueryRow row in rows) {
+      final String host = row.data['host'] as String? ?? '';
+      final String title = (row.data['title'] as String? ?? '').trim();
+      if (title.isEmpty) continue;
+      final String key = '${_canonicalMarkHost(host)}:${row.data['post_id']}';
+      if (!titles.containsKey(key) || host == _canonicalMarkHost(host)) {
+        titles[key] = title;
+      }
+    }
+    return titles;
+  }
+
+  /// Sets (or, with null/empty, clears) the local rename of
+  /// one source post (§148). Independent of its category
+  /// mark, so an unmarked upload can be renamed too.
+  Future<void> setPublishedTitle(String host, int postId, String? title) async {
+    final String canonical = _canonicalMarkHost(host);
+    final String trimmed = title?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      await database.customStatement(
+        'DELETE FROM studio_published_titles_table '
+        'WHERE host IN (?, ?) AND post_id = ?',
+        [canonical, 'www.$canonical', postId],
+      );
+    } else {
+      await database.customStatement(
+        'INSERT OR REPLACE INTO studio_published_titles_table '
+        '(host, post_id, title) VALUES (?, ?, ?)',
+        [canonical, postId, trimmed],
+      );
+      await database.customStatement(
+        'DELETE FROM studio_published_titles_table '
+        'WHERE host = ? AND post_id = ?',
+        ['www.$canonical', postId],
+      );
+    }
+    await _log(
+      action: 'renamed',
+      section: 'published',
+      target: '#$postId on $canonical',
+      detail: trimmed.isEmpty ? 'Imported name' : trimmed,
+    );
+    _bump();
+  }
+
   /// Removes a post's mark.
   Future<void> clearMark(String host, int postId) async {
     final List<String> variants = _markHostVariants(host);

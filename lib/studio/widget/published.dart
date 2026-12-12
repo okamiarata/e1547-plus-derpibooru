@@ -106,6 +106,78 @@ String publishedWorksSearchTags({
     ? '${uploaderSearchTag(host, username)} order:id_desc'
     : uploaderSearchTag(host, username);
 
+/// How the elements of a published section are arranged
+/// (§148): by date, newest first (the default, as the
+/// sources list them), or by name A–Z.
+enum PublishedSort { date, name }
+
+/// The work name shown on a source tile (§148), like a
+/// manual work's title: the first line of its description,
+/// or the `Post #id on host` fallback.
+String publishedPostTitle(Post post, String host) =>
+    manualTitleFromDescription(post.description, host: host, postId: post.id);
+
+/// `yyyy-MM-dd` in local time, or empty for the epoch
+/// placeholder some list adapters carry (FurAffinity).
+String publishedDateLabel(DateTime? date) {
+  if (date == null || date.millisecondsSinceEpoch == 0) return '';
+  final DateTime local = date.toLocal();
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${local.year}-${two(local.month)}-${two(local.day)}';
+}
+
+/// [posts] arranged by [sort] (§148), stable for ties: date
+/// is newest first, name is the tile title A–Z
+/// (case-insensitive), then newest first.
+List<Post> sortPublishedPosts(
+  List<Post> posts,
+  PublishedSort sort,
+  String host, {
+  Map<int, String> titles = const {},
+}) {
+  String titleOf(Post post) =>
+      titles[post.id] ?? publishedPostTitle(post, host);
+  final List<(int, Post)> indexed = [
+    for (int i = 0; i < posts.length; i++) (i, posts[i]),
+  ];
+  indexed.sort((a, b) {
+    if (sort == PublishedSort.name) {
+      final int byName = titleOf(
+        a.$2,
+      ).toLowerCase().compareTo(titleOf(b.$2).toLowerCase());
+      if (byName != 0) return byName;
+    }
+    final int byDate = b.$2.createdAt.compareTo(a.$2.createdAt);
+    return byDate != 0 ? byDate : a.$1.compareTo(b.$1);
+  });
+  return [for (final (_, Post post) in indexed) post];
+}
+
+/// Manual works arranged by [sort] (§148): date is the
+/// upload date (or when it was added) newest first, name is
+/// the title A–Z (case-insensitive), then newest first.
+List<ManualPublishedWork> sortManualPublished(
+  List<ManualPublishedWork> entries,
+  PublishedSort sort,
+) {
+  DateTime dateOf(ManualPublishedWork entry) =>
+      entry.uploadDate ?? entry.createdAt;
+  final List<(int, ManualPublishedWork)> indexed = [
+    for (int i = 0; i < entries.length; i++) (i, entries[i]),
+  ];
+  indexed.sort((a, b) {
+    if (sort == PublishedSort.name) {
+      final int byName = a.$2.title.toLowerCase().compareTo(
+        b.$2.title.toLowerCase(),
+      );
+      if (byName != 0) return byName;
+    }
+    final int byDate = dateOf(b.$2).compareTo(dateOf(a.$2));
+    return byDate != 0 ? byDate : a.$1.compareTo(b.$1);
+  });
+  return [for (final (_, ManualPublishedWork entry) in indexed) entry];
+}
+
 /// Whether [host] is a source the published-works pages can list
 /// uploads from: Philomena, the Danbooru family, FurAffinity,
 /// Bluesky (the signed-in or guest author feed).
@@ -125,7 +197,7 @@ bool isPublishedWorksHost(String host) =>
 /// Canonical host key for published marks/manual resolution:
 /// identity hosts may carry `www.` (Pixiv's preset does), while
 /// publication-link parsers return the bare host.
-String _publishedHostKey(String host) {
+String publishedHostKey(String host) {
   String name = host.trim().toLowerCase();
   final Uri? uri = Uri.tryParse(name);
   if (uri != null && uri.host.isNotEmpty) {
@@ -157,7 +229,7 @@ bool publishedManualDuplicatesSourcePost({
 }) => manual.any(
   (entry) =>
       entry.postId == postId &&
-      _publishedHostKey(entry.host) == _publishedHostKey(host) &&
+      publishedHostKey(entry.host) == publishedHostKey(host) &&
       (kind == null || entry.kind == kind),
 );
 
@@ -181,6 +253,7 @@ IconData publishedWorkKindIcon(PublishedWorkKind? kind) => switch (kind) {
 typedef _PublishedWorksData = ({
   List<Identity> sections,
   Map<String, Map<int, PublishedWorkMark>> marks,
+  Map<String, Map<int, String>> titles,
   List<ManualPublishedWork> manual,
 });
 
@@ -189,7 +262,7 @@ typedef _PublishedWorksData = ({
 /// from every configured source. The caller owns both and must
 /// dispose them. Rotated Philomena session cookies are persisted
 /// back onto that identity, never onto the active one.
-Future<(TraitsClient traits, Client client)> _createClientForIdentity({
+Future<(TraitsClient traits, Client client)> createClientForIdentity({
   required Identity identity,
   required AppStorage storage,
   required ClientFactory factory,
@@ -307,6 +380,10 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
   /// sections and to the manual group, like [_filter].
   StudioMedium? _mediumFilter;
 
+  /// Element order in every section (§148): date (newest
+  /// first) or name (A–Z), manual and source alike.
+  PublishedSort _sort = PublishedSort.date;
+
   late Future<_PublishedWorksData> _dataFuture = _loadData();
 
   Future<_PublishedWorksData> _loadData() async {
@@ -320,13 +397,15 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
         )
         .toList();
     final Map<String, Map<int, PublishedWorkMark>> marks = {};
+    final Map<String, Map<int, String>> titles = {};
     for (final Identity identity in sections) {
-      final String host = _publishedHostKey(identity.host);
+      final String host = publishedHostKey(identity.host);
       marks[host] = await _repository.allMarkDetails(host);
+      titles[host] = await _repository.allPublishedTitles(host);
     }
     final List<ManualPublishedWork> manual = await _repository
         .allManualPublished();
-    return (sections: sections, marks: marks, manual: manual);
+    return (sections: sections, marks: marks, titles: titles, manual: manual);
   }
 
   @override
@@ -369,24 +448,25 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
       );
     } else {
       await _repository.setMark(host, post.id, kind);
+      // Recategorizing drops the filing of the previous
+      // section (§148, like a manual work §147); re-picking
+      // the same category keeps its folder.
+      final String itemId = publishedPostFolderItemId(host, post.id);
+      await SectionFoldersStore.removePublishedItem(
+        itemId,
+        exceptSection: publishedFolderSection(kind),
+      );
       // In Creator All, choosing a category also opens that
       // category's folder menu (§140); Root/cancel/no folders
       // sends it to the section normally.
       if (widget.kind == null && context.mounted) {
-        final String itemId = publishedPostFolderItemId(host, post.id);
-        await SectionFoldersStore.removePublishedItem(
-          itemId,
-          exceptSection: publishedFolderSection(kind),
+        await chooseImportFolder(
+          context,
+          section: publishedFolderSection(kind),
+          label: kind.label,
+          itemId: itemId,
+          moveExisting: true,
         );
-        if (context.mounted) {
-          await chooseImportFolder(
-            context,
-            section: publishedFolderSection(kind),
-            label: kind.label,
-            itemId: itemId,
-            moveExisting: true,
-          );
-        }
       }
     }
     _refreshData();
@@ -395,26 +475,6 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
   /// Flips a marked post's stored NSFW flag without touching its
   /// kind. Only ever called for a marked post (the menu disables
   /// the NSFW row for unmarked ones — see [_MarkBadge]).
-  Future<void> _movePostToFolder(
-    BuildContext context,
-    String host,
-    Post post,
-    PublishedWorkKind kind,
-  ) => moveSectionItemToFolder(
-    context,
-    section: publishedFolderSection(kind),
-    label: kind.label,
-    itemId: publishedPostFolderItemId(host, post.id),
-  );
-
-  Future<void> _removePostFromFolder(
-    String host,
-    Post post,
-    PublishedWorkKind kind,
-  ) => removeSectionItemFromFolder(
-    section: publishedFolderSection(kind),
-    itemId: publishedPostFolderItemId(host, post.id),
-  );
 
   Future<void> _toggleMarkNsfw(String host, Post post) async {
     final PublishedWorkMark? mark = await _repository.getMark(host, post.id);
@@ -436,6 +496,14 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
     _refreshData();
   }
 
+  /// Local rename of a source work (§148): stored in the
+  /// app only, the source post is never touched. Null/empty
+  /// restores the imported name.
+  Future<void> _renamePost(String host, Post post, String? title) async {
+    await _repository.setPublishedTitle(host, post.id, title);
+    _refreshData();
+  }
+
   /// Resolves a post's title and thumbnail through the client of
   /// the identity on [host], when one is configured; `null` when
   /// no identity on that host exists (the caller then stores the
@@ -447,13 +515,13 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
     final _PublishedWorksData data = await _dataFuture;
     Identity? identity;
     for (final Identity candidate in data.sections) {
-      if (_publishedHostKey(candidate.host) == _publishedHostKey(host)) {
+      if (publishedHostKey(candidate.host) == publishedHostKey(host)) {
         identity = candidate;
         break;
       }
     }
     if (identity == null || !mounted) return null;
-    final (TraitsClient traits, Client client) = await _createClientForIdentity(
+    final (TraitsClient traits, Client client) = await createClientForIdentity(
       identity: identity,
       storage: context.read<AppStorage>(),
       factory: context.read<ClientFactory>(),
@@ -555,17 +623,20 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
               );
             }
             final _PublishedWorksData data = snapshot.data!;
-            final List<ManualPublishedWork> manual = data.manual
-                .where(
-                  (entry) =>
-                      _filter.matchesManual(entry.kind) &&
-                      studioMediumMatches(_mediumFilter, entry.medium) &&
-                      publishedWorkShown(
-                        hideNsfw: hideNsfw,
-                        isNsfw: entry.nsfw,
-                      ),
-                )
-                .toList();
+            final List<ManualPublishedWork> manual = sortManualPublished(
+              data.manual
+                  .where(
+                    (entry) =>
+                        _filter.matchesManual(entry.kind) &&
+                        studioMediumMatches(_mediumFilter, entry.medium) &&
+                        publishedWorkShown(
+                          hideNsfw: hideNsfw,
+                          isNsfw: entry.nsfw,
+                        ),
+                  )
+                  .toList(),
+              _sort,
+            );
             if (data.sections.isEmpty && data.manual.isEmpty) {
               return Center(
                 child: Padding(
@@ -612,6 +683,24 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              CategorySegmentedButton<PublishedSort>(
+                                segments: const [
+                                  (
+                                    value: PublishedSort.date,
+                                    label: 'Sort: Date',
+                                    icon: Icons.calendar_month,
+                                  ),
+                                  (
+                                    value: PublishedSort.name,
+                                    label: 'Sort: Name',
+                                    icon: Icons.sort_by_alpha,
+                                  ),
+                                ],
+                                selected: _sort,
+                                onChanged: (value) =>
+                                    setState(() => _sort = value),
+                              ),
+                              const SizedBox(height: 8),
                               HorizontalWheelScrollView(
                                 child: Row(
                                   children: [
@@ -683,38 +772,34 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                           identity: identity,
                           filter: _filter,
                           mediumFilter: _mediumFilter,
+                          sort: _sort,
                           hideNsfw: hideNsfw,
                           marks:
-                              data.marks[_publishedHostKey(identity.host)] ??
+                              data.marks[publishedHostKey(identity.host)] ?? {},
+                          titles:
+                              data.titles[publishedHostKey(identity.host)] ??
                               {},
                           manual: data.manual,
                           onMark: (post, kind) => _setMark(
                             context,
-                            _publishedHostKey(identity.host),
+                            publishedHostKey(identity.host),
                             post,
                             kind,
                           ),
                           onToggleNsfw: (post) => _toggleMarkNsfw(
-                            _publishedHostKey(identity.host),
+                            publishedHostKey(identity.host),
                             post,
                           ),
                           onMedium: (post, medium) => _setMarkMedium(
-                            _publishedHostKey(identity.host),
+                            publishedHostKey(identity.host),
                             post,
                             medium,
                           ),
-                          onMoveToFolder: (post, kind) => _movePostToFolder(
-                            context,
-                            _publishedHostKey(identity.host),
+                          onRename: (post, title) => _renamePost(
+                            publishedHostKey(identity.host),
                             post,
-                            kind,
+                            title,
                           ),
-                          onRemoveFromFolder: (post, kind) =>
-                              _removePostFromFolder(
-                                _publishedHostKey(identity.host),
-                                post,
-                                kind,
-                              ),
                           showKindLabel: widget.kind == null,
                         ),
                     ],
@@ -731,7 +816,7 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
 
 /// One source identity's uploads: a section header plus that
 /// identity's own paged uploader search, run through a client
-/// built for the identity (see [_createClientForIdentity]) so the
+/// built for the identity (see [createClientForIdentity]) so the
 /// grid does not depend on which source is active.
 ///
 /// The section's [PostPageQueryBuilder] returns slivers, so the
@@ -742,14 +827,15 @@ class _SourceSection extends StatefulWidget {
     required this.identity,
     required this.filter,
     required this.mediumFilter,
+    required this.sort,
     required this.hideNsfw,
     required this.marks,
+    required this.titles,
     required this.manual,
     required this.onMark,
     required this.onToggleNsfw,
     required this.onMedium,
-    required this.onMoveToFolder,
-    required this.onRemoveFromFolder,
+    required this.onRename,
     this.showKindLabel = false,
   });
 
@@ -760,11 +846,17 @@ class _SourceSection extends StatefulWidget {
   /// Medium chip filter (null = All), from the page.
   final StudioMedium? mediumFilter;
 
+  /// Element order (§148), from the page's sort chips.
+  final PublishedSort sort;
+
   /// Whether NSFW-flagged posts are hidden on this page (from
   /// Settings' `hideNsfwPublished`).
   final bool hideNsfw;
 
   final Map<int, PublishedWorkMark> marks;
+
+  /// Local rename overrides by post id (§148).
+  final Map<int, String> titles;
 
   /// Manual entries, for deduping source posts they already
   /// represent (§140).
@@ -776,9 +868,7 @@ class _SourceSection extends StatefulWidget {
 
   final void Function(Post post, StudioMedium? medium) onMedium;
 
-  final void Function(Post post, PublishedWorkKind kind) onMoveToFolder;
-
-  final void Function(Post post, PublishedWorkKind kind) onRemoveFromFolder;
+  final void Function(Post post, String? title) onRename;
 
   /// All section: each upload labels its assigned section,
   /// or "Unmarked" until one is picked from the badge menu.
@@ -812,7 +902,7 @@ class _SourceSectionState extends State<_SourceSection> {
   );
 
   Future<(TraitsClient, Client)> _createClient() async {
-    final (TraitsClient traits, Client client) = await _createClientForIdentity(
+    final (TraitsClient traits, Client client) = await createClientForIdentity(
       identity: widget.identity,
       storage: context.read<AppStorage>(),
       factory: context.read<ClientFactory>(),
@@ -837,7 +927,7 @@ class _SourceSectionState extends State<_SourceSection> {
 
   @override
   Widget build(BuildContext context) {
-    final String host = _publishedHostKey(widget.identity.host);
+    final String host = publishedHostKey(widget.identity.host);
     final String username = widget.identity.username!;
     final Widget header = SliverToBoxAdapter(
       child: Padding(
@@ -1026,13 +1116,15 @@ class _SourceSectionState extends State<_SourceSection> {
                           sliver: _PublishedGridSliver(
                             state: filtered,
                             fetchNextPage: query.getNextPage,
+                            host: host,
+                            sort: widget.sort,
                             marks: marks,
+                            titles: widget.titles,
                             showKindLabel: widget.showKindLabel,
                             onMark: widget.onMark,
                             onToggleNsfw: widget.onToggleNsfw,
                             onMedium: widget.onMedium,
-                            onMoveToFolder: widget.onMoveToFolder,
-                            onRemoveFromFolder: widget.onRemoveFromFolder,
+                            onRename: widget.onRename,
                           ),
                         ),
                       ],
@@ -1127,25 +1219,35 @@ String publishedErrorText(Object error) => switch (error) {
 };
 
 /// The user's posts grid, mirroring `PostGridSliver` but with a
-/// mark badge on every tile (tap it to pick the post's mark).
+/// mark badge and the ⋮ organize menu (§148) on every tile.
 class _PublishedGridSliver extends StatelessWidget {
   const _PublishedGridSliver({
     required this.state,
     required this.fetchNextPage,
+    required this.host,
+    required this.sort,
     required this.marks,
+    required this.titles,
     this.showKindLabel = false,
     required this.onMark,
     required this.onToggleNsfw,
     required this.onMedium,
-    required this.onMoveToFolder,
-    required this.onRemoveFromFolder,
+    required this.onRename,
   });
 
   final PagingState<int, Post> state;
 
   final VoidCallback fetchNextPage;
 
+  /// Canonical host of this source section, for the folder
+  /// item id of its posts (`post:host:id`, §140).
+  final String host;
+
+  final PublishedSort sort;
+
   final Map<int, PublishedWorkMark> marks;
+
+  final Map<int, String> titles;
 
   final bool showKindLabel;
 
@@ -1155,66 +1257,44 @@ class _PublishedGridSliver extends StatelessWidget {
 
   final void Function(Post post, StudioMedium? medium) onMedium;
 
-  final void Function(Post post, PublishedWorkKind kind) onMoveToFolder;
-
-  final void Function(Post post, PublishedWorkKind kind) onRemoveFromFolder;
+  final void Function(Post post, String? title) onRename;
 
   @override
   Widget build(BuildContext context) {
+    // §148: arrange every loaded post by the chosen sort;
+    // the next page, once loaded, joins the same order.
+    final List<Post> loaded = [
+      for (final List<Post> page in state.pages ?? const <List<Post>>[])
+        ...page,
+    ];
+    final PagingState<int, Post> sorted = loaded.isEmpty
+        ? state
+        : PagingState(
+            pages: [sortPublishedPosts(loaded, sort, host, titles: titles)],
+            keys: state.keys?.take(1).toList(),
+            error: state.error,
+            isLoading: state.isLoading,
+            hasNextPage: state.hasNextPage,
+          );
     Widget itemBuilder(context, Post post, int index) {
-      final PublishedWorkMark? mark = marks[post.id];
       return ImageCacheSizeProvider(
         size: TileLayout.of(context).tileSize * 2,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            PostTile(post: post),
-            if (!isSkeleton(context))
-              Positioned(
-                top: 4,
-                right: 4,
-                child: _MarkBadge(
-                  mark: mark?.kind,
-                  medium: mark?.medium,
-                  nsfw: effectivePublishedNsfw(mark: mark, rating: post.rating),
-                  onSelected: (kind) => onMark(post, kind),
-                  // An unmarked post has no stored flag to flip —
-                  // its NSFW state comes from its rating — so the
-                  // menu's NSFW row is disabled until it is
-                  // categorized.
-                  onToggleNsfw: mark == null ? null : () => onToggleNsfw(post),
-                  // Same for the medium: an unmarked post has no
-                  // stored medium to set.
-                  onMediumSelected: mark == null
-                      ? null
-                      : (medium) => onMedium(post, medium),
-                  onMoveToFolder: mark == null
-                      ? null
-                      : () => onMoveToFolder(post, mark.kind),
-                  onRemoveFromFolder: mark == null
-                      ? null
-                      : () => onRemoveFromFolder(post, mark.kind),
-                ),
-              ),
-            if (showKindLabel && !isSkeleton(context))
-              Positioned(
-                left: 4,
-                bottom: 4,
-                child: Chip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text(
-                    mark?.kind.label ?? 'Unmarked',
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                ),
-              ),
-          ],
+        child: _PublishedSourceTile(
+          host: host,
+          post: post,
+          mark: marks[post.id],
+          renamedTitle: titles[post.id],
+          showKindLabel: showKindLabel,
+          onMark: onMark,
+          onToggleNsfw: onToggleNsfw,
+          onMedium: onMedium,
+          onRename: onRename,
         ),
       );
     }
 
     return SliverSkeletonPaging<Post>(
-      state: state,
+      state: sorted,
       fetchNextPage: fetchNextPage,
       ghost: PostGhost.new,
       builder: (context, state, fetchNextPage) => PagedSliverGrid<int, Post>(
@@ -1240,6 +1320,343 @@ class _PublishedGridSliver extends StatelessWidget {
       ),
     );
   }
+}
+
+/// One source upload in a Creator section (§148): the post
+/// tile, its category badge at the top right and the ⋮
+/// organize menu below at the bottom right, like a Comics
+/// page card and the manual tile (§147) — Creator details /
+/// category, Move to… a folder of its own section, and Move
+/// up / Move down / Remove from folder while filed. The post
+/// enters the folder as itself (`post:host:id`, §140), never
+/// re-imported as a manual duplicate. An unmarked upload
+/// (Creator All) has no section yet, so Move to… opens the
+/// category menu first; picking a category there opens that
+/// category's folder menu (§140).
+class _PublishedSourceTile extends StatefulWidget {
+  const _PublishedSourceTile({
+    required this.host,
+    required this.post,
+    required this.mark,
+    required this.renamedTitle,
+    required this.showKindLabel,
+    required this.onMark,
+    required this.onToggleNsfw,
+    required this.onMedium,
+    required this.onRename,
+  });
+
+  final String host;
+  final Post post;
+  final PublishedWorkMark? mark;
+
+  /// Local rename override (§148), shown instead of the
+  /// imported name when set.
+  final String? renamedTitle;
+  final bool showKindLabel;
+  final void Function(Post post, PublishedWorkKind? kind) onMark;
+  final void Function(Post post) onToggleNsfw;
+  final void Function(Post post, StudioMedium? medium) onMedium;
+  final void Function(Post post, String? title) onRename;
+
+  @override
+  State<_PublishedSourceTile> createState() => _PublishedSourceTileState();
+}
+
+class _PublishedSourceTileState extends State<_PublishedSourceTile> {
+  final GlobalKey<PopupMenuButtonState<_MarkMenuAction>> _badgeKey =
+      GlobalKey<PopupMenuButtonState<_MarkMenuAction>>();
+
+  /// The folder of its section this post is filed in, if any.
+  String? _folderId;
+
+  String get _itemId => publishedPostFolderItemId(widget.host, widget.post.id);
+
+  @override
+  void initState() {
+    super.initState();
+    SectionFoldersStore.version.addListener(_refreshFolder);
+    _refreshFolder();
+  }
+
+  @override
+  void didUpdateWidget(_PublishedSourceTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.host != widget.host ||
+        oldWidget.post.id != widget.post.id ||
+        oldWidget.mark?.kind != widget.mark?.kind) {
+      _folderId = null;
+      _refreshFolder();
+    }
+  }
+
+  @override
+  void dispose() {
+    SectionFoldersStore.version.removeListener(_refreshFolder);
+    super.dispose();
+  }
+
+  Future<void> _refreshFolder() async {
+    final PublishedWorkKind? kind = widget.mark?.kind;
+    if (kind == null) {
+      if (_folderId != null && mounted) setState(() => _folderId = null);
+      return;
+    }
+    final String itemId = _itemId;
+    final String section = publishedFolderSection(kind);
+    final List<SectionFolder> folders = await SectionFoldersStore.all();
+    if (!mounted || itemId != _itemId || widget.mark?.kind != kind) return;
+    final String? folderId = folders
+        .where(
+          (folder) =>
+              folder.section == section && folder.itemIds.contains(itemId),
+        )
+        .firstOrNull
+        ?.id;
+    if (folderId != _folderId) setState(() => _folderId = folderId);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Post post = widget.post;
+    final PublishedWorkMark? mark = widget.mark;
+    if (isSkeleton(context)) return PostTile(post: post);
+    // The ⋮ sits below, above the optional post-info bar so
+    // it never covers the rating segment.
+    return ValueListenableBuilder<bool>(
+      valueListenable: context.read<Settings>().showPostInfo,
+      builder: (context, showPostInfo, _) {
+        final double bottom = showPostInfo ? 28 : 0;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            PostTile(post: post),
+            Positioned(
+              top: 4,
+              right: 4,
+              child: _MarkBadge(
+                menuKey: _badgeKey,
+                mark: mark?.kind,
+                medium: mark?.medium,
+                nsfw: effectivePublishedNsfw(mark: mark, rating: post.rating),
+                onSelected: (kind) => widget.onMark(post, kind),
+                // An unmarked post has no stored flag to flip —
+                // its NSFW state comes from its rating — so the
+                // menu's NSFW row is disabled until it is
+                // categorized.
+                onToggleNsfw: mark == null
+                    ? null
+                    : () => widget.onToggleNsfw(post),
+                // Same for the medium: an unmarked post has no
+                // stored medium to set.
+                onMediumSelected: mark == null
+                    ? null
+                    : (medium) => widget.onMedium(post, medium),
+                onMoveToFolder: mark == null
+                    ? null
+                    : () => moveSectionItemToFolder(
+                        context,
+                        section: publishedFolderSection(mark.kind),
+                        label: mark.kind.label,
+                        itemId: _itemId,
+                      ),
+                onRemoveFromFolder: mark == null
+                    ? null
+                    : () => removeSectionItemFromFolder(
+                        section: publishedFolderSection(mark.kind),
+                        itemId: _itemId,
+                      ),
+              ),
+            ),
+            // §148: name, source and date below, like a
+            // manual work's caption.
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: bottom,
+              child: IgnorePointer(
+                child: Container(
+                  color: Colors.black54,
+                  padding: const EdgeInsets.fromLTRB(8, 4, 40, 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        widget.renamedTitle ??
+                            publishedPostTitle(post, widget.host),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                      Text(
+                        [
+                          widget.host,
+                          if (publishedDateLabel(post.createdAt).isNotEmpty)
+                            publishedDateLabel(post.createdAt),
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (widget.showKindLabel)
+              Positioned(
+                left: 4,
+                bottom: bottom + 52,
+                child: Chip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(
+                    mark?.kind.label ?? 'Unmarked',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                ),
+              ),
+            // §148: the ⋮ below, like Comics/manual — source
+            // uploads organize into their section's folders
+            // without opening the post or the badge menu.
+            Positioned(
+              right: 0,
+              bottom: bottom,
+              child: Material(
+                color: Colors.black54,
+                child: PopupMenuButton<String>(
+                  tooltip: 'Organize item',
+                  icon: const Icon(Icons.more_vert, color: Colors.white),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                  onSelected: (value) async {
+                    switch (value) {
+                      case 'details':
+                        _badgeKey.currentState?.showButtonMenu();
+                      case 'rename':
+                        if (!context.mounted) return;
+                        final ({bool saved, String? title})? renamed =
+                            await showPublishedRenameDialog(
+                              context,
+                              current:
+                                  widget.renamedTitle ??
+                                  publishedPostTitle(post, widget.host),
+                              allowReset: widget.renamedTitle != null,
+                            );
+                        if (renamed != null && renamed.saved) {
+                          widget.onRename(post, renamed.title);
+                        }
+                      case 'up':
+                        await SectionFoldersStore.moveItemInFolder(
+                          folderId: _folderId!,
+                          itemId: _itemId,
+                          delta: -1,
+                        );
+                      case 'down':
+                        await SectionFoldersStore.moveItemInFolder(
+                          folderId: _folderId!,
+                          itemId: _itemId,
+                          delta: 1,
+                        );
+                      case 'move':
+                        if (mark == null) {
+                          // No section yet: categorize first,
+                          // which opens that category's folder
+                          // menu in Creator All (§140).
+                          _badgeKey.currentState?.showButtonMenu();
+                        } else if (context.mounted) {
+                          await moveSectionItemToFolder(
+                            context,
+                            section: publishedFolderSection(mark.kind),
+                            label: mark.kind.label,
+                            itemId: _itemId,
+                          );
+                        }
+                      case 'remove':
+                        if (mark != null) {
+                          await removeSectionItemFromFolder(
+                            section: publishedFolderSection(mark.kind),
+                            itemId: _itemId,
+                          );
+                        }
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    const PopupMenuItem(
+                      value: 'details',
+                      child: Text('Creator details / category'),
+                    ),
+                    const PopupMenuItem(value: 'rename', child: Text('Rename')),
+                    if (_folderId != null) ...[
+                      const PopupMenuItem(value: 'up', child: Text('Move up')),
+                      const PopupMenuItem(
+                        value: 'down',
+                        child: Text('Move down'),
+                      ),
+                    ],
+                    const PopupMenuItem(value: 'move', child: Text('Move to…')),
+                    if (_folderId != null)
+                      const PopupMenuItem(
+                        value: 'remove',
+                        child: Text('Remove from folder'),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Rename dialog for a Creator work (§148): edits the name
+/// shown in the app only — a source post is never touched.
+/// With [allowReset], Reset name clears the local override
+/// back to the imported name. Returns null on cancel.
+Future<({bool saved, String? title})?> showPublishedRenameDialog(
+  BuildContext context, {
+  required String current,
+  bool allowReset = false,
+}) {
+  final TextEditingController controller = TextEditingController(text: current);
+  return showDialog<({bool saved, String? title})>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Rename'),
+      content: TextField(
+        controller: controller,
+        autofocus: true,
+        decoration: const InputDecoration(labelText: 'Name'),
+        onSubmitted: (value) =>
+            Navigator.of(context).pop((saved: true, title: value)),
+      ),
+      actions: [
+        if (allowReset)
+          TextButton(
+            onPressed: () =>
+                Navigator.of(context).pop((saved: true, title: null)),
+            child: const Text('Reset name'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () =>
+              Navigator.of(context).pop((saved: true, title: controller.text)),
+          child: const Text('Save'),
+        ),
+      ],
+    ),
+  );
 }
 
 /// One choice in the [_MarkBadge] menu: pick a category, flip
@@ -1274,6 +1691,7 @@ class _MarkBadge extends StatelessWidget {
   const _MarkBadge({
     required this.mark,
     required this.onSelected,
+    this.menuKey,
     this.medium,
     this.nsfw = false,
     this.onToggleNsfw,
@@ -1282,6 +1700,10 @@ class _MarkBadge extends StatelessWidget {
     this.onRemoveFromFolder,
     this.allowUncategorized = true,
   });
+
+  /// Lets the tile's ⋮ menu (§148) open this badge menu for
+  /// its Creator details / category entry.
+  final GlobalKey<PopupMenuButtonState<_MarkMenuAction>>? menuKey;
 
   final PublishedWorkKind? mark;
 
@@ -1315,6 +1737,7 @@ class _MarkBadge extends StatelessWidget {
       color: Theme.of(context).colorScheme.surface.withAlpha(200),
       shape: const CircleBorder(),
       child: PopupMenuButton<_MarkMenuAction>(
+        key: menuKey,
         tooltip: 'Categorize ($current)',
         onSelected: (action) async {
           if (action.moveToFolder) {
@@ -1542,7 +1965,7 @@ class _MarkMenuRow extends StatelessWidget {
       children: [
         iconWidget ?? Icon(icon, size: 20),
         const SizedBox(width: 12),
-        Text(label),
+        Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
         if (selected) ...[
           const SizedBox(width: 12),
           const Icon(Icons.check, size: 20),
@@ -1740,6 +2163,40 @@ class ManualPublishedTile extends StatefulWidget {
 class _ManualPublishedTileState extends State<ManualPublishedTile> {
   bool _resolving = false;
 
+  /// §147: the folder of its own section this work is filed
+  /// in, if any — the ⋮ menu below (Comics pattern) offers
+  /// Move up / Move down / Remove only inside a folder.
+  String? _folderId;
+
+  @override
+  void initState() {
+    super.initState();
+    SectionFoldersStore.version.addListener(_refreshFolder);
+    _refreshFolder();
+  }
+
+  @override
+  void dispose() {
+    SectionFoldersStore.version.removeListener(_refreshFolder);
+    super.dispose();
+  }
+
+  Future<void> _refreshFolder() async {
+    final ManualPublishedWork entry = widget.entry;
+    if (entry.id == null) return;
+    final List<SectionFolder> folders = await SectionFoldersStore.all();
+    if (!mounted) return;
+    final String? folderId = folders
+        .where(
+          (folder) =>
+              folder.section == publishedFolderSection(entry.kind) &&
+              folder.itemIds.contains('${entry.id}'),
+        )
+        .firstOrNull
+        ?.id;
+    if (folderId != _folderId) setState(() => _folderId = folderId);
+  }
+
   /// The stored FurAffinity session cookies, for the resolutions
   /// that need them (see [furAffinitySessionCookie]); null when
   /// there is no FA session or the load fails.
@@ -1905,7 +2362,13 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
         },
       );
     }
-    final String subtitle = entry.isLocalFile ? 'Local file' : entry.host;
+    final String dateLabel = publishedDateLabel(
+      entry.uploadDate ?? entry.createdAt,
+    );
+    final String subtitle = [
+      entry.isLocalFile ? 'Local file' : entry.host,
+      if (dateLabel.isNotEmpty) dateLabel,
+    ].join(' · ');
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -1925,7 +2388,9 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
           child: IgnorePointer(
             child: Container(
               color: Colors.black54,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              // §147: room for the ⋮ organize menu at the
+              // bottom right, like a Comics page card.
+              padding: const EdgeInsets.fromLTRB(8, 4, 40, 4),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
@@ -1947,6 +2412,81 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
             ),
           ),
         ),
+        // §147: the ⋮ below, like Comics — Move to folder /
+        // Remove from folder without opening Edit work (the
+        // badge menu above keeps the same actions).
+        if (entry.id != null)
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: PopupMenuButton<String>(
+              tooltip: 'Organize item',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              onSelected: (value) async {
+                switch (value) {
+                  case 'details':
+                    await _edit();
+                  case 'rename':
+                    if (!context.mounted) return;
+                    final ({bool saved, String? title})? renamed =
+                        await showPublishedRenameDialog(
+                          context,
+                          current: entry.title,
+                        );
+                    if (renamed != null &&
+                        renamed.saved &&
+                        (renamed.title?.trim().isNotEmpty ?? false)) {
+                      await widget.repository.updateManualPublished(
+                        entry.copyWith(title: renamed.title!.trim()),
+                      );
+                    }
+                  case 'up':
+                    await SectionFoldersStore.moveItemInFolder(
+                      folderId: _folderId!,
+                      itemId: '${entry.id}',
+                      delta: -1,
+                    );
+                  case 'down':
+                    await SectionFoldersStore.moveItemInFolder(
+                      folderId: _folderId!,
+                      itemId: '${entry.id}',
+                      delta: 1,
+                    );
+                  case 'move':
+                    if (!context.mounted) return;
+                    await moveSectionItemToFolder(
+                      context,
+                      section: publishedFolderSection(entry.kind),
+                      label: entry.kind.label,
+                      itemId: '${entry.id}',
+                    );
+                  case 'remove':
+                    await removeSectionItemFromFolder(
+                      section: publishedFolderSection(entry.kind),
+                      itemId: '${entry.id}',
+                    );
+                }
+              },
+              itemBuilder: (context) => [
+                const PopupMenuItem(
+                  value: 'details',
+                  child: Text('Creator details / category'),
+                ),
+                const PopupMenuItem(value: 'rename', child: Text('Rename')),
+                if (_folderId != null) ...[
+                  const PopupMenuItem(value: 'up', child: Text('Move up')),
+                  const PopupMenuItem(value: 'down', child: Text('Move down')),
+                ],
+                const PopupMenuItem(value: 'move', child: Text('Move to…')),
+                if (_folderId != null)
+                  const PopupMenuItem(
+                    value: 'remove',
+                    child: Text('Remove from folder'),
+                  ),
+              ],
+            ),
+          ),
         Positioned(
           top: 4,
           left: 4,

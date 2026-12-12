@@ -81,9 +81,7 @@ class PostImageTile extends StatelessWidget {
   /// not only the corner badge.
   final bool prominentVideo;
 
-  /// Reader pages load exactly [size] (§141): the grid's
-  /// sample==file thumbnail downgrade must not turn a read
-  /// page into its preview.
+  /// Reader pages load exactly [size] (§141).
   final bool exactSize;
 
   @override
@@ -154,17 +152,14 @@ class PostImageTile extends StatelessWidget {
                             )
                           : PostImageWidget(
                               post: post,
-                              // §138: real thumbnail in grid
-                              // when sample is the full file.
-                              size: exactSize
-                                  ? (size ?? PostImageSize.sample)
-                                  : gridPostImageSize(
-                                      post,
-                                      size ?? PostImageSize.sample,
-                                    ),
+                              // §145: sample again (sharp,
+                              // decode capped by cacheSize);
+                              // the small thumbnail only
+                              // bridges while it loads.
+                              size: size ?? PostImageSize.sample,
                               fit: fit ?? BoxFit.cover,
                               showProgress: showProgress ?? false,
-                              withLowRes: withLowRes ?? false,
+                              withLowRes: withLowRes ?? postSampleIsFile(post),
                               cacheSize: context.watch<ImageCacheSize?>()?.size,
                             ),
                     ),

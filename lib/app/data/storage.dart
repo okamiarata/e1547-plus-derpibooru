@@ -738,6 +738,19 @@ ALTER TABLE studio_manual_published_table ADD COLUMN content_type TEXT NOT NULL 
 ALTER TABLE studio_manual_published_table ADD COLUMN cover TEXT;
 ''';
 
+/// Local rename of a source work (schema v36, §148): sources
+/// like Bluesky have no post title, so the imported name can
+/// be wrong; the override lives only in the app, keyed by
+/// host + post id, independent of its category mark.
+const String publishedTitlesV36Sql = '''
+CREATE TABLE IF NOT EXISTS studio_published_titles_table (
+  host TEXT NOT NULL,
+  post_id INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  PRIMARY KEY (host, post_id)
+);
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -756,7 +769,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 35;
+  int get schemaVersion => 36;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -788,6 +801,7 @@ class AppDatabase extends $AppDatabase {
         await customStatement(characterColumnsV32Sql);
         await customStatement(characterLinkedItemsV34Sql);
         await customStatement(manualContentTypeV35Sql);
+        await customStatement(publishedTitlesV36Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -958,6 +972,9 @@ CREATE TABLE IF NOT EXISTS feeds (
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
         }
+      }
+      if (from < 36) {
+        await customStatement(publishedTitlesV36Sql);
       }
       if (from < 35) {
         final List<QueryRow> columns = await customSelect(

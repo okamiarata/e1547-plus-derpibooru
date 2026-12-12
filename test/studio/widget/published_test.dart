@@ -19,6 +19,7 @@ import 'package:notified_preferences/notified_preferences.dart';
 
 import '../../_support/environment.dart';
 import '../../_support/harness.dart';
+import '../../_support/posts.dart';
 
 /// Round 22 published-works UI: the pure logic behind
 /// PublishedWorksPage — the per-host uploader search tag (the e621
@@ -569,6 +570,71 @@ void main() {
   /// resolves (browser fallback otherwise). No live reads: the
   /// picker is faked, link resolution answers from a fake Dio,
   /// the browser launch is recorded on the url_launcher channel.
+  group('published sort and caption (§148)', () {
+    Post post(int id, String title, DateTime date) =>
+        samplePost(id: id).copyWith(description: title, createdAt: date);
+
+    test('source posts sort by date newest first or name A–Z', () {
+      final List<Post> posts = [
+        post(1, 'chamito', DateTime.utc(2026, 1, 2)),
+        post(2, 'Alebrije', DateTime.utc(2026, 1, 3)),
+        post(3, 'beagle', DateTime.utc(2026, 1, 1)),
+      ];
+      expect(
+        sortPublishedPosts(
+          posts,
+          PublishedSort.date,
+          'bsky.app',
+        ).map((p) => p.id),
+        [2, 1, 3],
+      );
+      expect(
+        sortPublishedPosts(
+          posts,
+          PublishedSort.name,
+          'bsky.app',
+        ).map((p) => p.id),
+        [2, 3, 1],
+      );
+      expect(publishedPostTitle(posts.first, 'bsky.app'), 'chamito');
+      expect(
+        publishedPostTitle(samplePost(id: 9), 'bsky.app'),
+        'Post #9 on bsky.app',
+      );
+    });
+
+    test('manual works sort by upload date or name', () {
+      final List<ManualPublishedWork> entries = [
+        ManualPublishedWork(title: 'OwO', uploadDate: DateTime.utc(2026, 2, 1)),
+        ManualPublishedWork(
+          title: 'chamito',
+          uploadDate: DateTime.utc(2026, 2, 3),
+        ),
+        ManualPublishedWork(
+          title: 'Alebrije',
+          createdAt: DateTime.utc(2026, 2, 2),
+        ),
+      ];
+      expect(
+        sortManualPublished(entries, PublishedSort.date).map((e) => e.title),
+        ['chamito', 'Alebrije', 'OwO'],
+      );
+      expect(
+        sortManualPublished(entries, PublishedSort.name).map((e) => e.title),
+        ['Alebrije', 'chamito', 'OwO'],
+      );
+    });
+
+    test('date label is yyyy-MM-dd, empty for epoch', () {
+      expect(publishedDateLabel(DateTime(2026, 12, 5)), '2026-12-05');
+      expect(
+        publishedDateLabel(DateTime.fromMillisecondsSinceEpoch(0)),
+        isEmpty,
+      );
+      expect(publishedDateLabel(null), isEmpty);
+    });
+  });
+
   group('manual dialog pick-a-file and tile tap (phone fixes)', () {
     late TestEnvironment env;
     late AppStorage storage;
@@ -1125,6 +1191,158 @@ void main() {
 
       expect(find.text('e926.net — user_34'), findsOneWidget);
       expect(find.byType(PostTile), findsOneWidget);
+      await disposePage(tester);
+    });
+
+    testWidgets('source tile ⋮ below moves it to a folder (§148)', (
+      tester,
+    ) async {
+      // A marked source upload (not a manual work): the ⋮
+      // below, like Comics/manual, organizes it into a folder
+      // of its section as itself, with no manual duplicate.
+      final List<Identity> existing =
+          await tester.runAsync(() => identities.all()) ?? <Identity>[];
+      if (!existing.any((e) => e.username == 'user_34')) {
+        await identities.add(
+          const IdentityRequest(host: 'https://e926.net', username: 'user_34'),
+        );
+      }
+      env.fake.state.posts[0]['uploader_id'] = 3044;
+      await repository.setMark('e926.net', 1000, PublishedWorkKind.commission);
+      const SectionFolder first = SectionFolder(
+        id: 'commissions-source-first',
+        section: 'commissions',
+        title: 'Source first',
+      );
+      const SectionFolder target = SectionFolder(
+        id: 'commissions-source-target',
+        section: 'commissions',
+        title: 'Source target',
+      );
+      final String itemId = publishedPostFolderItemId('e926.net', 1000);
+      await tester.runAsync(() async {
+        await SectionFoldersStore.add(first);
+        await SectionFoldersStore.add(target);
+        await SectionFoldersStore.assignItems(
+          section: 'commissions',
+          itemIds: [itemId, 'other-item'],
+          folderId: first.id,
+        );
+      });
+      addTearDown(() async {
+        await SectionFoldersStore.remove(first.id);
+        await SectionFoldersStore.remove(target.id);
+      });
+
+      await tester.pumpWidget(wrapPage());
+      await env.settle(tester, animating: true);
+      await settleSections(
+        tester,
+        () => find.byTooltip('Organize item').evaluate().isNotEmpty,
+      );
+      // Sort chips live above the grid: check/tap them before
+      // scrolling down to the tile (the sliver unbuilds).
+      expect(find.text('Sort: Date'), findsOneWidget);
+      expect(find.text('Sort: Name'), findsOneWidget);
+      await tester.tap(find.text('Sort: Name'));
+      await env.settle(tester, animating: true);
+      await tester.scrollUntilVisible(
+        find.byTooltip('Organize item').first,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await env.settle(tester, animating: true);
+      // Caption below like a manual work: name, source, date.
+      expect(find.textContaining('e926.net · '), findsWidgets);
+      await tester.scrollUntilVisible(
+        find.byTooltip('Organize item').first,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await env.settle(tester, animating: true);
+      await tester.tap(find.byTooltip('Organize item').first);
+      await env.settle(tester, animating: true);
+      expect(find.text('Creator details / category'), findsOneWidget);
+      expect(find.text('Rename'), findsOneWidget);
+      expect(find.text('Move up'), findsOneWidget);
+      expect(find.text('Move down'), findsOneWidget);
+      expect(find.text('Move to…'), findsOneWidget);
+      expect(find.text('Remove from folder'), findsOneWidget);
+
+      // Rename is local only (§148): caption and stored
+      // override change, the source post does not.
+      await tester.tap(find.text('Rename'));
+      await env.settle(tester, animating: true);
+      await tester.enterText(find.byType(TextField), 'Chamito renamed');
+      await tester.tap(find.text('Save'));
+      await settleSections(
+        tester,
+        () =>
+            find.text('Chamito renamed').evaluate().isNotEmpty &&
+            find.byTooltip('Organize item').evaluate().isNotEmpty &&
+            find.byType(AlertDialog).evaluate().isEmpty,
+      );
+      expect(find.text('Chamito renamed'), findsOneWidget);
+      await tester.runAsync(() async {
+        expect(await repository.allPublishedTitles('e926.net'), {
+          1000: 'Chamito renamed',
+        });
+      });
+      await tester.scrollUntilVisible(
+        find.byTooltip('Organize item').first,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await env.settle(tester, animating: true);
+      await tester.tap(find.byTooltip('Organize item').first);
+      await env.settle(tester, animating: true);
+
+      // Creator details / category opens the badge menu.
+      await tester.tap(find.text('Creator details / category'));
+      await env.settle(tester, animating: true);
+      expect(find.text('Uncategorized'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await env.settle(tester, animating: true);
+
+      await tester.tap(find.byTooltip('Organize item').first);
+      await env.settle(tester, animating: true);
+      await tester.tap(find.text('Move down'));
+      await env.settle(tester, animating: true);
+      await tester.runAsync(() async {
+        expect((await SectionFoldersStore.byId(first.id))?.itemIds, [
+          'other-item',
+          itemId,
+        ]);
+      });
+
+      await tester.tap(find.byTooltip('Organize item').first);
+      await env.settle(tester, animating: true);
+      await tester.tap(find.text('Move to…'));
+      await env.settle(tester, animating: true);
+      await tester.tap(find.text('Source target').last);
+      await env.settle(tester, animating: true);
+      await tester.runAsync(() async {
+        expect((await SectionFoldersStore.byId(target.id))?.itemIds, [itemId]);
+        expect((await SectionFoldersStore.byId(first.id))?.itemIds, [
+          'other-item',
+        ]);
+        // No manual duplicate was created for the source post.
+        expect(
+          (await repository.allManualPublished()).where(
+            (entry) => entry.postId == 1000,
+          ),
+          isEmpty,
+        );
+      });
+
+      await tester.tap(find.byTooltip('Organize item').first);
+      await env.settle(tester, animating: true);
+      await tester.tap(find.text('Remove from folder'));
+      await env.settle(tester, animating: true);
+      await tester.runAsync(() async {
+        expect((await SectionFoldersStore.byId(target.id))?.itemIds, isEmpty);
+      });
+      await repository.setPublishedTitle('e926.net', 1000, null);
       await disposePage(tester);
     });
 

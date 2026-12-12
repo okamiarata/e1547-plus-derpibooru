@@ -656,6 +656,148 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     });
 
+    testWidgets('edit work offers folders of its own section (§147)', (
+      tester,
+    ) async {
+      const SectionFolder artworksFolder = SectionFolder(
+        id: 'artworks-edit-folder',
+        section: 'artworks',
+        title: 'Artworks folder',
+      );
+      const SectionFolder commissionsFolder = SectionFolder(
+        id: 'commissions-edit-folder',
+        section: 'commissions',
+        title: 'Commissions folder',
+      );
+      await tester.runAsync(() async {
+        await SectionFoldersStore.add(artworksFolder);
+        await SectionFoldersStore.add(commissionsFolder);
+      });
+      addTearDown(() async {
+        await SectionFoldersStore.remove(artworksFolder.id);
+        await SectionFoldersStore.remove(commissionsFolder.id);
+      });
+      final int entryId = (await tester.runAsync(
+        () => repository.insertManualPublished(
+          ManualPublishedWork(
+            title: 'Chamito',
+            tags: const ['oc'],
+            description: 'A work.',
+          ),
+        ),
+      ))!;
+      final ManualPublishedWork entry = (await tester
+          .runAsync<ManualPublishedWork?>(
+            () => repository.getManualPublished(entryId),
+          ))!;
+      await tester.pumpWidget(wrapEditor(existing: entry));
+      await pumpUntil(
+        tester,
+        () => find.text('Folder (Artwork)').evaluate().isNotEmpty,
+      );
+      await tester.ensureVisible(find.text('Folder (Artwork)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Not in a folder'));
+      await tester.pumpAndSettle();
+      expect(find.text('Artworks folder'), findsOneWidget);
+      expect(find.text('Commissions folder'), findsNothing);
+      await tester.tap(find.text('Artworks folder'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Save'));
+      await pumpUntil(tester, () => find.text('Edit work').evaluate().isEmpty);
+      await tester.runAsync(() async {
+        expect((await SectionFoldersStore.byId(artworksFolder.id))?.itemIds, [
+          '$entryId',
+        ]);
+        expect(
+          (await SectionFoldersStore.byId(commissionsFolder.id))?.itemIds,
+          isEmpty,
+        );
+      });
+    });
+
+    testWidgets('manual tile ⋮ below has Comics options (§147)', (
+      tester,
+    ) async {
+      final int entryId = (await tester.runAsync(
+        () => repository.insertManualPublished(
+          ManualPublishedWork(
+            title: 'Chamito',
+            tags: const ['oc'],
+            description: 'A work.',
+          ),
+        ),
+      ))!;
+      const SectionFolder folder = SectionFolder(
+        id: 'artworks-tile-folder',
+        section: 'artworks',
+        title: 'Tile folder',
+      );
+      await tester.runAsync(() async {
+        await SectionFoldersStore.add(folder);
+        await SectionFoldersStore.assignItems(
+          section: 'artworks',
+          itemIds: ['$entryId', 'other-item'],
+          folderId: folder.id,
+        );
+      });
+      addTearDown(() => SectionFoldersStore.remove(folder.id));
+      final ManualPublishedWork entry = (await tester
+          .runAsync<ManualPublishedWork?>(
+            () => repository.getManualPublished(entryId),
+          ))!;
+      await tester.pumpWidget(
+        env.app(
+          Material(
+            child: SizedBox(
+              width: 220,
+              height: 220,
+              child: ManualPublishedTile(entry: entry, repository: repository),
+            ),
+          ),
+          providers: [
+            ChangeNotifierProvider<RouterDrawerController>.value(
+              value: drawerController,
+            ),
+            Provider<AppStorage>.value(value: storage),
+          ],
+        ),
+      );
+      await pumpUntil(
+        tester,
+        () => find.byTooltip('Organize item').evaluate().isNotEmpty,
+      );
+      await tester.tap(find.byTooltip('Organize item'));
+      await tester.pumpAndSettle();
+      expect(find.text('Creator details / category'), findsOneWidget);
+      expect(find.text('Rename'), findsOneWidget);
+      expect(find.text('Move up'), findsOneWidget);
+      expect(find.text('Move down'), findsOneWidget);
+      expect(find.text('Move to…'), findsOneWidget);
+      expect(find.text('Remove from folder'), findsOneWidget);
+      await tester.tap(find.text('Rename'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Chamito renamed');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        expect(
+          (await repository.getManualPublished(entryId))?.title,
+          'Chamito renamed',
+        );
+      });
+      await tester.tap(find.byTooltip('Organize item'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Move down'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        expect((await SectionFoldersStore.byId(folder.id))?.itemIds, [
+          'other-item',
+          '$entryId',
+        ]);
+      });
+    });
+
     testWidgets('requester contact picker stores the contact', (tester) async {
       final int contactId = (await tester.runAsync(
         () => contacts.insert(

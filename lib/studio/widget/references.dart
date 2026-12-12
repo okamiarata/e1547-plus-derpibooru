@@ -1049,11 +1049,11 @@ Future<void> openLocalReferenceFile(
 /// Public so the manual published-works tile can open its
 /// resolved posts the same way instead of duplicating the route
 /// boilerplate.
-void pushResolvedPostDetail(
+Future<void> pushResolvedPostDetail(
   BuildContext context,
   Post post, {
   Client? clientOverride,
-}) {
+}) async {
   // A FurAffinity list partial resolved on the FurAffinity source
   // itself still needs its full submission fetch.
   final Client? client = context.read<Client?>();
@@ -1065,7 +1065,7 @@ void pushResolvedPostDetail(
   }
   final int? cacheSize = context.read<ImageCacheSize?>()?.size;
   final PostFilter? filter = context.read<PostFilter?>();
-  Navigator.of(context).push(
+  await Navigator.of(context).push(
     DismissRoute<void>(
       builder: (context) => ImageCacheSizeProvider(
         size: cacheSize,
@@ -1847,6 +1847,11 @@ class _VideoFirstFrame extends StatelessWidget {
 /// below. Edit lives here (and on long-press of the grid tile);
 /// saving an edit closes the viewer, back on the refreshed grid.
 /// URLs also get an open-original action.
+/// Shared resolver for reference post links (§149), cached by
+/// link so reopening the viewer never re-fetches.
+final PublicationLinkResolver _referenceLinkResolver =
+    PublicationLinkResolver();
+
 class ReferenceViewerPage extends StatelessWidget {
   const ReferenceViewerPage({
     super.key,
@@ -2007,6 +2012,58 @@ class ReferenceViewerPage extends StatelessWidget {
         fallback: SiteFavicon(url: reference.path, size: 96),
       );
     }
+    // §149: a reference saved from a post link stores the post
+    // page URL, not an image — resolve it like the tile does
+    // and show the post's cover (tap opens the post), instead
+    // of feeding the page URL to the image loader, which
+    // showed a broken image when opened from a folder.
+    if (parseCharacterPublicationLink(reference.path) != null) {
+      return FutureBuilder<PublicationLinkResolution>(
+        future: _referenceLinkResolver.resolve(reference.path),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return _loadingMedia(context);
+          }
+          final PublicationLinkResolution? resolution = snapshot.data;
+          if (resolution is PublicationLinkResolved) {
+            final String? cover = publicationPostCoverUrl(resolution.post);
+            if (cover != null) {
+              return InkWell(
+                onTap: () => pushResolvedPostDetail(context, resolution.post),
+                child: CachedNetworkImage(
+                  imageUrl: cover,
+                  httpHeaders: mediaHttpHeaders(cover),
+                  cacheManager: context.read<BaseCacheManager>(),
+                  fit: BoxFit.contain,
+                  placeholder: (context, url) => _loadingMedia(context),
+                  errorWidget: (context, url, error) =>
+                      _referenceMediaPlaceholder(
+                        context,
+                        Icons.image_not_supported,
+                      ),
+                ),
+              );
+            }
+          }
+          if (resolution is PublicationLinkFailed) {
+            return Card(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.image_not_supported, size: 64),
+                    const SizedBox(height: 12),
+                    Text(resolution.message, textAlign: TextAlign.center),
+                  ],
+                ),
+              ),
+            );
+          }
+          return _referenceMediaPlaceholder(context, Icons.image_not_supported);
+        },
+      );
+    }
     return InkWell(
       onTap: () => openMediaViewer(
         context,
@@ -2090,7 +2147,12 @@ class ReferenceViewerPage extends StatelessWidget {
         caption: reference.title,
         title: 'Image',
       ),
-      child: Image.file(file, fit: BoxFit.contain),
+      child: Image.file(
+        file,
+        fit: BoxFit.contain,
+        errorBuilder: (context, _, _) =>
+            _referenceMediaPlaceholder(context, Icons.image_not_supported),
+      ),
     );
   }
 }

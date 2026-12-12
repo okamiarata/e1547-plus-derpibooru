@@ -256,34 +256,28 @@ class _MaterialsPageState extends State<MaterialsPage> {
                           future: _categoriesFuture,
                           builder: (context, snapshot) {
                             final List<String> categories = snapshot.data ?? [];
-                            return HorizontalWheelScrollView(
-                              child: Row(
-                                children: [
-                                  ChoiceChip(
-                                    label: const Text('All categories'),
-                                    selected: _categoryFilter == null,
-                                    onSelected: (_) =>
-                                        setState(() => _categoryFilter = null),
+                            return CategorySegmentedButton<String?>(
+                              segments: [
+                                (
+                                  value: null,
+                                  label: 'All categories',
+                                  icon: Icons.select_all,
+                                ),
+                                (
+                                  value: '',
+                                  label: 'Uncategorized',
+                                  icon: Icons.label_off_outlined,
+                                ),
+                                for (final String category in categories)
+                                  (
+                                    value: category,
+                                    label: category,
+                                    icon: Icons.category_outlined,
                                   ),
-                                  const SizedBox(width: 8),
-                                  ChoiceChip(
-                                    label: const Text('Uncategorized'),
-                                    selected: _categoryFilter == '',
-                                    onSelected: (_) =>
-                                        setState(() => _categoryFilter = ''),
-                                  ),
-                                  for (final String category in categories) ...[
-                                    const SizedBox(width: 8),
-                                    ChoiceChip(
-                                      label: Text(category),
-                                      selected: _categoryFilter == category,
-                                      onSelected: (_) => setState(
-                                        () => _categoryFilter = category,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
+                              ],
+                              selected: _categoryFilter,
+                              onChanged: (value) =>
+                                  setState(() => _categoryFilter = value),
                             );
                           },
                         ),

@@ -342,27 +342,28 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
                                 setState(() => _query = value),
                           ),
                           const SizedBox(height: 8),
-                          HorizontalWheelScrollView(
-                            child: Row(
-                              children: [
-                                ChoiceChip(
-                                  label: const Text('All'),
-                                  selected: _sourceFilter == null,
-                                  onSelected: (_) =>
-                                      setState(() => _sourceFilter = null),
+                          CategorySegmentedButton<LoreSource?>(
+                            segments: [
+                              (
+                                value: null,
+                                label: 'All',
+                                icon: Icons.select_all,
+                              ),
+                              for (final LoreSource source in LoreSource.values)
+                                (
+                                  value: source,
+                                  label: source.label,
+                                  icon: switch (source) {
+                                    LoreSource.local => Icons.folder_outlined,
+                                    LoreSource.imported =>
+                                      Icons.download_outlined,
+                                    LoreSource.link => Icons.link,
+                                  },
                                 ),
-                                for (final LoreSource source
-                                    in LoreSource.values) ...[
-                                  const SizedBox(width: 8),
-                                  ChoiceChip(
-                                    label: Text(source.label),
-                                    selected: _sourceFilter == source,
-                                    onSelected: (_) =>
-                                        setState(() => _sourceFilter = source),
-                                  ),
-                                ],
-                              ],
-                            ),
+                            ],
+                            selected: _sourceFilter,
+                            onChanged: (value) =>
+                                setState(() => _sourceFilter = value),
                           ),
                           const SizedBox(height: 8),
                         ],
