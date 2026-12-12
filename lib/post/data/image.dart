@@ -6,6 +6,36 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 enum PostImageSize { preview, sample, file }
 
+/// Size a grid/pool tile actually loads (§138): sources
+/// with only a thumbnail and the full file (F-List
+/// charthumb/charimage) set sample = file, so the grid
+/// downloaded and decoded every full image and the app
+/// stuttered scrolling Gallery. The real thumbnail
+/// stands in; detail/reader keep sample/file as before.
+PostImageSize gridPostImageSize(PostSummary post, PostImageSize requested) {
+  if (requested == PostImageSize.sample &&
+      post.sample != null &&
+      post.sample == post.file &&
+      post.preview != null &&
+      post.preview != post.file) {
+    return PostImageSize.preview;
+  }
+  return requested;
+}
+
+/// Read-down tier for pool/Gallery pages (§141): sample is
+/// enough at display width; a cropped `-mini` sample (the
+/// Tailspace thumbnail) is not a page, so those keep file.
+/// Unlike the grid, sample == file stays sample: reading a
+/// page needs the real image, disk-cached and keep-alive.
+PostImageSize postComicReadDownSize(PostSummary post) {
+  final String? sample = post.sample;
+  if (sample == null || sample.contains('-mini')) {
+    return PostImageSize.file;
+  }
+  return PostImageSize.sample;
+}
+
 Future<void> preloadPostImage({
   required BuildContext context,
   required Post post,

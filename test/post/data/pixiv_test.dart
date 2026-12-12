@@ -3590,6 +3590,42 @@ void main() {
         fetchFanboxFollowing(dio: rejected, headers: headers),
         throwsA(isA<FanboxException>()),
       );
+      // §137: no stored FANBOXSESSID at all (the exact
+      // phone error after reconnecting) still reads
+      // through the signed-in hidden WebView.
+      websiteDocumentReader = ({required host, required url}) async =>
+          url == 'https://www.fanbox.cc/'
+          ? '<meta content="{&quot;isLoggedIn&quot;:true}">'
+          : '<pre>{"body":{"creators":[{"creatorId":"wv2",'
+                '"user":{"userId":"8","name":"WV2"},'
+                '"isFollowed":true}]}}</pre>';
+      final List<FanboxCreator> noCookie = await fetchFanboxFollowing(
+        dio: rejected,
+      );
+      expect(noCookie.single.creatorId, 'wv2');
+      // §137: jars merge across family identities, the
+      // FANBOX identity's cookie winning over a stale one
+      // on the Pixiv row.
+      final Map<String, String>? merged = mergedFanboxSessionHeaders([
+        (
+          host: 'https://www.pixiv.net',
+          headers: {'Cookie': 'FANBOXSESSID=stale; PHPSESSID=p'},
+        ),
+        (
+          host: 'https://www.fanbox.cc',
+          headers: {'Cookie': 'FANBOXSESSID=good'},
+        ),
+        (host: 'https://e621.net', headers: {'Cookie': 'FANBOXSESSID=foreign'}),
+      ]);
+      expect(merged?['Cookie'], contains('FANBOXSESSID=good'));
+      expect(merged?['Cookie'], isNot(contains('stale')));
+      expect(merged?['Cookie'], isNot(contains('foreign')));
+      // §137: a capture replaces only its own service.
+      expect(pixivFamilyServiceSessionCookieNames('fanbox'), {'FANBOXSESSID'});
+      expect(
+        pixivFamilyServiceSessionCookieNames('pixiv'),
+        isNot(contains('FANBOXSESSID')),
+      );
     });
 
     test('fanbox HAR: home/search/profile/post/like', () async {

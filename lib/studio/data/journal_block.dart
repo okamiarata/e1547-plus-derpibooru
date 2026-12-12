@@ -26,7 +26,11 @@ import 'package:flutter/foundation.dart';
 ///   shown together in a grid; each entry has the same payload
 ///   as an image block (`kind`, `value`, `caption`).
 /// - `table`: `{'rows': [[cell, ...], ...], 'hasHeader': bool,
-///   'cellSpans': [[[span, ...], ...], ...]?}` — a table; the
+///   'cellSpans': [[[span, ...], ...], ...]?,
+///   'cellBlocks': [[[block, ...], ...], ...]?}` — a table; the
+///   optional `cellBlocks` (§143) holds element blocks (image,
+///   post, character, link…) inside each cell, aligned with
+///   `rows`; nested tables are not stored.
 ///   first row is the header when `hasHeader` is true (a wiki
 ///   table with `<th>` cells, or a DText `[table]` whose first
 ///   row uses `[th]`), else a plain first row. Cell spans
@@ -40,6 +44,10 @@ import 'package:flutter/foundation.dart';
 /// - `reference`: `{'reference_id': int}` — a studio reference.
 /// - `context`: `{'lore_entry_id': int}` — a Lore/Wiki entry
 ///   this text refers to.
+/// - `folder`: `{'folder_id': String, 'section': String}` — a
+///   section folder (§142).
+/// - `comic`: `{'comic_id': String, 'scope': String}` — a
+///   Creator (`creator`) or Fiction (`fiction`) comic (§142).
 /// - `link`: `{'url': String, 'title': String?,
 ///   'description': String?}` — a link rendered as a card, not
 ///   bare text; `title` and `description` are the user's own
@@ -61,8 +69,10 @@ enum JournalBlockType {
   reference('Reference'),
   context('Context'),
   folder('Folder'),
+  comic('Comic'),
   link('Link'),
   video('Video'),
+  music('Music'),
   file('File');
 
   const JournalBlockType(this.label);
@@ -227,6 +237,7 @@ class JournalBlock {
     List<List<String>> rows, {
     bool hasHeader = true,
     List<List<List<JournalTextSpan>>>? cellSpans,
+    List<List<List<JournalBlock>>>? cellBlocks,
   }) {
     final bool hasLinkedCells =
         cellSpans != null &&
@@ -247,6 +258,23 @@ class JournalBlock {
               [
                 for (final List<JournalTextSpan> cell in row)
                   cell.map((span) => span.toJson()).toList(),
+              ],
+          ],
+        if (cellBlocks != null &&
+            cellBlocks.any(
+              (row) => row.any(
+                (cell) =>
+                    cell.any((block) => block.type != JournalBlockType.table),
+              ),
+            ))
+          'cellBlocks': [
+            for (final List<List<JournalBlock>> row in cellBlocks)
+              [
+                for (final List<JournalBlock> cell in row)
+                  [
+                    for (final JournalBlock block in cell)
+                      if (block.type != JournalBlockType.table) block.toJson(),
+                  ],
               ],
           ],
       },
@@ -280,6 +308,13 @@ class JournalBlock {
     data: {'folder_id': folderId, 'section': section},
   );
 
+  /// A Creator or Fiction comic (§142): [scope] is `'creator'`
+  /// or `'fiction'`, the same scope the Comics pages use.
+  factory JournalBlock.comic(String comicId, String scope) => JournalBlock(
+    type: JournalBlockType.comic,
+    data: {'comic_id': comicId, 'scope': scope},
+  );
+
   /// A link rendered as a card: [url] is the link, [title] and
   /// [description] are the user's own words for the card (the
   /// card falls back to the link's host when no title is given).
@@ -296,10 +331,17 @@ class JournalBlock {
     },
   );
 
-  /// A direct video file or embed page.
+  /// A video (§143): [kind] is where it comes from — `'url'`
+  /// (direct file or embed page), `'post'` (a gallery post
+  /// link) or `'file'` (a stored local file name). The hover
+  /// cover is [poster] with [posterKind] (`'url'` / `'post'` /
+  /// `'file'`, the NoteImage kinds); without one the renderer
+  /// detects it from the post or the page (YouTube thumbnail).
   factory JournalBlock.video({
     required String url,
+    String kind = 'url',
     String? poster,
+    String? posterKind,
     String? caption,
     List<JournalTextSpan>? captionSpans,
     String? referer,
@@ -307,10 +349,44 @@ class JournalBlock {
     type: JournalBlockType.video,
     data: {
       'url': url,
+      if (kind != 'url') 'kind': kind,
       if (poster != null && poster.isNotEmpty) 'poster': poster,
+      if (poster != null &&
+          poster.isNotEmpty &&
+          posterKind != null &&
+          posterKind != 'url')
+        'poster_kind': posterKind,
       if (caption != null) 'caption': caption,
       if (journalTextSpansToJson(captionSpans) != null)
         'captionSpans': journalTextSpansToJson(captionSpans),
+      if (referer != null && referer.isNotEmpty) 'referer': referer,
+    },
+  );
+
+  /// A music/audio block (§143), the audio twin of
+  /// [JournalBlock.video]: same source kinds and hover cover,
+  /// opened in the shared audio viewer.
+  factory JournalBlock.music({
+    required String url,
+    String kind = 'url',
+    String? title,
+    String? poster,
+    String? posterKind,
+    String? caption,
+    String? referer,
+  }) => JournalBlock(
+    type: JournalBlockType.music,
+    data: {
+      'url': url,
+      if (kind != 'url') 'kind': kind,
+      if (title != null && title.isNotEmpty) 'title': title,
+      if (poster != null && poster.isNotEmpty) 'poster': poster,
+      if (poster != null &&
+          poster.isNotEmpty &&
+          posterKind != null &&
+          posterKind != 'url')
+        'poster_kind': posterKind,
+      if (caption != null) 'caption': caption,
       if (referer != null && referer.isNotEmpty) 'referer': referer,
     },
   );
@@ -406,6 +482,36 @@ class JournalBlock {
     ];
   }
 
+  /// Element blocks per table cell (§143), aligned with
+  /// [tableRows]: image, post, character, link and the other
+  /// block kinds a cell can carry besides its text. Missing or
+  /// malformed cells read as no elements; nested tables are
+  /// dropped.
+  List<List<List<JournalBlock>>> get tableCellBlocks {
+    final List<List<String>> rows = tableRows;
+    final Object? raw = data['cellBlocks'];
+    return [
+      for (int r = 0; r < rows.length; r++)
+        [
+          for (int c = 0; c < rows[r].length; c++)
+            if (raw is List && r < raw.length && raw[r] is List)
+              () {
+                final List<dynamic> rawRow = raw[r] as List<dynamic>;
+                if (c >= rawRow.length || rawRow[c] is! List) {
+                  return const <JournalBlock>[];
+                }
+                return (rawRow[c] as List<dynamic>)
+                    .whereType<Map<String, dynamic>>()
+                    .map(JournalBlock.fromJson)
+                    .where((block) => block.type != JournalBlockType.table)
+                    .toList();
+              }()
+            else
+              const <JournalBlock>[],
+        ],
+    ];
+  }
+
   /// The kind of an image block (`'file'` / `'url'` / `'post'`).
   String get imageKind => data['kind'] as String? ?? 'url';
 
@@ -450,6 +556,15 @@ class JournalBlock {
   String? get videoCaption => data['caption'] as String?;
   String? get videoReferer => data['referer'] as String?;
 
+  /// Media source kind of a video/music block: `'url'`,
+  /// `'post'` or `'file'` (§143).
+  String get mediaKind => data['kind'] as String? ?? 'url';
+
+  /// Hover cover kind of a video/music block (NoteImage kinds).
+  String get mediaPosterKind => data['poster_kind'] as String? ?? 'url';
+
+  String? get musicTitle => data['title'] as String?;
+
   List<JournalTextSpan> get videoCaptionSpans {
     final List<JournalTextSpan> spans = journalTextSpansFromJson(
       data['captionSpans'],
@@ -474,6 +589,8 @@ class JournalBlock {
   int? get loreEntryId => data['lore_entry_id'] as int?;
   String? get folderId => data['folder_id'] as String?;
   String? get folderSection => data['section'] as String?;
+  String? get comicId => data['comic_id'] as String?;
+  String? get comicScope => data['scope'] as String?;
 
   /// The URL of a link block, if any.
   String? get linkUrl => data['url'] as String?;

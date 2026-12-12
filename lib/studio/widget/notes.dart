@@ -193,162 +193,179 @@ class _JournalPageState extends State<JournalPage> {
         tooltip: 'Add note or journal',
         child: const Icon(Icons.add),
       ),
-      body: LimitedWidthLayout.builder(
-        builder: (context) {
-          return Column(
-            children: [
-              Padding(
-                padding: LimitedWidthLayout.of(
-                  context,
-                ).padding.add(defaultActionListPadding),
-                child: Column(
+      body: Column(
+        children: [
+          SectionFoldersStrip(section: 'notes', label: 'Journal / Notes'),
+          Expanded(
+            child: LimitedWidthLayout.builder(
+              builder: (context) {
+                return Column(
                   children: [
-                    TextField(
-                      controller: _searchController,
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(Icons.search),
-                        hintText: 'Search title or text',
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (value) => setState(() => _query = value),
-                    ),
-                    const SizedBox(height: 8),
-                    HorizontalWheelScrollView(
-                      child: Row(
+                    Padding(
+                      padding: LimitedWidthLayout.of(
+                        context,
+                      ).padding.add(defaultActionListPadding),
+                      child: Column(
                         children: [
-                          ChoiceChip(
-                            label: const Text('All'),
-                            selected: _typeFilter == null,
-                            onSelected: (_) =>
-                                setState(() => _typeFilter = null),
-                          ),
-                          for (final StudioNoteType type
-                              in StudioNoteType.values) ...[
-                            const SizedBox(width: 8),
-                            ChoiceChip(
-                              label: Text(type.label),
-                              selected: _typeFilter == type,
-                              onSelected: (_) =>
-                                  setState(() => _typeFilter = type),
+                          TextField(
+                            controller: _searchController,
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.search),
+                              hintText: 'Search title or text',
+                              border: OutlineInputBorder(),
                             ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    FutureBuilder<List<StudioWork>>(
-                      future: _worksFuture,
-                      builder: (context, snapshot) {
-                        final List<StudioWork> works = snapshot.data ?? [];
-                        return HorizontalWheelScrollView(
-                          child: Row(
-                            children: [
-                              ChoiceChip(
-                                label: const Text('All works'),
-                                selected: _workFilter == null,
-                                onSelected: (_) =>
-                                    setState(() => _workFilter = null),
-                              ),
-                              for (final StudioWork work in works) ...[
-                                const SizedBox(width: 8),
-                                ChoiceChip(
-                                  label: Text(work.title),
-                                  selected: _workFilter == work.id,
-                                  onSelected: (_) =>
-                                      setState(() => _workFilter = work.id),
-                                ),
-                              ],
-                            ],
+                            onChanged: (value) =>
+                                setState(() => _query = value),
                           ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ValueListenableBuilder<int>(
-                  valueListenable: StudioRepository.version,
-                  builder: (context, _, _) => FutureBuilder<List<StudioNote>>(
-                    future: _notesFuture,
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState == ConnectionState.waiting) {
-                        return const Center(child: HexagonalLoadingIndicator());
-                      }
-                      if (snapshot.hasError) {
-                        return const IconMessage(
-                          icon: Icon(Icons.warning_amber),
-                          title: Text('Failed to load notes'),
-                        );
-                      }
-                      final List<StudioNote> notes = _filtered(
-                        snapshot.data ?? [],
-                      );
-                      if (notes.isEmpty) {
-                        return Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(32),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
+                          const SizedBox(height: 8),
+                          HorizontalWheelScrollView(
+                            child: Row(
                               children: [
-                                const Icon(Icons.note, size: 48),
-                                const SizedBox(height: 16),
-                                Text(
-                                  (snapshot.data ?? []).isEmpty
-                                      ? 'No notes yet'
-                                      : 'No notes match',
-                                  style: Theme.of(context).textTheme.titleLarge,
-                                  textAlign: TextAlign.center,
+                                ChoiceChip(
+                                  label: const Text('All'),
+                                  selected: _typeFilter == null,
+                                  onSelected: (_) =>
+                                      setState(() => _typeFilter = null),
                                 ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  (snapshot.data ?? []).isEmpty
-                                      ? 'Write down ideas and annotations, '
-                                            'and link them to a request or '
-                                            'a project.'
-                                      : 'Try a different search or filter.',
-                                  textAlign: TextAlign.center,
-                                ),
-                                if ((snapshot.data ?? []).isEmpty) ...[
-                                  const SizedBox(height: 16),
-                                  FilledButton.icon(
-                                    onPressed: _chooseTypeAndCreate,
-                                    icon: const Icon(Icons.add),
-                                    label: const Text('Add note or journal'),
+                                for (final StudioNoteType type
+                                    in StudioNoteType.values) ...[
+                                  const SizedBox(width: 8),
+                                  ChoiceChip(
+                                    label: Text(type.label),
+                                    selected: _typeFilter == type,
+                                    onSelected: (_) =>
+                                        setState(() => _typeFilter = type),
                                   ),
                                 ],
                               ],
                             ),
                           ),
-                        );
-                      }
-                      return ListView.builder(
-                        padding: LimitedWidthLayout.of(
-                          context,
-                        ).padding.add(defaultActionListPadding),
-                        itemCount: notes.length,
-                        itemBuilder: (context, index) {
-                          final StudioNote note = notes[index];
-                          if (note.isJournal) {
-                            return JournalEntryCard(
-                              note: note,
-                              onTap: () => _openJournal(note),
+                          const SizedBox(height: 8),
+                          FutureBuilder<List<StudioWork>>(
+                            future: _worksFuture,
+                            builder: (context, snapshot) {
+                              final List<StudioWork> works =
+                                  snapshot.data ?? [];
+                              return HorizontalWheelScrollView(
+                                child: Row(
+                                  children: [
+                                    ChoiceChip(
+                                      label: const Text('All works'),
+                                      selected: _workFilter == null,
+                                      onSelected: (_) =>
+                                          setState(() => _workFilter = null),
+                                    ),
+                                    for (final StudioWork work in works) ...[
+                                      const SizedBox(width: 8),
+                                      ChoiceChip(
+                                        label: Text(work.title),
+                                        selected: _workFilter == work.id,
+                                        onSelected: (_) => setState(
+                                          () => _workFilter = work.id,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: StudioRepository.version,
+                        builder: (context, _, _) => FutureBuilder<List<StudioNote>>(
+                          future: _notesFuture,
+                          builder: (context, snapshot) {
+                            if (snapshot.connectionState ==
+                                ConnectionState.waiting) {
+                              return const Center(
+                                child: HexagonalLoadingIndicator(),
+                              );
+                            }
+                            if (snapshot.hasError) {
+                              return const IconMessage(
+                                icon: Icon(Icons.warning_amber),
+                                title: Text('Failed to load notes'),
+                              );
+                            }
+                            final List<StudioNote> notes = _filtered(
+                              snapshot.data ?? [],
                             );
-                          }
-                          return NoteCard(
-                            note: note,
-                            onTap: () => _openEditor(note),
-                          );
-                        },
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
+                            if (notes.isEmpty) {
+                              return Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(32),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.note, size: 48),
+                                      const SizedBox(height: 16),
+                                      Text(
+                                        (snapshot.data ?? []).isEmpty
+                                            ? 'No notes yet'
+                                            : 'No notes match',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.titleLarge,
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        (snapshot.data ?? []).isEmpty
+                                            ? 'Write down ideas and annotations, '
+                                                  'and link them to a request or '
+                                                  'a project.'
+                                            : 'Try a different search or filter.',
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      if ((snapshot.data ?? []).isEmpty) ...[
+                                        const SizedBox(height: 16),
+                                        FilledButton.icon(
+                                          onPressed: _chooseTypeAndCreate,
+                                          icon: const Icon(Icons.add),
+                                          label: const Text(
+                                            'Add note or journal',
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }
+                            return ListView.builder(
+                              padding: LimitedWidthLayout.of(
+                                context,
+                              ).padding.add(defaultActionListPadding),
+                              itemCount: notes.length,
+                              itemBuilder: (context, index) {
+                                final StudioNote note = notes[index];
+                                if (note.isJournal) {
+                                  return JournalEntryCard(
+                                    note: note,
+                                    onTap: () => _openJournal(note),
+                                  );
+                                }
+                                return NoteCard(
+                                  note: note,
+                                  onTap: () => _openEditor(note),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1485,6 +1502,99 @@ class _LinkedContentChip extends StatelessWidget {
                   ),
                 ),
         );
+      case 'comic':
+        final CreatorComic? comic = (await CreatorComicsStore.all())
+            .where((candidate) => candidate.id == link.targetLink)
+            .firstOrNull;
+        final bool comicHidden =
+            comic != null && nsfwHiddenSwitch.value && comic.nsfw;
+        return (
+          label: comic == null
+              ? 'Comic'
+              : comicHidden
+              ? 'NSFW comic hidden'
+              : 'Comic · '
+                    '${comic.scope == 'fiction' ? 'Fiction' : 'Creator'}: '
+                    '${comic.title}',
+          onTap: comic == null || comicHidden
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => CreatorComicReaderPage(comic: comic),
+                  ),
+                ),
+        );
+      case 'folder':
+        final SectionFolder? folder = link.targetLink == null
+            ? null
+            : await SectionFoldersStore.byId(link.targetLink!);
+        final bool folderHidden =
+            folder != null && nsfwHiddenSwitch.value && folder.nsfw;
+        return (
+          label: folder == null
+              ? 'Folder'
+              : folderHidden
+              ? 'NSFW folder hidden'
+              : 'Folder · ${folder.section}: ${folder.title}',
+          onTap: folder == null || folderHidden
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => SectionFoldersPage(
+                      section: folder.section,
+                      label: folder.title,
+                      parentId: folder.id,
+                    ),
+                  ),
+                ),
+        );
+      case 'story':
+        final CharacterStory? story = link.targetId == null
+            ? null
+            : await CharacterRepository(
+                database: storage.sqlite,
+              ).getStory(link.targetId!);
+        final bool storyHidden =
+            story != null && nsfwHiddenSwitch.value && story.nsfw;
+        return (
+          label: story == null
+              ? 'Story'
+              : storyHidden
+              ? 'NSFW story hidden'
+              : '${story.kind.label}: ${story.title}',
+          onTap: story == null || storyHidden
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => StoryDetailPage(storyId: story.id!),
+                  ),
+                ),
+        );
+      case 'material':
+        final StudioMaterial? material = link.targetId == null
+            ? null
+            : await repository.getMaterial(link.targetId!);
+        return (
+          label: material == null ? 'Material' : 'Material: ${material.name}',
+          onTap: material == null
+              ? null
+              : () => showMaterialEditDialog(context, material: material),
+        );
+      case 'wiki':
+        final LoreEntry? wiki = link.targetId == null
+            ? null
+            : await repository.getLoreEntry(link.targetId!);
+        return (
+          label: wiki == null ? 'Wiki' : 'Wiki: ${wiki.title}',
+          onTap: wiki == null
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        LoreEntryDetailPage(entryId: wiki.id!),
+                  ),
+                ),
+        );
       case 'note':
       case 'journal':
         final StudioNote? note = link.targetId == null
@@ -1538,6 +1648,11 @@ class _LinkedContentChip extends StatelessWidget {
     'contact' => Icons.contacts,
     'reference' => Icons.bookmark,
     'lore' => Icons.menu_book,
+    'comic' => Icons.auto_stories,
+    'folder' => Icons.folder_outlined,
+    'story' => Icons.book,
+    'material' => Icons.inventory_2_outlined,
+    'wiki' => Icons.language,
     'note' || 'journal' => Icons.note,
     'feed' => Icons.article,
     'image' => Icons.image,
@@ -2138,7 +2253,7 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
 
   final TextEditingController _urlController = TextEditingController();
 
-  int? _pickedId;
+  String? _pickedKey;
 
   String? _pickedLabel;
 
@@ -2151,6 +2266,11 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
     ('contact', 'Contact'),
     ('reference', 'Reference'),
     ('lore', 'Lore entry'),
+    ('comic', 'Comic'),
+    ('folder', 'Folder'),
+    ('story', 'Story / Fanfic'),
+    ('material', 'Material'),
+    ('wiki', 'Wiki'),
     ('note', 'Note / Journal'),
     ('feed', 'Feed item (link)'),
     ('image', 'Image (link)'),
@@ -2167,12 +2287,12 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
     final StudioRepository repository = StudioRepository(
       database: storage.sqlite,
     );
-    final (String title, List<(int, String)> items) = switch (_type) {
+    final (String title, List<(String, String)> items) = switch (_type) {
       'work' => (
         'Pick a request or project',
         [
           for (final StudioWork work in await repository.allWorks())
-            (work.id!, '${work.kind.label}: ${work.title}'),
+            ('${work.id!}', '${work.kind.label}: ${work.title}'),
         ],
       ),
       'manual' => (
@@ -2180,7 +2300,7 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
         [
           for (final ManualPublishedWork manual
               in await repository.allManualPublished())
-            (manual.id!, manual.title),
+            ('${manual.id!}', manual.title),
         ],
       ),
       'character' => (
@@ -2189,7 +2309,7 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
           for (final StudioCharacter character in await CharacterRepository(
             database: storage.sqlite,
           ).all())
-            (character.id!, character.name),
+            ('${character.id!}', character.name),
         ],
       ),
       'contact' => (
@@ -2198,7 +2318,7 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
           for (final Contact contact in await ContactRepository(
             database: storage.sqlite,
           ).all())
-            (contact.id!, contact.name),
+            ('${contact.id!}', contact.name),
         ],
       ),
       'reference' => (
@@ -2206,33 +2326,97 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
         [
           for (final StudioReference reference
               in await repository.allReferences())
-            (reference.id!, reference.title),
+            ('${reference.id!}', reference.title),
         ],
       ),
       'lore' => (
         'Pick a lore entry',
         [
           for (final LoreEntry entry in await repository.allLoreEntries())
-            (entry.id!, entry.title),
+            ('${entry.id!}', entry.title),
+        ],
+      ),
+      'comic' => (
+        'Pick a comic',
+        [
+          for (final CreatorComic comic in await CreatorComicsStore.all())
+            (
+              comic.id,
+              '${comic.scope == 'fiction' ? 'Fiction' : 'Creator'}: '
+                  '${comic.title}',
+            ),
+        ],
+      ),
+      'folder' => (
+        'Pick a folder',
+        [
+          for (final SectionFolder folder in await SectionFoldersStore.all())
+            (folder.id, '${folder.section}: ${folder.title}'),
+        ],
+      ),
+      'story' => (
+        'Pick a story or fanfic',
+        [
+          for (final CharacterStory story in await CharacterRepository(
+            database: storage.sqlite,
+          ).allStories())
+            ('${story.id!}', '${story.kind.label}: ${story.title}'),
+        ],
+      ),
+      'material' => (
+        'Pick a material',
+        [
+          for (final StudioMaterial material in await repository.allMaterials())
+            (
+              '${material.id!}',
+              material.category.isEmpty
+                  ? material.name
+                  : '${material.category}: ${material.name}',
+            ),
+        ],
+      ),
+      'wiki' => (
+        'Pick a wiki entry',
+        [
+          // §142: not only wikis already imported in Fiction —
+          // import a new one (search/paste) or add a link.
+          ('__import__', 'Import new wiki…'),
+          ('__link__', 'Add wiki link…'),
+          for (final LoreEntry entry in await repository.allLoreEntries())
+            if (entry.source != LoreSource.local ||
+                (entry.sourceUrl ?? '').isNotEmpty)
+              ('${entry.id!}', entry.title),
         ],
       ),
       'note' => (
         'Pick a note or journal',
         [
           for (final StudioNote note in await repository.allNotes())
-            (note.id!, note.title),
+            ('${note.id!}', note.title),
         ],
       ),
-      _ => ('', const <(int, String)>[]),
+      _ => ('', const <(String, String)>[]),
     };
     if (!mounted) return;
-    final int? id = await showDialog<int>(
+    final String? id = await showDialog<String>(
       context: context,
       builder: (context) => _LinkItemPickerDialog(title: title, items: items),
     );
     if (id == null) return;
+    if (id == '__import__' || id == '__link__') {
+      final LoreEntry? entry = await showWikiImportOrLink(
+        context,
+        mode: id == '__import__' ? 'import' : 'link',
+      );
+      if (entry == null || !mounted) return;
+      setState(() {
+        _pickedKey = '${entry.id!}';
+        _pickedLabel = entry.title;
+      });
+      return;
+    }
     setState(() {
-      _pickedId = id;
+      _pickedKey = id;
       _pickedLabel = items.firstWhere((item) => item.$1 == id).$2;
     });
   }
@@ -2259,7 +2443,7 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
               if (value == null) return;
               setState(() {
                 _type = value;
-                _pickedId = null;
+                _pickedKey = null;
                 _pickedLabel = null;
                 _error = null;
               });
@@ -2301,13 +2485,20 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
                 context,
               ).pop(NoteLink(targetType: _type, targetLink: url));
             } else {
-              if (_pickedId == null) {
+              if (_pickedKey == null) {
                 setState(() => _error = 'Pick an item first.');
                 return;
               }
-              Navigator.of(
-                context,
-              ).pop(NoteLink(targetType: _type, targetId: _pickedId));
+              // Comics and folders carry a string id, kept in
+              // targetLink; every other kind is a row id (§142).
+              Navigator.of(context).pop(
+                _type == 'comic' || _type == 'folder'
+                    ? NoteLink(targetType: _type, targetLink: _pickedKey)
+                    : NoteLink(
+                        targetType: _type,
+                        targetId: int.tryParse(_pickedKey!),
+                      ),
+              );
             }
           },
           child: const Text('Add link'),
@@ -2322,7 +2513,7 @@ class _LinkItemPickerDialog extends StatelessWidget {
 
   final String title;
 
-  final List<(int, String)> items;
+  final List<(String, String)> items;
 
   @override
   Widget build(BuildContext context) {
@@ -2339,7 +2530,7 @@ class _LinkItemPickerDialog extends StatelessWidget {
                 shrinkWrap: true,
                 itemCount: items.length,
                 itemBuilder: (context, index) {
-                  final (int, String) item = items[index];
+                  final (String, String) item = items[index];
                   return ListTile(
                     title: Text(item.$2),
                     onTap: () => Navigator.of(context).pop(item.$1),

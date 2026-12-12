@@ -310,204 +310,227 @@ class _StoriesPageState extends State<StoriesPage> {
         tooltip: 'Add story or import fanfic',
         child: const Icon(Icons.add),
       ),
-      body: LimitedWidthLayout.builder(
-        builder: (context) {
-          return Column(
-            children: [
-              Padding(
-                padding: LimitedWidthLayout.of(
-                  context,
-                ).padding.add(defaultActionListPadding),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      body: Column(
+        children: [
+          SectionFoldersStrip(section: 'stories', label: 'Stories'),
+          Expanded(
+            child: LimitedWidthLayout.builder(
+              builder: (context) {
+                return Column(
                   children: [
-                    TextField(
-                      controller: _searchController,
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(Icons.search),
-                        hintText: 'Search title, author or tag',
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (value) => setState(() => _query = value),
-                    ),
-                    const SizedBox(height: 8),
-                    ListenableBuilder(
-                      listenable: nsfwHiddenSwitch,
-                      builder: (context, _) => HorizontalWheelScrollView(
-                        child: Row(
-                          children: [
-                            for (final _StorySourceFilter filter
-                                in _StorySourceFilter.values) ...[
-                              if (filter != _StorySourceFilter.all)
-                                const SizedBox(width: 8),
-                              ChoiceChip(
-                                label: Text(switch (filter) {
-                                  _StorySourceFilter.all => 'All',
-                                  _StorySourceFilter.local => 'Local',
-                                  _StorySourceFilter.imported => 'Imported',
-                                }),
-                                selected: _sourceFilter == filter,
-                                onSelected: (_) =>
-                                    setState(() => _sourceFilter = filter),
-                              ),
-                            ],
-                            const SizedBox(width: 16),
-                            for (final _StoryStatusFilter filter
-                                in _StoryStatusFilter.values) ...[
-                              if (filter != _StoryStatusFilter.all)
-                                const SizedBox(width: 8),
-                              ChoiceChip(
-                                label: Text(switch (filter) {
-                                  _StoryStatusFilter.all => 'All',
-                                  _StoryStatusFilter.finished => 'Finished',
-                                  _StoryStatusFilter.unfinished => 'Unfinished',
-                                }),
-                                selected: _statusFilter == filter,
-                                onSelected: (_) =>
-                                    setState(() => _statusFilter = filter),
-                              ),
-                            ],
-                            const SizedBox(width: 16),
-                            for (final _StoryRatingFilter filter
-                                in _StoryRatingFilter.values)
-                              if (!nsfwHiddenSwitch.value ||
-                                  filter != _StoryRatingFilter.nsfw) ...[
-                                if (filter != _StoryRatingFilter.all)
-                                  const SizedBox(width: 8),
-                                ChoiceChip(
-                                  label: Text(switch (filter) {
-                                    _StoryRatingFilter.all => 'All',
-                                    _StoryRatingFilter.sfw => 'SFW',
-                                    _StoryRatingFilter.nsfw => 'NSFW',
-                                  }),
-                                  selected: _ratingFilter == filter,
-                                  onSelected: (_) async {
-                                    if (filter == _StoryRatingFilter.nsfw &&
-                                        !await passNsfwGate(context)) {
-                                      return;
-                                    }
-                                    setState(() => _ratingFilter = filter);
-                                  },
-                                ),
-                              ],
-                            const SizedBox(width: 16),
-                            for (final _StoryMarkFilter filter
-                                in _StoryMarkFilter.values) ...[
-                              if (filter != _StoryMarkFilter.all)
-                                const SizedBox(width: 8),
-                              ChoiceChip(
-                                label: Text(switch (filter) {
-                                  _StoryMarkFilter.all => 'All',
-                                  _StoryMarkFilter.favorites => 'Favorites',
-                                  _StoryMarkFilter.read => 'Read',
-                                  _StoryMarkFilter.watchLater => 'Watch Later',
-                                }),
-                                selected: _markFilter == filter,
-                                onSelected: (_) =>
-                                    setState(() => _markFilter = filter),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ValueListenableBuilder<bool>(
-                  valueListenable: context.read<Settings>().hideNsfwPublished,
-                  builder: (context, hideNsfw, _) =>
-                      FutureBuilder<List<_StoryTileData>>(
-                        future: _storiesFuture,
-                        builder: (context, snapshot) {
-                          if (snapshot.connectionState ==
-                              ConnectionState.waiting) {
-                            return const Center(
-                              child: HexagonalLoadingIndicator(),
-                            );
-                          }
-                          if (snapshot.hasError) {
-                            return const IconMessage(
-                              icon: Icon(Icons.warning_amber),
-                              title: Text('Failed to load stories'),
-                            );
-                          }
-                          final List<_StoryTileData> all =
-                              snapshot.data ?? const [];
-                          final List<_StoryTileData> stories = all
-                              .where((tile) => _matches(tile.story, hideNsfw))
-                              .where(
-                                (tile) => switch (_markFilter) {
-                                  _StoryMarkFilter.all => true,
-                                  _StoryMarkFilter.favorites =>
-                                    tile.mark?.favorite ?? false,
-                                  _StoryMarkFilter.read =>
-                                    tile.mark?.read ?? false,
-                                  _StoryMarkFilter.watchLater =>
-                                    tile.mark?.watchLater ?? false,
-                                },
-                              )
-                              .toList();
-                          if (stories.isEmpty) {
-                            return Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(32),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.menu_book, size: 48),
-                                    const SizedBox(height: 16),
-                                    Text(
-                                      all.isEmpty
-                                          ? 'No stories yet'
-                                          : 'No stories match',
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.titleLarge,
-                                      textAlign: TextAlign.center,
+                    Padding(
+                      padding: LimitedWidthLayout.of(
+                        context,
+                      ).padding.add(defaultActionListPadding),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          TextField(
+                            controller: _searchController,
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.search),
+                              hintText: 'Search title, author or tag',
+                              border: OutlineInputBorder(),
+                            ),
+                            onChanged: (value) =>
+                                setState(() => _query = value),
+                          ),
+                          const SizedBox(height: 8),
+                          ListenableBuilder(
+                            listenable: nsfwHiddenSwitch,
+                            builder: (context, _) => HorizontalWheelScrollView(
+                              child: Row(
+                                children: [
+                                  for (final _StorySourceFilter filter
+                                      in _StorySourceFilter.values) ...[
+                                    if (filter != _StorySourceFilter.all)
+                                      const SizedBox(width: 8),
+                                    ChoiceChip(
+                                      label: Text(switch (filter) {
+                                        _StorySourceFilter.all => 'All',
+                                        _StorySourceFilter.local => 'Local',
+                                        _StorySourceFilter.imported =>
+                                          'Imported',
+                                      }),
+                                      selected: _sourceFilter == filter,
+                                      onSelected: (_) => setState(
+                                        () => _sourceFilter = filter,
+                                      ),
                                     ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      all.isEmpty
-                                          ? 'Write a story, or import a '
-                                                'fanfic from Fimfiction, '
-                                                'DeviantArt or SoFurry.'
-                                          : 'Try a different search or '
-                                                'filter.',
-                                      textAlign: TextAlign.center,
+                                  ],
+                                  const SizedBox(width: 16),
+                                  for (final _StoryStatusFilter filter
+                                      in _StoryStatusFilter.values) ...[
+                                    if (filter != _StoryStatusFilter.all)
+                                      const SizedBox(width: 8),
+                                    ChoiceChip(
+                                      label: Text(switch (filter) {
+                                        _StoryStatusFilter.all => 'All',
+                                        _StoryStatusFilter.finished =>
+                                          'Finished',
+                                        _StoryStatusFilter.unfinished =>
+                                          'Unfinished',
+                                      }),
+                                      selected: _statusFilter == filter,
+                                      onSelected: (_) => setState(
+                                        () => _statusFilter = filter,
+                                      ),
                                     ),
-                                    if (all.isEmpty) ...[
-                                      const SizedBox(height: 16),
-                                      FilledButton.icon(
-                                        onPressed: _showAddMenu,
-                                        icon: const Icon(Icons.add),
-                                        label: const Text('Add'),
+                                  ],
+                                  const SizedBox(width: 16),
+                                  for (final _StoryRatingFilter filter
+                                      in _StoryRatingFilter.values)
+                                    if (!nsfwHiddenSwitch.value ||
+                                        filter != _StoryRatingFilter.nsfw) ...[
+                                      if (filter != _StoryRatingFilter.all)
+                                        const SizedBox(width: 8),
+                                      ChoiceChip(
+                                        label: Text(switch (filter) {
+                                          _StoryRatingFilter.all => 'All',
+                                          _StoryRatingFilter.sfw => 'SFW',
+                                          _StoryRatingFilter.nsfw => 'NSFW',
+                                        }),
+                                        selected: _ratingFilter == filter,
+                                        onSelected: (_) async {
+                                          if (filter ==
+                                                  _StoryRatingFilter.nsfw &&
+                                              !await passNsfwGate(context)) {
+                                            return;
+                                          }
+                                          setState(
+                                            () => _ratingFilter = filter,
+                                          );
+                                        },
                                       ),
                                     ],
+                                  const SizedBox(width: 16),
+                                  for (final _StoryMarkFilter filter
+                                      in _StoryMarkFilter.values) ...[
+                                    if (filter != _StoryMarkFilter.all)
+                                      const SizedBox(width: 8),
+                                    ChoiceChip(
+                                      label: Text(switch (filter) {
+                                        _StoryMarkFilter.all => 'All',
+                                        _StoryMarkFilter.favorites =>
+                                          'Favorites',
+                                        _StoryMarkFilter.read => 'Read',
+                                        _StoryMarkFilter.watchLater =>
+                                          'Watch Later',
+                                      }),
+                                      selected: _markFilter == filter,
+                                      onSelected: (_) =>
+                                          setState(() => _markFilter = filter),
+                                    ),
                                   ],
-                                ),
+                                ],
                               ),
-                            );
-                          }
-                          return ListView.builder(
-                            padding: LimitedWidthLayout.of(
-                              context,
-                            ).padding.add(defaultActionListPadding),
-                            itemCount: stories.length,
-                            itemBuilder: (context, index) => StoryCard(
-                              story: stories[index].story,
-                              onTap: () => _openDetail(stories[index].story),
                             ),
-                          );
-                        },
+                          ),
+                          const SizedBox(height: 8),
+                        ],
                       ),
-                ),
-              ),
-            ],
-          );
-        },
+                    ),
+                    Expanded(
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: context
+                            .read<Settings>()
+                            .hideNsfwPublished,
+                        builder: (context, hideNsfw, _) =>
+                            FutureBuilder<List<_StoryTileData>>(
+                              future: _storiesFuture,
+                              builder: (context, snapshot) {
+                                if (snapshot.connectionState ==
+                                    ConnectionState.waiting) {
+                                  return const Center(
+                                    child: HexagonalLoadingIndicator(),
+                                  );
+                                }
+                                if (snapshot.hasError) {
+                                  return const IconMessage(
+                                    icon: Icon(Icons.warning_amber),
+                                    title: Text('Failed to load stories'),
+                                  );
+                                }
+                                final List<_StoryTileData> all =
+                                    snapshot.data ?? const [];
+                                final List<_StoryTileData> stories = all
+                                    .where(
+                                      (tile) => _matches(tile.story, hideNsfw),
+                                    )
+                                    .where(
+                                      (tile) => switch (_markFilter) {
+                                        _StoryMarkFilter.all => true,
+                                        _StoryMarkFilter.favorites =>
+                                          tile.mark?.favorite ?? false,
+                                        _StoryMarkFilter.read =>
+                                          tile.mark?.read ?? false,
+                                        _StoryMarkFilter.watchLater =>
+                                          tile.mark?.watchLater ?? false,
+                                      },
+                                    )
+                                    .toList();
+                                if (stories.isEmpty) {
+                                  return Center(
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(32),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.menu_book, size: 48),
+                                          const SizedBox(height: 16),
+                                          Text(
+                                            all.isEmpty
+                                                ? 'No stories yet'
+                                                : 'No stories match',
+                                            style: Theme.of(
+                                              context,
+                                            ).textTheme.titleLarge,
+                                            textAlign: TextAlign.center,
+                                          ),
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            all.isEmpty
+                                                ? 'Write a story, or import a '
+                                                      'fanfic from Fimfiction, '
+                                                      'DeviantArt or SoFurry.'
+                                                : 'Try a different search or '
+                                                      'filter.',
+                                            textAlign: TextAlign.center,
+                                          ),
+                                          if (all.isEmpty) ...[
+                                            const SizedBox(height: 16),
+                                            FilledButton.icon(
+                                              onPressed: _showAddMenu,
+                                              icon: const Icon(Icons.add),
+                                              label: const Text('Add'),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                }
+                                return ListView.builder(
+                                  padding: LimitedWidthLayout.of(
+                                    context,
+                                  ).padding.add(defaultActionListPadding),
+                                  itemCount: stories.length,
+                                  itemBuilder: (context, index) => StoryCard(
+                                    story: stories[index].story,
+                                    onTap: () =>
+                                        _openDetail(stories[index].story),
+                                  ),
+                                );
+                              },
+                            ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -613,6 +636,22 @@ class _StoryCardState extends State<StoryCard> {
                     next,
                   );
                 }
+              case 'folder':
+                if (widget.story.id != null) {
+                  await moveSectionItemToFolder(
+                    context,
+                    section: 'stories',
+                    label: 'Stories',
+                    itemId: '${widget.story.id}',
+                  );
+                }
+              case 'unfolder':
+                if (widget.story.id != null) {
+                  await removeSectionItemFromFolder(
+                    section: 'stories',
+                    itemId: '${widget.story.id}',
+                  );
+                }
               case 'browser':
                 final String? link = widget.story.sourceUrl;
                 if (link != null) launch(link);
@@ -656,6 +695,22 @@ class _StoryCardState extends State<StoryCard> {
                 title: Text(
                   (mark?.nsfw ?? false) ? 'Unmark NSFW' : 'Mark NSFW',
                 ),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+            const PopupMenuItem<String>(
+              value: 'folder',
+              child: ListTile(
+                leading: Icon(Icons.folder_outlined),
+                title: Text('Move to…'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+            const PopupMenuItem<String>(
+              value: 'unfolder',
+              child: ListTile(
+                leading: Icon(Icons.folder_off_outlined),
+                title: Text('Remove from folder'),
                 contentPadding: EdgeInsets.zero,
               ),
             ),

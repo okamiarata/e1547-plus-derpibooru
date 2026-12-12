@@ -7,6 +7,7 @@ import 'package:e1547/studio/data/manual_published.dart';
 import 'package:e1547/studio/data/published.dart';
 import 'package:e1547/studio/data/reference.dart';
 import 'package:e1547/studio/data/studio_repository.dart';
+import 'package:e1547/studio/widget/section_folders.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -216,6 +217,41 @@ void main() {
         hasLength(1),
       );
     });
+
+    displayTest(
+      'marked post sent to a folder is not re-imported as manual (§140)',
+      (tester) async {
+        final Post post = testPost();
+        await repository.setMark(
+          expectedHost(),
+          post.id,
+          PublishedWorkKind.artwork,
+        );
+        const SectionFolder folder = SectionFolder(
+          id: 'artworks-furry-folder',
+          section: 'artworks',
+          title: 'Furry',
+        );
+        await SectionFoldersStore.add(folder);
+        addTearDown(() => SectionFoldersStore.remove(folder.id));
+
+        await pumpActions(tester, post);
+        await openMenu(tester);
+        await choose(tester, 'Save as Artwork');
+        expect(find.text('Import into Artwork'), findsOneWidget);
+        await tester.tap(find.text('Furry'));
+        await env.settle(tester);
+
+        expect(find.text('Already saved as Artwork'), findsOneWidget);
+        expect(
+          await repository.allManualPublished(kind: PublishedWorkKind.artwork),
+          isEmpty,
+        );
+        expect((await SectionFoldersStore.byId(folder.id))?.itemIds, [
+          publishedPostFolderItemId(expectedHost(), post.id),
+        ]);
+      },
+    );
 
     displayTest('saving as one kind does not block another kind', (
       tester,

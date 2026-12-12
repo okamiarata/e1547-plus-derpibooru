@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
@@ -13,8 +14,11 @@ import 'package:e1547/studio/widget/cover_image.dart';
 import 'package:e1547/studio/widget/manual_editor.dart';
 import 'package:e1547/studio/widget/materials.dart'
     show studioImagePickerExtensions;
+import 'package:e1547/studio/widget/section_folders.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:notified_preferences/notified_preferences.dart';
 
 export 'package:e1547/shared/widget/comic_view_mode.dart';
@@ -40,6 +44,8 @@ class CreatorComicPage {
     this.artist,
     this.host,
     this.sourcePostId,
+    this.width,
+    this.height,
   });
   final String title;
   final String? imageUrl;
@@ -55,6 +61,17 @@ class CreatorComicPage {
   final String? artist;
   final String? host;
   final int? sourcePostId;
+
+  /// Source dimensions when known (§141): Read down reserves
+  /// the page's real aspect while the sample loads, so loaded
+  /// pages never collapse/disappear on scroll.
+  final int? width;
+  final int? height;
+
+  double? get aspectRatio =>
+      width != null && height != null && width! > 0 && height! > 0
+      ? width! / height!
+      : null;
 
   /// Stored local file name (notes folder), from the picker.
   final String? fileName;
@@ -78,6 +95,8 @@ class CreatorComicPage {
     String? artist,
     String? host,
     int? sourcePostId,
+    int? width,
+    int? height,
   }) => CreatorComicPage(
     title: title ?? this.title,
     imageUrl: imageUrl ?? this.imageUrl,
@@ -90,6 +109,8 @@ class CreatorComicPage {
     artist: artist ?? this.artist,
     host: host ?? this.host,
     sourcePostId: sourcePostId ?? this.sourcePostId,
+    width: width ?? this.width,
+    height: height ?? this.height,
   );
 
   /// Grid thumbnail: persisted preview first, then sample,
@@ -121,6 +142,8 @@ class CreatorComicPage {
     'artist': artist,
     'host': host,
     'sourcePostId': sourcePostId,
+    'width': width,
+    'height': height,
   };
   factory CreatorComicPage.fromJson(Map<String, dynamic> j) => CreatorComicPage(
     title: '${j['title'] ?? ''}',
@@ -134,8 +157,21 @@ class CreatorComicPage {
     artist: j['artist'] as String?,
     host: j['host'] as String?,
     sourcePostId: (j['sourcePostId'] as num?)?.toInt(),
+    width: (j['width'] as num?)?.toInt(),
+    height: (j['height'] as num?)?.toInt(),
   );
 }
+
+/// Read-down tier (§141): the sample is enough at phone
+/// width and far lighter than the full file; the full file
+/// stays for sideways/fullscreen zoom. Legacy imageUrl (the
+/// old full URL) only stands in when no sample persisted.
+String? creatorComicReadDownUrl(CreatorComicPage page) =>
+    page.sampleUrl ?? page.imageUrl ?? page.previewUrl ?? page.fullUrl;
+
+/// Full tier for sideways/fullscreen reading.
+String? creatorComicFullUrl(CreatorComicPage page) =>
+    page.fullUrl ?? page.sampleUrl ?? page.imageUrl ?? page.previewUrl;
 
 /// One chapter: a nested subfolder of a comic (or of another
 /// chapter), with cover/hover, title, NSFW/AI, ordered pages
@@ -392,6 +428,8 @@ CreatorComicPage creatorComicPageFromPost(
     artist: artist,
     host: host,
     sourcePostId: post.id,
+    width: post.width > 0 ? post.width : null,
+    height: post.height > 0 ? post.height : null,
   );
 }
 
@@ -472,6 +510,8 @@ CreatorComic mergeCreatorComicImport(
       artist: page.artist ?? match.artist,
       host: page.host ?? match.host,
       sourcePostId: page.sourcePostId ?? match.sourcePostId,
+      width: page.width ?? match.width,
+      height: page.height ?? match.height,
     );
   }
 
@@ -1053,6 +1093,10 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
       appBar: DefaultAppBar(
         title: Text(widget.scope == 'fiction' ? 'Fiction Comics' : 'Comics'),
         actions: [
+          SectionFoldersButton(
+            section: 'comics-${widget.scope}',
+            label: widget.scope == 'fiction' ? 'Fiction Comics' : 'Comics',
+          ),
           IconButton(
             icon: const Icon(Icons.add),
             tooltip: 'New comic',
@@ -1086,6 +1130,12 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
                 .toList();
             return Column(
               children: [
+                SectionFoldersStrip(
+                  section: 'comics-${widget.scope}',
+                  label: widget.scope == 'fiction'
+                      ? 'Fiction Comics'
+                      : 'Comics',
+                ),
                 if (widget.scope == 'fiction')
                   HorizontalWheelScrollView(
                     padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -1500,6 +1550,8 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
           fullUrl: page.fullUrl ?? fresh.fullUrl,
           artist: page.artist ?? fresh.artist,
           host: page.host ?? fresh.host,
+          width: page.width ?? fresh.width,
+          height: page.height ?? fresh.height,
         );
       }
 
@@ -1720,11 +1772,17 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
   ) {
     return ListView.builder(
       padding: const EdgeInsets.symmetric(vertical: 12),
+      // §141: pages already loaded stay alive (and decoded at
+      // sample size) instead of disappearing/reloading when
+      // scrolled past and back; the wide cache extent starts
+      // the next pages before they are on screen.
+      scrollCacheExtent: const ScrollCacheExtent.pixels(2400),
       itemCount: pages.length + chapters.length,
       itemBuilder: (context, i) {
         if (i >= pages.length) {
           final CreatorComicChapter chapter = chapters[i - pages.length];
           return Padding(
+            key: ValueKey('comic-chapter-${chapter.id}'),
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
             child: SizedBox(
               height: 220,
@@ -1733,23 +1791,28 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
           );
         }
         final CreatorComicPage page = pages[i];
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: InkWell(
-            onTap: () => _openReader(context, i),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _verticalPageImage(page),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-                  child: Text(
-                    '${i + 1} / ${pages.length} · ${page.title}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+        return _KeepAliveComicItem(
+          key: ValueKey(
+            'comic-page-${page.host ?? ''}-${page.sourcePostId ?? page.fileName ?? page.fullUrl ?? page.title}',
+          ),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: InkWell(
+              onTap: () => _openReader(context, i),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _verticalPageImage(page),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                    child: Text(
+                      '${i + 1} / ${pages.length} · ${page.title}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         );
@@ -1759,12 +1822,20 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
 
   Widget _verticalPageImage(CreatorComicPage page) {
     if (page.fileName != null) {
-      return _LocalComicImage(fileName: page.fileName!, fit: BoxFit.fitWidth);
+      return _LocalComicImage(
+        fileName: page.fileName!,
+        fit: BoxFit.fitWidth,
+        aspectRatio: page.aspectRatio,
+      );
     }
-    final String? url =
-        page.fullUrl ?? page.sampleUrl ?? page.imageUrl ?? page.previewUrl;
+    final String? url = creatorComicReadDownUrl(page);
     if (url != null) {
-      return _ReaderNetworkImage(url: url, fit: BoxFit.fitWidth);
+      return _ReaderNetworkImage(
+        url: url,
+        placeholderUrl: page.previewUrl,
+        aspectRatio: page.aspectRatio,
+        fit: BoxFit.fitWidth,
+      );
     }
     if (page.postUrl != null) {
       // Unresolved post link: the shared resolver cover in a
@@ -1795,11 +1866,16 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
           controller: _lateralController,
           itemCount: pages.length,
           onPageChanged: (i) => setState(() => _lateralIndex = i),
-          itemBuilder: (context, i) => InkWell(
-            onTap: () => _openReader(context, i),
-            child: LateralComicPage(
-              pageKey: i,
-              child: _readerPageImage(pages[i]),
+          itemBuilder: (context, i) => _KeepAliveComicItem(
+            key: ValueKey(
+              'comic-lateral-${pages[i].host ?? ''}-${pages[i].sourcePostId ?? pages[i].fileName ?? pages[i].fullUrl ?? i}',
+            ),
+            child: InkWell(
+              onTap: () => _openReader(context, i),
+              child: LateralComicPage(
+                pageKey: i,
+                child: _readerPageImage(pages[i]),
+              ),
             ),
           ),
         ),
@@ -1812,13 +1888,23 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
     );
   }
 
+  /// Inline sideways uses the read-down sample tier (§141);
+  /// tapping opens the fullscreen reader with the full file.
   Widget _readerPageImage(CreatorComicPage page) {
     if (page.fileName != null) {
-      return _LocalComicImage(fileName: page.fileName!);
+      return _LocalComicImage(
+        fileName: page.fileName!,
+        aspectRatio: page.aspectRatio,
+      );
     }
-    final String? url =
-        page.fullUrl ?? page.sampleUrl ?? page.imageUrl ?? page.previewUrl;
-    if (url != null) return _ReaderNetworkImage(url: url);
+    final String? url = creatorComicReadDownUrl(page);
+    if (url != null) {
+      return _ReaderNetworkImage(
+        url: url,
+        placeholderUrl: page.previewUrl,
+        aspectRatio: page.aspectRatio,
+      );
+    }
     if (page.postUrl != null) {
       return CoverImage(image: NoteImage.post(page.postUrl!));
     }
@@ -2512,20 +2598,25 @@ class _ComicPoolReaderPageState extends State<_ComicPoolReaderPage> {
         onPageChanged: (i) => setState(() => _index = i),
         itemBuilder: (context, i) {
           final CreatorComicPage page = widget.pages[i];
-          return InteractiveViewer(
-            minScale: 1,
-            maxScale: 5,
-            child: MediaKindOverlay(
-              kind: mediaKindForNames([
-                page.fileName,
-                page.fullUrl,
-                page.sampleUrl,
-                page.imageUrl,
-                page.previewUrl,
-                page.postUrl,
-              ]),
-              prominentVideo: true,
-              child: Center(child: _readerImage(page)),
+          return _KeepAliveComicItem(
+            key: ValueKey(
+              'comic-full-${page.host ?? ''}-${page.sourcePostId ?? page.fileName ?? page.fullUrl ?? i}',
+            ),
+            child: InteractiveViewer(
+              minScale: 1,
+              maxScale: 5,
+              child: MediaKindOverlay(
+                kind: mediaKindForNames([
+                  page.fileName,
+                  page.fullUrl,
+                  page.sampleUrl,
+                  page.imageUrl,
+                  page.previewUrl,
+                  page.postUrl,
+                ]),
+                prominentVideo: true,
+                child: Center(child: _readerImage(page)),
+              ),
             ),
           );
         },
@@ -2535,12 +2626,20 @@ class _ComicPoolReaderPageState extends State<_ComicPoolReaderPage> {
 
   Widget _readerImage(CreatorComicPage page) {
     if (page.fileName != null) {
-      return _LocalComicImage(fileName: page.fileName!);
+      return _LocalComicImage(
+        fileName: page.fileName!,
+        aspectRatio: page.aspectRatio,
+      );
     }
-    final String? url =
-        page.fullUrl ?? page.sampleUrl ?? page.imageUrl ?? page.previewUrl;
+    final String? url = creatorComicFullUrl(page);
     if (url != null) {
-      return _ReaderNetworkImage(url: url);
+      return _ReaderNetworkImage(
+        url: url,
+        // The sample already read down/sideways is the
+        // placeholder while the full file arrives (§141).
+        placeholderUrl: creatorComicReadDownUrl(page),
+        aspectRatio: page.aspectRatio,
+      );
     }
     if (page.postUrl != null) {
       // Post link resolved to its real image by the shared
@@ -2557,47 +2656,120 @@ class _ComicPoolReaderPageState extends State<_ComicPoolReaderPage> {
   }
 }
 
+/// Keeps a loaded comic page alive in Read down / Sideways /
+/// fullscreen (§141): scrolling away and back must not
+/// dispose, re-download or re-decode a page already shown.
+class _KeepAliveComicItem extends StatefulWidget {
+  const _KeepAliveComicItem({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAliveComicItem> createState() => _KeepAliveComicItemState();
+}
+
+class _KeepAliveComicItemState extends State<_KeepAliveComicItem>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}
+
 class _LocalComicImage extends StatefulWidget {
-  const _LocalComicImage({required this.fileName, this.fit = BoxFit.contain});
+  const _LocalComicImage({
+    required this.fileName,
+    this.fit = BoxFit.contain,
+    this.aspectRatio,
+  });
   final String fileName;
   final BoxFit fit;
+  final double? aspectRatio;
   @override
   State<_LocalComicImage> createState() => _LocalComicImageState();
 }
 
 class _LocalComicImageState extends State<_LocalComicImage> {
-  late final Future<File?> _file = StudioRepository(
+  Future<File?>? _file;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _file ??= _load();
+  }
+
+  @override
+  void didUpdateWidget(_LocalComicImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.fileName != widget.fileName) _file = _load();
+  }
+
+  Future<File?> _load() => StudioRepository(
     database: context.read<AppStorage>().sqlite,
   ).localNotesFile(widget.fileName);
 
+  Widget _placeholder(Widget child) => AspectRatio(
+    aspectRatio: widget.aspectRatio ?? 1,
+    child: Center(child: child),
+  );
+
   @override
   Widget build(BuildContext context) {
+    final MediaQueryData media = MediaQuery.of(context);
+    final int cacheWidth = (media.size.width * media.devicePixelRatio)
+        .round()
+        .clamp(720, 1600);
     return FutureBuilder<File?>(
       future: _file,
       builder: (context, snapshot) {
         final File? file = snapshot.data;
         if (file == null) {
-          return const Icon(
-            Icons.image_not_supported,
-            color: Colors.white,
-            size: 48,
+          return _placeholder(
+            snapshot.connectionState == ConnectionState.waiting
+                ? const CircularProgressIndicator(color: Colors.white)
+                : const Icon(
+                    Icons.image_not_supported,
+                    color: Colors.white,
+                    size: 48,
+                  ),
           );
         }
         return Image.file(
           file,
           width: widget.fit == BoxFit.fitWidth ? double.infinity : null,
           fit: widget.fit,
-          errorBuilder: (context, error, stackTrace) =>
-              const Icon(Icons.image_not_supported, color: Colors.white),
+          cacheWidth: cacheWidth,
+          gaplessPlayback: true,
+          errorBuilder: (context, error, stackTrace) => _placeholder(
+            const Icon(Icons.image_not_supported, color: Colors.white),
+          ),
         );
       },
     );
   }
 }
 
+/// Reader page image on the app's disk cache (§141): the old
+/// Image.network had no cache manager, so every scroll back
+/// re-downloaded/re-decoded the full file and the spinner
+/// collapsed the page height. Now the sample (Read down /
+/// inline Sideways) or full file (fullscreen) is disk-cached,
+/// decoded near display width, and the already-cached
+/// preview/sample holds the page's aspect while it loads.
 class _ReaderNetworkImage extends StatefulWidget {
-  const _ReaderNetworkImage({required this.url, this.fit = BoxFit.contain});
+  const _ReaderNetworkImage({
+    required this.url,
+    this.placeholderUrl,
+    this.aspectRatio,
+    this.fit = BoxFit.contain,
+  });
   final String url;
+  final String? placeholderUrl;
+  final double? aspectRatio;
   final BoxFit fit;
   @override
   State<_ReaderNetworkImage> createState() => _ReaderNetworkImageState();
@@ -2605,19 +2777,79 @@ class _ReaderNetworkImage extends StatefulWidget {
 
 class _ReaderNetworkImageState extends State<_ReaderNetworkImage> {
   int _attempt = 0;
+
+  Future<void> _retry() async {
+    final BaseCacheManager cacheManager = context.read<BaseCacheManager>();
+    PaintingBinding.instance.imageCache.evict(
+      CachedNetworkImageProvider(
+        widget.url,
+        headers: mediaHttpHeaders(widget.url),
+        cacheManager: cacheManager,
+      ),
+    );
+    try {
+      await cacheManager.removeFile(widget.url);
+    } on Object {
+      // A cache that cannot evict still gets the retry.
+    }
+    if (mounted) setState(() => _attempt++);
+  }
+
+  Widget _placeholder(BuildContext context, int cacheWidth) {
+    final String? placeholderUrl = widget.placeholderUrl;
+    if (placeholderUrl != null && placeholderUrl != widget.url) {
+      return CachedNetworkImage(
+        imageUrl: placeholderUrl,
+        httpHeaders: mediaHttpHeaders(placeholderUrl),
+        cacheManager: context.read<BaseCacheManager>(),
+        width: widget.fit == BoxFit.fitWidth ? double.infinity : null,
+        fit: widget.fit,
+        memCacheWidth: cacheWidth,
+        fadeInDuration: Duration.zero,
+        fadeOutDuration: Duration.zero,
+        placeholder: (context, url) => AspectRatio(
+          aspectRatio: widget.aspectRatio ?? 1,
+          child: const Center(
+            child: CircularProgressIndicator(color: Colors.white),
+          ),
+        ),
+        errorWidget: (context, url, error) => AspectRatio(
+          aspectRatio: widget.aspectRatio ?? 1,
+          child: const Center(
+            child: CircularProgressIndicator(color: Colors.white),
+          ),
+        ),
+      );
+    }
+    return AspectRatio(
+      aspectRatio: widget.aspectRatio ?? 1,
+      child: const Center(
+        child: CircularProgressIndicator(color: Colors.white),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Image.network(
-      widget.url,
+    final MediaQueryData media = MediaQuery.of(context);
+    final int cacheWidth = (media.size.width * media.devicePixelRatio)
+        .round()
+        .clamp(720, widget.fit == BoxFit.fitWidth ? 1600 : 2048);
+    return CachedNetworkImage(
       key: ValueKey('${widget.url}#$_attempt'),
+      imageUrl: widget.url,
+      httpHeaders: mediaHttpHeaders(widget.url),
+      cacheManager: context.read<BaseCacheManager>(),
       width: widget.fit == BoxFit.fitWidth ? double.infinity : null,
       fit: widget.fit,
-      loadingBuilder: (context, child, progress) => progress == null
-          ? child
-          : const Center(child: CircularProgressIndicator(color: Colors.white)),
-      errorBuilder: (context, error, stackTrace) => _ReaderError(
+      memCacheWidth: cacheWidth,
+      fadeInDuration: Duration.zero,
+      fadeOutDuration: Duration.zero,
+      useOldImageOnUrlChange: true,
+      placeholder: (context, url) => _placeholder(context, cacheWidth),
+      errorWidget: (context, url, error) => _ReaderError(
         message: 'Could not load this page image.',
-        onRetry: () => setState(() => _attempt++),
+        onRetry: _retry,
       ),
     );
   }

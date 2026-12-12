@@ -181,116 +181,125 @@ class _FinishedPageState extends State<FinishedPage> {
       ),
       // Sections keep the menu button: the drawer lives on this page.
       drawer: const RouterDrawer(),
-      body: LimitedWidthLayout.builder(
-        builder: (context) => ValueListenableBuilder<int>(
-          valueListenable: StudioRepository.version,
-          builder: (context, _, _) => FutureBuilder<List<List<StudioWork>>>(
-            future: _worksFuture,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: HexagonalLoadingIndicator());
-              }
-              if (snapshot.hasError) {
-                return const IconMessage(
-                  icon: Icon(Icons.warning_amber),
-                  title: Text('Failed to load finished works'),
-                );
-              }
-              final List<StudioWork> done = snapshot.data?[0] ?? [];
-              final List<StudioWork> published = snapshot.data?[1] ?? [];
-              if (done.isEmpty && published.isEmpty) {
-                return const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.check_circle, size: 48),
-                        SizedBox(height: 16),
-                        Text(
-                          'Nothing finished yet',
-                          style: TextStyle(fontSize: 20),
-                          textAlign: TextAlign.center,
-                        ),
-                        SizedBox(height: 8),
-                        Text(
-                          'Requests and projects you mark done wait '
-                          'here until they are delivered or published. '
-                          'Delivered works stay on the Requests and '
-                          'Projects pages.',
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }
-              return ListView(
-                padding: LimitedWidthLayout.of(
-                  context,
-                ).padding.add(defaultActionListPadding),
-                children: [
-                  HorizontalWheelScrollView(
-                    child: Row(
-                      children: [
-                        ChoiceChip(
-                          label: const Text('All'),
-                          selected: _filter == _FinishedFilter.all,
-                          onSelected: (_) =>
-                              setState(() => _filter = _FinishedFilter.all),
-                        ),
-                        const SizedBox(width: 8),
-                        ChoiceChip(
-                          label: const Text('Unpublished'),
-                          selected: _filter == _FinishedFilter.unpublished,
-                          onSelected: (_) => setState(
-                            () => _filter = _FinishedFilter.unpublished,
+      body: Column(
+        children: [
+          SectionFoldersStrip(section: 'finished', label: 'Finished'),
+          Expanded(
+            child: LimitedWidthLayout.builder(
+              builder: (context) => ValueListenableBuilder<int>(
+                valueListenable: StudioRepository.version,
+                builder: (context, _, _) => FutureBuilder<List<List<StudioWork>>>(
+                  future: _worksFuture,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: HexagonalLoadingIndicator());
+                    }
+                    if (snapshot.hasError) {
+                      return const IconMessage(
+                        icon: Icon(Icons.warning_amber),
+                        title: Text('Failed to load finished works'),
+                      );
+                    }
+                    final List<StudioWork> done = snapshot.data?[0] ?? [];
+                    final List<StudioWork> published = snapshot.data?[1] ?? [];
+                    if (done.isEmpty && published.isEmpty) {
+                      return const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(32),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.check_circle, size: 48),
+                              SizedBox(height: 16),
+                              Text(
+                                'Nothing finished yet',
+                                style: TextStyle(fontSize: 20),
+                                textAlign: TextAlign.center,
+                              ),
+                              SizedBox(height: 8),
+                              Text(
+                                'Requests and projects you mark done wait '
+                                'here until they are delivered or published. '
+                                'Delivered works stay on the Requests and '
+                                'Projects pages.',
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        ChoiceChip(
-                          label: const Text('Published'),
-                          selected: _filter == _FinishedFilter.published,
-                          onSelected: (_) => setState(
-                            () => _filter = _FinishedFilter.published,
+                      );
+                    }
+                    return ListView(
+                      padding: LimitedWidthLayout.of(
+                        context,
+                      ).padding.add(defaultActionListPadding),
+                      children: [
+                        HorizontalWheelScrollView(
+                          child: Row(
+                            children: [
+                              ChoiceChip(
+                                label: const Text('All'),
+                                selected: _filter == _FinishedFilter.all,
+                                onSelected: (_) => setState(
+                                  () => _filter = _FinishedFilter.all,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              ChoiceChip(
+                                label: const Text('Unpublished'),
+                                selected:
+                                    _filter == _FinishedFilter.unpublished,
+                                onSelected: (_) => setState(
+                                  () => _filter = _FinishedFilter.unpublished,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              ChoiceChip(
+                                label: const Text('Published'),
+                                selected: _filter == _FinishedFilter.published,
+                                onSelected: (_) => setState(
+                                  () => _filter = _FinishedFilter.published,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Delivered works are not listed here — they stay on '
+                          'the Requests and Projects pages.',
+                        ),
+                        const SizedBox(height: 8),
+                        if (_filter != _FinishedFilter.published) ...[
+                          _sectionHeader('Unpublished'),
+                          if (done.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 8),
+                              child: Text('No unpublished works.'),
+                            )
+                          else
+                            for (final StudioWork work in done)
+                              _workTile(work, published: false),
+                        ],
+                        if (_filter != _FinishedFilter.unpublished) ...[
+                          _sectionHeader('Published'),
+                          if (published.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 8),
+                              child: Text('No published works yet.'),
+                            )
+                          else
+                            for (final StudioWork work in published)
+                              _workTile(work, published: true),
+                        ],
                       ],
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Delivered works are not listed here — they stay on '
-                    'the Requests and Projects pages.',
-                  ),
-                  const SizedBox(height: 8),
-                  if (_filter != _FinishedFilter.published) ...[
-                    _sectionHeader('Unpublished'),
-                    if (done.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                        child: Text('No unpublished works.'),
-                      )
-                    else
-                      for (final StudioWork work in done)
-                        _workTile(work, published: false),
-                  ],
-                  if (_filter != _FinishedFilter.unpublished) ...[
-                    _sectionHeader('Published'),
-                    if (published.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                        child: Text('No published works yet.'),
-                      )
-                    else
-                      for (final StudioWork work in published)
-                        _workTile(work, published: true),
-                  ],
-                ],
-              );
-            },
+                    );
+                  },
+                ),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -327,6 +336,14 @@ class _FinishedPageState extends State<FinishedPage> {
                     'done ${DateFormatting.named(work.updatedAt)}',
                 ].join(' • '),
               ),
+              trailing: work.id == null
+                  ? null
+                  : SectionFolderItemMenuButton(
+                      section: 'finished',
+                      label: 'Finished',
+                      itemId: '${work.id}',
+                      compact: true,
+                    ),
               onTap: () => _openDetail(work),
             ),
             if (published && work.publishedUrls.isNotEmpty)

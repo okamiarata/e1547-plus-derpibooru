@@ -29,6 +29,45 @@ void main() {
         return data!.buffer.asUint8List();
       }))!;
 
+  test('read down tier is sample, cropped mini keeps file (§141)', () {
+    expect(
+      postComicReadDownSize(
+        samplePost(
+          file: 'https://x/full.jpg',
+          sample: 'https://x/sample.jpg',
+          preview: 'https://x/preview.jpg',
+        ),
+      ),
+      PostImageSize.sample,
+    );
+    // sample == file (F-List) still reads the real page.
+    expect(
+      postComicReadDownSize(
+        samplePost(
+          file: 'https://x/charimage.jpg',
+          sample: 'https://x/charimage.jpg',
+          preview: 'https://x/charthumb.jpg',
+        ),
+      ),
+      PostImageSize.sample,
+    );
+    // A cropped -mini sample is a thumbnail, not a page.
+    expect(
+      postComicReadDownSize(
+        samplePost(
+          file: 'https://x/page.jpg',
+          sample: 'https://x/page-mini.jpg',
+          preview: 'https://x/page-mini.jpg',
+        ),
+      ),
+      PostImageSize.file,
+    );
+    expect(
+      postComicReadDownSize(samplePost(file: 'https://x/full.jpg')),
+      PostImageSize.file,
+    );
+  });
+
   testWidgets('a post image under a page is drawn at once by a hero flight '
       'back after the app was hidden through memory pressure', (tester) async {
     final Uint8List png = await pngOf(tester);

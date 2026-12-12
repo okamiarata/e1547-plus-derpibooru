@@ -287,7 +287,9 @@ CookieCapturePage pixivWebSessionCapturePage(
     initialUrl: own.url,
     captureAllCookies: true,
     useDefaultUserAgent: true,
-    sessionCookieNames: pixivFamilySessionCookieNames,
+    // §137: replace only this service's session on save;
+    // a sibling cookie the harvest missed must survive.
+    sessionCookieNames: pixivFamilyServiceSessionCookieNames(service),
     targetIdentity: identity,
     pixivFamilyService: service,
     navigationShortcuts: shortcuts,

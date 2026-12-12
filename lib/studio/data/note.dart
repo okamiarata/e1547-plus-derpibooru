@@ -81,10 +81,14 @@ class NoteImage {
 /// One link from a note/journal to any content of the app.
 /// [targetType] is the kind of target (`'work'`, `'manual'`,
 /// `'character'`, `'contact'`, `'feed'`, `'reference'`,
-/// `'image'`, `'note'`, `'journal'`, `'lore'`, …);
+/// `'image'`, `'note'`, `'journal'`, `'lore'`, `'comic'`,
+/// `'folder'`, `'story'`, `'material'`, `'wiki'`, …);
 /// [targetId] is the row id when the target has one (a work, a
-/// character, a contact…); [targetLink] is the URL when the
-/// target is a link (a feed item, a post) instead of a row.
+/// character, a contact, a story, a material, a wiki entry…);
+/// [targetLink] is the URL when the target is a link (a feed
+/// item, a post) instead of a row — and, for `'comic'` and
+/// `'folder'` (§142), the target's string id, since comics and
+/// section folders have no row id.
 @immutable
 class NoteLink {
   const NoteLink({required this.targetType, this.targetId, this.targetLink});

@@ -738,6 +738,28 @@ class StudioRepository {
     return marks;
   }
 
+  /// Every published mark on every host (§140): section folders
+  /// resolve marked source posts as folder items, so they need
+  /// the marks of one kind without knowing their hosts first.
+  /// Canonical host spelling wins over a `www.` duplicate.
+  Future<List<PublishedWorkMark>> allPublishedMarks() async {
+    final List<QueryRow> rows = await database
+        .customSelect('SELECT * FROM studio_published_table')
+        .get();
+    final Map<String, PublishedWorkMark> marks = {};
+    for (final QueryRow row in rows) {
+      final PublishedWorkMark mark = PublishedWorkMark.fromRow(row.data);
+      final String key = '${_canonicalMarkHost(mark.host)}:${mark.postId}';
+      final PublishedWorkMark? existing = marks[key];
+      if (existing == null ||
+          (existing.host != _canonicalMarkHost(mark.host) &&
+              mark.host == _canonicalMarkHost(mark.host))) {
+        marks[key] = mark;
+      }
+    }
+    return marks.values.toList();
+  }
+
   /// Marks (or re-marks) a post. When [nsfw] is null the stored
   /// flag is kept (re-marking a post never silently clears an
   /// NSFW flag the user set); pass it explicitly to set the flag
@@ -1009,6 +1031,8 @@ class StudioRepository {
     'requester_name',
     'requester_contact_id',
     'publication_links',
+    'content_type',
+    'cover',
     'created_at',
   ];
 
@@ -1028,6 +1052,8 @@ class StudioRepository {
     manual.requesterName,
     manual.requesterContactId,
     jsonEncode(manual.publicationLinks),
+    manual.contentType,
+    manual.cover == null ? null : jsonEncode(manual.cover!.toJson()),
     manual.createdAt.toIso8601String(),
   ];
 

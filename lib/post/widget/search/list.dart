@@ -597,8 +597,12 @@ class PostComicSliver extends StatelessWidget {
             padding:
                 LimitedWidthLayout.maybeOf(context)?.padding ?? EdgeInsets.zero,
             child: ImageCacheSizeProvider(
-              size: 800,
-              child: PostComicTile(post: item),
+              size: 1200,
+              child: PostComicTile(
+                post: item,
+                size: postComicReadDownSize(item),
+                keepAlive: true,
+              ),
             ),
           ),
         ),
@@ -684,7 +688,10 @@ class _PostLateralReaderState extends State<_PostLateralReader> {
           },
           itemBuilder: (context, i) => LateralComicPage(
             pageKey: widget.posts[i].id,
-            child: PostComicTile(post: widget.posts[i]),
+            child: ImageCacheSizeProvider(
+              size: 1600,
+              child: PostComicTile(post: widget.posts[i], keepAlive: true),
+            ),
           ),
         ),
         Positioned(

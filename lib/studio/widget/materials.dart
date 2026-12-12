@@ -194,165 +194,180 @@ class _MaterialsPageState extends State<MaterialsPage> {
         tooltip: 'Add material',
         child: const Icon(Icons.add),
       ),
-      body: LimitedWidthLayout.builder(
-        builder: (context) => Column(
-          children: [
-            Padding(
-              padding: LimitedWidthLayout.of(
-                context,
-              ).padding.add(defaultActionListPadding),
-              child: Column(
+      body: Column(
+        children: [
+          SectionFoldersStrip(section: 'materials', label: 'Materials'),
+          Expanded(
+            child: LimitedWidthLayout.builder(
+              builder: (context) => Column(
                 children: [
-                  TextField(
-                    controller: _searchController,
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search),
-                      hintText: 'Search name, tags, category or provider',
-                      border: OutlineInputBorder(),
+                  Padding(
+                    padding: LimitedWidthLayout.of(
+                      context,
+                    ).padding.add(defaultActionListPadding),
+                    child: Column(
+                      children: [
+                        TextField(
+                          controller: _searchController,
+                          decoration: const InputDecoration(
+                            prefixIcon: Icon(Icons.search),
+                            hintText: 'Search name, tags, category or provider',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (value) => setState(() => _query = value),
+                        ),
+                        const SizedBox(height: 8),
+                        FutureBuilder<List<StudioMaterial>>(
+                          future: _materialsFuture,
+                          builder: (context, snapshot) {
+                            final List<StudioMaterial> materials =
+                                snapshot.data ?? [];
+                            final List<String> providers = {
+                              for (final StudioMaterial material in materials)
+                                if (material.provider.isNotEmpty)
+                                  material.provider,
+                            }.toList()..sort();
+                            return HorizontalWheelScrollView(
+                              child: Row(
+                                children: [
+                                  ChoiceChip(
+                                    label: const Text('All providers'),
+                                    selected: _providerFilter == null,
+                                    onSelected: (_) =>
+                                        setState(() => _providerFilter = null),
+                                  ),
+                                  for (final String provider in providers) ...[
+                                    const SizedBox(width: 8),
+                                    ChoiceChip(
+                                      label: Text(provider),
+                                      selected: _providerFilter == provider,
+                                      onSelected: (_) => setState(
+                                        () => _providerFilter = provider,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 8),
+                        FutureBuilder<List<String>>(
+                          future: _categoriesFuture,
+                          builder: (context, snapshot) {
+                            final List<String> categories = snapshot.data ?? [];
+                            return HorizontalWheelScrollView(
+                              child: Row(
+                                children: [
+                                  ChoiceChip(
+                                    label: const Text('All categories'),
+                                    selected: _categoryFilter == null,
+                                    onSelected: (_) =>
+                                        setState(() => _categoryFilter = null),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  ChoiceChip(
+                                    label: const Text('Uncategorized'),
+                                    selected: _categoryFilter == '',
+                                    onSelected: (_) =>
+                                        setState(() => _categoryFilter = ''),
+                                  ),
+                                  for (final String category in categories) ...[
+                                    const SizedBox(width: 8),
+                                    ChoiceChip(
+                                      label: Text(category),
+                                      selected: _categoryFilter == category,
+                                      onSelected: (_) => setState(
+                                        () => _categoryFilter = category,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ],
                     ),
-                    onChanged: (value) => setState(() => _query = value),
                   ),
-                  const SizedBox(height: 8),
-                  FutureBuilder<List<StudioMaterial>>(
-                    future: _materialsFuture,
-                    builder: (context, snapshot) {
-                      final List<StudioMaterial> materials =
-                          snapshot.data ?? [];
-                      final List<String> providers = {
-                        for (final StudioMaterial material in materials)
-                          if (material.provider.isNotEmpty) material.provider,
-                      }.toList()..sort();
-                      return HorizontalWheelScrollView(
-                        child: Row(
-                          children: [
-                            ChoiceChip(
-                              label: const Text('All providers'),
-                              selected: _providerFilter == null,
-                              onSelected: (_) =>
-                                  setState(() => _providerFilter = null),
-                            ),
-                            for (final String provider in providers) ...[
-                              const SizedBox(width: 8),
-                              ChoiceChip(
-                                label: Text(provider),
-                                selected: _providerFilter == provider,
-                                onSelected: (_) =>
-                                    setState(() => _providerFilter = provider),
+                  Expanded(
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: StudioRepository.version,
+                      builder: (context, _, _) => FutureBuilder<List<StudioMaterial>>(
+                        future: _materialsFuture,
+                        builder: (context, snapshot) {
+                          if (snapshot.connectionState ==
+                              ConnectionState.waiting) {
+                            return const Center(
+                              child: HexagonalLoadingIndicator(),
+                            );
+                          }
+                          if (snapshot.hasError) {
+                            return const IconMessage(
+                              icon: Icon(Icons.warning_amber),
+                              title: Text('Failed to load materials'),
+                            );
+                          }
+                          final List<StudioMaterial> materials = _filtered(
+                            snapshot.data ?? [],
+                          );
+                          if (materials.isEmpty) {
+                            return Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(32),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.inventory_2, size: 48),
+                                    const SizedBox(height: 16),
+                                    Text(
+                                      (snapshot.data ?? []).isEmpty
+                                          ? 'No materials yet'
+                                          : 'No materials match',
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.titleLarge,
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      (snapshot.data ?? []).isEmpty
+                                          ? 'Keep track of what you have, where '
+                                                'to buy more, and what each '
+                                                'commission needs.'
+                                          : 'Try a different search or filter.',
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    if ((snapshot.data ?? []).isEmpty) ...[
+                                      const SizedBox(height: 16),
+                                      FilledButton.icon(
+                                        onPressed: () => _editMaterial(),
+                                        icon: const Icon(Icons.add),
+                                        label: const Text('Add one'),
+                                      ),
+                                    ],
+                                  ],
+                                ),
                               ),
-                            ],
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  FutureBuilder<List<String>>(
-                    future: _categoriesFuture,
-                    builder: (context, snapshot) {
-                      final List<String> categories = snapshot.data ?? [];
-                      return HorizontalWheelScrollView(
-                        child: Row(
-                          children: [
-                            ChoiceChip(
-                              label: const Text('All categories'),
-                              selected: _categoryFilter == null,
-                              onSelected: (_) =>
-                                  setState(() => _categoryFilter = null),
-                            ),
-                            const SizedBox(width: 8),
-                            ChoiceChip(
-                              label: const Text('Uncategorized'),
-                              selected: _categoryFilter == '',
-                              onSelected: (_) =>
-                                  setState(() => _categoryFilter = ''),
-                            ),
-                            for (final String category in categories) ...[
-                              const SizedBox(width: 8),
-                              ChoiceChip(
-                                label: Text(category),
-                                selected: _categoryFilter == category,
-                                onSelected: (_) =>
-                                    setState(() => _categoryFilter = category),
-                              ),
-                            ],
-                          ],
-                        ),
-                      );
-                    },
+                            );
+                          }
+                          return ListView.builder(
+                            padding: LimitedWidthLayout.of(
+                              context,
+                            ).padding.add(defaultActionListPadding),
+                            itemCount: materials.length,
+                            itemBuilder: (context, index) =>
+                                _materialTile(materials[index]),
+                          );
+                        },
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
-            Expanded(
-              child: ValueListenableBuilder<int>(
-                valueListenable: StudioRepository.version,
-                builder: (context, _, _) => FutureBuilder<List<StudioMaterial>>(
-                  future: _materialsFuture,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                      return const Center(child: HexagonalLoadingIndicator());
-                    }
-                    if (snapshot.hasError) {
-                      return const IconMessage(
-                        icon: Icon(Icons.warning_amber),
-                        title: Text('Failed to load materials'),
-                      );
-                    }
-                    final List<StudioMaterial> materials = _filtered(
-                      snapshot.data ?? [],
-                    );
-                    if (materials.isEmpty) {
-                      return Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(32),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.inventory_2, size: 48),
-                              const SizedBox(height: 16),
-                              Text(
-                                (snapshot.data ?? []).isEmpty
-                                    ? 'No materials yet'
-                                    : 'No materials match',
-                                style: Theme.of(context).textTheme.titleLarge,
-                                textAlign: TextAlign.center,
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                (snapshot.data ?? []).isEmpty
-                                    ? 'Keep track of what you have, where '
-                                          'to buy more, and what each '
-                                          'commission needs.'
-                                    : 'Try a different search or filter.',
-                                textAlign: TextAlign.center,
-                              ),
-                              if ((snapshot.data ?? []).isEmpty) ...[
-                                const SizedBox(height: 16),
-                                FilledButton.icon(
-                                  onPressed: () => _editMaterial(),
-                                  icon: const Icon(Icons.add),
-                                  label: const Text('Add one'),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      );
-                    }
-                    return ListView.builder(
-                      padding: LimitedWidthLayout.of(
-                        context,
-                      ).padding.add(defaultActionListPadding),
-                      itemCount: materials.length,
-                      itemBuilder: (context, index) =>
-                          _materialTile(materials[index]),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -396,8 +411,24 @@ class _MaterialsPageState extends State<MaterialsPage> {
             ),
             PopupMenuButton<String>(
               tooltip: 'Material actions',
-              onSelected: (String action) {
+              onSelected: (String action) async {
                 switch (action) {
+                  case 'folder':
+                    if (material.id != null) {
+                      await moveSectionItemToFolder(
+                        context,
+                        section: 'materials',
+                        label: 'Materials',
+                        itemId: '${material.id}',
+                      );
+                    }
+                  case 'unfolder':
+                    if (material.id != null) {
+                      await removeSectionItemFromFolder(
+                        section: 'materials',
+                        itemId: '${material.id}',
+                      );
+                    }
                   case 'edit':
                     _editMaterial(material);
                   case 'nsfw':
@@ -409,6 +440,11 @@ class _MaterialsPageState extends State<MaterialsPage> {
                 }
               },
               itemBuilder: (context) => [
+                const PopupMenuItem(value: 'folder', child: Text('Move to…')),
+                const PopupMenuItem(
+                  value: 'unfolder',
+                  child: Text('Remove from folder'),
+                ),
                 PopupMenuItem(
                   value: 'nsfw',
                   child: Text(

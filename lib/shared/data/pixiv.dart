@@ -95,6 +95,20 @@ const Set<String> pixivFamilySessionCookieNames = {
   ...boothSessionCookieNames,
 };
 
+/// Session cookie names of ONE family service ('pixiv',
+/// 'fanbox', 'booth'). A capture replaces only its own
+/// service's stored session: replacing the whole family
+/// set wiped a sibling's saved cookie whenever that
+/// capture's harvest did not carry it (phone 2026-12-12:
+/// FANBOX Follows read no FANBOXSESSID at all after
+/// reconnecting, the exact cookie-null error).
+Set<String> pixivFamilyServiceSessionCookieNames(String service) =>
+    switch (service) {
+      'fanbox' => fanboxSessionCookieNames,
+      'booth' => boothSessionCookieNames,
+      _ => pixivSessionCookieNames,
+    };
+
 /// Origins the Pixiv capture harvests family cookies from,
 /// in order (the www Pixiv origin stays last: its cookies
 /// win name clashes, see scopeCaptureHarvest).
@@ -377,6 +391,42 @@ String? mergePixivFamilyCookieHeaders(String? existing, String? incoming) {
   }
   if (jar.isEmpty) return null;
   return jar.entries.map((entry) => '${entry.key}=${entry.value}').join('; ');
+}
+
+/// Headers for a FANBOX read, merged across every saved
+/// Pixiv-family identity (§137): picking ONE identity let
+/// a stale/guest FANBOXSESSID on the first row shadow the
+/// good one saved on another, and a jar missing the
+/// cookie entirely read as "need a sign-in" even after
+/// reconnecting. The FANBOX identity's own cookie wins,
+/// then Pixiv's, then BOOTH's; the browser agent follows
+/// the same priority.
+Map<String, String>? mergedFanboxSessionHeaders(
+  List<({String host, Map<String, String>? headers})> identities,
+) {
+  int rank(String host) => isFanboxHost(host) ? 2 : (isPixivHost(host) ? 1 : 0);
+  final List<({String host, Map<String, String>? headers})> family = [
+    for (final identity in identities)
+      if (isPixivHost(identity.host) ||
+          _normalizedHostName(identity.host) == 'booth.pm' ||
+          isFanboxHost(identity.host))
+        identity,
+  ]..sort((a, b) => rank(a.host).compareTo(rank(b.host)));
+  if (family.isEmpty) return null;
+  String? cookie;
+  String? userAgent;
+  for (final identity in family) {
+    cookie = mergePixivFamilyCookieHeaders(
+      cookie,
+      _storedCookieHeader(identity.headers),
+    );
+    final String? agent = identity.headers?['X-Philomena-User-Agent'];
+    if (agent != null && agent.isNotEmpty) userAgent = agent;
+  }
+  return {
+    if (cookie != null) 'Cookie': cookie,
+    if (userAgent != null) 'X-Philomena-User-Agent': userAgent,
+  };
 }
 
 String? _storedCookieHeader(Map<String, String>? headers) {

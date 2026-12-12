@@ -386,25 +386,30 @@ Future<List<FeedItem>> _fetchFanboxFeed(
     return items;
   }
   if (url == fanboxHomeFeedUrl) {
-    if (cookie == null) {
-      throw const FanboxException(
-        'The FANBOX home needs a FANBOX sign-in: '
-        '$fanboxSignInHelp Creator and tag feeds keep '
-        'working meanwhile.',
-      );
-    }
     Object? payload;
-    try {
-      payload = await _fanboxGet(
-        client,
-        '/post.listHome',
-        query: {'limit': 10},
-        cookie: cookie,
-        headers: headers,
-      );
-    } on FanboxException {
+    if (cookie == null) {
+      // §137: same missing-cookie WebView read as Follows.
       payload = await _fanboxWebViewJson('/post.listHome?limit=10');
-      if (payload == null) rethrow;
+      if (payload == null) {
+        throw const FanboxException(
+          'The FANBOX home needs a FANBOX sign-in: '
+          '$fanboxSignInHelp Creator and tag feeds keep '
+          'working meanwhile.',
+        );
+      }
+    } else {
+      try {
+        payload = await _fanboxGet(
+          client,
+          '/post.listHome',
+          query: {'limit': 10},
+          cookie: cookie,
+          headers: headers,
+        );
+      } on FanboxException {
+        payload = await _fanboxWebViewJson('/post.listHome?limit=10');
+        if (payload == null) rethrow;
+      }
     }
     List<FeedItem> items = fanboxFeedItemsFromJson(payload, creatorId: '');
     if (items.isEmpty) {
@@ -420,7 +425,7 @@ Future<List<FeedItem>> _fetchFanboxFeed(
     final Object? body = payload is Map ? payload['body'] : null;
     final String nextUrl = body is Map ? _string(body['nextUrl']) : '';
     final Uri? next = Uri.tryParse(nextUrl);
-    if (next != null && next.host == 'api.fanbox.cc') {
+    if (cookie != null && next != null && next.host == 'api.fanbox.cc') {
       payload = await _fanboxGet(
         client,
         next.path,
@@ -589,23 +594,32 @@ Future<List<FanboxCreator>> fetchFanboxFollowing({
   Map<String, String>? headers,
 }) => pixivFamilyGate(() async {
   final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
-  if (cookie == null) {
-    throw const FanboxException(
-      'Your followed FANBOX creators need a FANBOX '
-      'sign-in: $fanboxSignInHelp',
-    );
-  }
   Object? payload;
-  try {
-    payload = await _fanboxGet(
-      dio ?? Dio(),
-      '/creator.listFollowing',
-      cookie: cookie,
-      headers: headers,
-    );
-  } on FanboxException {
+  if (cookie == null) {
+    // §137: no stored FANBOXSESSID is exactly the phone
+    // error after reconnecting — the hidden WebView may
+    // still hold the live signed session, so it reads
+    // before the sign-in error stands (§123 only ran on
+    // a Dio rejection, never on a missing cookie).
     payload = await _fanboxWebViewJson('/creator.listFollowing');
-    if (payload == null) rethrow;
+    if (payload == null) {
+      throw const FanboxException(
+        'Your followed FANBOX creators need a FANBOX '
+        'sign-in: $fanboxSignInHelp',
+      );
+    }
+  } else {
+    try {
+      payload = await _fanboxGet(
+        dio ?? Dio(),
+        '/creator.listFollowing',
+        cookie: cookie,
+        headers: headers,
+      );
+    } on FanboxException {
+      payload = await _fanboxWebViewJson('/creator.listFollowing');
+      if (payload == null) rethrow;
+    }
   }
   // HAR shape is body.creators; anything else (error body,
   // guest shell) is a rejected session, never a silent

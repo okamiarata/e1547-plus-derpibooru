@@ -104,48 +104,8 @@ class _BlockEditorState extends State<BlockEditor> {
   }
 
   Future<void> _addBlockOfType(JournalBlockType type) async {
-    switch (type) {
-      case JournalBlockType.text:
-        _addBlock(JournalBlock.text(''));
-      case JournalBlockType.heading:
-        final JournalBlock? block = await _showAddHeadingDialog(context);
-        if (block != null) _addBlock(block);
-      case JournalBlockType.table:
-        final JournalBlock? block = await _showAddTableDialog(context);
-        if (block != null) _addBlock(block);
-      case JournalBlockType.image:
-        final JournalBlock? block = await _showAddImageDialog(context);
-        if (block != null) _addBlock(block);
-      case JournalBlockType.grid:
-        final JournalBlock? block = await _showAddGridDialog(context);
-        if (block != null) _addBlock(block);
-      case JournalBlockType.character:
-        final int? id = await _showCharacterPickerDialog(context);
-        if (id != null) _addBlock(JournalBlock.character(id));
-      case JournalBlockType.post:
-        final String? url = await _showAddPostDialog(context);
-        if (url != null) _addBlock(JournalBlock.post(url));
-      case JournalBlockType.reference:
-        final int? id = await _showReferencePickerDialog(context);
-        if (id != null) _addBlock(JournalBlock.reference(id));
-      case JournalBlockType.context:
-        final int? id = await _showLorePickerDialog(context);
-        if (id != null) _addBlock(JournalBlock.context(id));
-      case JournalBlockType.folder:
-        final SectionFolder? folder = await _showFolderPickerDialog(context);
-        if (folder != null) {
-          _addBlock(JournalBlock.folder(folder.id, folder.section));
-        }
-      case JournalBlockType.video:
-        final JournalBlock? block = await _showAddVideoDialog(context);
-        if (block != null) _addBlock(block);
-      case JournalBlockType.link:
-        final JournalBlock? block = await _showAddLinkDialog(context);
-        if (block != null) _addBlock(block);
-      case JournalBlockType.file:
-        final JournalBlock? block = await _pickFileBlock(context);
-        if (block != null) _addBlock(block);
-    }
+    final JournalBlock? block = await _pickBlockOfType(context, type);
+    if (block != null) _addBlock(block);
   }
 
   void _removeBlock(int index) {
@@ -258,6 +218,56 @@ class _BlockEditorState extends State<BlockEditor> {
   }
 }
 
+/// Picks/builds one block of [type] through the same dialogs
+/// the Add block menu uses — shared by the editor and by table
+/// cells (§143), so an element inside a cell is picked exactly
+/// like a top-level block. Null when cancelled.
+Future<JournalBlock?> _pickBlockOfType(
+  BuildContext context,
+  JournalBlockType type,
+) async {
+  switch (type) {
+    case JournalBlockType.text:
+      return JournalBlock.text('');
+    case JournalBlockType.heading:
+      return _showAddHeadingDialog(context);
+    case JournalBlockType.table:
+      return _showAddTableDialog(context);
+    case JournalBlockType.image:
+      return _showAddImageDialog(context);
+    case JournalBlockType.grid:
+      return _showAddGridDialog(context);
+    case JournalBlockType.character:
+      final int? id = await _showCharacterPickerDialog(context);
+      return id == null ? null : JournalBlock.character(id);
+    case JournalBlockType.post:
+      final String? url = await _showAddPostDialog(context);
+      return url == null ? null : JournalBlock.post(url);
+    case JournalBlockType.reference:
+      final int? id = await _showReferencePickerDialog(context);
+      return id == null ? null : JournalBlock.reference(id);
+    case JournalBlockType.context:
+      final int? id = await _showLorePickerDialog(context);
+      return id == null ? null : JournalBlock.context(id);
+    case JournalBlockType.folder:
+      final SectionFolder? folder = await _showFolderPickerDialog(context);
+      return folder == null
+          ? null
+          : JournalBlock.folder(folder.id, folder.section);
+    case JournalBlockType.comic:
+      final CreatorComic? comic = await _showComicPickerDialog(context);
+      return comic == null ? null : JournalBlock.comic(comic.id, comic.scope);
+    case JournalBlockType.video:
+      return _showAddVideoDialog(context);
+    case JournalBlockType.music:
+      return _showAddVideoDialog(context, music: true);
+    case JournalBlockType.link:
+      return _showAddLinkDialog(context);
+    case JournalBlockType.file:
+      return _pickFileBlock(context);
+  }
+}
+
 /// The icon for a block type, shared by the editor and the
 /// renderer.
 IconData _blockIcon(JournalBlockType type) => switch (type) {
@@ -271,7 +281,9 @@ IconData _blockIcon(JournalBlockType type) => switch (type) {
   JournalBlockType.reference => Icons.bookmark,
   JournalBlockType.context => Icons.menu_book,
   JournalBlockType.folder => Icons.folder_outlined,
+  JournalBlockType.comic => Icons.auto_stories,
   JournalBlockType.video => Icons.videocam,
+  JournalBlockType.music => Icons.music_note,
   JournalBlockType.link => Icons.link,
   JournalBlockType.file => Icons.attach_file,
 };
@@ -469,6 +481,16 @@ class _BlockRow extends StatelessWidget {
           enabled: enabled,
           titleFuture: _folderTitle(block.folderId),
         );
+      case JournalBlockType.comic:
+        return _LinkedBlockEditor(
+          label: block.comicScope == 'fiction'
+              ? 'Comic — Fiction'
+              : 'Comic — Creator',
+          icon: Icons.auto_stories,
+          block: block,
+          enabled: enabled,
+          titleFuture: _comicTitle(block.comicId),
+        );
       case JournalBlockType.context:
         return _LinkedBlockEditor(
           label: 'Context — Lore / Wiki',
@@ -482,6 +504,13 @@ class _BlockRow extends StatelessWidget {
           block: block,
           enabled: enabled,
           onChanged: onBlockChanged,
+        );
+      case JournalBlockType.music:
+        return _VideoBlockEditor(
+          block: block,
+          enabled: enabled,
+          onChanged: onBlockChanged,
+          music: true,
         );
       case JournalBlockType.file:
         return ListTile(
@@ -849,7 +878,10 @@ class _HeadingBlockEditor extends StatelessWidget {
 /// (first row is the header when [JournalBlock.tableHasHeader]
 /// is true), with buttons to add a row or a column and a
 /// header toggle — the same block a wiki import produces, so a
-/// journal or story can carry a real table too.
+/// journal or story can carry a real table too. Each cell can
+/// also carry element blocks (§143: image, post, character,
+/// link…), picked through the same dialogs as top-level
+/// blocks.
 class _TableBlockEditor extends StatelessWidget {
   const _TableBlockEditor({
     required this.block,
@@ -873,7 +905,11 @@ class _TableBlockEditor extends StatelessWidget {
     return rows;
   }
 
-  void _emit(List<List<String>> rows, {bool? hasHeader}) {
+  void _emit(
+    List<List<String>> rows, {
+    bool? hasHeader,
+    List<List<List<JournalBlock>>>? cellBlocks,
+  }) {
     final List<List<List<JournalTextSpan>>> oldSpans = block.tableCellSpans;
     final List<List<List<JournalTextSpan>>> cellSpans = [
       for (int r = 0; r < rows.length; r++)
@@ -887,13 +923,55 @@ class _TableBlockEditor extends StatelessWidget {
               [JournalTextSpan(text: rows[r][c])],
         ],
     ];
+    final List<List<List<JournalBlock>>> oldBlocks =
+        cellBlocks ?? block.tableCellBlocks;
     onChanged(
       JournalBlock.table(
         rows,
         hasHeader: hasHeader ?? block.tableHasHeader,
         cellSpans: cellSpans,
+        cellBlocks: [
+          for (int r = 0; r < rows.length; r++)
+            [
+              for (int c = 0; c < rows[r].length; c++)
+                r < oldBlocks.length && c < oldBlocks[r].length
+                    ? oldBlocks[r][c]
+                    : const <JournalBlock>[],
+            ],
+        ],
       ),
     );
+  }
+
+  List<List<List<JournalBlock>>> _cellBlocksCopy() => [
+    for (final List<List<JournalBlock>> row in block.tableCellBlocks)
+      [for (final List<JournalBlock> cell in row) cell.toList()],
+  ];
+
+  Future<void> _addCellElement(
+    BuildContext context,
+    int row,
+    int column,
+    JournalBlockType type,
+  ) async {
+    final JournalBlock? element = await _pickBlockOfType(context, type);
+    if (element == null) return;
+    final List<List<List<JournalBlock>>> cellBlocks = _cellBlocksCopy();
+    while (cellBlocks.length <= row) {
+      cellBlocks.add([]);
+    }
+    while (cellBlocks[row].length <= column) {
+      cellBlocks[row].add([]);
+    }
+    cellBlocks[row][column] = [...cellBlocks[row][column], element];
+    _emit(_rows, cellBlocks: cellBlocks);
+  }
+
+  void _removeCellElement(int row, int column, int index) {
+    final List<List<List<JournalBlock>>> cellBlocks = _cellBlocksCopy();
+    if (row >= cellBlocks.length || column >= cellBlocks[row].length) return;
+    cellBlocks[row][column] = [...cellBlocks[row][column]]..removeAt(index);
+    _emit(_rows, cellBlocks: cellBlocks);
   }
 
   void _setCell(int row, int column, String value) {
@@ -949,32 +1027,51 @@ class _TableBlockEditor extends StatelessWidget {
                   children: [
                     for (int column = 0; column < columns; column++)
                       SizedBox(
-                        width: 120,
+                        width: 180,
                         child: Padding(
                           padding: const EdgeInsets.all(2),
-                          child: TextFormField(
-                            key: ValueKey('table-$row-$column'),
-                            // Uncontrolled, like the heading text
-                            // field's fallback: the key is stable
-                            // per cell position, so the typed text
-                            // survives the rebuild each keystroke
-                            // causes, and initialValue seeds it
-                            // from the stored block.
-                            initialValue: column < rows[row].length
-                                ? rows[row][column]
-                                : '',
-                            decoration: InputDecoration(
-                              hintText: row == 0 && block.tableHasHeader
-                                  ? 'Header'
-                                  : 'Cell',
-                              border: const OutlineInputBorder(),
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 8,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              TextFormField(
+                                key: ValueKey('table-$row-$column'),
+                                // Uncontrolled, like the heading text
+                                // field's fallback: the key is stable
+                                // per cell position, so the typed text
+                                // survives the rebuild each keystroke
+                                // causes, and initialValue seeds it
+                                // from the stored block.
+                                initialValue: column < rows[row].length
+                                    ? rows[row][column]
+                                    : '',
+                                decoration: InputDecoration(
+                                  hintText: row == 0 && block.tableHasHeader
+                                      ? 'Header'
+                                      : 'Cell',
+                                  border: const OutlineInputBorder(),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 8,
+                                  ),
+                                ),
+                                enabled: enabled,
+                                onChanged: (value) =>
+                                    _setCell(row, column, value),
                               ),
-                            ),
-                            enabled: enabled,
-                            onChanged: (value) => _setCell(row, column, value),
+                              _TableCellElements(
+                                elements:
+                                    row < block.tableCellBlocks.length &&
+                                        column <
+                                            block.tableCellBlocks[row].length
+                                    ? block.tableCellBlocks[row][column]
+                                    : const [],
+                                enabled: enabled,
+                                onAdd: (type) =>
+                                    _addCellElement(context, row, column, type),
+                                onRemove: (index) =>
+                                    _removeCellElement(row, column, index),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -1004,6 +1101,145 @@ class _TableBlockEditor extends StatelessWidget {
               label: const Text('Add column'),
             ),
           ],
+        ),
+      ],
+    );
+  }
+}
+
+/// The element blocks inside one table cell (§143): a compact
+/// row per element (icon + label + remove) and an Add element
+/// menu with every block kind a cell can carry — everything
+/// except plain text (the cell field itself) and nested
+/// tables.
+class _TableCellElements extends StatelessWidget {
+  const _TableCellElements({
+    required this.elements,
+    required this.enabled,
+    required this.onAdd,
+    required this.onRemove,
+  });
+
+  final List<JournalBlock> elements;
+  final bool enabled;
+  final ValueChanged<JournalBlockType> onAdd;
+  final ValueChanged<int> onRemove;
+
+  static const List<JournalBlockType> _kinds = [
+    JournalBlockType.heading,
+    JournalBlockType.image,
+    JournalBlockType.grid,
+    JournalBlockType.character,
+    JournalBlockType.post,
+    JournalBlockType.reference,
+    JournalBlockType.context,
+    JournalBlockType.folder,
+    JournalBlockType.comic,
+    JournalBlockType.link,
+    JournalBlockType.video,
+    JournalBlockType.music,
+    JournalBlockType.file,
+  ];
+
+  Future<String> _label(BuildContext context, JournalBlock element) async {
+    return switch (element.type) {
+      JournalBlockType.character => _characterName(
+        context,
+        element.characterId,
+      ),
+      JournalBlockType.reference => _referenceTitle(
+        context,
+        element.referenceId,
+      ),
+      JournalBlockType.context => _loreTitle(context, element.loreEntryId),
+      JournalBlockType.folder => _folderTitle(element.folderId),
+      JournalBlockType.comic => _comicTitle(element.comicId),
+      JournalBlockType.image => Future.value(_blockFileName(element)),
+      JournalBlockType.post => Future.value(element.postUrl ?? 'Post'),
+      JournalBlockType.link => Future.value(
+        element.linkTitle ?? element.linkUrl ?? 'Link',
+      ),
+      JournalBlockType.video => Future.value(element.videoUrl ?? 'Video'),
+      JournalBlockType.music => Future.value(
+        element.musicTitle ?? element.videoUrl ?? 'Music',
+      ),
+      JournalBlockType.file => Future.value(element.fileTitle),
+      JournalBlockType.heading ||
+      JournalBlockType.text => Future.value(element.text),
+      JournalBlockType.grid => Future.value(
+        '${element.gridImages.length} images',
+      ),
+      JournalBlockType.table => Future.value('Table'),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (int i = 0; i < elements.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(
+              children: [
+                Icon(_blockIcon(elements[i].type), size: 18),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: FutureBuilder<String>(
+                    future: _label(context, elements[i]),
+                    builder: (context, snapshot) => Text(
+                      snapshot.data ?? elements[i].type.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close, size: 18),
+                  tooltip: 'Remove element',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: enabled ? () => onRemove(i) : null,
+                ),
+              ],
+            ),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: PopupMenuButton<JournalBlockType>(
+            enabled: enabled,
+            tooltip: 'Add element to cell',
+            onSelected: onAdd,
+            itemBuilder: (context) => [
+              for (final JournalBlockType type in _kinds)
+                PopupMenuItem<JournalBlockType>(
+                  value: type,
+                  child: ListTile(
+                    leading: Icon(_blockIcon(type)),
+                    title: Text('Add ${type.label}'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+            ],
+            child: const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.add, size: 18),
+                  SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      'Add element',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ],
     );
@@ -1116,18 +1352,23 @@ class _ImageBlockPreview extends StatelessWidget {
       const Center(child: Icon(Icons.image_not_supported, size: 48));
 }
 
-/// Editor for a video block: URL, optional poster and caption.
+/// Editor for a video or music block (§143): source (URL, post
+/// link or stored file), title (music), caption and the hover
+/// cover — configurable through the shared cover field (file /
+/// image URL / post link) or detected from the post/page.
 /// Tap the preview to open the shared media viewer.
 class _VideoBlockEditor extends StatefulWidget {
   const _VideoBlockEditor({
     required this.block,
     required this.enabled,
     required this.onChanged,
+    this.music = false,
   });
 
   final JournalBlock block;
   final bool enabled;
   final ValueChanged<JournalBlock> onChanged;
+  final bool music;
 
   @override
   State<_VideoBlockEditor> createState() => _VideoBlockEditorState();
@@ -1137,50 +1378,154 @@ class _VideoBlockEditorState extends State<_VideoBlockEditor> {
   late final TextEditingController _urlController = TextEditingController(
     text: widget.block.videoUrl ?? '',
   );
-  late final TextEditingController _posterController = TextEditingController(
-    text: widget.block.videoPoster ?? '',
+  late final TextEditingController _titleController = TextEditingController(
+    text: widget.block.musicTitle ?? '',
   );
   late final TextEditingController _captionController = TextEditingController(
     text: widget.block.videoCaption ?? '',
   );
+  late String _kind = widget.block.mediaKind;
+  late NoteImage? _poster = widget.block.videoPoster == null
+      ? null
+      : NoteImage(
+          kind: widget.block.mediaPosterKind,
+          value: widget.block.videoPoster!,
+        );
+  String? _error;
 
   @override
   void dispose() {
     _urlController.dispose();
-    _posterController.dispose();
+    _titleController.dispose();
     _captionController.dispose();
     super.dispose();
   }
 
   void _emit() {
+    final String url = _urlController.text.trim();
+    final String? caption = _captionController.text.trim().isEmpty
+        ? null
+        : _captionController.text.trim();
     widget.onChanged(
-      JournalBlock.video(
-        url: _urlController.text.trim(),
-        poster: _posterController.text.trim().isEmpty
-            ? null
-            : _posterController.text.trim(),
-        caption: _captionController.text.trim().isEmpty
-            ? null
-            : _captionController.text.trim(),
-        referer: widget.block.videoReferer,
-      ),
+      widget.music
+          ? JournalBlock.music(
+              url: url,
+              kind: _kind,
+              title: _titleController.text.trim().isEmpty
+                  ? null
+                  : _titleController.text.trim(),
+              poster: _poster?.value,
+              posterKind: _poster?.kind,
+              caption: caption,
+              referer: widget.block.videoReferer,
+            )
+          : JournalBlock.video(
+              url: url,
+              kind: _kind,
+              poster: _poster?.value,
+              posterKind: _poster?.kind,
+              caption: caption,
+              referer: widget.block.videoReferer,
+            ),
+    );
+  }
+
+  Future<void> _pickFile() async {
+    final FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        dialogTitle: widget.music ? 'Pick a music file' : 'Pick a video file',
+        type: FileType.custom,
+        allowedExtensions: widget.music
+            ? const ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac']
+            : const ['mp4', 'webm', 'mov', 'm4v', 'mkv'],
+        withData: true,
+      );
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = 'Could not pick a file: $e');
+      return;
+    }
+    final PlatformFile? picked = result?.files.firstOrNull;
+    if (picked == null || !mounted) return;
+    try {
+      final StudioRepository repository = StudioRepository(
+        database: context.read<AppStorage>().sqlite,
+      );
+      final String storedName;
+      if (picked.bytes != null) {
+        storedName = await repository.storeLocalNotesFileBytes(
+          picked.bytes!,
+          picked.name,
+        );
+      } else if (picked.path != null) {
+        storedName = await repository.storeLocalNotesFile(
+          File(picked.path!),
+          picked.name,
+        );
+      } else {
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _kind = 'file';
+        _urlController.text = storedName;
+        if (_titleController.text.trim().isEmpty) {
+          _titleController.text = picked.name;
+        }
+        _error = null;
+      });
+      _emit();
+    } on Exception catch (e) {
+      if (mounted) setState(() => _error = 'Could not pick a file: $e');
+    }
+  }
+
+  /// Detects the hover cover from the source itself (§143): a
+  /// post link resolves to the post's image, a YouTube page to
+  /// its thumbnail. A local file's embedded cover cannot be
+  /// extracted (no metadata reader in the app) — the cover
+  /// field above configures it manually.
+  Future<void> _detectCover() async {
+    final String url = _urlController.text.trim();
+    if (url.isEmpty) return;
+    if (_kind == 'post' || parseCharacterPublicationLink(url) != null) {
+      setState(() {
+        _poster = NoteImage.post(url);
+        _error = null;
+      });
+      _emit();
+      return;
+    }
+    final String? youtube = youtubeThumbnailUrl(url);
+    if (youtube != null) {
+      setState(() {
+        _poster = NoteImage.url(youtube);
+        _error = null;
+      });
+      _emit();
+      return;
+    }
+    setState(
+      () => _error =
+          'No cover could be detected from this source; '
+          'pick one above.',
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final String url = widget.block.videoUrl ?? '';
-    final String? poster = widget.block.videoPoster;
+    final NoteImage? poster = _poster;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            const Icon(Icons.videocam),
+            Icon(widget.music ? Icons.music_note : Icons.videocam),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Video',
+                widget.music ? 'Music' : 'Video',
                 style: Theme.of(context).textTheme.titleSmall,
               ),
             ),
@@ -1188,43 +1533,32 @@ class _VideoBlockEditorState extends State<_VideoBlockEditor> {
         ),
         const SizedBox(height: 8),
         AspectRatio(
-          aspectRatio: 16 / 9,
+          aspectRatio: widget.music ? 1 : 16 / 9,
           child: InkWell(
             onTap: url.isEmpty
                 ? null
-                : () => openMediaViewer(
-                    context,
-                    videoUrl: url,
-                    posterUrl: poster,
-                    caption: widget.block.videoCaption,
-                    referer: widget.block.videoReferer,
-                    title: 'Video',
-                  ),
+                : () => openMediaBlock(context, widget.block),
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (poster != null && poster.isNotEmpty)
-                  CachedNetworkImage(
-                    imageUrl: poster,
-                    httpHeaders: mediaHttpHeaders(
-                      poster,
-                      referer: widget.block.videoReferer,
-                    ),
-                    cacheManager: context.read<BaseCacheManager>(),
-                    fit: BoxFit.cover,
-                    errorWidget: (context, url, error) => ColoredBox(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.surfaceContainerHighest,
-                      child: const Icon(Icons.video_library, size: 48),
-                    ),
+                if (poster != null)
+                  CoverImage(image: poster, interactive: false)
+                else if (_kind == 'post' && url.isNotEmpty)
+                  CoverImage(image: NoteImage.post(url), interactive: false)
+                else if (youtubeThumbnailUrl(url) != null)
+                  CoverImage(
+                    image: NoteImage.url(youtubeThumbnailUrl(url)!),
+                    interactive: false,
                   )
                 else
                   ColoredBox(
                     color: Theme.of(
                       context,
                     ).colorScheme.surfaceContainerHighest,
-                    child: const Icon(Icons.video_library, size: 48),
+                    child: Icon(
+                      widget.music ? Icons.music_note : Icons.video_library,
+                      size: 48,
+                    ),
                   ),
                 const Center(
                   child: CircleAvatar(child: Icon(Icons.play_arrow)),
@@ -1234,27 +1568,80 @@ class _VideoBlockEditorState extends State<_VideoBlockEditor> {
           ),
         ),
         const SizedBox(height: 8),
-        TextField(
-          controller: _urlController,
-          decoration: const InputDecoration(
-            labelText: 'Video URL *',
-            border: OutlineInputBorder(),
-          ),
-          keyboardType: TextInputType.url,
-          enabled: widget.enabled,
-          onChanged: (_) => _emit(),
+        SegmentedButton<String>(
+          segments: const [
+            ButtonSegment(value: 'url', label: Text('URL')),
+            ButtonSegment(value: 'post', label: Text('Post link')),
+            ButtonSegment(value: 'file', label: Text('File')),
+          ],
+          selected: {_kind},
+          onSelectionChanged: widget.enabled
+              ? (selection) {
+                  setState(() => _kind = selection.single);
+                  _emit();
+                }
+              : null,
         ),
         const SizedBox(height: 8),
-        TextField(
-          controller: _posterController,
-          decoration: const InputDecoration(
-            labelText: 'Poster image URL (optional)',
-            border: OutlineInputBorder(),
+        if (_kind == 'file')
+          FilledButton.tonalIcon(
+            onPressed: widget.enabled ? _pickFile : null,
+            icon: const Icon(Icons.upload_file),
+            label: Text(
+              _urlController.text.trim().isEmpty
+                  ? 'Pick a file'
+                  : _storedDisplayName(_urlController.text.trim()),
+            ),
+          )
+        else
+          TextField(
+            controller: _urlController,
+            decoration: InputDecoration(
+              labelText: _kind == 'post'
+                  ? 'Post link *'
+                  : widget.music
+                  ? 'Music URL *'
+                  : 'Video URL *',
+              border: const OutlineInputBorder(),
+            ),
+            keyboardType: TextInputType.url,
+            enabled: widget.enabled,
+            onChanged: (_) => _emit(),
           ),
-          keyboardType: TextInputType.url,
+        if (widget.music) ...[
+          const SizedBox(height: 8),
+          TextField(
+            controller: _titleController,
+            decoration: const InputDecoration(
+              labelText: 'Title (optional)',
+              border: OutlineInputBorder(),
+            ),
+            enabled: widget.enabled,
+            onChanged: (_) => _emit(),
+          ),
+        ],
+        const SizedBox(height: 8),
+        CoverImageField(
+          cover: _poster,
           enabled: widget.enabled,
-          onChanged: (_) => _emit(),
+          onChanged: (cover) {
+            setState(() => _poster = cover);
+            _emit();
+          },
         ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: widget.enabled ? _detectCover : null,
+          icon: const Icon(Icons.auto_awesome),
+          label: const Text('Detect cover from source'),
+        ),
+        if (_error != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            _error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
         const SizedBox(height: 8),
         TextField(
           controller: _captionController,
@@ -1270,67 +1657,104 @@ class _VideoBlockEditorState extends State<_VideoBlockEditor> {
   }
 }
 
-Future<JournalBlock?> _showAddVideoDialog(BuildContext context) {
+/// The YouTube thumbnail of a watch/shorts/youtu.be page, or
+/// null — the detectable hover cover of a YouTube URL (§143).
+String? youtubeThumbnailUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null) return null;
+  String? id;
+  if (uri.host == 'youtu.be' && uri.pathSegments.isNotEmpty) {
+    id = uri.pathSegments.first;
+  } else if (uri.host.endsWith('youtube.com')) {
+    id = uri.queryParameters['v'];
+    if ((id == null || id.isEmpty) && uri.pathSegments.length >= 2) {
+      if (uri.pathSegments.first == 'shorts' ||
+          uri.pathSegments.first == 'embed') {
+        id = uri.pathSegments[1];
+      }
+    }
+  }
+  if (id == null || id.isEmpty) return null;
+  return 'https://i.ytimg.com/vi/$id/hqdefault.jpg';
+}
+
+/// Opens a video/music block in the shared viewer (§143): a
+/// stored file by its local path, a post link resolved in the
+/// app, anything else as a direct media URL.
+Future<void> openMediaBlock(BuildContext context, JournalBlock block) async {
+  final String url = block.videoUrl ?? '';
+  if (url.isEmpty) return;
+  final bool music = block.type == JournalBlockType.music;
+  if (block.mediaKind == 'file') {
+    final File? file = await StudioRepository(
+      database: context.read<AppStorage>().sqlite,
+    ).localNotesFile(url);
+    if (file == null || !context.mounted) return;
+    await openMediaViewer(
+      context,
+      file: file,
+      posterUrl: block.mediaPosterKind == 'url' ? block.videoPoster : null,
+      caption: block.videoCaption,
+      title: block.musicTitle ?? (music ? 'Music' : 'Video'),
+    );
+    return;
+  }
+  if (block.mediaKind == 'post' || parseCharacterPublicationLink(url) != null) {
+    await openInlineLink(context, url);
+    return;
+  }
+  await openMediaViewer(
+    context,
+    videoUrl: music ? null : url,
+    audioUrl: music ? url : null,
+    posterUrl: block.mediaPosterKind == 'url' ? block.videoPoster : null,
+    caption: block.videoCaption,
+    referer: block.videoReferer,
+    title: block.musicTitle ?? (music ? 'Music' : 'Video'),
+  );
+}
+
+Future<JournalBlock?> _showAddVideoDialog(
+  BuildContext context, {
+  bool music = false,
+}) {
   return showDialog<JournalBlock>(
     context: context,
-    builder: (context) => const _AddVideoDialog(),
+    builder: (context) => _AddVideoDialog(music: music),
   );
 }
 
 class _AddVideoDialog extends StatefulWidget {
-  const _AddVideoDialog();
+  const _AddVideoDialog({this.music = false});
+
+  final bool music;
 
   @override
   State<_AddVideoDialog> createState() => _AddVideoDialogState();
 }
 
 class _AddVideoDialogState extends State<_AddVideoDialog> {
-  final TextEditingController _urlController = TextEditingController();
-  final TextEditingController _posterController = TextEditingController();
-  final TextEditingController _captionController = TextEditingController();
+  JournalBlock _block = JournalBlock.video(url: '');
 
   @override
-  void dispose() {
-    _urlController.dispose();
-    _posterController.dispose();
-    _captionController.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    _block = widget.music
+        ? JournalBlock.music(url: '')
+        : JournalBlock.video(url: '');
   }
 
   @override
   Widget build(BuildContext context) {
+    final bool ready = (_block.videoUrl ?? '').trim().isNotEmpty;
     return AlertDialog(
-      title: const Text('Add video'),
+      title: Text(widget.music ? 'Add music' : 'Add video'),
       content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _urlController,
-              decoration: const InputDecoration(
-                labelText: 'Video URL *',
-                border: OutlineInputBorder(),
-              ),
-              keyboardType: TextInputType.url,
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _posterController,
-              decoration: const InputDecoration(
-                labelText: 'Poster image URL (optional)',
-                border: OutlineInputBorder(),
-              ),
-              keyboardType: TextInputType.url,
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _captionController,
-              decoration: const InputDecoration(
-                labelText: 'Caption (optional)',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
+        child: _VideoBlockEditor(
+          block: _block,
+          enabled: true,
+          music: widget.music,
+          onChanged: (block) => setState(() => _block = block),
         ),
       ),
       actions: [
@@ -1339,21 +1763,7 @@ class _AddVideoDialogState extends State<_AddVideoDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () {
-            final String url = _urlController.text.trim();
-            if (url.isEmpty) return;
-            Navigator.of(context).pop(
-              JournalBlock.video(
-                url: url,
-                poster: _posterController.text.trim().isEmpty
-                    ? null
-                    : _posterController.text.trim(),
-                caption: _captionController.text.trim().isEmpty
-                    ? null
-                    : _captionController.text.trim(),
-              ),
-            );
-          },
+          onPressed: ready ? () => Navigator.of(context).pop(_block) : null,
           child: const Text('Add'),
         ),
       ],
@@ -1485,7 +1895,87 @@ Future<SectionFolder?> _showFolderPickerDialog(BuildContext context) async {
   );
 }
 
+Future<String> _comicTitle(String? id) async {
+  if (id == null) return 'Comic';
+  final List<CreatorComic> comics = await CreatorComicsStore.all();
+  return comics.where((comic) => comic.id == id).firstOrNull?.title ?? 'Comic';
+}
+
+/// Picks a Creator or Fiction comic for a Comic block (§142):
+/// both scopes in one list, each row naming its scope so the
+/// two Comics sections never blur together.
+Future<CreatorComic?> _showComicPickerDialog(BuildContext context) async {
+  final List<CreatorComic> comics = await CreatorComicsStore.all();
+  if (!context.mounted) return null;
+  if (comics.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'No comics yet. Create one in Creator Comics or '
+          'Fiction Comics first.',
+        ),
+      ),
+    );
+    return null;
+  }
+  return showDialog<CreatorComic>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('Link comic'),
+      children: [
+        for (final CreatorComic comic in comics)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, comic),
+            child: Text(
+              '${comic.title} · '
+              '${comic.scope == 'fiction' ? 'Fiction' : 'Creator'}',
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
 Future<int?> _showLorePickerDialog(BuildContext context) async {
+  // §142: a journal puts wikis by importing a new one
+  // (search/paste) or adding a link, not only the entries
+  // already imported in Fiction.
+  final String? choice = await showDialog<String>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('Add Context — Lore / Wiki'),
+      children: [
+        SimpleDialogOption(
+          onPressed: () => Navigator.of(context).pop('import'),
+          child: const ListTile(
+            leading: Icon(Icons.download),
+            title: Text('Import new wiki'),
+            subtitle: Text('Search the Feeds / Gallery wikis or paste a link'),
+          ),
+        ),
+        SimpleDialogOption(
+          onPressed: () => Navigator.of(context).pop('link'),
+          child: const ListTile(
+            leading: Icon(Icons.link),
+            title: Text('Add wiki link'),
+            subtitle: Text('Title and URL of an external wiki'),
+          ),
+        ),
+        SimpleDialogOption(
+          onPressed: () => Navigator.of(context).pop('existing'),
+          child: const ListTile(
+            leading: Icon(Icons.menu_book),
+            title: Text('Pick existing entry'),
+          ),
+        ),
+      ],
+    ),
+  );
+  if (choice == null || !context.mounted) return null;
+  if (choice == 'import' || choice == 'link') {
+    final LoreEntry? entry = await showWikiImportOrLink(context, mode: choice);
+    return entry?.id;
+  }
   final List<LoreEntry> entries = await StudioRepository(
     database: context.read<AppStorage>().sqlite,
   ).allLoreEntries();
@@ -2183,6 +2673,24 @@ class _AddGridDialogState extends State<_AddGridDialog> {
               icon: const Icon(Icons.upload_file),
               label: Text(_picking ? 'Storing…' : 'Pick files'),
             ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _picking
+                  ? null
+                  : () async {
+                      final List<JournalBlock>? imported =
+                          await showGridImportDialog(context);
+                      if (imported == null || imported.isEmpty || !mounted) {
+                        return;
+                      }
+                      setState(() {
+                        _images = [..._images, ...imported];
+                        _error = null;
+                      });
+                    },
+              icon: const Icon(Icons.library_add),
+              label: const Text('Import from Creator, Comics or Folders'),
+            ),
             const SizedBox(height: 16),
             SegmentedButton<String>(
               segments: const [
@@ -2224,6 +2732,303 @@ class _AddGridDialogState extends State<_AddGridDialog> {
               ? null
               : () => Navigator.of(context).pop(JournalBlock.grid(_images)),
           child: const Text('Add grid'),
+        ),
+      ],
+    );
+  }
+}
+
+/// One importable image for an image grid (§143): where it
+/// came from, its label and the image block it becomes.
+typedef GridImportCandidate = ({
+  String group,
+  String label,
+  JournalBlock image,
+});
+
+JournalBlock _gridImage(NoteImage image, String caption) =>
+    JournalBlock.image(kind: image.kind, value: image.value, caption: caption);
+
+NoteImage? _manualImage(ManualPublishedWork manual) {
+  if (manual.localFile != null && manual.localFile!.isNotEmpty) {
+    return NoteImage.file(manual.localFile!);
+  }
+  final String url = manual.url.trim();
+  if (url.isEmpty) {
+    final String? thumb = manual.thumbnailUrl;
+    return thumb == null || thumb.isEmpty ? null : NoteImage.url(thumb);
+  }
+  return parseCharacterPublicationLink(url) != null
+      ? NoteImage.post(url)
+      : NoteImage.url(url);
+}
+
+/// Every image an image grid can import from the app (§143):
+/// Creator sections (manual works of every kind), Comics
+/// (covers and pages, Creator and Fiction) and Folders (the
+/// folder cover plus the cover image of each item inside,
+/// resolved per section). Post-marked folder items without a
+/// manual entry carry no stored URL and are skipped.
+Future<List<GridImportCandidate>> gridImportCandidates(
+  BuildContext context,
+) async {
+  final AppStorage storage = context.read<AppStorage>();
+  final StudioRepository repository = StudioRepository(
+    database: storage.sqlite,
+  );
+  final CharacterRepository characters = CharacterRepository(
+    database: storage.sqlite,
+  );
+  final List<ManualPublishedWork> manuals = await repository
+      .allManualPublished();
+  final List<CreatorComic> comics = await CreatorComicsStore.all();
+  final List<SectionFolder> folders = await SectionFoldersStore.all();
+  final List<StudioReference> references = await repository.allReferences();
+  final List<StudioCharacter> characterList = await characters.all();
+  final List<StudioMaterial> materials = await repository.allMaterials();
+  final List<CharacterStory> stories = await characters.allStories();
+  final List<StudioNote> notes = await repository.allNotes();
+  final List<LoreEntry> lore = await repository.allLoreEntries();
+
+  final List<GridImportCandidate> candidates = [];
+  for (final ManualPublishedWork manual in manuals) {
+    final NoteImage? image = _manualImage(manual);
+    if (image == null) continue;
+    candidates.add((
+      group: 'Creator · ${manual.kind.label}',
+      label: manual.title,
+      image: _gridImage(image, manual.title),
+    ));
+  }
+  for (final CreatorComic comic in comics) {
+    final String scope = comic.scope == 'fiction' ? 'Fiction' : 'Creator';
+    if (comic.cover != null) {
+      candidates.add((
+        group: 'Comics · $scope',
+        label: '${comic.title} (cover)',
+        image: _gridImage(comic.cover!, comic.title),
+      ));
+    }
+    List<CreatorComicPage> chapterPages(CreatorComicChapter chapter) => [
+      ...chapter.pages,
+      for (final CreatorComicChapter child in chapter.children)
+        ...chapterPages(child),
+    ];
+    final List<CreatorComicPage> pages = [
+      ...comic.pages,
+      for (final CreatorComicChapter chapter in comic.chapters)
+        ...chapterPages(chapter),
+    ];
+    for (int i = 0; i < pages.length; i++) {
+      final NoteImage? image = pages[i].image;
+      if (image == null) continue;
+      candidates.add((
+        group: 'Comics · $scope',
+        label: '${comic.title} · page ${i + 1}',
+        image: _gridImage(image, '${comic.title} · page ${i + 1}'),
+      ));
+    }
+  }
+
+  NoteImage? folderItemImage(SectionFolder folder, String itemId) {
+    switch (folder.section) {
+      case 'comics-creator':
+      case 'comics-fiction':
+        return comics.where((comic) => comic.id == itemId).firstOrNull?.cover;
+      case 'references':
+        final StudioReference? reference = references
+            .where((entry) => '${entry.id}' == itemId)
+            .firstOrNull;
+        if (reference == null || reference.path.trim().isEmpty) return null;
+        return parseCharacterPublicationLink(reference.path) != null
+            ? NoteImage.post(reference.path)
+            : NoteImage.url(reference.path);
+      case 'characters':
+        final StudioCharacter? character = characterList
+            .where((entry) => '${entry.id}' == itemId)
+            .firstOrNull;
+        final CharacterImage? image = character?.images.firstOrNull;
+        if (image == null) return null;
+        return image.isLocal
+            ? NoteImage.file(image.path)
+            : NoteImage.url(image.path);
+      case 'materials':
+        final StudioMaterial? material = materials
+            .where((entry) => '${entry.id}' == itemId)
+            .firstOrNull;
+        final CharacterImage? image = material?.images.firstOrNull;
+        if (image == null) return null;
+        return image.isLocal
+            ? NoteImage.file(image.path)
+            : NoteImage.url(image.path);
+      case 'stories':
+        return stories
+            .where((entry) => '${entry.id}' == itemId)
+            .firstOrNull
+            ?.cover;
+      case 'notes':
+        final StudioNote? note = notes
+            .where((entry) => '${entry.id}' == itemId)
+            .firstOrNull;
+        return note?.images.firstOrNull;
+      case 'lore':
+        final LoreEntry? entry = lore
+            .where((candidate) => '${candidate.id}' == itemId)
+            .firstOrNull;
+        if (entry == null) return null;
+        for (final JournalBlock block in entry.blocks) {
+          if (block.type == JournalBlockType.image) {
+            return NoteImage(kind: block.imageKind, value: block.imageValue);
+          }
+        }
+        return null;
+      default:
+        // Published Creator sections and custom categories:
+        // the manual entry behind the item id.
+        final ManualPublishedWork? manual = manuals
+            .where((entry) => '${entry.id}' == itemId)
+            .firstOrNull;
+        return manual == null ? null : _manualImage(manual);
+    }
+  }
+
+  for (final SectionFolder folder in folders) {
+    final String group = 'Folder · ${folder.section}: ${folder.title}';
+    if (folder.cover != null) {
+      candidates.add((
+        group: group,
+        label: '${folder.title} (folder cover)',
+        image: _gridImage(folder.cover!, folder.title),
+      ));
+    }
+    for (final String itemId in folder.itemIds) {
+      final NoteImage? image = folderItemImage(folder, itemId);
+      if (image == null) continue;
+      candidates.add((
+        group: group,
+        label: 'Item $itemId',
+        image: _gridImage(image, folder.title),
+      ));
+    }
+  }
+  return candidates;
+}
+
+/// Multi-select picker over [gridImportCandidates]: tap to
+/// toggle, Import adds every selected image to the grid.
+Future<List<JournalBlock>?> showGridImportDialog(BuildContext context) async {
+  final List<GridImportCandidate> candidates = await gridImportCandidates(
+    context,
+  );
+  if (!context.mounted) return null;
+  if (candidates.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('No images to import yet in Creator, Comics or Folders.'),
+      ),
+    );
+    return null;
+  }
+  return showDialog<List<JournalBlock>>(
+    context: context,
+    builder: (context) => _GridImportDialog(candidates: candidates),
+  );
+}
+
+class _GridImportDialog extends StatefulWidget {
+  const _GridImportDialog({required this.candidates});
+
+  final List<GridImportCandidate> candidates;
+
+  @override
+  State<_GridImportDialog> createState() => _GridImportDialogState();
+}
+
+class _GridImportDialogState extends State<_GridImportDialog> {
+  final Set<int> _selected = {};
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final String query = _query.trim().toLowerCase();
+    final List<int> visible = [
+      for (int i = 0; i < widget.candidates.length; i++)
+        if (query.isEmpty ||
+            '${widget.candidates[i].group} ${widget.candidates[i].label}'
+                .toLowerCase()
+                .contains(query))
+          i,
+    ];
+    String? lastGroup;
+    return AlertDialog(
+      title: const Text('Import from Creator, Comics or Folders'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Search',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (value) => setState(() => _query = value),
+            ),
+            const SizedBox(height: 8),
+            Flexible(
+              child: visible.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('Nothing matches.'),
+                    )
+                  : ListView(
+                      shrinkWrap: true,
+                      children: [
+                        for (final int index in visible) ...[
+                          if (widget.candidates[index].group != lastGroup)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                top: 12,
+                                bottom: 4,
+                              ),
+                              child: Text(
+                                lastGroup = widget.candidates[index].group,
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                            ),
+                          CheckboxListTile(
+                            value: _selected.contains(index),
+                            title: Text(widget.candidates[index].label),
+                            subtitle: Text(widget.candidates[index].group),
+                            onChanged: (checked) => setState(() {
+                              if (checked ?? false) {
+                                _selected.add(index);
+                              } else {
+                                _selected.remove(index);
+                              }
+                            }),
+                          ),
+                        ],
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _selected.isEmpty
+              ? null
+              : () => Navigator.of(context).pop([
+                  for (final int index in _selected.toList()..sort())
+                    widget.candidates[index].image,
+                ]),
+          child: Text('Import ${_selected.length}'),
         ),
       ],
     );

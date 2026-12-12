@@ -142,6 +142,25 @@ String _publishedHostKey(String host) {
   return name;
 }
 
+/// Whether a manual entry already represents this source post
+/// on the page (§140): sending a post that was already in
+/// Artworks to a folder used to re-import it as a manual copy,
+/// so the same work showed in Manual and again under its
+/// source. The manual entry (the folder item) wins and the
+/// source tile is not shown twice. On a kind page only a
+/// manual entry of that kind dedupes; in All, any kind does.
+bool publishedManualDuplicatesSourcePost({
+  required List<ManualPublishedWork> manual,
+  required String host,
+  required int postId,
+  required PublishedWorkKind? kind,
+}) => manual.any(
+  (entry) =>
+      entry.postId == postId &&
+      _publishedHostKey(entry.host) == _publishedHostKey(host) &&
+      (kind == null || entry.kind == kind),
+);
+
 /// The badge icon for a mark: an outlined bookmark when unmarked,
 /// a handshake for a commission, a palette for an artwork, a swap
 /// for an art trade, a heart for a fan art.
@@ -336,11 +355,39 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
     });
   }
 
-  Future<void> _setMark(String host, Post post, PublishedWorkKind? kind) async {
+  Future<void> _setMark(
+    BuildContext context,
+    String host,
+    Post post,
+    PublishedWorkKind? kind,
+  ) async {
     if (kind == null) {
       await _repository.clearMark(host, post.id);
+      await SectionFoldersStore.removePublishedItem(
+        publishedPostFolderItemId(host, post.id),
+        exceptSection: '',
+      );
     } else {
       await _repository.setMark(host, post.id, kind);
+      // In Creator All, choosing a category also opens that
+      // category's folder menu (§140); Root/cancel/no folders
+      // sends it to the section normally.
+      if (widget.kind == null && context.mounted) {
+        final String itemId = publishedPostFolderItemId(host, post.id);
+        await SectionFoldersStore.removePublishedItem(
+          itemId,
+          exceptSection: publishedFolderSection(kind),
+        );
+        if (context.mounted) {
+          await chooseImportFolder(
+            context,
+            section: publishedFolderSection(kind),
+            label: kind.label,
+            itemId: itemId,
+            moveExisting: true,
+          );
+        }
+      }
     }
     _refreshData();
   }
@@ -348,6 +395,27 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
   /// Flips a marked post's stored NSFW flag without touching its
   /// kind. Only ever called for a marked post (the menu disables
   /// the NSFW row for unmarked ones — see [_MarkBadge]).
+  Future<void> _movePostToFolder(
+    BuildContext context,
+    String host,
+    Post post,
+    PublishedWorkKind kind,
+  ) => moveSectionItemToFolder(
+    context,
+    section: publishedFolderSection(kind),
+    label: kind.label,
+    itemId: publishedPostFolderItemId(host, post.id),
+  );
+
+  Future<void> _removePostFromFolder(
+    String host,
+    Post post,
+    PublishedWorkKind kind,
+  ) => removeSectionItemFromFolder(
+    section: publishedFolderSection(kind),
+    itemId: publishedPostFolderItemId(host, post.id),
+  );
+
   Future<void> _toggleMarkNsfw(String host, Post post) async {
     final PublishedWorkMark? mark = await _repository.getMark(host, post.id);
     if (mark == null) return;
@@ -575,10 +643,38 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                       // 2026-12-05): the hand-added section sits
                       // above every source section, never below
                       // the detected uploads.
+                      if (widget.kind != null)
+                        SliverToBoxAdapter(
+                          child: SectionFoldersStrip(
+                            section: publishedFolderSection(widget.kind!),
+                            label: title,
+                          ),
+                        )
+                      else
+                        // All (§140): folders visible on entry,
+                        // one strip per category that has any.
+                        for (final PublishedWorkKind kind
+                            in <PublishedWorkKind>[
+                              ...PublishedWorkKind.values,
+                              for (final CustomCategoryDefinition definition
+                                  in storedCustomCategories(
+                                    context,
+                                    creator: true,
+                                  ))
+                                PublishedWorkKind.custom(definition),
+                            ])
+                          SliverToBoxAdapter(
+                            child: SectionFoldersStrip(
+                              section: publishedFolderSection(kind),
+                              label: kind.label,
+                              hideWhenEmpty: true,
+                            ),
+                          ),
                       if (manual.isNotEmpty)
                         _ManualSection(
                           entries: manual,
                           repository: _repository,
+                          askFolderOnCategorize: widget.kind == null,
                         ),
                       if (widget.kind == null) const _AllComicsSection(),
                       for (final Identity identity in data.sections)
@@ -591,7 +687,9 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                           marks:
                               data.marks[_publishedHostKey(identity.host)] ??
                               {},
+                          manual: data.manual,
                           onMark: (post, kind) => _setMark(
+                            context,
                             _publishedHostKey(identity.host),
                             post,
                             kind,
@@ -605,6 +703,18 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                             post,
                             medium,
                           ),
+                          onMoveToFolder: (post, kind) => _movePostToFolder(
+                            context,
+                            _publishedHostKey(identity.host),
+                            post,
+                            kind,
+                          ),
+                          onRemoveFromFolder: (post, kind) =>
+                              _removePostFromFolder(
+                                _publishedHostKey(identity.host),
+                                post,
+                                kind,
+                              ),
                           showKindLabel: widget.kind == null,
                         ),
                     ],
@@ -634,9 +744,12 @@ class _SourceSection extends StatefulWidget {
     required this.mediumFilter,
     required this.hideNsfw,
     required this.marks,
+    required this.manual,
     required this.onMark,
     required this.onToggleNsfw,
     required this.onMedium,
+    required this.onMoveToFolder,
+    required this.onRemoveFromFolder,
     this.showKindLabel = false,
   });
 
@@ -653,11 +766,19 @@ class _SourceSection extends StatefulWidget {
 
   final Map<int, PublishedWorkMark> marks;
 
+  /// Manual entries, for deduping source posts they already
+  /// represent (§140).
+  final List<ManualPublishedWork> manual;
+
   final void Function(Post post, PublishedWorkKind? kind) onMark;
 
   final void Function(Post post) onToggleNsfw;
 
   final void Function(Post post, StudioMedium? medium) onMedium;
+
+  final void Function(Post post, PublishedWorkKind kind) onMoveToFolder;
+
+  final void Function(Post post, PublishedWorkKind kind) onRemoveFromFolder;
 
   /// All section: each upload labels its assigned section,
   /// or "Unmarked" until one is picked from the badge menu.
@@ -797,6 +918,12 @@ class _SourceSectionState extends State<_SourceSection> {
                             (page) => page
                                 .where(
                                   (post) =>
+                                      !publishedManualDuplicatesSourcePost(
+                                        manual: widget.manual,
+                                        host: host,
+                                        postId: post.id,
+                                        kind: widget.filter.kind,
+                                      ) &&
                                       widget.filter.matchesPost(
                                         marks[post.id]?.kind,
                                       ) &&
@@ -904,6 +1031,8 @@ class _SourceSectionState extends State<_SourceSection> {
                             onMark: widget.onMark,
                             onToggleNsfw: widget.onToggleNsfw,
                             onMedium: widget.onMedium,
+                            onMoveToFolder: widget.onMoveToFolder,
+                            onRemoveFromFolder: widget.onRemoveFromFolder,
                           ),
                         ),
                       ],
@@ -1008,6 +1137,8 @@ class _PublishedGridSliver extends StatelessWidget {
     required this.onMark,
     required this.onToggleNsfw,
     required this.onMedium,
+    required this.onMoveToFolder,
+    required this.onRemoveFromFolder,
   });
 
   final PagingState<int, Post> state;
@@ -1023,6 +1154,10 @@ class _PublishedGridSliver extends StatelessWidget {
   final void Function(Post post) onToggleNsfw;
 
   final void Function(Post post, StudioMedium? medium) onMedium;
+
+  final void Function(Post post, PublishedWorkKind kind) onMoveToFolder;
+
+  final void Function(Post post, PublishedWorkKind kind) onRemoveFromFolder;
 
   @override
   Widget build(BuildContext context) {
@@ -1053,6 +1188,12 @@ class _PublishedGridSliver extends StatelessWidget {
                   onMediumSelected: mark == null
                       ? null
                       : (medium) => onMedium(post, medium),
+                  onMoveToFolder: mark == null
+                      ? null
+                      : () => onMoveToFolder(post, mark.kind),
+                  onRemoveFromFolder: mark == null
+                      ? null
+                      : () => onRemoveFromFolder(post, mark.kind),
                 ),
               ),
             if (showKindLabel && !isSkeleton(context))
@@ -1111,6 +1252,8 @@ typedef _MarkMenuAction = ({
   StudioMedium? medium,
   bool setMedium,
   bool createCategory,
+  bool moveToFolder,
+  bool removeFromFolder,
 });
 
 /// The badge on a published post's tile: an outlined bookmark when
@@ -1135,6 +1278,8 @@ class _MarkBadge extends StatelessWidget {
     this.nsfw = false,
     this.onToggleNsfw,
     this.onMediumSelected,
+    this.onMoveToFolder,
+    this.onRemoveFromFolder,
     this.allowUncategorized = true,
   });
 
@@ -1155,6 +1300,10 @@ class _MarkBadge extends StatelessWidget {
   /// disables the Medio rows.
   final void Function(StudioMedium? medium)? onMediumSelected;
 
+  /// Folder organization (§140); null while uncategorized.
+  final VoidCallback? onMoveToFolder;
+  final VoidCallback? onRemoveFromFolder;
+
   /// Manual entries always have a kind, so their menu hides
   /// Uncategorized.
   final bool allowUncategorized;
@@ -1168,7 +1317,11 @@ class _MarkBadge extends StatelessWidget {
       child: PopupMenuButton<_MarkMenuAction>(
         tooltip: 'Categorize ($current)',
         onSelected: (action) async {
-          if (action.createCategory) {
+          if (action.moveToFolder) {
+            onMoveToFolder?.call();
+          } else if (action.removeFromFolder) {
+            onRemoveFromFolder?.call();
+          } else if (action.createCategory) {
             final CustomCategoryDefinition? created =
                 await createCustomCategory(
                   context,
@@ -1202,6 +1355,8 @@ class _MarkBadge extends StatelessWidget {
                 medium: null,
                 setMedium: false,
                 createCategory: false,
+                moveToFolder: false,
+                removeFromFolder: false,
               ),
               child: _MarkMenuRow(
                 icon: publishedWorkKindIcon(null),
@@ -1228,6 +1383,8 @@ class _MarkBadge extends StatelessWidget {
                 medium: null,
                 setMedium: false,
                 createCategory: false,
+                moveToFolder: false,
+                removeFromFolder: false,
               ),
               child: _MarkMenuRow(
                 icon: publishedWorkKindIcon(kind),
@@ -1245,10 +1402,46 @@ class _MarkBadge extends StatelessWidget {
               medium: null,
               setMedium: false,
               createCategory: true,
+              moveToFolder: false,
+              removeFromFolder: false,
             ),
             child: _MarkMenuRow(
               icon: Icons.add,
               label: 'Create new category…',
+              selected: false,
+            ),
+          ),
+          PopupMenuItem<_MarkMenuAction>(
+            value: (
+              kind: null,
+              toggleNsfw: false,
+              medium: null,
+              setMedium: false,
+              createCategory: false,
+              moveToFolder: true,
+              removeFromFolder: false,
+            ),
+            enabled: onMoveToFolder != null,
+            child: const _MarkMenuRow(
+              icon: Icons.folder_outlined,
+              label: 'Move to…',
+              selected: false,
+            ),
+          ),
+          PopupMenuItem<_MarkMenuAction>(
+            value: (
+              kind: null,
+              toggleNsfw: false,
+              medium: null,
+              setMedium: false,
+              createCategory: false,
+              moveToFolder: false,
+              removeFromFolder: true,
+            ),
+            enabled: onRemoveFromFolder != null,
+            child: const _MarkMenuRow(
+              icon: Icons.folder_off_outlined,
+              label: 'Remove from folder',
               selected: false,
             ),
           ),
@@ -1260,6 +1453,8 @@ class _MarkBadge extends StatelessWidget {
               medium: null,
               setMedium: false,
               createCategory: false,
+              moveToFolder: false,
+              removeFromFolder: false,
             ),
             enabled: onToggleNsfw != null,
             child: _MarkMenuRow(
@@ -1280,6 +1475,8 @@ class _MarkBadge extends StatelessWidget {
               medium: null,
               setMedium: true,
               createCategory: false,
+              moveToFolder: false,
+              removeFromFolder: false,
             ),
             enabled: onMediumSelected != null,
             child: _MarkMenuRow(
@@ -1296,6 +1493,8 @@ class _MarkBadge extends StatelessWidget {
                 medium: mediumOption,
                 setMedium: true,
                 createCategory: false,
+                moveToFolder: false,
+                removeFromFolder: false,
               ),
               enabled: onMediumSelected != null,
               child: _MarkMenuRow(
@@ -1446,11 +1645,19 @@ class _AllComicsSection extends StatelessWidget {
 }
 
 class _ManualSection extends StatelessWidget {
-  const _ManualSection({required this.entries, required this.repository});
+  const _ManualSection({
+    required this.entries,
+    required this.repository,
+    this.askFolderOnCategorize = false,
+  });
 
   final List<ManualPublishedWork> entries;
 
   final StudioRepository repository;
+
+  /// Creator All (§140): choosing a category also opens that
+  /// category's folder menu.
+  final bool askFolderOnCategorize;
 
   @override
   Widget build(BuildContext context) {
@@ -1472,6 +1679,7 @@ class _ManualSection extends StatelessWidget {
               (context, index) => ManualPublishedTile(
                 entry: entries[index],
                 repository: repository,
+                askFolderOnCategorize: askFolderOnCategorize,
               ),
               childCount: entries.length,
             ),
@@ -1509,11 +1717,17 @@ class ManualPublishedTile extends StatefulWidget {
     required this.entry,
     required this.repository,
     this.linkResolver,
+    this.askFolderOnCategorize = false,
   });
 
   final ManualPublishedWork entry;
 
   final StudioRepository repository;
+
+  /// Creator All (§140): choosing a category also opens that
+  /// category's folder menu; Root/cancel sends it to the
+  /// section normally.
+  final bool askFolderOnCategorize;
 
   /// The cached link resolver, injected by tests; the shared
   /// [resolvePublicationLink] is used when none is given.
@@ -1647,7 +1861,10 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
   Widget build(BuildContext context) {
     final ManualPublishedWork entry = widget.entry;
     final Widget image;
-    if (entry.localFile != null) {
+    if (entry.cover != null) {
+      // Hover cover (§143) wins over the thumbnail.
+      image = CoverImage(image: entry.cover!, interactive: false);
+    } else if (entry.localFile != null && entry.contentType == 'image') {
       image = FutureBuilder<File?>(
         future: widget.repository.localManualFile(entry.localFile!),
         builder: (context, snapshot) {
@@ -1655,8 +1872,20 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
           if (file == null) {
             return const _ManualTilePlaceholder(icon: Icons.broken_image);
           }
-          return Image.file(file, fit: BoxFit.cover);
+          return Image.file(
+            file,
+            fit: BoxFit.cover,
+            errorBuilder: (context, _, _) =>
+                const _ManualTilePlaceholder(icon: Icons.broken_image),
+          );
         },
+      );
+    } else if (youtubeThumbnailUrl(entry.url) != null) {
+      image = Image.network(
+        youtubeThumbnailUrl(entry.url)!,
+        fit: BoxFit.cover,
+        errorBuilder: (context, _, _) =>
+            const _ManualTilePlaceholder(icon: Icons.video_library),
       );
     } else if (entry.thumbnailUrl != null) {
       image = Image.network(
@@ -1667,13 +1896,24 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
             const _ManualTilePlaceholder(icon: Icons.broken_image),
       );
     } else {
-      image = const _ManualTilePlaceholder(icon: Icons.image);
+      image = _ManualTilePlaceholder(
+        icon: switch (entry.contentType) {
+          'music' => Icons.music_note,
+          'video' => Icons.video_library,
+          'writing' => Icons.menu_book,
+          _ => Icons.image,
+        },
+      );
     }
     final String subtitle = entry.isLocalFile ? 'Local file' : entry.host;
     return Stack(
       fit: StackFit.expand,
       children: [
         InkWell(onTap: _open, child: image),
+        if (entry.contentType == 'music' || entry.contentType == 'video')
+          const IgnorePointer(
+            child: Center(child: CircleAvatar(child: Icon(Icons.play_arrow))),
+          ),
         if (_resolving) const Center(child: CircularProgressIndicator()),
         Positioned(
           left: 0,
@@ -1735,12 +1975,28 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
             medium: entry.medium,
             nsfw: entry.nsfw,
             allowUncategorized: false,
-            onSelected: (kind) {
-              if (kind != null) {
-                widget.repository.updateManualPublished(
-                  entry.copyWith(kind: kind),
-                );
+            onSelected: (kind) async {
+              if (kind == null) return;
+              await widget.repository.updateManualPublished(
+                entry.copyWith(kind: kind),
+              );
+              if (!widget.askFolderOnCategorize ||
+                  entry.id == null ||
+                  !context.mounted) {
+                return;
               }
+              await SectionFoldersStore.removePublishedItem(
+                '${entry.id}',
+                exceptSection: publishedFolderSection(kind),
+              );
+              if (!context.mounted) return;
+              await chooseImportFolder(
+                context,
+                section: publishedFolderSection(kind),
+                label: kind.label,
+                itemId: '${entry.id}',
+                moveExisting: true,
+              );
             },
             onToggleNsfw: () => widget.repository.updateManualPublished(
               entry.copyWith(nsfw: !entry.nsfw),
@@ -1749,6 +2005,20 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
                 widget.repository.updateManualPublished(
                   entry.copyWith(medium: medium, clearMedium: medium == null),
                 ),
+            onMoveToFolder: entry.id == null
+                ? null
+                : () => moveSectionItemToFolder(
+                    context,
+                    section: publishedFolderSection(entry.kind),
+                    label: entry.kind.label,
+                    itemId: '${entry.id}',
+                  ),
+            onRemoveFromFolder: entry.id == null
+                ? null
+                : () => removeSectionItemFromFolder(
+                    section: publishedFolderSection(entry.kind),
+                    itemId: '${entry.id}',
+                  ),
           ),
         ),
       ],
@@ -1859,6 +2129,9 @@ class _AddManualDialogState extends State<_AddManualDialog> {
 
   bool _nsfw = false;
 
+  /// Content type (§143): image/video/music/writing.
+  String _contentType = 'image';
+
   /// Optional medium for the new entry (null = unset).
   StudioMedium? _medium;
 
@@ -1900,6 +2173,24 @@ class _AddManualDialogState extends State<_AddManualDialog> {
           kind: _kind,
           medium: _medium,
           nsfw: _nsfw,
+          contentType: _contentType,
+        ),
+      );
+      return;
+    }
+    // Video/music/writing by URL (§143): any http(s) link —
+    // direct media file, embed page or writing page — opens
+    // the metadata editor with its type and hover cover.
+    if (_contentType != 'image' &&
+        (text.startsWith('http://') || text.startsWith('https://'))) {
+      if (!mounted) return;
+      Navigator.of(context).pop(
+        ManualWorkPendingSource.imageUrl(
+          url: text,
+          kind: _kind,
+          medium: _medium,
+          nsfw: _nsfw,
+          contentType: _contentType,
         ),
       );
       return;
@@ -1915,6 +2206,7 @@ class _AddManualDialogState extends State<_AddManualDialog> {
           kind: _kind,
           medium: _medium,
           nsfw: _nsfw,
+          contentType: _contentType,
         ),
       );
       return;
@@ -1938,7 +2230,12 @@ class _AddManualDialogState extends State<_AddManualDialog> {
       result = await FilePicker.platform.pickFiles(
         dialogTitle: 'Pick a file to add',
         type: FileType.custom,
-        allowedExtensions: studioImagePickerExtensions,
+        allowedExtensions: switch (_contentType) {
+          'music' => const ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac'],
+          'video' => const ['mp4', 'webm', 'mov', 'm4v', 'mkv'],
+          'writing' => const ['txt', 'md', 'pdf', 'epub', 'docx', 'odt'],
+          _ => studioImagePickerExtensions,
+        },
         // On Android the picker can return a content URI it cannot
         // resolve to a path (PlatformFile.path == null, e.g. picking
         // from Google Photos): withData keeps the bytes so the file
@@ -1980,13 +2277,14 @@ class _AddManualDialogState extends State<_AddManualDialog> {
           kind: _kind,
           medium: _medium,
           nsfw: _nsfw,
+          contentType: _contentType,
         ),
       );
     } on Exception catch (e) {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = 'Could not save that image ($e). Try another file.';
+        _error = 'Could not save that file ($e). Try another file.';
       });
     }
   }
@@ -2003,6 +2301,18 @@ class _AddManualDialogState extends State<_AddManualDialog> {
             CreatorCategoryDropdown(
               value: _kind,
               onChanged: (value) => setState(() => _kind = value),
+            ),
+            const SizedBox(height: 16),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'image', label: Text('Image')),
+                ButtonSegment(value: 'video', label: Text('Video')),
+                ButtonSegment(value: 'music', label: Text('Music')),
+                ButtonSegment(value: 'writing', label: Text('Writing')),
+              ],
+              selected: {_contentType},
+              onSelectionChanged: (selection) =>
+                  setState(() => _contentType = selection.single),
             ),
             const SizedBox(height: 16),
             DropdownButtonFormField<StudioMedium?>(
@@ -2029,7 +2339,9 @@ class _AddManualDialogState extends State<_AddManualDialog> {
             TextField(
               controller: _urlController,
               decoration: InputDecoration(
-                labelText: 'Post URL',
+                labelText: _contentType == 'image'
+                    ? 'Post URL'
+                    : 'Post or media URL',
                 hintText: 'https://derpibooru.org/images/…',
                 errorText: _error,
                 border: const OutlineInputBorder(),

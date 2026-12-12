@@ -288,6 +288,10 @@ void main() {
       await tester.tap(find.text('Add block'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Add Context'));
+      await tester.pumpAndSettle();
+      // §142: import/link a new wiki, or pick an existing entry.
+      expect(find.text('Import new wiki'), findsOneWidget);
+      await tester.tap(find.text('Pick existing entry'));
       await pumpUntil(
         tester,
         () => find.text('The Old Forest').evaluate().isNotEmpty,
@@ -296,6 +300,222 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(latest, [JournalBlock.context(entryId)]);
+    });
+
+    testWidgets('adding a comic block picks Creator or Fiction (§142)', (
+      tester,
+    ) async {
+      await CreatorComicsStore.add(
+        const CreatorComic(
+          id: 'block-creator-comic',
+          title: 'Block Creator Comic',
+          scope: 'creator',
+        ),
+      );
+      await CreatorComicsStore.add(
+        const CreatorComic(
+          id: 'block-fiction-comic',
+          title: 'Block Fiction Comic',
+          scope: 'fiction',
+        ),
+      );
+      List<JournalBlock> latest = const [];
+      await tester.pumpWidget(
+        wrap(
+          _EditorHost(
+            initialBlocks: const [],
+            onChanged: (blocks) => latest = blocks,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Add block'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Add Comic').last,
+        120,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Add Comic').last);
+      await pumpUntil(
+        tester,
+        () => find.text('Block Fiction Comic · Fiction').evaluate().isNotEmpty,
+      );
+      expect(find.text('Block Creator Comic · Creator'), findsOneWidget);
+      await tester.tap(find.text('Block Fiction Comic · Fiction'));
+      await tester.pumpAndSettle();
+
+      expect(latest, [JournalBlock.comic('block-fiction-comic', 'fiction')]);
+      // The stored form round-trips through the blocks JSON.
+      expect(journalBlocksFromJson(journalBlocksToJson(latest)), latest);
+    });
+
+    testWidgets('table cells accept element blocks, not only text (§143)', (
+      tester,
+    ) async {
+      List<JournalBlock> latest = [
+        JournalBlock.table([
+          ['Name', 'Link'],
+        ]),
+      ];
+      await tester.pumpWidget(
+        wrap(
+          _EditorHost(
+            initialBlocks: latest,
+            onChanged: (blocks) => latest = blocks,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Add element').last);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Add Link').last,
+        120,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Add Link').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is TextField &&
+              widget.decoration?.labelText == 'Link URL *',
+        ),
+        'https://example.com/cell',
+      );
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is TextField &&
+              widget.decoration?.labelText == 'Card title (optional)',
+        ),
+        'Cell link',
+      );
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+
+      final JournalBlock table = latest.single;
+      expect(table.tableRows, [
+        ['Name', 'Link'],
+      ]);
+      expect(table.tableCellBlocks[0][0], isEmpty);
+      expect(table.tableCellBlocks[0][1], [
+        JournalBlock.link(url: 'https://example.com/cell', title: 'Cell link'),
+      ]);
+      expect(journalBlocksFromJson(journalBlocksToJson(latest)), latest);
+      final JournalBlock nested = JournalBlock.table(
+        [
+          ['x'],
+        ],
+        cellBlocks: [
+          [
+            [
+              JournalBlock.table([
+                ['inner'],
+              ]),
+            ],
+          ],
+        ],
+      );
+      expect(nested.tableCellBlocks[0][0], isEmpty);
+
+      await tester.pumpWidget(
+        wrap(Scaffold(body: BlockListView(blocks: latest))),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Cell link'), findsOneWidget);
+    });
+
+    testWidgets('grid imports from Creator, comics and folders (§143)', (
+      tester,
+    ) async {
+      final int manualId = await repository.insertManualPublished(
+        ManualPublishedWork(
+          title: 'Grid Creator Work',
+          url: 'https://example.com/creator.png',
+        ),
+      );
+      await CreatorComicsStore.add(
+        const CreatorComic(
+          id: 'grid-comic-143',
+          title: 'Grid Comic 143',
+          scope: 'creator',
+          pages: [
+            CreatorComicPage(
+              title: 'Page 1',
+              imageUrl: 'https://example.com/page1.png',
+            ),
+          ],
+        ),
+      );
+      await SectionFoldersStore.add(
+        SectionFolder(
+          id: 'grid-folder-143',
+          section: 'artworks',
+          title: 'Grid Folder 143',
+          itemIds: ['$manualId'],
+        ),
+      );
+      late List<GridImportCandidate> candidates;
+      await tester.pumpWidget(
+        wrap(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                candidates = await gridImportCandidates(context);
+              },
+              child: const Text('load candidates'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('load candidates'));
+      await pumpUntil(tester, () => candidates.isNotEmpty);
+      final List<String> groups = candidates.map((c) => c.group).toList();
+      expect(groups.any((group) => group.startsWith('Creator ·')), isTrue);
+      expect(groups, contains('Comics · Creator'));
+      expect(groups, contains('Folder · artworks: Grid Folder 143'));
+      expect(
+        candidates.any((c) => c.label == 'Grid Comic 143 · page 1'),
+        isTrue,
+      );
+    });
+
+    test('music block, hover kinds and YouTube cover (§143)', () {
+      final JournalBlock music = JournalBlock.music(
+        url: 'https://example.com/song.mp3',
+        title: 'Song',
+        poster: 'cover.png',
+        posterKind: 'file',
+      );
+      expect(music.type, JournalBlockType.music);
+      expect(music.mediaKind, 'url');
+      expect(music.mediaPosterKind, 'file');
+      expect(journalBlocksFromJson(journalBlocksToJson([music])), [music]);
+      expect(
+        youtubeThumbnailUrl('https://www.youtube.com/watch?v=abc123'),
+        'https://i.ytimg.com/vi/abc123/hqdefault.jpg',
+      );
+      expect(
+        youtubeThumbnailUrl('https://youtu.be/xyz789'),
+        'https://i.ytimg.com/vi/xyz789/hqdefault.jpg',
+      );
+      expect(youtubeThumbnailUrl('https://example.com/song.mp3'), isNull);
+      // Creator manual works carry the same types + hover (§143).
+      final ManualPublishedWork manual = ManualPublishedWork(
+        title: 'Song 143',
+        contentType: 'music',
+        cover: NoteImage.url('https://example.com/cover.jpg'),
+      );
+      final ManualPublishedWork back = ManualPublishedWork.fromJson(
+        manual.toJson(),
+      );
+      expect(back.contentType, 'music');
+      expect(back.cover!.value, 'https://example.com/cover.jpg');
+      expect(ManualPublishedWork().contentType, 'image');
     });
   });
 }

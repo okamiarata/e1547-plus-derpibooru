@@ -314,7 +314,12 @@ class PostDetailQuickSave extends StatelessWidget {
     );
     if (!context.mounted) return;
     final ManualPublishedWork? existing = saved
-        .where((entry) => entry.host == host && entry.postId == post.id)
+        .where(
+          (entry) =>
+              entry.postId == post.id &&
+              publishedPostFolderItemId(entry.host, entry.postId!) ==
+                  publishedPostFolderItemId(host, post.id),
+        )
         .firstOrNull;
     if (existing != null) {
       if (existing.id != null) {
@@ -326,6 +331,22 @@ class PostDetailQuickSave extends StatelessWidget {
           moveExisting: true,
         );
       }
+      if (context.mounted) _snack(context, 'Already saved as ${kind.label}');
+      return;
+    }
+    // Already in the section through its mark (§140): the
+    // existing marked post itself goes into the folder, never
+    // re-imported as a manual duplicate.
+    final PublishedWorkMark? mark = await repository.getMark(host, post.id);
+    if (!context.mounted) return;
+    if (mark != null && mark.kind == kind) {
+      await chooseImportFolder(
+        context,
+        section: publishedFolderSection(kind),
+        label: kind.label,
+        itemId: publishedPostFolderItemId(host, post.id),
+        moveExisting: true,
+      );
       if (context.mounted) _snack(context, 'Already saved as ${kind.label}');
       return;
     }

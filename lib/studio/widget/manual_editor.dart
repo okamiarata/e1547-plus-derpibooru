@@ -71,6 +71,7 @@ class ManualWorkPendingSource {
     this.kind = PublishedWorkKind.artwork,
     this.medium,
     this.nsfw = false,
+    this.contentType = 'image',
   }) : host = '',
        postId = null,
        url = '',
@@ -85,6 +86,7 @@ class ManualWorkPendingSource {
     this.kind = PublishedWorkKind.artwork,
     this.medium,
     this.nsfw = false,
+    this.contentType = 'image',
   }) : localFile = null;
 
   /// Not const: the host is derived from the URL.
@@ -93,11 +95,12 @@ class ManualWorkPendingSource {
     this.kind = PublishedWorkKind.artwork,
     this.medium,
     this.nsfw = false,
+    this.contentType = 'image',
   }) : host = Uri.parse(url).host,
        postId = null,
        localFile = null,
        titleSuggestion = '',
-       thumbnailUrl = url;
+       thumbnailUrl = contentType == 'image' ? url : null;
 
   /// The kind / medium / NSFW the add dialog already collected;
   /// the editor starts from them (its own dropdowns can still
@@ -107,6 +110,9 @@ class ManualWorkPendingSource {
   final StudioMedium? medium;
 
   final bool nsfw;
+
+  /// Content type (§143): image/video/music/writing.
+  final String contentType;
 
   final String? localFile;
 
@@ -230,6 +236,9 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
       PublishedWorkKind.artwork;
   late StudioMedium? _medium = widget.existing?.medium ?? widget.source?.medium;
   late bool _nsfw = widget.existing?.nsfw ?? widget.source?.nsfw ?? false;
+  late String _contentType =
+      widget.existing?.contentType ?? widget.source?.contentType ?? 'image';
+  late NoteImage? _cover = widget.existing?.cover;
   late DateTime _uploadDate = widget.existing?.uploadDate ?? DateTime.now();
 
   /// The picked requester contact, if one was chosen (the
@@ -483,6 +492,9 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
             requesterContactId: requester.contactId,
             clearRequesterContactId: requester.contactId == null,
             publicationLinks: _links.map((link) => link.url).toList(),
+            contentType: _contentType,
+            cover: _cover,
+            clearCover: _cover == null,
             clearLocalFile: _imageRemoved,
           ),
         );
@@ -506,6 +518,8 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
             requesterName: requester.name,
             requesterContactId: requester.contactId,
             publicationLinks: _links.map((link) => link.url).toList(),
+            contentType: _contentType,
+            cover: _cover,
           ),
         );
       }
@@ -584,7 +598,19 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                         ),
                       );
               } else {
-                image = Image.file(file, fit: BoxFit.cover);
+                image = _contentType == 'image'
+                    ? Image.file(
+                        file,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, _, _) =>
+                            const Icon(Icons.broken_image, size: 48),
+                      )
+                    : Icon(switch (_contentType) {
+                        'music' => Icons.music_note,
+                        'video' => Icons.video_library,
+                        'writing' => Icons.menu_book,
+                        _ => Icons.image,
+                      }, size: 64);
               }
               return _AttachedFileTile(
                 fileName: localFileName,
@@ -645,6 +671,56 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                   value: _kind,
                   outlined: true,
                   onChanged: (value) => setState(() => _kind = value),
+                ),
+                const SizedBox(height: 16),
+                // §143: every Creator section accepts image,
+                // video, music and writing, with a hover cover
+                // configurable or detected from the source.
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'image', label: Text('Image')),
+                    ButtonSegment(value: 'video', label: Text('Video')),
+                    ButtonSegment(value: 'music', label: Text('Music')),
+                    ButtonSegment(value: 'writing', label: Text('Writing')),
+                  ],
+                  selected: {_contentType},
+                  onSelectionChanged: (selection) =>
+                      setState(() => _contentType = selection.single),
+                ),
+                const SizedBox(height: 16),
+                CoverImageField(
+                  cover: _cover,
+                  enabled: !_saving,
+                  onChanged: (cover) => setState(() => _cover = cover),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _saving
+                      ? null
+                      : () {
+                          final String url =
+                              widget.existing?.url ?? widget.source?.url ?? '';
+                          if (parseCharacterPublicationLink(url) != null) {
+                            setState(() => _cover = NoteImage.post(url));
+                          } else if (youtubeThumbnailUrl(url) != null) {
+                            setState(
+                              () => _cover = NoteImage.url(
+                                youtubeThumbnailUrl(url)!,
+                              ),
+                            );
+                          } else if ((widget.existing?.thumbnailUrl ??
+                                  widget.source?.thumbnailUrl) !=
+                              null) {
+                            setState(
+                              () => _cover = NoteImage.url(
+                                widget.existing?.thumbnailUrl ??
+                                    widget.source!.thumbnailUrl!,
+                              ),
+                            );
+                          }
+                        },
+                  icon: const Icon(Icons.auto_awesome),
+                  label: const Text('Detect cover from source'),
                 ),
                 const SizedBox(height: 16),
                 DropdownButtonFormField<StudioMedium?>(

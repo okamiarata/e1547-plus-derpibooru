@@ -117,7 +117,9 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
   Widget build(BuildContext context) {
     final ManualPublishedWork entry = _entry;
     final Widget image;
-    if (entry.localFile != null) {
+    if (entry.cover != null) {
+      image = CoverImage(image: entry.cover!, interactive: false);
+    } else if (entry.localFile != null && entry.contentType == 'image') {
       image = FutureBuilder<File?>(
         future: widget.repository.localManualFile(entry.localFile!),
         builder: (context, snapshot) {
@@ -125,7 +127,13 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
           if (file == null) {
             return const _ViewerPlaceholder(icon: Icons.broken_image);
           }
-          return InteractiveViewer(child: Image.file(file));
+          return InteractiveViewer(
+            child: Image.file(
+              file,
+              errorBuilder: (context, _, _) =>
+                  const _ViewerPlaceholder(icon: Icons.broken_image),
+            ),
+          );
         },
       );
     } else if (entry.thumbnailUrl != null) {
@@ -146,8 +154,21 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
               const _ViewerPlaceholder(icon: Icons.broken_image),
         ),
       );
+    } else if (youtubeThumbnailUrl(entry.url) != null) {
+      image = Image.network(
+        youtubeThumbnailUrl(entry.url)!,
+        errorBuilder: (context, _, _) =>
+            const _ViewerPlaceholder(icon: Icons.video_library),
+      );
     } else {
-      image = const _ViewerPlaceholder(icon: Icons.image);
+      image = _ViewerPlaceholder(
+        icon: switch (entry.contentType) {
+          'music' => Icons.music_note,
+          'video' => Icons.video_library,
+          'writing' => Icons.menu_book,
+          _ => Icons.image,
+        },
+      );
     }
     return Scaffold(
       appBar: DefaultAppBar(
@@ -184,6 +205,49 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
                   child: image,
                 ),
               ),
+              if (entry.contentType != 'image') ...[
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () async {
+                    if (entry.localFile != null) {
+                      final File? file = await widget.repository
+                          .localManualFile(entry.localFile!);
+                      if (file == null || !context.mounted) return;
+                      await openMediaViewer(
+                        context,
+                        file: file,
+                        title: entry.title,
+                      );
+                    } else if (entry.url.isNotEmpty) {
+                      if (parseCharacterPublicationLink(entry.url) != null) {
+                        await openInlineLink(context, entry.url);
+                      } else if (entry.contentType == 'writing') {
+                        await openInlineLink(context, entry.url);
+                      } else {
+                        await openMediaViewer(
+                          context,
+                          videoUrl: entry.contentType == 'video'
+                              ? entry.url
+                              : null,
+                          audioUrl: entry.contentType == 'music'
+                              ? entry.url
+                              : null,
+                          posterUrl: entry.cover?.kind == 'url'
+                              ? entry.cover!.value
+                              : youtubeThumbnailUrl(entry.url),
+                          title: entry.title,
+                        );
+                      }
+                    }
+                  },
+                  icon: Icon(
+                    entry.contentType == 'writing'
+                        ? Icons.menu_book
+                        : Icons.play_arrow,
+                  ),
+                  label: Text(entry.contentType == 'writing' ? 'Read' : 'Play'),
+                ),
+              ],
               const SizedBox(height: 16),
               Text(
                 entry.title.isEmpty ? 'Untitled' : entry.title,
@@ -193,6 +257,9 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
               Text(
                 [
                   entry.kind.label,
+                  if (entry.contentType != 'image')
+                    entry.contentType[0].toUpperCase() +
+                        entry.contentType.substring(1),
                   if (entry.medium != null) entry.medium!.label,
                   if (entry.uploadDate != null)
                     formatManualUploadDate(entry.uploadDate!),

@@ -218,6 +218,291 @@ void main() {
     }
   });
 
+  testWidgets('strip shows folders and select items moves them (§139)', (
+    tester,
+  ) async {
+    final StudioRepository repository = StudioRepository(database: env.sqlite);
+    final int first = await repository.insertNote(
+      StudioNote(title: 'Select me one', body: 'a'),
+    );
+    final int second = await repository.insertNote(
+      StudioNote(title: 'Select me two', body: 'b'),
+    );
+    const SectionFolder folder = SectionFolder(
+      id: 'notes-strip-folder',
+      section: 'notes',
+      title: 'Strip folder',
+    );
+    await SectionFoldersStore.add(folder);
+    addTearDown(() => SectionFoldersStore.remove(folder.id));
+
+    await tester.pumpWidget(
+      wrap(
+        const Scaffold(
+          body: SectionFoldersStrip(section: 'notes', label: 'Journal / Notes'),
+        ),
+      ),
+    );
+    await env.settle(tester, animating: true);
+    expect(find.text('Folders'), findsOneWidget);
+    expect(find.textContaining('Strip folder'), findsOneWidget);
+    expect(find.text('Select items'), findsOneWidget);
+
+    await tester.tap(find.text('Select items'));
+    await env.settle(tester, animating: true);
+    await tester.tap(find.textContaining('Select me one'));
+    await tester.tap(find.textContaining('Select me two'));
+    await tester.pumpAndSettle();
+    expect(find.text('Move 2 items to…'), findsOneWidget);
+    await tester.tap(find.text('Move 2 items to…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Strip folder').last);
+    await tester.pumpAndSettle();
+    expect(
+      (await SectionFoldersStore.byId(folder.id))?.itemIds,
+      containsAll(['$first', '$second']),
+    );
+  });
+
+  testWidgets('opened folder + adds chosen items (§139)', (tester) async {
+    final StudioRepository repository = StudioRepository(database: env.sqlite);
+    final int noteId = await repository.insertNote(
+      StudioNote(title: 'Add me to folder', body: 'x'),
+    );
+    const SectionFolder folder = SectionFolder(
+      id: 'notes-add-folder',
+      section: 'notes',
+      title: 'Add folder',
+    );
+    await SectionFoldersStore.add(folder);
+    addTearDown(() => SectionFoldersStore.remove(folder.id));
+
+    await tester.pumpWidget(
+      wrap(
+        const SectionFoldersPage(
+          section: 'notes',
+          label: 'Add folder',
+          parentId: 'notes-add-folder',
+        ),
+      ),
+    );
+    await env.settle(tester, animating: true);
+    await tester.tap(find.byTooltip('Add items to this folder'));
+    await env.settle(tester, animating: true);
+    await tester.tap(find.textContaining('Add me to folder'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add 1 items to folder'));
+    await env.settle(tester, animating: true);
+    expect(
+      (await SectionFoldersStore.byId(folder.id))?.itemIds,
+      contains('$noteId'),
+    );
+  });
+
+  testWidgets('marked source post resolves inside its folder (§140)', (
+    tester,
+  ) async {
+    final StudioRepository repository = StudioRepository(database: env.sqlite);
+    await repository.setMark('bsky.app', 4242, PublishedWorkKind.artwork);
+    final SectionFolder folder = SectionFolder(
+      id: 'artworks-marked-folder',
+      section: 'artworks',
+      title: 'Furry marked',
+      itemIds: [publishedPostFolderItemId('bsky.app', 4242)],
+    );
+    await SectionFoldersStore.add(folder);
+    addTearDown(() => SectionFoldersStore.remove(folder.id));
+
+    await tester.pumpWidget(
+      wrap(
+        const SectionFoldersPage(
+          section: 'artworks',
+          label: 'Furry marked',
+          parentId: 'artworks-marked-folder',
+        ),
+      ),
+    );
+    await env.settle(tester, animating: true);
+    expect(find.textContaining('#4242'), findsOneWidget);
+    expect(find.textContaining('Missing item'), findsNothing);
+    // No manual duplicate was created for the marked post.
+    expect(
+      (await repository.allManualPublished(
+        kind: PublishedWorkKind.artwork,
+      )).where((entry) => entry.postId == 4242),
+      isEmpty,
+    );
+  });
+
+  testWidgets('comics folders visible and comic resolves inside (§140)', (
+    tester,
+  ) async {
+    await CreatorComicsStore.add(
+      const CreatorComic(id: 'comic-folder-1', title: 'Folder comic'),
+    );
+    const SectionFolder folder = SectionFolder(
+      id: 'comics-creator-folder',
+      section: 'comics-creator',
+      title: 'Comic shelf',
+      itemIds: ['comic-folder-1'],
+    );
+    await SectionFoldersStore.add(folder);
+    addTearDown(() => SectionFoldersStore.remove(folder.id));
+
+    await tester.pumpWidget(wrap(const CreatorComicsPage()));
+    await env.settle(tester, animating: true);
+    expect(find.text('Folders'), findsOneWidget);
+    expect(find.textContaining('Comic shelf'), findsOneWidget);
+    expect(find.text('Select items'), findsOneWidget);
+
+    await tester.pumpWidget(
+      wrap(
+        const SectionFoldersPage(
+          section: 'comics-creator',
+          label: 'Comic shelf',
+          parentId: 'comics-creator-folder',
+        ),
+      ),
+    );
+    await env.settle(tester, animating: true);
+    expect(find.textContaining('Folder comic'), findsOneWidget);
+    expect(find.textContaining('Missing item'), findsNothing);
+  });
+
+  testWidgets('folder item menu moves up/down/to and removes (§140)', (
+    tester,
+  ) async {
+    final StudioRepository repository = StudioRepository(database: env.sqlite);
+    final int first = await repository.insertNote(
+      StudioNote(title: 'Organize first', body: 'a'),
+    );
+    final int second = await repository.insertNote(
+      StudioNote(title: 'Organize second', body: 'b'),
+    );
+    final SectionFolder folder = SectionFolder(
+      id: 'notes-organize-folder',
+      section: 'notes',
+      title: 'Organize folder',
+      itemIds: ['$first', '$second'],
+    );
+    await SectionFoldersStore.add(folder);
+    addTearDown(() => SectionFoldersStore.remove(folder.id));
+
+    await tester.pumpWidget(
+      wrap(
+        const SectionFoldersPage(
+          section: 'notes',
+          label: 'Organize folder',
+          parentId: 'notes-organize-folder',
+        ),
+      ),
+    );
+    await env.settle(tester, animating: true);
+    expect(find.byTooltip('Organize item'), findsNWidgets(2));
+
+    await tester.tap(find.byTooltip('Organize item').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Move up'), findsOneWidget);
+    expect(find.text('Move down'), findsOneWidget);
+    expect(find.text('Move to…'), findsOneWidget);
+    expect(find.text('Remove'), findsOneWidget);
+    await tester.tap(find.text('Move down'));
+    await env.settle(tester, animating: true);
+    expect((await SectionFoldersStore.byId(folder.id))?.itemIds, [
+      '$second',
+      '$first',
+    ]);
+
+    // The same item, now second, moves back up.
+    await tester.tap(find.byTooltip('Organize item').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move up'));
+    await env.settle(tester, animating: true);
+    expect((await SectionFoldersStore.byId(folder.id))?.itemIds, [
+      '$first',
+      '$second',
+    ]);
+
+    // Move to… root removes it from the folder, item intact.
+    await tester.tap(find.byTooltip('Organize item').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move to…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Root (no folder)'));
+    await env.settle(tester, animating: true);
+    expect((await SectionFoldersStore.byId(folder.id))?.itemIds, ['$second']);
+    expect(find.textContaining('Organize second'), findsOneWidget);
+  });
+
+  test('folder reorder swaps siblings only (§140)', () async {
+    const SectionFolder first = SectionFolder(
+      id: 'notes-strip-first',
+      section: 'notes',
+      title: 'Strip first',
+    );
+    const SectionFolder second = SectionFolder(
+      id: 'notes-strip-second',
+      section: 'notes',
+      title: 'Strip second',
+    );
+    const SectionFolder child = SectionFolder(
+      id: 'notes-strip-child',
+      section: 'notes',
+      title: 'Strip child',
+      parentId: 'notes-strip-first',
+    );
+    await SectionFoldersStore.add(first);
+    await SectionFoldersStore.add(second);
+    await SectionFoldersStore.add(child);
+    addTearDown(() async {
+      await SectionFoldersStore.remove(child.id);
+      await SectionFoldersStore.remove(first.id);
+      await SectionFoldersStore.remove(second.id);
+    });
+
+    await SectionFoldersStore.moveFolder(first.id, 1);
+    final List<String> order = (await SectionFoldersStore.all())
+        .where((f) => f.id == first.id || f.id == second.id)
+        .map((f) => f.id)
+        .toList();
+    expect(order, [second.id, first.id]);
+    // A child is not a sibling: moving it down is a no-op.
+    await SectionFoldersStore.moveFolder(child.id, 1);
+    expect((await SectionFoldersStore.byId(child.id))?.parentId, first.id);
+  });
+
+  testWidgets('section item menu moves an item into a folder (§140)', (
+    tester,
+  ) async {
+    const SectionFolder folder = SectionFolder(
+      id: 'requests-menu-folder',
+      section: 'requests',
+      title: 'Menu folder',
+    );
+    await SectionFoldersStore.add(folder);
+    addTearDown(() => SectionFoldersStore.remove(folder.id));
+
+    await tester.pumpWidget(
+      wrap(
+        const Scaffold(
+          body: SectionFolderItemMenuButton(
+            section: 'requests',
+            label: 'Requests',
+            itemId: '777',
+          ),
+        ),
+      ),
+    );
+    await env.settle(tester, animating: true);
+    await tester.tap(find.byTooltip('Organize item'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move to…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Menu folder'));
+    await env.settle(tester, animating: true);
+    expect((await SectionFoldersStore.byId(folder.id))?.itemIds, ['777']);
+  });
+
   test('legacy coverUrl migrates and new cover kinds roundtrip', () {
     final SectionFolder legacy = SectionFolder.fromJson({
       'id': 'legacy',

@@ -28,30 +28,15 @@ IconData feedItemKindIcon(FeedItemKind kind) => switch (kind) {
 /// fanbox.cc, filtered in the data layer).
 Future<Map<String, String>?> fanboxSessionHeaders(BuildContext context) async {
   try {
-    Identity? identity;
-    for (final Identity e in await context.read<IdentityClient>().all()) {
-      // The FANBOX identity itself counts (§109 gave it its
-      // own username; §123: reading only Pixiv/BOOTH let a
-      // guest Pixiv identity shadow the saved FANBOX session,
-      // so Follows kept asking for a sign-in).
-      if (!isPixivHost(e.host) &&
-          !isBoothHost(e.host) &&
-          !isFanboxHost(e.host)) {
-        continue;
-      }
-      final bool eSession = hasPixivFamilySession(e.headers, 'fanbox.cc');
-      final bool curSession =
-          identity != null &&
-          hasPixivFamilySession(identity.headers, 'fanbox.cc');
-      if (identity == null ||
-          (eSession && !curSession) ||
-          (eSession == curSession &&
-              identity.username == null &&
-              e.username != null)) {
-        identity = e;
-      }
-    }
-    return identity?.headers;
+    // §137: merge every family identity's jar (FANBOX
+    // identity wins for its own cookie) instead of picking
+    // one row — a stale/guest cookie on the picked row, or
+    // the good cookie living only on another row, read as
+    // "need a sign-in" after reconnecting.
+    return mergedFanboxSessionHeaders([
+      for (final Identity e in await context.read<IdentityClient>().all())
+        (host: e.host, headers: e.headers),
+    ]);
   } on Object catch (_) {
     return null;
   }

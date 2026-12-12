@@ -488,7 +488,11 @@ class _BlockDisplay extends StatelessWidget {
         folderId: block.folderId,
         section: block.folderSection,
       ),
-      JournalBlockType.video => _VideoBlock(
+      JournalBlockType.comic => _ComicBlockTile(
+        comicId: block.comicId,
+        scope: block.comicScope,
+      ),
+      JournalBlockType.video || JournalBlockType.music => _VideoBlock(
         block: block,
         linkResolver: linkResolver,
       ),
@@ -523,6 +527,7 @@ class _TableBlock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final List<List<List<JournalTextSpan>>> rows = block.tableCellSpans;
+    final List<List<List<JournalBlock>>> cellBlocks = block.tableCellBlocks;
     if (rows.isEmpty) return const SizedBox.shrink();
     final int columns = rows.fold(
       0,
@@ -549,14 +554,45 @@ class _TableBlock extends StatelessWidget {
                         horizontal: 10,
                         vertical: 6,
                       ),
-                      child: LinkedJournalText(
-                        spans: j < rows[i].length
-                            ? rows[i][j]
-                            : const <JournalTextSpan>[],
-                        style: i == 0 && block.tableHasHeader
-                            ? const TextStyle(fontWeight: FontWeight.bold)
-                            : null,
-                        linkResolver: linkResolver,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 260),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (j < rows[i].length && rows[i][j].isNotEmpty)
+                              LinkedJournalText(
+                                spans: rows[i][j],
+                                style: i == 0 && block.tableHasHeader
+                                    ? const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                      )
+                                    : null,
+                                linkResolver: linkResolver,
+                              ),
+                            // Element blocks inside the cell (§143),
+                            // rendered like top-level blocks; an
+                            // image element uses the grid tile
+                            // (the display switch shrinks lone
+                            // images, which the list view groups).
+                            if (i < cellBlocks.length &&
+                                j < cellBlocks[i].length)
+                              for (final JournalBlock element
+                                  in cellBlocks[i][j])
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: element.type == JournalBlockType.image
+                                      ? _BlockImageTile(
+                                          block: element,
+                                          linkResolver: linkResolver,
+                                        )
+                                      : _BlockDisplay(
+                                          block: element,
+                                          linkResolver: linkResolver,
+                                        ),
+                                ),
+                          ],
+                        ),
                       ),
                     ),
                 ],
@@ -1329,8 +1365,9 @@ class _PostBlockMessageCard extends StatelessWidget {
   }
 }
 
-/// A video block: poster (or icon) with a play affordance;
-/// tap opens the shared Gallery media viewer.
+/// A video or music block (§143): hover cover (configured, or
+/// detected from the post/page) with a play affordance; tap
+/// opens the shared Gallery media viewer / audio player.
 class _VideoBlock extends StatelessWidget {
   const _VideoBlock({required this.block, this.linkResolver});
 
@@ -1343,51 +1380,41 @@ class _VideoBlock extends StatelessWidget {
     final String url = block.videoUrl ?? '';
     final String? poster = block.videoPoster;
     final String? caption = block.videoCaption;
+    final bool music = block.type == JournalBlockType.music;
+    final NoteImage? cover = poster != null && poster.isNotEmpty
+        ? NoteImage(kind: block.mediaPosterKind, value: poster)
+        : block.mediaKind == 'post' && url.isNotEmpty
+        ? NoteImage.post(url)
+        : youtubeThumbnailUrl(url) != null
+        ? NoteImage.url(youtubeThumbnailUrl(url)!)
+        : null;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           InkWell(
-            onTap: url.isEmpty
-                ? null
-                : () => openMediaViewer(
-                    context,
-                    videoUrl: url,
-                    posterUrl: poster,
-                    caption: caption,
-                    referer: block.videoReferer,
-                    title: 'Video',
-                  ),
+            onTap: url.isEmpty ? null : () => openMediaBlock(context, block),
             child: AspectRatio(
-              aspectRatio: 16 / 9,
+              aspectRatio: music ? 1 : 16 / 9,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (poster != null && poster.isNotEmpty)
-                    CachedNetworkImage(
-                      imageUrl: poster,
-                      httpHeaders: mediaHttpHeaders(
-                        poster,
-                        referer: block.videoReferer,
-                      ),
-                      cacheManager: context.read<BaseCacheManager>(),
-                      fit: BoxFit.cover,
-                      placeholder: (context, url) =>
-                          const Center(child: HexagonalLoadingIndicator()),
-                      errorWidget: (context, url, error) => ColoredBox(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.surfaceContainerHighest,
-                        child: const Icon(Icons.video_library, size: 56),
-                      ),
+                  if (cover != null)
+                    CoverImage(
+                      image: cover,
+                      linkResolver: linkResolver,
+                      interactive: false,
                     )
                   else
                     ColoredBox(
                       color: Theme.of(
                         context,
                       ).colorScheme.surfaceContainerHighest,
-                      child: const Icon(Icons.video_library, size: 56),
+                      child: Icon(
+                        music ? Icons.music_note : Icons.video_library,
+                        size: 56,
+                      ),
                     ),
                   const Center(
                     child: CircleAvatar(
@@ -1399,6 +1426,14 @@ class _VideoBlock extends StatelessWidget {
               ),
             ),
           ),
+          if (music && (block.musicTitle ?? '').isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
+              child: Text(
+                block.musicTitle!,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
           if (caption != null)
             Padding(
               padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
@@ -1709,6 +1744,66 @@ class _FolderBlockTile extends StatelessWidget {
               subtitle: Text(
                 'Folder · ${folder?.section ?? section ?? ''} · '
                 '${folder?.itemIds.length ?? 0} items',
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// A comic block (§142): a compact card opening the Creator
+/// or Fiction comic in its reader.
+class _ComicBlockTile extends StatelessWidget {
+  const _ComicBlockTile({required this.comicId, required this.scope});
+
+  final String? comicId;
+  final String? scope;
+
+  @override
+  Widget build(BuildContext context) {
+    if (comicId == null) return const SizedBox.shrink();
+    return FutureBuilder<List<CreatorComic>>(
+      future: CreatorComicsStore.all(),
+      builder: (context, snapshot) {
+        final CreatorComic? comic = (snapshot.data ?? const <CreatorComic>[])
+            .where((candidate) => candidate.id == comicId)
+            .firstOrNull;
+        if (comic != null && nsfwHiddenSwitch.value && comic.nsfw) {
+          return const Card(
+            child: ListTile(
+              leading: Icon(Icons.auto_stories),
+              title: Text('NSFW comic hidden'),
+            ),
+          );
+        }
+        return Card(
+          color: Theme.of(context).colorScheme.secondaryContainer,
+          child: InkWell(
+            onTap: comic == null
+                ? null
+                : () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => CreatorComicReaderPage(comic: comic),
+                    ),
+                  ),
+            child: ListTile(
+              leading: comic?.cover == null
+                  ? const Icon(Icons.auto_stories)
+                  : SizedBox(
+                      width: 56,
+                      height: 56,
+                      child: CoverImage(
+                        image: comic!.cover!,
+                        interactive: false,
+                      ),
+                    ),
+              title: Text(comic?.title ?? 'Comic'),
+              subtitle: Text(
+                'Comic · '
+                '${(comic?.scope ?? scope) == 'fiction' ? 'Fiction' : 'Creator'}'
+                ' · ${comic?.pageCount ?? 0} pages',
               ),
             ),
           ),

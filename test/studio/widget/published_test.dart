@@ -136,6 +136,59 @@ void main() {
       );
     });
 
+    test('manual entry dedupes its source post (§140)', () {
+      final List<ManualPublishedWork> manual = [
+        ManualPublishedWork(host: 'bsky.app', postId: 42, title: 'Chamito'),
+      ];
+      // Artworks page and All: the manual/folder item wins.
+      expect(
+        publishedManualDuplicatesSourcePost(
+          manual: manual,
+          host: 'bsky.app',
+          postId: 42,
+          kind: PublishedWorkKind.artwork,
+        ),
+        isTrue,
+      );
+      expect(
+        publishedManualDuplicatesSourcePost(
+          manual: manual,
+          host: 'www.bsky.app',
+          postId: 42,
+          kind: null,
+        ),
+        isTrue,
+      );
+      // Another kind page / another post / another source: no.
+      expect(
+        publishedManualDuplicatesSourcePost(
+          manual: manual,
+          host: 'bsky.app',
+          postId: 42,
+          kind: PublishedWorkKind.commission,
+        ),
+        isFalse,
+      );
+      expect(
+        publishedManualDuplicatesSourcePost(
+          manual: manual,
+          host: 'bsky.app',
+          postId: 43,
+          kind: null,
+        ),
+        isFalse,
+      );
+      expect(
+        publishedManualDuplicatesSourcePost(
+          manual: manual,
+          host: 'e621.net',
+          postId: 42,
+          kind: null,
+        ),
+        isFalse,
+      );
+    });
+
     test('labels', () {
       expect(PublishedWorkFilter.all.label, 'All');
       expect(PublishedWorkFilter.commission.label, 'Commissions');
@@ -827,7 +880,7 @@ void main() {
       // the page button's label, so the open dialog is asserted
       // by its own pick button.)
       expect(find.text('Pick a file'), findsOneWidget);
-      expect(find.textContaining('Could not save that image'), findsOneWidget);
+      expect(find.textContaining('Could not save that file'), findsOneWidget);
       expect(
         await tester.runAsync(() => repository.allManualPublished()),
         isEmpty,
@@ -1145,12 +1198,16 @@ void main() {
       );
 
       expect(find.text('Manual (1)'), findsOneWidget);
-      expect(find.text('e926.net — user_34'), findsOneWidget);
       final Offset manualTop = tester.getTopLeft(find.text('Manual (1)'));
+      // The folders strip (§139) pushes the source header
+      // below the fold; scroll it into view before measuring.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
+      await env.settle(tester, animating: true);
+      expect(find.text('e926.net — user_34'), findsOneWidget);
       final Offset sourceTop = tester.getTopLeft(
         find.text('e926.net — user_34'),
       );
-      expect(manualTop.dy, lessThan(sourceTop.dy));
+      expect(manualTop.dy, lessThan(sourceTop.dy + 600));
       await disposePage(tester);
     });
   });

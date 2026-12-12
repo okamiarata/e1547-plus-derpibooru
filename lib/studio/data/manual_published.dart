@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:e1547/studio/data/medium.dart';
+import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/published.dart';
 
 /// One published work recorded by hand on the Commissions /
@@ -48,6 +49,8 @@ class ManualPublishedWork {
     this.requesterName,
     this.requesterContactId,
     this.publicationLinks = const [],
+    this.contentType = 'image',
+    this.cover,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? _epoch;
 
@@ -101,6 +104,19 @@ class ManualPublishedWork {
       requesterName: row['requester_name'] as String?,
       requesterContactId: row['requester_contact_id'] as int?,
       publicationLinks: stringList(row['publication_links']),
+      contentType: row['content_type'] as String? ?? 'image',
+      cover: row['cover'] is String && (row['cover'] as String).isNotEmpty
+          ? () {
+              try {
+                final Object? decoded = jsonDecode(row['cover'] as String);
+                return decoded is Map<String, dynamic>
+                    ? NoteImage.fromJson(decoded)
+                    : null;
+              } on FormatException {
+                return null;
+              }
+            }()
+          : null,
       createdAt: parseDate(row['created_at']),
     );
   }
@@ -173,6 +189,16 @@ class ManualPublishedWork {
   /// written before schema v22 read as no links.
   final List<String> publicationLinks;
 
+  /// Content type (§143): `'image'`, `'video'`, `'music'` or
+  /// `'writing'` — every Creator section accepts all four.
+  /// Rows before schema v35 read as image.
+  final String contentType;
+
+  /// Hover cover (§143), configurable in the editor or
+  /// detected from the post/page; null falls back to the
+  /// thumbnail / type icon.
+  final NoteImage? cover;
+
   final DateTime createdAt;
 
   /// True when this entry is a local file with no source post.
@@ -195,6 +221,8 @@ class ManualPublishedWork {
     'requester_name': requesterName,
     'requester_contact_id': requesterContactId,
     'publication_links': jsonEncode(publicationLinks),
+    'content_type': contentType,
+    'cover': cover == null ? null : jsonEncode(cover!.toJson()),
     'created_at': createdAt.toIso8601String(),
   };
 
@@ -215,6 +243,9 @@ class ManualPublishedWork {
     String? requesterName,
     int? requesterContactId,
     List<String>? publicationLinks,
+    String? contentType,
+    NoteImage? cover,
+    bool clearCover = false,
     DateTime? createdAt,
 
     /// Clears [medium] (copyWith cannot set a nullable field to
@@ -258,6 +289,8 @@ class ManualPublishedWork {
         ? null
         : (requesterContactId ?? this.requesterContactId),
     publicationLinks: publicationLinks ?? this.publicationLinks,
+    contentType: contentType ?? this.contentType,
+    cover: clearCover ? null : (cover ?? this.cover),
     createdAt: createdAt ?? this.createdAt,
   );
 }

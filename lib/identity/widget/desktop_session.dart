@@ -153,7 +153,8 @@ class PixivDesktopSessionCapturePage extends DesktopSessionCapturePage {
            'booth' => boothHomeUrl,
            _ => pixivLoginUrl,
          },
-         sessionCookieNames: pixivFamilySessionCookieNames,
+         // §137: replace only this service's session.
+         sessionCookieNames: pixivFamilyServiceSessionCookieNames(service),
          pixivFamilyService: service,
          instructions: switch (service) {
            'fanbox' =>

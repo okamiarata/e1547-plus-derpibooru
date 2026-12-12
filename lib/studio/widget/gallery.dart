@@ -251,168 +251,176 @@ class _CharactersPageState extends State<CharactersPage> {
         tooltip: 'Add character',
         child: const Icon(Icons.add),
       ),
-      body: LimitedWidthLayout.builder(
-        builder: (context) {
-          return Column(
-            children: [
-              Padding(
-                padding: LimitedWidthLayout.of(
-                  context,
-                ).padding.add(defaultActionListPadding),
-                child: Column(
+      body: Column(
+        children: [
+          SectionFoldersStrip(section: 'characters', label: 'Characters'),
+          Expanded(
+            child: LimitedWidthLayout.builder(
+              builder: (context) {
+                return Column(
                   children: [
-                    TextField(
-                      controller: _searchController,
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(Icons.search),
-                        hintText: 'Search name, nickname, species or tags',
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (value) => setState(() => _query = value),
-                    ),
-                    const SizedBox(height: 8),
-                    HorizontalWheelScrollView(
-                      child: Row(
+                    Padding(
+                      padding: LimitedWidthLayout.of(
+                        context,
+                      ).padding.add(defaultActionListPadding),
+                      child: Column(
                         children: [
-                          ChoiceChip(
-                            label: const Text('All'),
-                            selected: _typeFilter == null,
-                            onSelected: (_) =>
-                                setState(() => _typeFilter = null),
-                          ),
-                          for (final CharacterType type
-                              in CharacterType.values) ...[
-                            const SizedBox(width: 8),
-                            ChoiceChip(
-                              label: Text(type.label),
-                              selected: _typeFilter == type,
-                              onSelected: (_) =>
-                                  setState(() => _typeFilter = type),
+                          TextField(
+                            controller: _searchController,
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.search),
+                              hintText:
+                                  'Search name, nickname, species or tags',
+                              border: OutlineInputBorder(),
                             ),
-                          ],
+                            onChanged: (value) =>
+                                setState(() => _query = value),
+                          ),
+                          const SizedBox(height: 8),
+                          HorizontalWheelScrollView(
+                            child: Row(
+                              children: [
+                                ChoiceChip(
+                                  label: const Text('All'),
+                                  selected: _typeFilter == null,
+                                  onSelected: (_) =>
+                                      setState(() => _typeFilter = null),
+                                ),
+                                for (final CharacterType type
+                                    in CharacterType.values) ...[
+                                  const SizedBox(width: 8),
+                                  ChoiceChip(
+                                    label: Text(type.label),
+                                    selected: _typeFilter == type,
+                                    onSelected: (_) =>
+                                        setState(() => _typeFilter = type),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          // Source filter (like the galleries' source
+                          // picker): where the character's profile came
+                          // from — F-List, Wolfery, or Local when it was
+                          // created by hand in the app.
+                          HorizontalWheelScrollView(
+                            child: Row(
+                              children: [
+                                ChoiceChip(
+                                  label: const Text('All'),
+                                  selected: _sourceFilter == null,
+                                  onSelected: (_) =>
+                                      setState(() => _sourceFilter = null),
+                                ),
+                                for (final CharacterSource source
+                                    in CharacterSource.values) ...[
+                                  const SizedBox(width: 8),
+                                  ChoiceChip(
+                                    label: Text(source.label),
+                                    selected: _sourceFilter == source,
+                                    onSelected: (_) =>
+                                        setState(() => _sourceFilter = source),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    // Source filter (like the galleries' source
-                    // picker): where the character's profile came
-                    // from — F-List, Wolfery, or Local when it was
-                    // created by hand in the app.
-                    HorizontalWheelScrollView(
-                      child: Row(
-                        children: [
-                          ChoiceChip(
-                            label: const Text('All'),
-                            selected: _sourceFilter == null,
-                            onSelected: (_) =>
-                                setState(() => _sourceFilter = null),
-                          ),
-                          for (final CharacterSource source
-                              in CharacterSource.values) ...[
-                            const SizedBox(width: 8),
-                            ChoiceChip(
-                              label: Text(source.label),
-                              selected: _sourceFilter == source,
-                              onSelected: (_) =>
-                                  setState(() => _sourceFilter = source),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ValueListenableBuilder<int>(
-                  valueListenable: CharacterRepository.version,
-                  builder: (context, _, _) =>
-                      FutureBuilder<List<StudioCharacter>>(
-                        future: _charactersFuture,
-                        builder: (context, snapshot) {
-                          if (snapshot.connectionState ==
-                              ConnectionState.waiting) {
-                            return const Center(
-                              child: HexagonalLoadingIndicator(),
+                    Expanded(
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: CharacterRepository.version,
+                        builder: (context, _, _) => FutureBuilder<List<StudioCharacter>>(
+                          future: _charactersFuture,
+                          builder: (context, snapshot) {
+                            if (snapshot.connectionState ==
+                                ConnectionState.waiting) {
+                              return const Center(
+                                child: HexagonalLoadingIndicator(),
+                              );
+                            }
+                            if (snapshot.hasError) {
+                              return const IconMessage(
+                                icon: Icon(Icons.warning_amber),
+                                title: Text('Failed to load characters'),
+                              );
+                            }
+                            final List<StudioCharacter> characters = _filtered(
+                              snapshot.data ?? [],
                             );
-                          }
-                          if (snapshot.hasError) {
-                            return const IconMessage(
-                              icon: Icon(Icons.warning_amber),
-                              title: Text('Failed to load characters'),
-                            );
-                          }
-                          final List<StudioCharacter> characters = _filtered(
-                            snapshot.data ?? [],
-                          );
-                          if (characters.isEmpty) {
-                            return Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(32),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.pets, size: 48),
-                                    const SizedBox(height: 16),
-                                    Text(
-                                      (snapshot.data ?? []).isEmpty
-                                          ? 'No characters yet'
-                                          : 'No characters match',
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.titleLarge,
-                                      textAlign: TextAlign.center,
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      (snapshot.data ?? []).isEmpty
-                                          ? 'Add your OCs, fursonas, '
-                                                'ponysonas, roleplay characters '
-                                                'and mainstream characters — '
-                                                'with their stories, lore and '
-                                                'details.'
-                                          : 'Try a different search or filter.',
-                                      textAlign: TextAlign.center,
-                                    ),
-                                    if ((snapshot.data ?? []).isEmpty) ...[
+                            if (characters.isEmpty) {
+                              return Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(32),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.pets, size: 48),
                                       const SizedBox(height: 16),
-                                      FilledButton.icon(
-                                        onPressed: _showAddMenu,
-                                        icon: const Icon(Icons.add),
-                                        label: const Text('Add character'),
+                                      Text(
+                                        (snapshot.data ?? []).isEmpty
+                                            ? 'No characters yet'
+                                            : 'No characters match',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.titleLarge,
+                                        textAlign: TextAlign.center,
                                       ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        (snapshot.data ?? []).isEmpty
+                                            ? 'Add your OCs, fursonas, '
+                                                  'ponysonas, roleplay characters '
+                                                  'and mainstream characters — '
+                                                  'with their stories, lore and '
+                                                  'details.'
+                                            : 'Try a different search or filter.',
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      if ((snapshot.data ?? []).isEmpty) ...[
+                                        const SizedBox(height: 16),
+                                        FilledButton.icon(
+                                          onPressed: _showAddMenu,
+                                          icon: const Icon(Icons.add),
+                                          label: const Text('Add character'),
+                                        ),
+                                      ],
                                     ],
-                                  ],
+                                  ),
                                 ),
-                              ),
+                              );
+                            }
+                            // A mosaic, not a list, like the Custom
+                            // Templates one: same 2-column grid and
+                            // card proportions.
+                            return GridView.builder(
+                              padding: LimitedWidthLayout.of(
+                                context,
+                              ).padding.add(defaultActionListPadding),
+                              gridDelegate:
+                                  const SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: 2,
+                                    mainAxisSpacing: 8,
+                                    crossAxisSpacing: 8,
+                                    childAspectRatio: 0.75,
+                                  ),
+                              itemCount: characters.length,
+                              itemBuilder: (context, index) =>
+                                  _characterTile(characters[index]),
                             );
-                          }
-                          // A mosaic, not a list, like the Custom
-                          // Templates one: same 2-column grid and
-                          // card proportions.
-                          return GridView.builder(
-                            padding: LimitedWidthLayout.of(
-                              context,
-                            ).padding.add(defaultActionListPadding),
-                            gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 2,
-                                  mainAxisSpacing: 8,
-                                  crossAxisSpacing: 8,
-                                  childAspectRatio: 0.75,
-                                ),
-                            itemCount: characters.length,
-                            itemBuilder: (context, index) =>
-                                _characterTile(characters[index]),
-                          );
-                        },
+                          },
+                        ),
                       ),
-                ),
-              ),
-            ],
-          );
-        },
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -449,28 +457,42 @@ class _CharactersPageState extends State<CharactersPage> {
             ),
             Padding(
               padding: const EdgeInsets.all(8),
-              child: Column(
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    character.name,
-                    style: Theme.of(context).textTheme.titleMedium,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          character.name,
+                          style: Theme.of(context).textTheme.titleMedium,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          // A mainstream character shows its franchise
+                          // under its name, like the fan-art character
+                          // cards (name + franchise).
+                          character.type == CharacterType.mainstream &&
+                                  character.franchise != null &&
+                                  character.franchise!.isNotEmpty
+                              ? '${character.type.label} • ${character.franchise!}'
+                              : character.type.label,
+                          style: Theme.of(context).textTheme.bodySmall,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
                   ),
-                  Text(
-                    // A mainstream character shows its franchise
-                    // under its name, like the fan-art character
-                    // cards (name + franchise).
-                    character.type == CharacterType.mainstream &&
-                            character.franchise != null &&
-                            character.franchise!.isNotEmpty
-                        ? '${character.type.label} • ${character.franchise!}'
-                        : character.type.label,
-                    style: Theme.of(context).textTheme.bodySmall,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  if (character.id != null)
+                    SectionFolderItemMenuButton(
+                      section: 'characters',
+                      label: 'Characters',
+                      itemId: '${character.id}',
+                      compact: true,
+                    ),
                 ],
               ),
             ),

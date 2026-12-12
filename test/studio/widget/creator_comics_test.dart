@@ -237,6 +237,32 @@ void main() {
     expect(merged.coverUrl, 'https://x/preview1.jpg');
   });
 
+  test('read down uses sample, fullscreen full, dimensions persist (§141)', () {
+    const CreatorComicPage page = CreatorComicPage(
+      title: 'Page',
+      previewUrl: 'https://x/preview.jpg',
+      sampleUrl: 'https://x/sample.jpg',
+      fullUrl: 'https://x/full.jpg',
+      imageUrl: 'https://x/full.jpg',
+      width: 1200,
+      height: 1600,
+    );
+    expect(creatorComicReadDownUrl(page), 'https://x/sample.jpg');
+    expect(creatorComicFullUrl(page), 'https://x/full.jpg');
+    expect(page.aspectRatio, 0.75);
+    final CreatorComicPage restored = CreatorComicPage.fromJson(page.toJson());
+    expect(restored.width, 1200);
+    expect(restored.height, 1600);
+    // Legacy page without a sample falls back to its image URL.
+    const CreatorComicPage legacy = CreatorComicPage(
+      title: 'Legacy',
+      imageUrl: 'https://x/legacy.jpg',
+      previewUrl: 'https://x/preview.jpg',
+    );
+    expect(creatorComicReadDownUrl(legacy), 'https://x/legacy.jpg');
+    expect(legacy.aspectRatio, isNull);
+  });
+
   test('comic view mode preference parses and defaults to grid', () {
     expect(comicViewModeFromName('vertical'), ComicViewMode.vertical);
     expect(comicViewModeFromName('lateral'), ComicViewMode.lateral);

@@ -729,6 +729,15 @@ const String characterLinkedItemsV34Sql = '''
 ALTER TABLE characters_table ADD COLUMN linked_items TEXT NOT NULL DEFAULT '[]';
 ''';
 
+/// Creator music/video/writing (schema v35, §143): manual
+/// works in every Creator section carry a content type
+/// (image/video/music/writing) and an optional hover cover
+/// (NoteImage JSON). Existing rows read as image, no cover.
+const String manualContentTypeV35Sql = '''
+ALTER TABLE studio_manual_published_table ADD COLUMN content_type TEXT NOT NULL DEFAULT 'image';
+ALTER TABLE studio_manual_published_table ADD COLUMN cover TEXT;
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -747,7 +756,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 34;
+  int get schemaVersion => 35;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -778,6 +787,7 @@ class AppDatabase extends $AppDatabase {
         await customStatement(characterRoleplayV31Sql);
         await customStatement(characterColumnsV32Sql);
         await customStatement(characterLinkedItemsV34Sql);
+        await customStatement(manualContentTypeV35Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -947,6 +957,15 @@ CREATE TABLE IF NOT EXISTS feeds (
 ''');
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
+        }
+      }
+      if (from < 35) {
+        final List<QueryRow> columns = await customSelect(
+          'PRAGMA table_info(studio_manual_published_table)',
+        ).get();
+        if (columns.isNotEmpty &&
+            !columns.any((row) => row.read<String>('name') == 'content_type')) {
+          await customStatement(manualContentTypeV35Sql);
         }
       }
       if (from < 34) {

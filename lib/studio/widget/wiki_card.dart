@@ -30,6 +30,7 @@ class WikiArticleCard extends StatefulWidget {
     this.coverLoader,
     this.coverInteractive = true,
     this.markKeyOverride,
+    this.trailingAction,
   });
 
   final String title;
@@ -53,6 +54,9 @@ class WikiArticleCard extends StatefulWidget {
   /// False in pickers, where tapping the cover chooses.
   final bool coverInteractive;
   final String? markKeyOverride;
+
+  /// Extra action beside like/+ (Lore/Wiki folder menu §140).
+  final Widget? trailingAction;
 
   @override
   State<WikiArticleCard> createState() => _WikiArticleCardState();
@@ -206,6 +210,7 @@ class _WikiArticleCardState extends State<WikiArticleCard> {
                       contentSnapshotLoader: widget.contentSnapshotLoader,
                     ),
                   ],
+                  if (widget.trailingAction != null) widget.trailingAction!,
                 ],
               ),
             ),

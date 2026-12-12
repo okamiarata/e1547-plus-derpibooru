@@ -255,146 +255,164 @@ class _WorksPageState extends State<WorksPage> {
             : 'Add request',
         child: const Icon(Icons.add),
       ),
-      body: LimitedWidthLayout.builder(
-        builder: (context) {
-          return Column(
-            children: [
-              Padding(
-                padding: LimitedWidthLayout.of(
-                  context,
-                ).padding.add(defaultActionListPadding),
-                child: Column(
+      body: Column(
+        children: [
+          SectionFoldersStrip(
+            section: widget.kinds.contains(StudioWorkKind.project)
+                ? 'projects'
+                : 'requests',
+            label: widget.title,
+          ),
+          Expanded(
+            child: LimitedWidthLayout.builder(
+              builder: (context) {
+                return Column(
                   children: [
-                    TextField(
-                      controller: _searchController,
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(Icons.search),
-                        hintText: 'Search title, requester or tags',
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (value) => setState(() => _query = value),
-                    ),
-                    const SizedBox(height: 8),
-                    HorizontalWheelScrollView(
-                      child: Row(
+                    Padding(
+                      padding: LimitedWidthLayout.of(
+                        context,
+                      ).padding.add(defaultActionListPadding),
+                      child: Column(
                         children: [
-                          ChoiceChip(
-                            label: const Text('All'),
-                            selected: _statusFilter == null,
-                            onSelected: (_) =>
-                                setState(() => _statusFilter = null),
-                          ),
-                          for (final StudioWorkStatus status
-                              in StudioWorkStatus.values) ...[
-                            const SizedBox(width: 8),
-                            ChoiceChip(
-                              label: Text(status.label),
-                              selected: _statusFilter == status,
-                              onSelected: (_) =>
-                                  setState(() => _statusFilter = status),
+                          TextField(
+                            controller: _searchController,
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.search),
+                              hintText: 'Search title, requester or tags',
+                              border: OutlineInputBorder(),
                             ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    HorizontalWheelScrollView(
-                      child: Row(
-                        children: [
-                          ChoiceChip(
-                            label: const Text('All media'),
-                            selected: _mediumFilter == null,
-                            onSelected: (_) =>
-                                setState(() => _mediumFilter = null),
+                            onChanged: (value) =>
+                                setState(() => _query = value),
                           ),
-                          for (final StudioMedium medium
-                              in StudioMedium.values) ...[
-                            const SizedBox(width: 8),
-                            ChoiceChip(
-                              label: Text(medium.label),
-                              selected: _mediumFilter == medium,
-                              onSelected: (_) =>
-                                  setState(() => _mediumFilter = medium),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ValueListenableBuilder<int>(
-                  valueListenable: StudioRepository.version,
-                  builder: (context, _, _) => FutureBuilder<List<StudioWork>>(
-                    future: _worksFuture,
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState == ConnectionState.waiting) {
-                        return const Center(child: HexagonalLoadingIndicator());
-                      }
-                      if (snapshot.hasError) {
-                        return const IconMessage(
-                          icon: Icon(Icons.warning_amber),
-                          title: Text('Failed to load works'),
-                        );
-                      }
-                      final List<StudioWork> works = _filtered(
-                        snapshot.data ?? [],
-                      );
-                      if (works.isEmpty) {
-                        return Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(32),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
+                          const SizedBox(height: 8),
+                          HorizontalWheelScrollView(
+                            child: Row(
                               children: [
-                                const Icon(Icons.folder, size: 48),
-                                const SizedBox(height: 16),
-                                Text(
-                                  (snapshot.data ?? []).isEmpty
-                                      ? 'No ${widget.title.toLowerCase()} yet'
-                                      : 'No works match',
-                                  style: Theme.of(context).textTheme.titleLarge,
-                                  textAlign: TextAlign.center,
+                                ChoiceChip(
+                                  label: const Text('All'),
+                                  selected: _statusFilter == null,
+                                  onSelected: (_) =>
+                                      setState(() => _statusFilter = null),
                                 ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  (snapshot.data ?? []).isEmpty
-                                      ? 'Track who asked for it, the '
-                                            'references, tags, urgency '
-                                            'and technique here.'
-                                      : 'Try a different search or filter.',
-                                  textAlign: TextAlign.center,
-                                ),
-                                if ((snapshot.data ?? []).isEmpty) ...[
-                                  const SizedBox(height: 16),
-                                  FilledButton.icon(
-                                    onPressed: () => _openEditor(),
-                                    icon: const Icon(Icons.add),
-                                    label: const Text('Add one'),
+                                for (final StudioWorkStatus status
+                                    in StudioWorkStatus.values) ...[
+                                  const SizedBox(width: 8),
+                                  ChoiceChip(
+                                    label: Text(status.label),
+                                    selected: _statusFilter == status,
+                                    onSelected: (_) =>
+                                        setState(() => _statusFilter = status),
                                   ),
                                 ],
                               ],
                             ),
                           ),
-                        );
-                      }
-                      return ListView.builder(
-                        padding: LimitedWidthLayout.of(
-                          context,
-                        ).padding.add(defaultActionListPadding),
-                        itemCount: works.length,
-                        itemBuilder: (context, index) =>
-                            _workTile(works[index]),
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
+                          const SizedBox(height: 8),
+                          HorizontalWheelScrollView(
+                            child: Row(
+                              children: [
+                                ChoiceChip(
+                                  label: const Text('All media'),
+                                  selected: _mediumFilter == null,
+                                  onSelected: (_) =>
+                                      setState(() => _mediumFilter = null),
+                                ),
+                                for (final StudioMedium medium
+                                    in StudioMedium.values) ...[
+                                  const SizedBox(width: 8),
+                                  ChoiceChip(
+                                    label: Text(medium.label),
+                                    selected: _mediumFilter == medium,
+                                    onSelected: (_) =>
+                                        setState(() => _mediumFilter = medium),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: StudioRepository.version,
+                        builder: (context, _, _) => FutureBuilder<List<StudioWork>>(
+                          future: _worksFuture,
+                          builder: (context, snapshot) {
+                            if (snapshot.connectionState ==
+                                ConnectionState.waiting) {
+                              return const Center(
+                                child: HexagonalLoadingIndicator(),
+                              );
+                            }
+                            if (snapshot.hasError) {
+                              return const IconMessage(
+                                icon: Icon(Icons.warning_amber),
+                                title: Text('Failed to load works'),
+                              );
+                            }
+                            final List<StudioWork> works = _filtered(
+                              snapshot.data ?? [],
+                            );
+                            if (works.isEmpty) {
+                              return Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(32),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.folder, size: 48),
+                                      const SizedBox(height: 16),
+                                      Text(
+                                        (snapshot.data ?? []).isEmpty
+                                            ? 'No ${widget.title.toLowerCase()} yet'
+                                            : 'No works match',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.titleLarge,
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        (snapshot.data ?? []).isEmpty
+                                            ? 'Track who asked for it, the '
+                                                  'references, tags, urgency '
+                                                  'and technique here.'
+                                            : 'Try a different search or filter.',
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      if ((snapshot.data ?? []).isEmpty) ...[
+                                        const SizedBox(height: 16),
+                                        FilledButton.icon(
+                                          onPressed: () => _openEditor(),
+                                          icon: const Icon(Icons.add),
+                                          label: const Text('Add one'),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }
+                            return ListView.builder(
+                              padding: LimitedWidthLayout.of(
+                                context,
+                              ).padding.add(defaultActionListPadding),
+                              itemCount: works.length,
+                              itemBuilder: (context, index) =>
+                                  _workTile(works[index]),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -432,6 +450,15 @@ class _WorksPageState extends State<WorksPage> {
                 if (overdue) const Chip(label: Text('Overdue')),
                 if (overdue) const SizedBox(width: 8),
                 Chip(label: Text(work.status.label)),
+                if (work.id != null)
+                  SectionFolderItemMenuButton(
+                    section: work.kind == StudioWorkKind.project
+                        ? 'projects'
+                        : 'requests',
+                    label: widget.title,
+                    itemId: '${work.id}',
+                    compact: true,
+                  ),
               ],
             ),
             onTap: () => _openDetail(work),

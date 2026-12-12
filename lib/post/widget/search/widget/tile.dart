@@ -63,6 +63,7 @@ class PostImageTile extends StatelessWidget {
     this.bottomBar,
     this.rectangular = false,
     this.prominentVideo = false,
+    this.exactSize = false,
   });
 
   final Post post;
@@ -79,6 +80,11 @@ class PostImageTile extends StatelessWidget {
   /// Large reader page: a video also gets a centered play sign,
   /// not only the corner badge.
   final bool prominentVideo;
+
+  /// Reader pages load exactly [size] (§141): the grid's
+  /// sample==file thumbnail downgrade must not turn a read
+  /// page into its preview.
+  final bool exactSize;
 
   @override
   Widget build(BuildContext context) {
@@ -148,7 +154,14 @@ class PostImageTile extends StatelessWidget {
                             )
                           : PostImageWidget(
                               post: post,
-                              size: size ?? PostImageSize.sample,
+                              // §138: real thumbnail in grid
+                              // when sample is the full file.
+                              size: exactSize
+                                  ? (size ?? PostImageSize.sample)
+                                  : gridPostImageSize(
+                                      post,
+                                      size ?? PostImageSize.sample,
+                                    ),
                               fit: fit ?? BoxFit.cover,
                               showProgress: showProgress ?? false,
                               withLowRes: withLowRes ?? false,
@@ -400,16 +413,34 @@ class PostTile extends StatelessWidget {
 /// vertical pages top and bottom; the page image itself is
 /// resolved for its intrinsic aspect instead.
 class PostComicTile extends StatefulWidget {
-  const PostComicTile({super.key, required this.post, this.onTap});
+  const PostComicTile({
+    super.key,
+    required this.post,
+    this.onTap,
+    this.size = PostImageSize.file,
+    this.keepAlive = false,
+  });
 
   final Post post;
   final VoidCallback? onTap;
+
+  /// Tier this reader page loads (§141): Read down passes
+  /// [postComicReadDownSize], Sideways/fullscreen keep file.
+  final PostImageSize size;
+
+  /// Keep the loaded page alive in Read down / Sideways so
+  /// scrolling back never reloads it (§141).
+  final bool keepAlive;
 
   @override
   State<PostComicTile> createState() => _PostComicTileState();
 }
 
-class _PostComicTileState extends State<PostComicTile> {
+class _PostComicTileState extends State<PostComicTile>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => widget.keepAlive;
+
   double? _intrinsicAspect;
   ImageStream? _stream;
   late final ImageStreamListener _listener = ImageStreamListener((image, _) {
@@ -424,8 +455,14 @@ class _PostComicTileState extends State<PostComicTile> {
   // preview with a different aspect (cropped mini) sized the
   // box taller than the contained image and left a grey
   // band under a long page (Okami, 2026-12-12).
-  String? get _probeUrl =>
-      widget.post.file ?? widget.post.sample ?? widget.post.preview;
+  String? get _probeUrl => switch (widget.size) {
+    PostImageSize.sample =>
+      widget.post.sample ?? widget.post.preview ?? widget.post.file,
+    PostImageSize.preview =>
+      widget.post.preview ?? widget.post.sample ?? widget.post.file,
+    PostImageSize.file =>
+      widget.post.file ?? widget.post.sample ?? widget.post.preview,
+  };
 
   @override
   void didChangeDependencies() {
@@ -437,7 +474,8 @@ class _PostComicTileState extends State<PostComicTile> {
   void didUpdateWidget(PostComicTile oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.post.id != widget.post.id ||
-        oldWidget.post.sample != widget.post.sample) {
+        oldWidget.post.sample != widget.post.sample ||
+        oldWidget.size != widget.size) {
       _intrinsicAspect = null;
       _resolve();
     }
@@ -463,6 +501,7 @@ class _PostComicTileState extends State<PostComicTile> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final Post post = widget.post;
     final double aspect =
         _intrinsicAspect ?? (post.height > 0 ? post.safeAspectRatio : 1);
@@ -470,9 +509,8 @@ class _PostComicTileState extends State<PostComicTile> {
       aspectRatio: aspect,
       child: PostImageTile(
         post: post,
-        size: post.type == PostType.video
-            ? PostImageSize.sample
-            : PostImageSize.file,
+        size: post.type == PostType.video ? PostImageSize.sample : widget.size,
+        exactSize: true,
         fit: BoxFit.contain,
         rectangular: true,
         prominentVideo: true,

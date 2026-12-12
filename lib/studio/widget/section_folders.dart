@@ -17,6 +17,22 @@ String publishedFolderSection(PublishedWorkKind kind) => switch (kind) {
   _ => 'creator-category:${kind.name}',
 };
 
+/// Folder item id of a marked source post (§140): a post
+/// already in the section through its mark enters a folder as
+/// itself, never re-imported as a manual duplicate. The host
+/// is canonicalized like the marks table (bare, no `www.`).
+String publishedPostFolderItemId(String host, int postId) {
+  String name = host.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first;
+  }
+  if (name.startsWith('www.')) name = name.substring(4);
+  return 'post:$name:$postId';
+}
+
 /// A user folder grouping items of one section (References,
 /// Materials, Characters, Stories/Fanfics, Lore/Wiki,
 /// Journal/Notes, Contacts and every Creator category). Folders
@@ -185,6 +201,120 @@ class SectionFoldersStore {
     if (changed) await _save();
   }
 
+  /// Moves every [itemIds] entry to [folderId] (null = root),
+  /// removing each from every other folder of the section.
+  static Future<void> assignItems({
+    required String section,
+    required Iterable<String> itemIds,
+    String? folderId,
+  }) async {
+    final Set<String> ids = itemIds.toSet();
+    if (ids.isEmpty) return;
+    final List<SectionFolder> list = await all();
+    bool changed = false;
+    for (int i = 0; i < list.length; i++) {
+      final SectionFolder folder = list[i];
+      if (folder.section != section) continue;
+      if (folder.id == folderId) {
+        final List<String> merged = [
+          ...folder.itemIds,
+          for (final String id in ids)
+            if (!folder.itemIds.contains(id)) id,
+        ];
+        if (merged.length != folder.itemIds.length) {
+          list[i] = folder.copyWith(itemIds: merged);
+          changed = true;
+        }
+      } else if (folder.itemIds.any(ids.contains)) {
+        list[i] = folder.copyWith(
+          itemIds: folder.itemIds.where((id) => !ids.contains(id)).toList(),
+        );
+        changed = true;
+      }
+    }
+    if (changed) await _save();
+  }
+
+  /// Moves [itemId] one step inside [folderId] (§140): the
+  /// Comics page menu (Move up / Move down) replicated for
+  /// every section folder. The stored item order is the
+  /// folder order, so the swap persists.
+  static Future<void> moveItemInFolder({
+    required String folderId,
+    required String itemId,
+    required int delta,
+  }) async {
+    final List<SectionFolder> list = await all();
+    final int folderIndex = list.indexWhere((f) => f.id == folderId);
+    if (folderIndex < 0) return;
+    final List<String> itemIds = [...list[folderIndex].itemIds];
+    final int index = itemIds.indexOf(itemId);
+    final int target = index + delta;
+    if (index < 0 || target < 0 || target >= itemIds.length) return;
+    itemIds.insert(target, itemIds.removeAt(index));
+    list[folderIndex] = list[folderIndex].copyWith(itemIds: itemIds);
+    await _save();
+  }
+
+  /// Moves a folder one step among its siblings (§140), the
+  /// same Move up / Move down a Comics chapter gets. Folder
+  /// order is the stored list order within section + parent.
+  static Future<void> moveFolder(String folderId, int delta) async {
+    final List<SectionFolder> list = await all();
+    final int index = list.indexWhere((f) => f.id == folderId);
+    if (index < 0) return;
+    final SectionFolder folder = list[index];
+    final List<int> siblings = [
+      for (int i = 0; i < list.length; i++)
+        if (list[i].section == folder.section &&
+            list[i].parentId == folder.parentId)
+          i,
+    ];
+    final int position = siblings.indexOf(index);
+    final int targetPosition = position + delta;
+    if (targetPosition < 0 || targetPosition >= siblings.length) return;
+    final int target = siblings[targetPosition];
+    final SectionFolder moved = list[index];
+    list[index] = list[target];
+    list[target] = moved;
+    await _save();
+  }
+
+  /// Removes [itemId] from every published-category folder
+  /// except [exceptSection] (§140): recategorizing a work in
+  /// Creator All must not leave it filed under its old
+  /// category. Other sections (notes, characters, …) keep
+  /// their own numeric ids and are never touched.
+  static Future<void> removePublishedItem(
+    String itemId, {
+    required String exceptSection,
+  }) async {
+    const Set<String> published = {
+      'commissions',
+      'artworks',
+      'art-trades',
+      'fan-arts',
+      'ych',
+    };
+    final List<SectionFolder> list = await all();
+    bool changed = false;
+    for (int i = 0; i < list.length; i++) {
+      final SectionFolder folder = list[i];
+      if (folder.section == exceptSection) continue;
+      if (!published.contains(folder.section) &&
+          !folder.section.startsWith('creator-category:')) {
+        continue;
+      }
+      if (folder.itemIds.contains(itemId)) {
+        list[i] = folder.copyWith(
+          itemIds: folder.itemIds.where((id) => id != itemId).toList(),
+        );
+        changed = true;
+      }
+    }
+    if (changed) await _save();
+  }
+
   static Future<SectionFolder?> byId(String id) async =>
       (await all()).where((f) => f.id == id).firstOrNull;
 }
@@ -211,16 +341,514 @@ class SectionFoldersButton extends StatelessWidget {
   );
 }
 
+/// Creates a folder/subfolder of [section] via the shared dialog.
+Future<SectionFolder?> createSectionFolder(
+  BuildContext context, {
+  required String section,
+  String? parentId,
+}) async {
+  final _SectionFolderEdit? edit = await showDialog<_SectionFolderEdit>(
+    context: context,
+    builder: (_) => _SectionFolderDialog(
+      title: parentId == null ? 'New folder' : 'New subfolder',
+      actionLabel: 'Create',
+    ),
+  );
+  if (edit == null || edit.title.isEmpty) return null;
+  final SectionFolder folder = SectionFolder(
+    id: 'folder-${DateTime.now().microsecondsSinceEpoch}',
+    section: section,
+    title: edit.title,
+    parentId: parentId,
+    cover: edit.cover,
+    nsfw: edit.nsfw,
+  );
+  await SectionFoldersStore.add(folder);
+  return folder;
+}
+
+/// Edits a folder via the shared dialog (strip, folder page
+/// and folder menu all land here).
+Future<void> editSectionFolder(
+  BuildContext context,
+  SectionFolder folder,
+) async {
+  final _SectionFolderEdit? edit = await showDialog<_SectionFolderEdit>(
+    context: context,
+    builder: (_) => _SectionFolderDialog(
+      title: 'Edit folder',
+      actionLabel: 'Save',
+      initialTitle: folder.title,
+      initialCover: folder.cover,
+      initialNsfw: folder.nsfw,
+    ),
+  );
+  if (edit == null || edit.title.isEmpty) return;
+  await SectionFoldersStore.update(
+    folder.copyWith(
+      title: edit.title,
+      cover: edit.cover,
+      clearCover: edit.cover == null,
+      nsfw: edit.nsfw,
+    ),
+  );
+}
+
+typedef _FolderDestination = ({bool chosen, String? folderId});
+
+/// Shared folder destination picker (§140): root, every
+/// folder/subfolder of the section (indented), and optionally
+/// a new folder. Cancel is `chosen: false`; root is a chosen
+/// null folder, so "no folder = section root" stays explicit.
+Future<_FolderDestination> _chooseFolderDestination(
+  BuildContext context, {
+  required String section,
+  required String title,
+  bool allowNew = true,
+  Set<String> excludeIds = const {},
+}) async {
+  final List<SectionFolder> folders = (await SectionFoldersStore.all())
+      .where((f) => f.section == section && !excludeIds.contains(f.id))
+      .toList();
+  if (!context.mounted) return (chosen: false, folderId: null);
+  int depthOf(SectionFolder folder) {
+    int depth = 0;
+    String? parent = folder.parentId;
+    final Set<String> seen = {};
+    while (parent != null && seen.add(parent)) {
+      depth++;
+      parent = folders.where((f) => f.id == parent).firstOrNull?.parentId;
+    }
+    return depth;
+  }
+
+  final String? folderId = await showDialog<String>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: Text(title),
+      children: [
+        SimpleDialogOption(
+          onPressed: () => Navigator.pop(context, ''),
+          child: const ListTile(
+            leading: Icon(Icons.home_outlined),
+            title: Text('Root (no folder)'),
+          ),
+        ),
+        for (final SectionFolder folder in folders)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, folder.id),
+            child: Padding(
+              padding: EdgeInsets.only(left: 24.0 * depthOf(folder)),
+              child: ListTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(folder.title),
+                subtitle: Text('${folder.itemIds.length} items'),
+              ),
+            ),
+          ),
+        if (allowNew)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, '__new__'),
+            child: const ListTile(
+              leading: Icon(Icons.create_new_folder_outlined),
+              title: Text('New folder…'),
+            ),
+          ),
+      ],
+    ),
+  );
+  if (folderId == null || !context.mounted) {
+    return (chosen: false, folderId: null);
+  }
+  if (folderId == '__new__') {
+    final SectionFolder? created = await createSectionFolder(
+      context,
+      section: section,
+    );
+    return created == null
+        ? (chosen: false, folderId: null)
+        : (chosen: true, folderId: created.id);
+  }
+  return (chosen: true, folderId: folderId.isEmpty ? null : folderId);
+}
+
+/// Moves one existing section item to a folder/root (§140):
+/// the per-element organization tool Comics pages have,
+/// shared by every section card. The item keeps its identity;
+/// nothing is re-imported or duplicated.
+Future<void> moveSectionItemToFolder(
+  BuildContext context, {
+  required String section,
+  required String label,
+  required String itemId,
+}) async {
+  final _FolderDestination destination = await _chooseFolderDestination(
+    context,
+    section: section,
+    title: 'Move to…',
+  );
+  if (!destination.chosen) return;
+  await SectionFoldersStore.assignItems(
+    section: section,
+    itemIds: [itemId],
+    folderId: destination.folderId,
+  );
+}
+
+/// Removes one item from every folder of its section (back
+/// to the section root; the item itself is never deleted).
+Future<void> removeSectionItemFromFolder({
+  required String section,
+  required String itemId,
+}) => SectionFoldersStore.assignItem(
+  section: section,
+  itemId: itemId,
+  moveExisting: true,
+);
+
+/// Per-element folder menu for section cards (§140), the
+/// Comics ⋮ pattern outside a folder: Move to… / Remove from
+/// folder. Inside a folder the page adds Move up / Move down.
+class SectionFolderItemMenuButton extends StatelessWidget {
+  const SectionFolderItemMenuButton({
+    super.key,
+    required this.section,
+    required this.label,
+    required this.itemId,
+    this.compact = false,
+  });
+
+  final String section;
+  final String label;
+  final String itemId;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<String>(
+      tooltip: 'Organize item',
+      padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
+      constraints: compact
+          ? const BoxConstraints(minWidth: 32, minHeight: 32)
+          : null,
+      onSelected: (value) async {
+        if (value == 'move') {
+          await moveSectionItemToFolder(
+            context,
+            section: section,
+            label: label,
+            itemId: itemId,
+          );
+        } else if (value == 'remove') {
+          await removeSectionItemFromFolder(section: section, itemId: itemId);
+        }
+      },
+      itemBuilder: (context) => const [
+        PopupMenuItem(value: 'move', child: Text('Move to…')),
+        PopupMenuItem(value: 'remove', child: Text('Remove from folder')),
+      ],
+    );
+  }
+}
+
+/// Per-folder ⋮ menu (§140), mirroring a Comics chapter:
+/// Edit folder / Move up / Move down / Move to… / Delete.
+/// Move to… reparents the folder (root or another folder,
+/// never itself or a descendant).
+class _SectionFolderMenuButton extends StatelessWidget {
+  const _SectionFolderMenuButton({
+    required this.folder,
+    required this.index,
+    required this.count,
+    required this.allFolders,
+    this.compact = false,
+  });
+
+  final SectionFolder folder;
+  final int index;
+  final int count;
+  final List<SectionFolder> allFolders;
+  final bool compact;
+
+  Set<String> get _selfAndDescendants {
+    final Set<String> excluded = {folder.id};
+    bool grew = true;
+    while (grew) {
+      grew = false;
+      for (final SectionFolder candidate in allFolders) {
+        if (candidate.parentId != null &&
+            excluded.contains(candidate.parentId) &&
+            excluded.add(candidate.id)) {
+          grew = true;
+        }
+      }
+    }
+    return excluded;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<String>(
+      tooltip: 'Organize folder',
+      padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
+      constraints: compact
+          ? const BoxConstraints(minWidth: 32, minHeight: 32)
+          : null,
+      onSelected: (value) async {
+        switch (value) {
+          case 'edit':
+            await editSectionFolder(context, folder);
+          case 'up':
+            await SectionFoldersStore.moveFolder(folder.id, -1);
+          case 'down':
+            await SectionFoldersStore.moveFolder(folder.id, 1);
+          case 'move':
+            final _FolderDestination destination =
+                await _chooseFolderDestination(
+                  context,
+                  section: folder.section,
+                  title: 'Move to…',
+                  allowNew: false,
+                  excludeIds: _selfAndDescendants,
+                );
+            if (destination.chosen) {
+              await SectionFoldersStore.update(
+                folder.copyWith(
+                  parentId: destination.folderId,
+                  clearParent: destination.folderId == null,
+                ),
+              );
+            }
+          case 'delete':
+            await SectionFoldersStore.remove(folder.id);
+        }
+      },
+      itemBuilder: (context) => [
+        const PopupMenuItem(value: 'edit', child: Text('Edit folder')),
+        PopupMenuItem(
+          value: 'up',
+          enabled: index > 0,
+          child: const Text('Move up'),
+        ),
+        PopupMenuItem(
+          value: 'down',
+          enabled: index < count - 1,
+          child: const Text('Move down'),
+        ),
+        const PopupMenuItem(value: 'move', child: Text('Move to…')),
+        const PopupMenuItem(value: 'delete', child: Text('Delete')),
+      ],
+    );
+  }
+}
+
+/// Folders of a section, visible in the section itself (§139):
+/// a header with create/select actions and a horizontal grid of
+/// folder cards (cover + counter), never hidden behind an icon.
+class SectionFoldersStrip extends StatelessWidget {
+  const SectionFoldersStrip({
+    super.key,
+    required this.section,
+    required this.label,
+    this.hideWhenEmpty = false,
+  });
+  final String section;
+  final String label;
+
+  /// Creator All (§140): one strip per category, shown only
+  /// for categories that actually have folders.
+  final bool hideWhenEmpty;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: SectionFoldersStore.version,
+      builder: (context, _, _) => FutureBuilder<List<SectionFolder>>(
+        future: SectionFoldersStore.all(),
+        builder: (context, snapshot) {
+          final List<SectionFolder> all = snapshot.data ?? const [];
+          final List<SectionFolder> folders = all
+              .where(
+                (f) =>
+                    f.section == section &&
+                    f.parentId == null &&
+                    !(nsfwHiddenSwitch.value && f.nsfw),
+              )
+              .toList();
+          if (hideWhenEmpty && folders.isEmpty) {
+            return const SizedBox.shrink();
+          }
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      hideWhenEmpty ? '$label folders' : 'Folders',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      icon: const Icon(Icons.checklist_outlined),
+                      label: const Text('Select items'),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => SectionFoldersPage(
+                            section: section,
+                            label: label,
+                            selectItems: true,
+                          ),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.create_new_folder_outlined),
+                      tooltip: 'New folder',
+                      onPressed: () =>
+                          createSectionFolder(context, section: section),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.folder_open_outlined),
+                      tooltip: 'All $label folders',
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => SectionFoldersPage(
+                            section: section,
+                            label: label,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (folders.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'No folders yet. Create one, then select items '
+                      'to move into it.',
+                    ),
+                  )
+                else
+                  SizedBox(
+                    height: 132,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: folders.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 12),
+                      itemBuilder: (context, i) {
+                        final SectionFolder folder = folders[i];
+                        return SizedBox(
+                          width: 120,
+                          child: Card(
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => SectionFoldersPage(
+                                    section: section,
+                                    label: folder.title,
+                                    parentId: folder.id,
+                                  ),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        if (folder.cover == null)
+                                          const Center(
+                                            child: Icon(
+                                              Icons.folder_outlined,
+                                              size: 40,
+                                            ),
+                                          )
+                                        else
+                                          CoverImage(
+                                            image: folder.cover!,
+                                            interactive: false,
+                                          ),
+                                        const Positioned(
+                                          top: 0,
+                                          right: 0,
+                                          child: MediaKindBadge(
+                                            kind: MediaKind.folder,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.all(8),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: FolderCountsText(
+                                            title: folder.title,
+                                            fileCount: folder.itemIds.length,
+                                            subfolderCount: all
+                                                .where(
+                                                  (f) =>
+                                                      f.parentId == folder.id,
+                                                )
+                                                .length,
+                                            suffix: folder.nsfw
+                                                ? ' · NSFW'
+                                                : '',
+                                          ),
+                                        ),
+                                        _SectionFolderMenuButton(
+                                          folder: folder,
+                                          index: i,
+                                          count: folders.length,
+                                          allFolders: all,
+                                          compact: true,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 class SectionFoldersPage extends StatefulWidget {
   const SectionFoldersPage({
     super.key,
     required this.section,
     required this.label,
     this.parentId,
+    this.selectItems = false,
+    this.moveTargetId,
   });
   final String section;
   final String label;
   final String? parentId;
+
+  /// Multi-select every item of the section to move them into
+  /// a folder, another folder or the root (§139).
+  final bool selectItems;
+
+  /// Folder the selection is added to directly (the + button
+  /// inside an opened folder, §139).
+  final String? moveTargetId;
 
   @override
   State<SectionFoldersPage> createState() => _SectionFoldersPageState();
@@ -238,11 +866,14 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
   );
 
   Future<List<_SectionFolderItem>>? _itemsFuture;
+  final Set<String> _selected = {};
 
   @override
   void initState() {
     super.initState();
-    if (widget.parentId != null) {
+    if (widget.selectItems) {
+      _itemsFuture = _loadAllItems();
+    } else if (widget.parentId != null) {
       _itemsFuture = _loadItems();
     }
     SectionFoldersStore.version.addListener(_refreshItems);
@@ -250,6 +881,7 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
     StudioRepository.notesVersion.addListener(_refreshItems);
     CharacterRepository.version.addListener(_refreshItems);
     ContactRepository.version.addListener(_refreshItems);
+    CreatorComicsStore.version.addListener(_refreshItems);
   }
 
   @override
@@ -257,7 +889,11 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.section != widget.section ||
         oldWidget.parentId != widget.parentId) {
-      _itemsFuture = widget.parentId == null ? null : _loadItems();
+      _itemsFuture = widget.selectItems
+          ? _loadAllItems()
+          : widget.parentId == null
+          ? null
+          : _loadItems();
     }
   }
 
@@ -268,22 +904,22 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
     StudioRepository.notesVersion.removeListener(_refreshItems);
     CharacterRepository.version.removeListener(_refreshItems);
     ContactRepository.version.removeListener(_refreshItems);
+    CreatorComicsStore.version.removeListener(_refreshItems);
     super.dispose();
   }
 
   void _refreshItems() {
-    if (!mounted || widget.parentId == null) return;
+    if (!mounted || (widget.parentId == null && !widget.selectItems)) return;
     setState(() {
-      _itemsFuture = _loadItems();
+      _itemsFuture = widget.selectItems ? _loadAllItems() : _loadItems();
     });
   }
 
-  Future<List<_SectionFolderItem>> _loadItems() async {
-    final SectionFolder? folder = await SectionFoldersStore.byId(
-      widget.parentId!,
-    );
-    if (folder == null || folder.itemIds.isEmpty) return const [];
-    final Map<String, _SectionFolderItem> resolved = switch (widget.section) {
+  Future<List<_SectionFolderItem>> _loadAllItems() async =>
+      (await _resolveAll()).values.where((item) => !item.alias).toList();
+
+  Future<Map<String, _SectionFolderItem>> _resolveAll() async {
+    return switch (widget.section) {
       'notes' => await _noteItems(),
       'characters' => await _characterItems(),
       'references' => await _referenceItems(),
@@ -301,15 +937,26 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
       'art-trades' ||
       'fan-arts' ||
       'ych' => await _publishedItems(),
+      'comics-creator' => await _comicItems('creator'),
+      'comics-fiction' => await _comicItems('fiction'),
       _ when widget.section.startsWith('creator-category:') =>
         await _publishedItems(),
       _ => const {},
     };
+  }
+
+  Future<List<_SectionFolderItem>> _loadItems() async {
+    final SectionFolder? folder = await SectionFoldersStore.byId(
+      widget.parentId!,
+    );
+    if (folder == null || folder.itemIds.isEmpty) return const [];
+    final Map<String, _SectionFolderItem> resolved = await _resolveAll();
     return [
       for (final String itemId in folder.itemIds)
-        resolved[itemId] ??
+        resolved[itemId]?.inFolder(itemId) ??
             _SectionFolderItem(
               id: itemId,
+              folderItemId: itemId,
               title: 'Missing item',
               subtitle: 'No longer in ${widget.label} · ID $itemId',
               icon: Icons.broken_image_outlined,
@@ -661,88 +1308,165 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
     };
     final List<ManualPublishedWork> entries = await _studioRepository
         .allManualPublished(kind: kind);
+    final List<ManualPublishedWork> allManual = await _studioRepository
+        .allManualPublished();
+    final List<PublishedWorkMark> marks =
+        (await _studioRepository.allPublishedMarks())
+            .where((mark) => mark.kind == kind)
+            .toList();
+    // Dedupe by post/source (§140): when a manual entry of this
+    // kind already represents the marked post, the manual item
+    // is the folder item and the mark adds no second copy. A
+    // manual entry of another kind only lends its title and
+    // thumbnail to the marked post's tile.
+    ManualPublishedWork? manualFor(
+      PublishedWorkMark mark, {
+      bool sameKind = false,
+    }) {
+      for (final ManualPublishedWork entry in sameKind ? entries : allManual) {
+        if (entry.postId == mark.postId &&
+            publishedPostFolderItemId(entry.host, entry.postId!) ==
+                publishedPostFolderItemId(mark.host, mark.postId)) {
+          return entry;
+        }
+      }
+      return null;
+    }
+
+    _SectionFolderItem manualItem(
+      ManualPublishedWork entry, {
+      String? id,
+      bool alias = false,
+    }) => _SectionFolderItem(
+      id: id ?? '${entry.id}',
+      alias: alias,
+      title: entry.title.isEmpty ? 'Untitled' : entry.title,
+      subtitle: [
+        entry.kind.label,
+        if (entry.host.trim().isNotEmpty) entry.host.trim(),
+        if (entry.nsfw) 'NSFW',
+      ].join(' · '),
+      icon: Icons.image_outlined,
+      cover: (entry.thumbnailUrl ?? '').trim().isEmpty
+          ? null
+          : CoverImage(
+              image: NoteImage.url(entry.thumbnailUrl!.trim()),
+              interactive: false,
+            ),
+      open: (context) async {
+        if (entry.nsfw && !await passNsfwGate(context)) return;
+        if (!context.mounted) return;
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ManualWorkEditorPage(
+              repository: _studioRepository,
+              existing: entry,
+            ),
+          ),
+        );
+      },
+    );
     return {
       for (final ManualPublishedWork entry in entries)
-        if (entry.id != null)
-          '${entry.id}': _SectionFolderItem(
-            id: '${entry.id}',
-            title: entry.title.isEmpty ? 'Untitled' : entry.title,
-            subtitle: [
-              entry.kind.label,
-              if (entry.host.trim().isNotEmpty) entry.host.trim(),
-              if (entry.nsfw) 'NSFW',
-            ].join(' · '),
-            icon: Icons.image_outlined,
-            cover: (entry.thumbnailUrl ?? '').trim().isEmpty
-                ? null
-                : CoverImage(
-                    image: NoteImage.url(entry.thumbnailUrl!.trim()),
-                    interactive: false,
-                  ),
-            open: (context) async {
-              if (entry.nsfw && !await passNsfwGate(context)) return;
-              if (!context.mounted) return;
-              await Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => ManualWorkEditorPage(
-                    repository: _studioRepository,
-                    existing: entry,
-                  ),
-                ),
-              );
-            },
+        if (entry.id != null) '${entry.id}': manualItem(entry),
+      for (final PublishedWorkMark mark in marks)
+        if (manualFor(mark, sameKind: true) == null)
+          publishedPostFolderItemId(mark.host, mark.postId): () {
+            final ManualPublishedWork? metadata = manualFor(mark);
+            return _SectionFolderItem(
+              id: publishedPostFolderItemId(mark.host, mark.postId),
+              title: (metadata?.title.trim().isNotEmpty ?? false)
+                  ? metadata!.title.trim()
+                  : '#${mark.postId}',
+              subtitle: [
+                kind.label,
+                mark.host,
+                if (mark.nsfw) 'NSFW',
+              ].join(' · '),
+              icon: Icons.image_outlined,
+              cover: (metadata?.thumbnailUrl ?? '').trim().isEmpty
+                  ? null
+                  : CoverImage(
+                      image: NoteImage.url(metadata!.thumbnailUrl!.trim()),
+                      interactive: false,
+                    ),
+              open: metadata == null
+                  ? null
+                  : (context) async {
+                      if (mark.nsfw && !await passNsfwGate(context)) return;
+                      if (!context.mounted) return;
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => ManualWorkEditorPage(
+                            repository: _studioRepository,
+                            existing: metadata,
+                          ),
+                        ),
+                      );
+                    },
+            );
+          }(),
+      // A folder assigned by post id before the manual entry
+      // existed still resolves to that entry (§140).
+      for (final PublishedWorkMark mark in marks)
+        if (manualFor(mark, sameKind: true)
+            case final ManualPublishedWork entry)
+          publishedPostFolderItemId(mark.host, mark.postId): manualItem(
+            entry,
+            id: publishedPostFolderItemId(mark.host, mark.postId),
+            alias: true,
           ),
     };
   }
 
-  Future<void> _create() async {
-    final _SectionFolderEdit? edit = await showDialog<_SectionFolderEdit>(
-      context: context,
-      builder: (_) => _SectionFolderDialog(
-        title: widget.parentId == null ? 'New folder' : 'New subfolder',
-        actionLabel: 'Create',
-      ),
+  /// Comics of one scope as folder items (§140): Comics
+  /// Creator/Fiction had posters but no visible folders and no
+  /// way to send a comic to one.
+  Future<Map<String, _SectionFolderItem>> _comicItems(String scope) async {
+    final List<CreatorComic> comics = await CreatorComicsStore.all(
+      scope: scope,
     );
-    if (edit == null || edit.title.isEmpty) return;
-    await SectionFoldersStore.add(
-      SectionFolder(
-        id: 'folder-${DateTime.now().microsecondsSinceEpoch}',
-        section: widget.section,
-        title: edit.title,
-        parentId: widget.parentId,
-        cover: edit.cover,
-        nsfw: edit.nsfw,
-      ),
-    );
+    return {
+      for (final CreatorComic comic in comics)
+        comic.id: _SectionFolderItem(
+          id: comic.id,
+          title: comic.title.isEmpty ? 'Untitled' : comic.title,
+          subtitle: [
+            '${comic.pageCount} pages',
+            if (comic.chapters.isNotEmpty) '${comic.chapters.length} chapters',
+            if (comic.nsfw) 'NSFW',
+            if (comic.ai) 'AI',
+          ].join(' · '),
+          icon: Icons.auto_stories_outlined,
+          cover: comic.cover == null
+              ? null
+              : CoverImage(image: comic.cover!, interactive: false),
+          open: (context) async {
+            if (comic.nsfw && !await passNsfwGate(context)) return;
+            if (!context.mounted) return;
+            await Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => CreatorComicReaderPage(comic: comic),
+              ),
+            );
+          },
+        ),
+    };
   }
 
-  Future<void> _edit(SectionFolder folder) async {
-    final _SectionFolderEdit? edit = await showDialog<_SectionFolderEdit>(
-      context: context,
-      builder: (_) => _SectionFolderDialog(
-        title: 'Edit folder',
-        actionLabel: 'Save',
-        initialTitle: folder.title,
-        initialCover: folder.cover,
-        initialNsfw: folder.nsfw,
-      ),
-    );
-    if (edit == null || edit.title.isEmpty) return;
-    await SectionFoldersStore.update(
-      folder.copyWith(
-        title: edit.title,
-        cover: edit.cover,
-        clearCover: edit.cover == null,
-        nsfw: edit.nsfw,
-      ),
-    );
-  }
+  Future<void> _create() => createSectionFolder(
+    context,
+    section: widget.section,
+    parentId: widget.parentId,
+  );
 
   Widget _folderCard(
     BuildContext context,
     SectionFolder folder,
-    List<SectionFolder> allFolders,
-  ) {
+    List<SectionFolder> allFolders, {
+    required int index,
+    required int count,
+  }) {
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -788,15 +1512,11 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                       suffix: folder.nsfw ? ' · NSFW' : '',
                     ),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.edit_outlined),
-                    tooltip: 'Edit folder',
-                    onPressed: () => _edit(folder),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    tooltip: 'Delete folder',
-                    onPressed: () => SectionFoldersStore.remove(folder.id),
+                  _SectionFolderMenuButton(
+                    folder: folder,
+                    index: index,
+                    count: count,
+                    allFolders: allFolders,
                   ),
                 ],
               ),
@@ -807,16 +1527,51 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
     );
   }
 
-  Widget _itemCard(BuildContext context, _SectionFolderItem item) {
+  Widget _itemCard(
+    BuildContext context,
+    _SectionFolderItem item, {
+    bool selectable = false,
+    int index = 0,
+    int count = 1,
+  }) {
+    final bool selected = _selected.contains(item.id);
     return Card(
       clipBehavior: Clip.antiAlias,
+      shape: selected
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: Theme.of(context).colorScheme.primary,
+                width: 3,
+              ),
+            )
+          : null,
       child: InkWell(
-        onTap: item.open == null
+        onTap: selectable
+            ? () => setState(() {
+                if (selected) {
+                  _selected.remove(item.id);
+                } else {
+                  _selected.add(item.id);
+                }
+              })
+            : item.open == null
             ? null
             : () async {
                 await item.open!(context);
                 _refreshItems();
               },
+        onLongPress: selectable
+            ? null
+            : () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => SectionFoldersPage(
+                    section: widget.section,
+                    label: widget.label,
+                    selectItems: true,
+                  ),
+                ),
+              ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -828,6 +1583,19 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                     Center(child: Icon(item.icon, size: 64))
                   else
                     item.cover!,
+                  if (selectable)
+                    Positioned(
+                      top: 4,
+                      right: 4,
+                      child: Icon(
+                        selected
+                            ? Icons.check_circle
+                            : Icons.radio_button_unchecked,
+                        color: selected
+                            ? Theme.of(context).colorScheme.primary
+                            : null,
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -844,15 +1612,38 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.folder_off_outlined),
-                    tooltip: 'Remove from folder',
-                    onPressed: () => SectionFoldersStore.assignItem(
+                  if (selectable)
+                    SectionFolderItemMenuButton(
                       section: widget.section,
+                      label: widget.label,
                       itemId: item.id,
-                      moveExisting: true,
+                      compact: true,
+                    )
+                  else
+                    PopupMenuButton<String>(
+                      tooltip: 'Organize item',
+                      onSelected: (value) => _itemAction(item, value),
+                      itemBuilder: (context) => [
+                        PopupMenuItem(
+                          value: 'up',
+                          enabled: index > 0,
+                          child: const Text('Move up'),
+                        ),
+                        PopupMenuItem(
+                          value: 'down',
+                          enabled: index < count - 1,
+                          child: const Text('Move down'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'move',
+                          child: Text('Move to…'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'remove',
+                          child: Text('Remove'),
+                        ),
+                      ],
                     ),
-                  ),
                 ],
               ),
             ),
@@ -860,6 +1651,40 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
         ),
       ),
     );
+  }
+
+  /// Comics page tools inside a folder (§140): Move up /
+  /// Move down reorder the stored folder order, Move to…
+  /// files the same item elsewhere, Remove takes it out of
+  /// the folder without deleting it.
+  Future<void> _itemAction(_SectionFolderItem item, String value) async {
+    final String itemId = item.folderItemId ?? item.id;
+    switch (value) {
+      case 'up':
+        await SectionFoldersStore.moveItemInFolder(
+          folderId: widget.parentId!,
+          itemId: itemId,
+          delta: -1,
+        );
+      case 'down':
+        await SectionFoldersStore.moveItemInFolder(
+          folderId: widget.parentId!,
+          itemId: itemId,
+          delta: 1,
+        );
+      case 'move':
+        await moveSectionItemToFolder(
+          context,
+          section: widget.section,
+          label: widget.label,
+          itemId: itemId,
+        );
+      case 'remove':
+        await removeSectionItemFromFolder(
+          section: widget.section,
+          itemId: itemId,
+        );
+    }
   }
 
   Widget _grid(List<Widget> children) {
@@ -877,14 +1702,143 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
     );
   }
 
+  Future<void> _addSelectedToTarget() async {
+    await SectionFoldersStore.assignItems(
+      section: widget.section,
+      itemIds: _selected,
+      folderId: widget.moveTargetId,
+    );
+    if (!mounted) return;
+    final int count = _selected.length;
+    setState(_selected.clear);
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Added $count items.')));
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _moveSelected() async {
+    final _FolderDestination destination = await _chooseFolderDestination(
+      context,
+      section: widget.section,
+      title: 'Move ${_selected.length} items to',
+    );
+    if (!destination.chosen || !mounted) return;
+    await SectionFoldersStore.assignItems(
+      section: widget.section,
+      itemIds: _selected,
+      folderId: destination.folderId,
+    );
+    if (!mounted) return;
+    final int count = _selected.length;
+    setState(_selected.clear);
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Moved $count items.')));
+  }
+
+  Widget _buildSelectItems(BuildContext context) {
+    return Scaffold(
+      appBar: DefaultAppBar(
+        title: Text(
+          _selected.isEmpty
+              ? 'Select ${widget.label} items'
+              : '${_selected.length} selected',
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.create_new_folder_outlined),
+            tooltip: 'New folder',
+            onPressed: _create,
+          ),
+        ],
+      ),
+      drawer: const RouterDrawer(),
+      body: FutureBuilder<List<_SectionFolderItem>>(
+        future: _itemsFuture,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting &&
+              !snapshot.hasData) {
+            return const Center(child: HexagonalLoadingIndicator());
+          }
+          final List<_SectionFolderItem> items = snapshot.data ?? const [];
+          if (items.isEmpty) {
+            return const Center(child: Text('No items in this section yet.'));
+          }
+          return ListView(
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
+                child: Text(
+                  'Tap items to select them, then move them to a '
+                  'folder or the root.',
+                ),
+              ),
+              _grid([
+                for (final _SectionFolderItem item in items)
+                  _itemCard(context, item, selectable: true),
+              ]),
+            ],
+          );
+        },
+      ),
+      bottomNavigationBar: _selected.isEmpty
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    if (widget.moveTargetId != null) ...[
+                      Expanded(
+                        child: FilledButton.icon(
+                          icon: const Icon(Icons.add),
+                          label: Text(
+                            'Add ${_selected.length} items to folder',
+                          ),
+                          onPressed: _addSelectedToTarget,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: FilledButton.icon(
+                        icon: const Icon(Icons.drive_file_move_outlined),
+                        label: Text('Move ${_selected.length} items to…'),
+                        onPressed: _moveSelected,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (widget.selectItems) return _buildSelectItems(context);
     return Scaffold(
       appBar: DefaultAppBar(
         title: Text(
           widget.parentId == null ? '${widget.label} folders' : widget.label,
         ),
         actions: [
+          if (widget.parentId != null)
+            IconButton(
+              icon: const Icon(Icons.add),
+              tooltip: 'Add items to this folder',
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => SectionFoldersPage(
+                    section: widget.section,
+                    label: widget.label,
+                    selectItems: true,
+                    moveTargetId: widget.parentId,
+                  ),
+                ),
+              ),
+            ),
           IconButton(
             icon: const Icon(Icons.create_new_folder_outlined),
             tooltip: 'New folder',
@@ -922,8 +1876,13 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                   mainAxisSpacing: 12,
                 ),
                 itemCount: folders.length,
-                itemBuilder: (context, i) =>
-                    _folderCard(context, folders[i], allFolders),
+                itemBuilder: (context, i) => _folderCard(
+                  context,
+                  folders[i],
+                  allFolders,
+                  index: i,
+                  count: folders.length,
+                ),
               );
             }
             return FutureBuilder<List<_SectionFolderItem>>(
@@ -939,8 +1898,8 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                 if (folders.isEmpty && items.isEmpty) {
                   return const Center(
                     child: Text(
-                      'This folder is empty. Create a subfolder with '
-                      '+ folder, or assign items to it.',
+                      'This folder is empty. Tap + to choose items '
+                      'from the section, or create a subfolder.',
                     ),
                   );
                 }
@@ -968,8 +1927,13 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                       )
                     else
                       _grid([
-                        for (final _SectionFolderItem item in items)
-                          _itemCard(context, item),
+                        for (int i = 0; i < items.length; i++)
+                          _itemCard(
+                            context,
+                            items[i],
+                            index: i,
+                            count: items.length,
+                          ),
                       ]),
                     if (folders.isNotEmpty) ...[
                       const Padding(
@@ -983,8 +1947,14 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                         ),
                       ),
                       _grid([
-                        for (final SectionFolder folder in folders)
-                          _folderCard(context, folder, allFolders),
+                        for (int i = 0; i < folders.length; i++)
+                          _folderCard(
+                            context,
+                            folders[i],
+                            allFolders,
+                            index: i,
+                            count: folders.length,
+                          ),
                       ]),
                     ],
                   ],
@@ -1006,9 +1976,32 @@ class _SectionFolderItem {
     required this.icon,
     this.cover,
     this.open,
+    this.alias = false,
+    this.folderItemId,
   });
 
   final String id;
+
+  /// Id stored in the opened folder when it differs from
+  /// [id] (§140 alias: folder assigned by post id, manual
+  /// entry represents it). Organization acts on this id.
+  final String? folderItemId;
+
+  _SectionFolderItem inFolder(String assignmentId) => _SectionFolderItem(
+    id: id,
+    title: title,
+    subtitle: subtitle,
+    icon: icon,
+    cover: cover,
+    open: open,
+    alias: alias,
+    folderItemId: assignmentId,
+  );
+
+  /// Resolution alias of another item (§140: a folder assigned
+  /// by post id whose manual entry now represents it). Aliases
+  /// resolve inside folders but never list as a second item.
+  final bool alias;
   final String title;
   final String subtitle;
   final IconData icon;

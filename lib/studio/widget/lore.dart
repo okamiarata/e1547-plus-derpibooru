@@ -81,6 +81,74 @@ Future<(LoreEntry, bool)?> showWikiLinkDialog(BuildContext context) =>
       builder: (context) => const _AddLoreLinkDialog(),
     );
 
+/// Imports a NEW wiki (search or paste a link) or adds an
+/// external wiki link, saves it and returns the saved entry
+/// (§142: journals/notes put wikis this way, not only the
+/// ones already imported in Fiction — the §122 flow).
+/// [mode] is `'import'` or `'link'`; without it the user
+/// chooses. An already-imported entry with the same source
+/// URL is reused instead of duplicated.
+Future<LoreEntry?> showWikiImportOrLink(
+  BuildContext context, {
+  String? mode,
+  String initialQuery = '',
+}) async {
+  String? choice = mode;
+  if (choice == null) {
+    choice = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Add wiki'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('import'),
+            child: const ListTile(
+              leading: Icon(Icons.download),
+              title: Text('Import new wiki'),
+              subtitle: Text(
+                'Search the Feeds / Gallery wikis or paste a link',
+              ),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('link'),
+            child: const ListTile(
+              leading: Icon(Icons.link),
+              title: Text('Add wiki link'),
+              subtitle: Text('Title and URL of an external wiki'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+  if (choice == null || !context.mounted) return null;
+  final (LoreEntry, bool)? imported = choice == 'import'
+      ? await showWikiImportDialog(context, initialQuery: initialQuery)
+      : await showWikiLinkDialog(context);
+  if (imported == null || !context.mounted) return null;
+  final StudioRepository repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+  final List<LoreEntry> entries = await repository.allLoreEntries();
+  final LoreEntry? existing = entries
+      .where(
+        (entry) =>
+            (imported.$1.sourceUrl?.isNotEmpty ?? false) &&
+            entry.sourceUrl == imported.$1.sourceUrl,
+      )
+      .firstOrNull;
+  if (existing != null) return existing;
+  final int id = await repository.insertLoreEntry(imported.$1);
+  await ContentMarks.instance.setElementNsfw('lore:$id', imported.$2);
+  await repository.setFeedMarkFields(
+    'lore:$id',
+    nsfw: imported.$2,
+    title: imported.$1.title,
+  );
+  return repository.getLoreEntry(id);
+}
+
 /// The Lore / Wiki section (round 25): lore about characters,
 /// places and more, written with the same text/block engine as
 /// Journals ([BlockEditor]).
@@ -249,122 +317,135 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
         tooltip: 'Add lore entry',
         child: const Icon(Icons.add),
       ),
-      body: LimitedWidthLayout.builder(
-        builder: (context) {
-          return Column(
-            children: [
-              Padding(
-                padding: LimitedWidthLayout.of(
-                  context,
-                ).padding.add(defaultActionListPadding),
-                child: Column(
+      body: Column(
+        children: [
+          SectionFoldersStrip(section: 'lore', label: 'Lore / Wiki'),
+          Expanded(
+            child: LimitedWidthLayout.builder(
+              builder: (context) {
+                return Column(
                   children: [
-                    TextField(
-                      controller: _searchController,
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(Icons.search),
-                        hintText: 'Search title or text',
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (value) => setState(() => _query = value),
-                    ),
-                    const SizedBox(height: 8),
-                    HorizontalWheelScrollView(
-                      child: Row(
+                    Padding(
+                      padding: LimitedWidthLayout.of(
+                        context,
+                      ).padding.add(defaultActionListPadding),
+                      child: Column(
                         children: [
-                          ChoiceChip(
-                            label: const Text('All'),
-                            selected: _sourceFilter == null,
-                            onSelected: (_) =>
-                                setState(() => _sourceFilter = null),
-                          ),
-                          for (final LoreSource source
-                              in LoreSource.values) ...[
-                            const SizedBox(width: 8),
-                            ChoiceChip(
-                              label: Text(source.label),
-                              selected: _sourceFilter == source,
-                              onSelected: (_) =>
-                                  setState(() => _sourceFilter = source),
+                          TextField(
+                            controller: _searchController,
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.search),
+                              hintText: 'Search title or text',
+                              border: OutlineInputBorder(),
                             ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ValueListenableBuilder<int>(
-                  valueListenable: StudioRepository.version,
-                  builder: (context, _, _) => FutureBuilder<List<LoreEntry>>(
-                    future: _entriesFuture,
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState == ConnectionState.waiting) {
-                        return const Center(child: HexagonalLoadingIndicator());
-                      }
-                      if (snapshot.hasError) {
-                        return const IconMessage(
-                          icon: Icon(Icons.warning_amber),
-                          title: Text('Failed to load lore entries'),
-                        );
-                      }
-                      final List<LoreEntry> entries = _filtered(
-                        snapshot.data ?? [],
-                      );
-                      if (entries.isEmpty) {
-                        return Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(32),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
+                            onChanged: (value) =>
+                                setState(() => _query = value),
+                          ),
+                          const SizedBox(height: 8),
+                          HorizontalWheelScrollView(
+                            child: Row(
                               children: [
-                                const Icon(Icons.menu_book, size: 48),
-                                const SizedBox(height: 16),
-                                Text(
-                                  (snapshot.data ?? []).isEmpty
-                                      ? 'No lore yet'
-                                      : 'No entries match',
-                                  style: Theme.of(context).textTheme.titleLarge,
-                                  textAlign: TextAlign.center,
+                                ChoiceChip(
+                                  label: const Text('All'),
+                                  selected: _sourceFilter == null,
+                                  onSelected: (_) =>
+                                      setState(() => _sourceFilter = null),
                                 ),
-                                const SizedBox(height: 8),
-                                const Text(
-                                  'Write lore about characters, places '
-                                  'and more — or import it from a wiki.',
-                                  textAlign: TextAlign.center,
-                                ),
-                                if ((snapshot.data ?? []).isEmpty) ...[
-                                  const SizedBox(height: 16),
-                                  FilledButton.icon(
-                                    onPressed: () => _openEditor(),
-                                    icon: const Icon(Icons.add),
-                                    label: const Text('Write an entry'),
+                                for (final LoreSource source
+                                    in LoreSource.values) ...[
+                                  const SizedBox(width: 8),
+                                  ChoiceChip(
+                                    label: Text(source.label),
+                                    selected: _sourceFilter == source,
+                                    onSelected: (_) =>
+                                        setState(() => _sourceFilter = source),
                                   ),
                                 ],
                               ],
                             ),
                           ),
-                        );
-                      }
-                      return ListView.builder(
-                        padding: LimitedWidthLayout.of(
-                          context,
-                        ).padding.add(defaultActionListPadding),
-                        itemCount: entries.length,
-                        itemBuilder: (context, index) => Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: _loreTile(entries[index]),
+                          const SizedBox(height: 8),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: StudioRepository.version,
+                        builder: (context, _, _) => FutureBuilder<List<LoreEntry>>(
+                          future: _entriesFuture,
+                          builder: (context, snapshot) {
+                            if (snapshot.connectionState ==
+                                ConnectionState.waiting) {
+                              return const Center(
+                                child: HexagonalLoadingIndicator(),
+                              );
+                            }
+                            if (snapshot.hasError) {
+                              return const IconMessage(
+                                icon: Icon(Icons.warning_amber),
+                                title: Text('Failed to load lore entries'),
+                              );
+                            }
+                            final List<LoreEntry> entries = _filtered(
+                              snapshot.data ?? [],
+                            );
+                            if (entries.isEmpty) {
+                              return Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(32),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.menu_book, size: 48),
+                                      const SizedBox(height: 16),
+                                      Text(
+                                        (snapshot.data ?? []).isEmpty
+                                            ? 'No lore yet'
+                                            : 'No entries match',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.titleLarge,
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      const SizedBox(height: 8),
+                                      const Text(
+                                        'Write lore about characters, places '
+                                        'and more — or import it from a wiki.',
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      if ((snapshot.data ?? []).isEmpty) ...[
+                                        const SizedBox(height: 16),
+                                        FilledButton.icon(
+                                          onPressed: () => _openEditor(),
+                                          icon: const Icon(Icons.add),
+                                          label: const Text('Write an entry'),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }
+                            return ListView.builder(
+                              padding: LimitedWidthLayout.of(
+                                context,
+                              ).padding.add(defaultActionListPadding),
+                              itemCount: entries.length,
+                              itemBuilder: (context, index) => Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: _loreTile(entries[index]),
+                              ),
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -435,6 +516,14 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
       imageUrl: entry.coverImageUrl,
       footerText: DateFormatting.named(entry.updatedAt),
       markKeyOverride: 'lore:${entry.id}',
+      trailingAction: entry.id == null
+          ? null
+          : SectionFolderItemMenuButton(
+              section: 'lore',
+              label: 'Lore / Wiki',
+              itemId: '${entry.id}',
+              compact: true,
+            ),
       onTap: () {
         final String? source = entry.sourceUrl;
         if (source != null && source.startsWith('pdf:')) {

@@ -109,99 +109,111 @@ class _ContactListPageState extends State<ContactListPage> {
       ),
       // Sections keep the menu button: the drawer lives on this page.
       drawer: const RouterDrawer(),
-      body: LimitedWidthLayout.builder(
-        builder: (context) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _myContactSection(context),
-            Expanded(
-              child: ValueListenableBuilder<int>(
-                valueListenable: ContactRepository.version,
-                builder: (context, _, _) => FutureBuilder<List<Contact>>(
-                  future: _contactsFuture,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                      return const Center(child: HexagonalLoadingIndicator());
-                    }
-                    if (snapshot.hasError) {
-                      return const IconMessage(
-                        icon: Icon(Icons.warning_amber),
-                        title: Text('Failed to load the contacts'),
-                      );
-                    }
-                    // The self contact lives in the My Contact
-                    // section above, not in the grid below.
-                    final List<Contact> contacts = (snapshot.data ?? const [])
-                        .where((contact) => !contact.isSelf)
-                        .toList();
-                    if (contacts.isEmpty) {
-                      return _emptyState();
-                    }
-                    final List<Contact> visible = contacts
-                        .where(_matchesFilter)
-                        .toList();
-                    final Set<ContactCategory> present = contacts
-                        .map((contact) => contact.category)
-                        .toSet();
-                    if (contacts.any(isArtistContact)) {
-                      present.add(ContactCategory.artist);
-                    }
-                    // A grid, not a list: one card per contact, in the
-                    // gallery style (like Useful Pages).
-                    return Padding(
-                      padding: LimitedWidthLayout.of(
-                        context,
-                      ).padding.add(defaultActionListPadding),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (present.length > 1) ...[
-                            Wrap(
-                              spacing: 8,
+      body: Column(
+        children: [
+          SectionFoldersStrip(section: 'contacts', label: 'Contact List'),
+          Expanded(
+            child: LimitedWidthLayout.builder(
+              builder: (context) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _myContactSection(context),
+                  Expanded(
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: ContactRepository.version,
+                      builder: (context, _, _) => FutureBuilder<List<Contact>>(
+                        future: _contactsFuture,
+                        builder: (context, snapshot) {
+                          if (snapshot.connectionState ==
+                              ConnectionState.waiting) {
+                            return const Center(
+                              child: HexagonalLoadingIndicator(),
+                            );
+                          }
+                          if (snapshot.hasError) {
+                            return const IconMessage(
+                              icon: Icon(Icons.warning_amber),
+                              title: Text('Failed to load the contacts'),
+                            );
+                          }
+                          // The self contact lives in the My Contact
+                          // section above, not in the grid below.
+                          final List<Contact> contacts =
+                              (snapshot.data ?? const [])
+                                  .where((contact) => !contact.isSelf)
+                                  .toList();
+                          if (contacts.isEmpty) {
+                            return _emptyState();
+                          }
+                          final List<Contact> visible = contacts
+                              .where(_matchesFilter)
+                              .toList();
+                          final Set<ContactCategory> present = contacts
+                              .map((contact) => contact.category)
+                              .toSet();
+                          if (contacts.any(isArtistContact)) {
+                            present.add(ContactCategory.artist);
+                          }
+                          // A grid, not a list: one card per contact, in the
+                          // gallery style (like Useful Pages).
+                          return Padding(
+                            padding: LimitedWidthLayout.of(
+                              context,
+                            ).padding.add(defaultActionListPadding),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                ChoiceChip(
-                                  label: const Text('All'),
-                                  selected: _filter == null,
-                                  onSelected: (_) =>
-                                      setState(() => _filter = null),
+                                if (present.length > 1) ...[
+                                  Wrap(
+                                    spacing: 8,
+                                    children: [
+                                      ChoiceChip(
+                                        label: const Text('All'),
+                                        selected: _filter == null,
+                                        onSelected: (_) =>
+                                            setState(() => _filter = null),
+                                      ),
+                                      for (final ContactCategory category
+                                          in ContactCategory.values)
+                                        if (present.contains(category))
+                                          ChoiceChip(
+                                            label: Text(category.label),
+                                            selected: _filter == category,
+                                            onSelected: (_) => setState(
+                                              () => _filter = category,
+                                            ),
+                                          ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                ],
+                                Expanded(
+                                  child: GridView.builder(
+                                    padding: EdgeInsets.zero,
+                                    gridDelegate:
+                                        const SliverGridDelegateWithFixedCrossAxisCount(
+                                          crossAxisCount: 2,
+                                          mainAxisSpacing: 8,
+                                          crossAxisSpacing: 8,
+                                          childAspectRatio: 0.75,
+                                        ),
+                                    itemCount: visible.length,
+                                    itemBuilder: (context, index) =>
+                                        _contactCard(visible[index]),
+                                  ),
                                 ),
-                                for (final ContactCategory category
-                                    in ContactCategory.values)
-                                  if (present.contains(category))
-                                    ChoiceChip(
-                                      label: Text(category.label),
-                                      selected: _filter == category,
-                                      onSelected: (_) =>
-                                          setState(() => _filter = category),
-                                    ),
                               ],
                             ),
-                            const SizedBox(height: 8),
-                          ],
-                          Expanded(
-                            child: GridView.builder(
-                              padding: EdgeInsets.zero,
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: 2,
-                                    mainAxisSpacing: 8,
-                                    crossAxisSpacing: 8,
-                                    childAspectRatio: 0.75,
-                                  ),
-                              itemCount: visible.length,
-                              itemBuilder: (context, index) =>
-                                  _contactCard(visible[index]),
-                            ),
-                          ),
-                        ],
+                          );
+                        },
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -504,6 +516,22 @@ class _ContactListPageState extends State<ContactListPage> {
                         tooltip: 'Contact actions',
                         onSelected: (String action) async {
                           switch (action) {
+                            case 'folder':
+                              if (contact.id != null) {
+                                await moveSectionItemToFolder(
+                                  context,
+                                  section: 'contacts',
+                                  label: 'Contact List',
+                                  itemId: '${contact.id}',
+                                );
+                              }
+                            case 'unfolder':
+                              if (contact.id != null) {
+                                await removeSectionItemFromFolder(
+                                  section: 'contacts',
+                                  itemId: '${contact.id}',
+                                );
+                              }
                             case 'edit':
                               await showContactEditDialog(
                                 context,
@@ -519,6 +547,14 @@ class _ContactListPageState extends State<ContactListPage> {
                           }
                         },
                         itemBuilder: (context) => [
+                          const PopupMenuItem(
+                            value: 'folder',
+                            child: Text('Move to…'),
+                          ),
+                          const PopupMenuItem(
+                            value: 'unfolder',
+                            child: Text('Remove from folder'),
+                          ),
                           PopupMenuItem(
                             value: 'nsfw',
                             child: Text(

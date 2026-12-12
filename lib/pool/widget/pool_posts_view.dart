@@ -1,6 +1,7 @@
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 /// The three pool view modes for a loaded post list (the
 /// synthetic folder/character/artist pools): grid, downward
@@ -64,13 +65,25 @@ class _PoolPostsViewState extends State<PoolPostsView> {
         physics: widget.shrinkWrap
             ? const NeverScrollableScrollPhysics()
             : null,
+        // §141: loaded pages stay alive; next pages start
+        // loading before they reach the screen.
+        scrollCacheExtent: const ScrollCacheExtent.pixels(2400),
         itemCount: posts.length,
         itemBuilder: (context, i) => InkWell(
+          key: ValueKey('pool-page-$i-${posts[i].id}'),
           onTap: () => widget.onTapPost(i),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              PostComicTile(post: posts[i], onTap: () => widget.onTapPost(i)),
+              ImageCacheSizeProvider(
+                size: 1200,
+                child: PostComicTile(
+                  post: posts[i],
+                  onTap: () => widget.onTapPost(i),
+                  size: postComicReadDownSize(posts[i]),
+                  keepAlive: true,
+                ),
+              ),
               Padding(
                 padding: const EdgeInsets.all(12),
                 child: Text(
@@ -95,9 +108,13 @@ class _PoolPostsViewState extends State<PoolPostsView> {
               onPageChanged: (i) => setState(() => _index = i),
               itemBuilder: (context, i) => LateralComicPage(
                 pageKey: posts[i].id,
-                child: PostComicTile(
-                  post: posts[i],
-                  onTap: () => widget.onTapPost(i),
+                child: ImageCacheSizeProvider(
+                  size: 1600,
+                  child: PostComicTile(
+                    post: posts[i],
+                    onTap: () => widget.onTapPost(i),
+                    keepAlive: true,
+                  ),
                 ),
               ),
             ),

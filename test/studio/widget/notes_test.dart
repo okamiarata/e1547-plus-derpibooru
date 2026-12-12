@@ -179,10 +179,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('Old note'),
       500,
-      scrollable: find.descendant(
-        of: find.byType(ListView),
-        matching: find.byType(Scrollable),
-      ),
+      scrollable: find.byType(Scrollable).last,
     );
     // No pumpAndSettle here: the journal card's hero image is
     // still loading, and its placeholder indicator repeats
@@ -215,10 +212,7 @@ void main() {
     await tester.scrollUntilVisible(
       cardButton('Like'),
       500,
-      scrollable: find.descendant(
-        of: find.byType(ListView),
-        matching: find.byType(Scrollable),
-      ),
+      scrollable: find.byType(Scrollable).last,
     );
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(cardButton('Like'));
@@ -264,10 +258,7 @@ void main() {
     await tester.scrollUntilVisible(
       cardButton('More options'),
       500,
-      scrollable: find.descendant(
-        of: find.byType(ListView),
-        matching: find.byType(Scrollable),
-      ),
+      scrollable: find.byType(Scrollable).last,
     );
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(cardButton('More options'));
@@ -283,10 +274,7 @@ void main() {
     await tester.scrollUntilVisible(
       cardButton('More options'),
       500,
-      scrollable: find.descendant(
-        of: find.byType(ListView),
-        matching: find.byType(Scrollable),
-      ),
+      scrollable: find.byType(Scrollable).last,
     );
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(cardButton('More options'));
@@ -312,11 +300,8 @@ void main() {
     // ensureVisible only starts the scroll, so pump before tap.
     await tester.scrollUntilVisible(
       find.text('Ordered journal'),
-      500,
-      scrollable: find.descendant(
-        of: find.byType(ListView),
-        matching: find.byType(Scrollable),
-      ),
+      100,
+      scrollable: find.byType(Scrollable).last,
     );
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('Ordered journal'));
@@ -344,10 +329,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('Linked journal'),
       500,
-      scrollable: find.descendant(
-        of: find.byType(ListView),
-        matching: find.byType(Scrollable),
-      ),
+      scrollable: find.byType(Scrollable).last,
     );
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('Linked journal'));
@@ -442,4 +424,73 @@ void main() {
     );
     expect(find.text('New journal'), findsOneWidget);
   });
+
+  testWidgets(
+    'linked content resolves comic, folder, story, material, wiki (§142)',
+    (tester) async {
+      await CreatorComicsStore.add(
+        const CreatorComic(
+          id: 'linked-comic-142',
+          title: 'Linked Comic 142',
+          scope: 'fiction',
+        ),
+      );
+      await SectionFoldersStore.add(
+        const SectionFolder(
+          id: 'linked-folder-142',
+          section: 'materials',
+          title: 'Linked Folder 142',
+        ),
+      );
+      final int storyId = await CharacterRepository(
+        database: env.sqlite,
+      ).insertStory(CharacterStory(title: 'Linked Story 142'));
+      final int materialId = await repository.insertMaterial(
+        StudioMaterial(name: 'Linked Material 142'),
+      );
+      final int wikiId = await repository.insertLoreEntry(
+        LoreEntry(
+          title: 'Linked Wiki 142',
+          source: LoreSource.imported,
+          sourceUrl: 'https://en.wikifur.com/wiki/Linked',
+        ),
+      );
+      final int noteId = await repository.insertNote(
+        StudioNote(
+          title: 'Links 142',
+          type: StudioNoteType.journal,
+          blocks: [JournalBlock.text('All the links')],
+          links: [
+            const NoteLink(targetType: 'comic', targetLink: 'linked-comic-142'),
+            const NoteLink(
+              targetType: 'folder',
+              targetLink: 'linked-folder-142',
+            ),
+            NoteLink(targetType: 'story', targetId: storyId),
+            NoteLink(targetType: 'material', targetId: materialId),
+            NoteLink(targetType: 'wiki', targetId: wikiId),
+          ],
+        ),
+      );
+      await tester.pumpWidget(wrap(JournalDetailPage(noteId: noteId)));
+      await pumpUntil(
+        tester,
+        () => find
+            .text('Comic · Fiction: Linked Comic 142')
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(
+        find.text('Folder · materials: Linked Folder 142'),
+        findsOneWidget,
+      );
+      expect(find.text('Story: Linked Story 142'), findsOneWidget);
+      expect(find.text('Material: Linked Material 142'), findsOneWidget);
+      expect(find.text('Wiki: Linked Wiki 142'), findsOneWidget);
+
+      await tester.tap(find.text('Comic · Fiction: Linked Comic 142'));
+      await settlePage(tester);
+      expect(find.text('Linked Comic 142'), findsWidgets);
+    },
+  );
 }

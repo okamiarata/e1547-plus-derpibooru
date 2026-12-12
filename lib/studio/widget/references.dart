@@ -259,246 +259,259 @@ class _ReferencesPageState extends State<ReferencesPage> {
         tooltip: 'Add reference',
         child: const Icon(Icons.add),
       ),
-      body: LimitedWidthLayout.builder(
-        builder: (context) {
-          return Column(
-            children: [
-              Padding(
-                padding: LimitedWidthLayout.of(
-                  context,
-                ).padding.add(defaultActionListPadding),
-                child: Column(
+      body: Column(
+        children: [
+          SectionFoldersStrip(section: 'references', label: 'References'),
+          Expanded(
+            child: LimitedWidthLayout.builder(
+              builder: (context) {
+                return Column(
                   children: [
-                    TextField(
-                      controller: _searchController,
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(Icons.search),
-                        hintText: 'Search title, note or category',
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (value) => setState(() => _query = value),
-                    ),
-                    const SizedBox(height: 8),
-                    FutureBuilder<List<StudioWork>>(
-                      future: _worksFuture,
-                      builder: (context, snapshot) {
-                        final List<StudioWork> works = snapshot.data ?? [];
-                        return HorizontalWheelScrollView(
-                          child: Row(
-                            children: [
-                              ChoiceChip(
-                                label: const Text('All'),
-                                selected: _workFilter == null,
-                                onSelected: (_) =>
-                                    setState(() => _workFilter = null),
-                              ),
-                              for (final StudioWork work in works) ...[
-                                const SizedBox(width: 8),
-                                ChoiceChip(
-                                  label: Text(work.title),
-                                  selected: _workFilter == work.id,
-                                  onSelected: (_) =>
-                                      setState(() => _workFilter = work.id),
-                                ),
-                              ],
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    // Second chip row: the tag/custom category
-                    // values present in the library. A value is
-                    // shown once even if several references share
-                    // it; tag values are prefixed with '#'.
-                    FutureBuilder<List<StudioReference>>(
-                      future: _referencesFuture,
-                      builder: (context, snapshot) {
-                        final Map<String, bool> values = {};
-                        for (final StudioReference reference
-                            in snapshot.data ?? []) {
-                          if (reference.categoryType ==
-                                  StudioReferenceCategory.tag ||
-                              reference.categoryType ==
-                                  StudioReferenceCategory.custom) {
-                            final String value = reference.categoryValue.trim();
-                            if (value.isEmpty) continue;
-                            values[value] =
-                                values[value] ??
-                                reference.categoryType ==
-                                    StudioReferenceCategory.tag;
-                          }
-                        }
-                        if (values.isEmpty) {
-                          return const SizedBox.shrink();
-                        }
-                        return HorizontalWheelScrollView(
-                          child: Row(
-                            children: [
-                              ChoiceChip(
-                                label: const Text('All categories'),
-                                selected: _categoryFilter == null,
-                                onSelected: (_) =>
-                                    setState(() => _categoryFilter = null),
-                              ),
-                              for (final MapEntry<String, bool> entry
-                                  in values.entries) ...[
-                                const SizedBox(width: 8),
-                                ChoiceChip(
-                                  label: Text(
-                                    entry.value ? '#${entry.key}' : entry.key,
-                                  ),
-                                  selected: _categoryFilter == entry.key,
-                                  onSelected: (_) => setState(
-                                    () => _categoryFilter = entry.key,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    // Third chip row: the medium (null = all media;
-                    // unset references show under All only).
-                    HorizontalWheelScrollView(
-                      child: Row(
+                    Padding(
+                      padding: LimitedWidthLayout.of(
+                        context,
+                      ).padding.add(defaultActionListPadding),
+                      child: Column(
                         children: [
-                          ChoiceChip(
-                            label: const Text('All media'),
-                            selected: _mediumFilter == null,
-                            onSelected: (_) =>
-                                setState(() => _mediumFilter = null),
-                          ),
-                          for (final StudioMedium medium
-                              in StudioMedium.values) ...[
-                            const SizedBox(width: 8),
-                            ChoiceChip(
-                              label: Text(medium.label),
-                              selected: _mediumFilter == medium,
-                              onSelected: (_) =>
-                                  setState(() => _mediumFilter = medium),
+                          TextField(
+                            controller: _searchController,
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.search),
+                              hintText: 'Search title, note or category',
+                              border: OutlineInputBorder(),
                             ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ValueListenableBuilder<int>(
-                  valueListenable: StudioRepository.version,
-                  builder: (context, _, _) =>
-                      FutureBuilder<List<StudioReference>>(
-                        future: _referencesFuture,
-                        builder: (context, snapshot) {
-                          if (snapshot.connectionState ==
-                              ConnectionState.waiting) {
-                            return const Center(
-                              child: HexagonalLoadingIndicator(),
-                            );
-                          }
-                          if (snapshot.hasError) {
-                            return const IconMessage(
-                              icon: Icon(Icons.warning_amber),
-                              title: Text('Failed to load references'),
-                            );
-                          }
-                          final List<StudioReference> references = _filtered(
-                            snapshot.data ?? [],
-                          );
-                          if (references.isEmpty) {
-                            return Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(32),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
+                            onChanged: (value) =>
+                                setState(() => _query = value),
+                          ),
+                          const SizedBox(height: 8),
+                          FutureBuilder<List<StudioWork>>(
+                            future: _worksFuture,
+                            builder: (context, snapshot) {
+                              final List<StudioWork> works =
+                                  snapshot.data ?? [];
+                              return HorizontalWheelScrollView(
+                                child: Row(
                                   children: [
-                                    const Icon(
-                                      Icons.collections_bookmark,
-                                      size: 48,
+                                    ChoiceChip(
+                                      label: const Text('All'),
+                                      selected: _workFilter == null,
+                                      onSelected: (_) =>
+                                          setState(() => _workFilter = null),
                                     ),
-                                    const SizedBox(height: 16),
-                                    Text(
-                                      (snapshot.data ?? []).isEmpty
-                                          ? 'No references yet'
-                                          : 'No references match',
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.titleLarge,
-                                      textAlign: TextAlign.center,
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      (snapshot.data ?? []).isEmpty
-                                          ? 'Save reference images, files, '
-                                                'videos and links here, and '
-                                                'file them under a request, '
-                                                'a project, a tag or a '
-                                                'custom category.'
-                                          : 'Try a different search or filter.',
-                                      textAlign: TextAlign.center,
-                                    ),
-                                    if ((snapshot.data ?? []).isEmpty) ...[
-                                      const SizedBox(height: 16),
-                                      FilledButton.icon(
-                                        onPressed: () => _openEditor(),
-                                        icon: const Icon(Icons.add),
-                                        label: const Text('Add reference'),
+                                    for (final StudioWork work in works) ...[
+                                      const SizedBox(width: 8),
+                                      ChoiceChip(
+                                        label: Text(work.title),
+                                        selected: _workFilter == work.id,
+                                        onSelected: (_) => setState(
+                                          () => _workFilter = work.id,
+                                        ),
                                       ),
                                     ],
                                   ],
                                 ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 8),
+                          // Second chip row: the tag/custom category
+                          // values present in the library. A value is
+                          // shown once even if several references share
+                          // it; tag values are prefixed with '#'.
+                          FutureBuilder<List<StudioReference>>(
+                            future: _referencesFuture,
+                            builder: (context, snapshot) {
+                              final Map<String, bool> values = {};
+                              for (final StudioReference reference
+                                  in snapshot.data ?? []) {
+                                if (reference.categoryType ==
+                                        StudioReferenceCategory.tag ||
+                                    reference.categoryType ==
+                                        StudioReferenceCategory.custom) {
+                                  final String value = reference.categoryValue
+                                      .trim();
+                                  if (value.isEmpty) continue;
+                                  values[value] =
+                                      values[value] ??
+                                      reference.categoryType ==
+                                          StudioReferenceCategory.tag;
+                                }
+                              }
+                              if (values.isEmpty) {
+                                return const SizedBox.shrink();
+                              }
+                              return HorizontalWheelScrollView(
+                                child: Row(
+                                  children: [
+                                    ChoiceChip(
+                                      label: const Text('All categories'),
+                                      selected: _categoryFilter == null,
+                                      onSelected: (_) => setState(
+                                        () => _categoryFilter = null,
+                                      ),
+                                    ),
+                                    for (final MapEntry<String, bool> entry
+                                        in values.entries) ...[
+                                      const SizedBox(width: 8),
+                                      ChoiceChip(
+                                        label: Text(
+                                          entry.value
+                                              ? '#${entry.key}'
+                                              : entry.key,
+                                        ),
+                                        selected: _categoryFilter == entry.key,
+                                        onSelected: (_) => setState(
+                                          () => _categoryFilter = entry.key,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 8),
+                          // Third chip row: the medium (null = all media;
+                          // unset references show under All only).
+                          HorizontalWheelScrollView(
+                            child: Row(
+                              children: [
+                                ChoiceChip(
+                                  label: const Text('All media'),
+                                  selected: _mediumFilter == null,
+                                  onSelected: (_) =>
+                                      setState(() => _mediumFilter = null),
+                                ),
+                                for (final StudioMedium medium
+                                    in StudioMedium.values) ...[
+                                  const SizedBox(width: 8),
+                                  ChoiceChip(
+                                    label: Text(medium.label),
+                                    selected: _mediumFilter == medium,
+                                    onSelected: (_) =>
+                                        setState(() => _mediumFilter = medium),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: StudioRepository.version,
+                        builder: (context, _, _) => FutureBuilder<List<StudioReference>>(
+                          future: _referencesFuture,
+                          builder: (context, snapshot) {
+                            if (snapshot.connectionState ==
+                                ConnectionState.waiting) {
+                              return const Center(
+                                child: HexagonalLoadingIndicator(),
+                              );
+                            }
+                            if (snapshot.hasError) {
+                              return const IconMessage(
+                                icon: Icon(Icons.warning_amber),
+                                title: Text('Failed to load references'),
+                              );
+                            }
+                            final List<StudioReference> references = _filtered(
+                              snapshot.data ?? [],
+                            );
+                            if (references.isEmpty) {
+                              return Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(32),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.collections_bookmark,
+                                        size: 48,
+                                      ),
+                                      const SizedBox(height: 16),
+                                      Text(
+                                        (snapshot.data ?? []).isEmpty
+                                            ? 'No references yet'
+                                            : 'No references match',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.titleLarge,
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        (snapshot.data ?? []).isEmpty
+                                            ? 'Save reference images, files, '
+                                                  'videos and links here, and '
+                                                  'file them under a request, '
+                                                  'a project, a tag or a '
+                                                  'custom category.'
+                                            : 'Try a different search or filter.',
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      if ((snapshot.data ?? []).isEmpty) ...[
+                                        const SizedBox(height: 16),
+                                        FilledButton.icon(
+                                          onPressed: () => _openEditor(),
+                                          icon: const Icon(Icons.add),
+                                          label: const Text('Add reference'),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }
+                            return TileLayout(
+                              child: Builder(
+                                builder: (context) => GridView.builder(
+                                  padding: LimitedWidthLayout.of(
+                                    context,
+                                  ).padding.add(defaultActionListPadding),
+                                  gridDelegate:
+                                      SliverGridDelegateWithFixedCrossAxisCount(
+                                        crossAxisCount: TileLayout.of(
+                                          context,
+                                        ).crossAxisCount,
+                                        childAspectRatio:
+                                            1 /
+                                            TileLayout.of(
+                                              context,
+                                            ).tileHeightFactor,
+                                      ),
+                                  itemCount: references.length,
+                                  itemBuilder: (context, index) {
+                                    final StudioReference reference =
+                                        references[index];
+                                    return _ReferenceGridTile(
+                                      reference: reference,
+                                      repository: _repository,
+                                      resolveLink: _linkResolution,
+                                      onEdit: () => _openEditor(reference),
+                                      onOpenViewer: ({File? localFile}) =>
+                                          _openViewer(
+                                            reference,
+                                            localFile: localFile,
+                                          ),
+                                      onRetryLink: () => _retryLink(reference),
+                                    );
+                                  },
+                                ),
                               ),
                             );
-                          }
-                          return TileLayout(
-                            child: Builder(
-                              builder: (context) => GridView.builder(
-                                padding: LimitedWidthLayout.of(
-                                  context,
-                                ).padding.add(defaultActionListPadding),
-                                gridDelegate:
-                                    SliverGridDelegateWithFixedCrossAxisCount(
-                                      crossAxisCount: TileLayout.of(
-                                        context,
-                                      ).crossAxisCount,
-                                      childAspectRatio:
-                                          1 /
-                                          TileLayout.of(
-                                            context,
-                                          ).tileHeightFactor,
-                                    ),
-                                itemCount: references.length,
-                                itemBuilder: (context, index) {
-                                  final StudioReference reference =
-                                      references[index];
-                                  return _ReferenceGridTile(
-                                    reference: reference,
-                                    repository: _repository,
-                                    resolveLink: _linkResolution,
-                                    onEdit: () => _openEditor(reference),
-                                    onOpenViewer: ({File? localFile}) =>
-                                        _openViewer(
-                                          reference,
-                                          localFile: localFile,
-                                        ),
-                                    onRetryLink: () => _retryLink(reference),
-                                  );
-                                },
-                              ),
-                            ),
-                          );
-                        },
+                          },
+                        ),
                       ),
-                ),
-              ),
-            ],
-          );
-        },
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -894,6 +907,7 @@ class _PickerTile extends StatelessWidget {
               reference: reference,
               repository: repository,
               resolveLink: resolveLink,
+              showFolderMenu: false,
               // Dead in the picker: the overlay below owns taps.
               onEdit: () {},
               onOpenViewer: ({File? localFile}) {},
@@ -1071,6 +1085,25 @@ void pushResolvedPostDetail(
 /// [PostImageTile]'s bottom bar). Tap opens the viewer — or the
 /// gallery post detail for a resolved link — and long-press opens
 /// the editor.
+/// Whether reference captions carry the folder menu: the
+/// library does (§140), the picker does not (its overlay owns
+/// taps and the tile is visuals only).
+class _ReferenceFolderMenuScope extends InheritedWidget {
+  const _ReferenceFolderMenuScope({required this.show, required super.child});
+
+  final bool show;
+
+  static bool of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<_ReferenceFolderMenuScope>()
+          ?.show ??
+      true;
+
+  @override
+  bool updateShouldNotify(_ReferenceFolderMenuScope oldWidget) =>
+      show != oldWidget.show;
+}
+
 class _ReferenceGridTile extends StatelessWidget {
   const _ReferenceGridTile({
     required this.reference,
@@ -1079,6 +1112,7 @@ class _ReferenceGridTile extends StatelessWidget {
     required this.onEdit,
     required this.onOpenViewer,
     required this.onRetryLink,
+    this.showFolderMenu = true,
   });
 
   final StudioReference reference;
@@ -1095,9 +1129,11 @@ class _ReferenceGridTile extends StatelessWidget {
 
   final VoidCallback onRetryLink;
 
+  final bool showFolderMenu;
+
   @override
   Widget build(BuildContext context) {
-    return switch (reference.kind) {
+    final Widget tile = switch (reference.kind) {
       StudioReferenceKind.file => _LocalFileTile(
         reference: reference,
         repository: repository,
@@ -1124,6 +1160,7 @@ class _ReferenceGridTile extends StatelessWidget {
       StudioReferenceKind.video => _videoTile(),
       StudioReferenceKind.link => _linkTile(),
     };
+    return _ReferenceFolderMenuScope(show: showFolderMenu, child: tile);
   }
 
   Widget _linkTile() {
@@ -1269,6 +1306,13 @@ class _ReferenceCaption extends StatelessWidget {
               ),
             ),
             if (trailing != null) trailing!,
+            if (_ReferenceFolderMenuScope.of(context) && reference.id != null)
+              SectionFolderItemMenuButton(
+                section: 'references',
+                label: 'References',
+                itemId: '${reference.id}',
+                compact: true,
+              ),
           ],
         ),
       ),

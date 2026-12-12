@@ -234,6 +234,22 @@ void main() {
     expect(detail.description, contains('A wolf.'));
   });
 
+  test('grid loads the real thumbnail when sample is the file (§138)', () {
+    final posts = fListGalleryPostsFromBrowseHtml(
+      '<a href="https://www.f-list.net/c/Wolf/"><img class="ThumbnailImage" '
+      'src="https://static.f-list.net/images/charthumb/42.jpg"></a>',
+    );
+    expect(posts.single.sample, posts.single.file);
+    expect(
+      gridPostImageSize(posts.single, PostImageSize.sample),
+      PostImageSize.preview,
+    );
+    expect(
+      gridPostImageSize(posts.single, PostImageSize.file),
+      PostImageSize.file,
+    );
+  });
+
   test('WildDream uploads and comic folders get the reader menu (§105)', () {
     expect(
       const PostParams(

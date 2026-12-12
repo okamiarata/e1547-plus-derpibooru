@@ -168,7 +168,7 @@ class PoolCover extends StatelessWidget {
                 post: post,
                 child: PostImageWidget(
                   post: post,
-                  size: PostImageSize.sample,
+                  size: gridPostImageSize(post, PostImageSize.sample),
                   fit: BoxFit.cover,
                   showProgress: false,
                   withLowRes: false,

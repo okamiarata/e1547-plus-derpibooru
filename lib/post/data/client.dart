@@ -273,7 +273,7 @@ class PostClient {
 
   static void _fListSchedulePersistCache() {
     _fListPersistTimer?.cancel();
-    _fListPersistTimer = Timer(const Duration(seconds: 2), () async {
+    _fListPersistTimer = Timer(const Duration(seconds: 10), () async {
       try {
         // Bound the stored cache: newest 400 profiles.
         final List<String> urls = _fListKinkTagsCache.keys.toList()
@@ -1577,12 +1577,17 @@ class PostClient {
               ),
               cancelToken: cancelToken,
             );
-            final signals = fListProfileProhibitedSignals(
+            // §138: one parse, off the UI isolate — this
+            // detail read used to parse the same large
+            // profile three times on the main thread
+            // (signals + bookmark + enrichment).
+            final enrichment = await compute(
+              fListProfileEnrichmentFromHtml,
               '${profile.data ?? ''}',
             );
             if (fListProfileIsProhibited(
-              kinkTags: signals.kinkTags,
-              apparentAge: signals.apparentAge,
+              kinkTags: enrichment.acceptedKinkTags,
+              apparentAge: enrichment.apparentAge,
             )) {
               throw UnsupportedError(prohibitedContentMessage);
             }
@@ -1596,9 +1601,6 @@ class PostClient {
             // reached the detail unenriched (pool posts,
             // background chunk, failed list read) showed
             // only Artist/Character forever.
-            final enrichment = fListProfileEnrichmentFromHtml(
-              '${profile.data ?? ''}',
-            );
             final String gender = customHostNormalizeTag(enrichment.gender);
             final String sexuality = customHostNormalizeTag(
               enrichment.sexuality,
@@ -5498,11 +5500,15 @@ class PostClient {
                 entry.description.isEmpty) {
               return post;
             }
-            List<String> merged(String category, List<String> add) => [
-              ...?post.tags[category],
-              for (final String tag in add)
-                if (!(post.tags[category] ?? const []).contains(tag)) tag,
-            ];
+            List<String> merged(String category, List<String> add) {
+              final Set<String> seen = {...?post.tags[category]};
+              return [
+                ...seen,
+                for (final String tag in add)
+                  if (seen.add(tag)) tag,
+              ];
+            }
+
             return post.copyWith(
               description:
                   (post.description.trim().isEmpty ||
@@ -5533,7 +5539,9 @@ class PostClient {
   /// verifies in the background while Okami looks at the
   /// first chunk, and no thumbnail paints unverified —
   /// the §85 check still runs before a post is returned.
-  static const int _fListVerifyChunkProfiles = 12;
+  // §138: 12 concurrent full-profile downloads + parses
+  // saturated the phone; one wave is 6.
+  static const int _fListVerifyChunkProfiles = 6;
 
   /// §131: profiles verified before the first paint. A
   /// phone grid shows ~6 tiles, so awaiting 12 full
@@ -5643,7 +5651,11 @@ class PostClient {
             headers: _fListHeaders(profile),
           ),
         );
-        final enrichment = fListProfileEnrichmentFromHtml(
+        // §138: profile HTML parse off the UI isolate —
+        // a wave of large profiles parsing on the main
+        // thread froze taps/scroll in Gallery.
+        final enrichment = await compute(
+          fListProfileEnrichmentFromHtml,
           '${response.data ?? ''}',
         );
         final bool prohibited = fListProfileIsProhibited(

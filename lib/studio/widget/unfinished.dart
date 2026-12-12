@@ -67,59 +67,66 @@ class _UnfinishedPageState extends State<UnfinishedPage> {
       ),
       // Sections keep the menu button: the drawer lives on this page.
       drawer: const RouterDrawer(),
-      body: LimitedWidthLayout.builder(
-        builder: (context) => ValueListenableBuilder<int>(
-          valueListenable: StudioRepository.version,
-          builder: (context, _, _) => FutureBuilder<List<StudioWork>>(
-            future: _worksFuture,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: HexagonalLoadingIndicator());
-              }
-              if (snapshot.hasError) {
-                return const IconMessage(
-                  icon: Icon(Icons.warning_amber),
-                  title: Text('Failed to load unfinished works'),
-                );
-              }
-              final List<StudioWork> works = unfinishedWorks(
-                snapshot.data ?? [],
-              );
-              if (works.isEmpty) {
-                return const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.pending_actions, size: 48),
-                        SizedBox(height: 16),
-                        Text(
-                          'Nothing unfinished',
-                          style: TextStyle(fontSize: 20),
-                          textAlign: TextAlign.center,
+      body: Column(
+        children: [
+          SectionFoldersStrip(section: 'unfinished', label: 'Unfinished'),
+          Expanded(
+            child: LimitedWidthLayout.builder(
+              builder: (context) => ValueListenableBuilder<int>(
+                valueListenable: StudioRepository.version,
+                builder: (context, _, _) => FutureBuilder<List<StudioWork>>(
+                  future: _worksFuture,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: HexagonalLoadingIndicator());
+                    }
+                    if (snapshot.hasError) {
+                      return const IconMessage(
+                        icon: Icon(Icons.warning_amber),
+                        title: Text('Failed to load unfinished works'),
+                      );
+                    }
+                    final List<StudioWork> works = unfinishedWorks(
+                      snapshot.data ?? [],
+                    );
+                    if (works.isEmpty) {
+                      return const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(32),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.pending_actions, size: 48),
+                              SizedBox(height: 16),
+                              Text(
+                                'Nothing unfinished',
+                                style: TextStyle(fontSize: 20),
+                                textAlign: TextAlign.center,
+                              ),
+                              SizedBox(height: 8),
+                              Text(
+                                'Every request and project is done, '
+                                'delivered or published.',
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
+                          ),
                         ),
-                        SizedBox(height: 8),
-                        Text(
-                          'Every request and project is done, '
-                          'delivered or published.',
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }
-              return ListView.builder(
-                padding: LimitedWidthLayout.of(
-                  context,
-                ).padding.add(defaultActionListPadding),
-                itemCount: works.length,
-                itemBuilder: (context, index) => _workTile(works[index]),
-              );
-            },
+                      );
+                    }
+                    return ListView.builder(
+                      padding: LimitedWidthLayout.of(
+                        context,
+                      ).padding.add(defaultActionListPadding),
+                      itemCount: works.length,
+                      itemBuilder: (context, index) => _workTile(works[index]),
+                    );
+                  },
+                ),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -141,7 +148,19 @@ class _UnfinishedPageState extends State<UnfinishedPage> {
               'due ${DateFormatting.named(work.dueDate!)}',
           ].join(' • '),
         ),
-        trailing: Chip(label: Text(work.status.label)),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Chip(label: Text(work.status.label)),
+            if (work.id != null)
+              SectionFolderItemMenuButton(
+                section: 'unfinished',
+                label: 'Unfinished',
+                itemId: '${work.id}',
+                compact: true,
+              ),
+          ],
+        ),
         onTap: () => _openDetail(work),
       ),
     );

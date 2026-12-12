@@ -209,73 +209,84 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
         tooltip: 'Add template',
         child: const Icon(Icons.add),
       ),
-      body: LimitedWidthLayout.builder(
-        builder: (context) => ValueListenableBuilder<int>(
-          valueListenable: StudioRepository.version,
-          builder: (context, _, _) => FutureBuilder<List<StudioTemplate>>(
-            future: _templatesFuture,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: HexagonalLoadingIndicator());
-              }
-              if (snapshot.hasError) {
-                return const IconMessage(
-                  icon: Icon(Icons.warning_amber),
-                  title: Text('Failed to load templates'),
-                );
-              }
-              final List<StudioTemplate> templates = snapshot.data ?? [];
-              if (templates.isEmpty) {
-                return Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.request_page, size: 48),
-                        const SizedBox(height: 16),
-                        Text(
-                          'No custom requests yet',
-                          style: Theme.of(context).textTheme.titleLarge,
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Save a price for each kind of commission '
-                          'you offer, then start a new request or '
-                          'project from it in one tap.',
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 16),
-                        FilledButton.icon(
-                          onPressed: () => _editTemplate(),
-                          icon: const Icon(Icons.add),
-                          label: const Text('Add one'),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }
-              // A mosaic, not a list: the template's first image
-              // is the card's cover (round 24, D5).
-              return GridView.builder(
-                padding: LimitedWidthLayout.of(
-                  context,
-                ).padding.add(defaultActionListPadding),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 0.75,
-                ),
-                itemCount: templates.length,
-                itemBuilder: (context, index) =>
-                    _templateCard(templates[index]),
-              );
-            },
+      body: Column(
+        children: [
+          SectionFoldersStrip(
+            section: 'custom-templates',
+            label: 'Custom Templates',
           ),
-        ),
+          Expanded(
+            child: LimitedWidthLayout.builder(
+              builder: (context) => ValueListenableBuilder<int>(
+                valueListenable: StudioRepository.version,
+                builder: (context, _, _) => FutureBuilder<List<StudioTemplate>>(
+                  future: _templatesFuture,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: HexagonalLoadingIndicator());
+                    }
+                    if (snapshot.hasError) {
+                      return const IconMessage(
+                        icon: Icon(Icons.warning_amber),
+                        title: Text('Failed to load templates'),
+                      );
+                    }
+                    final List<StudioTemplate> templates = snapshot.data ?? [];
+                    if (templates.isEmpty) {
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(32),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.request_page, size: 48),
+                              const SizedBox(height: 16),
+                              Text(
+                                'No custom requests yet',
+                                style: Theme.of(context).textTheme.titleLarge,
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Save a price for each kind of commission '
+                                'you offer, then start a new request or '
+                                'project from it in one tap.',
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 16),
+                              FilledButton.icon(
+                                onPressed: () => _editTemplate(),
+                                icon: const Icon(Icons.add),
+                                label: const Text('Add one'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+                    // A mosaic, not a list: the template's first image
+                    // is the card's cover (round 24, D5).
+                    return GridView.builder(
+                      padding: LimitedWidthLayout.of(
+                        context,
+                      ).padding.add(defaultActionListPadding),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            mainAxisSpacing: 8,
+                            crossAxisSpacing: 8,
+                            childAspectRatio: 0.75,
+                          ),
+                      itemCount: templates.length,
+                      itemBuilder: (context, index) =>
+                          _templateCard(templates[index]),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -316,8 +327,24 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                       ),
                       PopupMenuButton<String>(
                         tooltip: 'Template actions',
-                        onSelected: (String action) {
+                        onSelected: (String action) async {
                           switch (action) {
+                            case 'folder':
+                              if (template.id != null) {
+                                await moveSectionItemToFolder(
+                                  context,
+                                  section: 'custom-templates',
+                                  label: 'Templates',
+                                  itemId: '${template.id}',
+                                );
+                              }
+                            case 'unfolder':
+                              if (template.id != null) {
+                                await removeSectionItemFromFolder(
+                                  section: 'custom-templates',
+                                  itemId: '${template.id}',
+                                );
+                              }
                             case 'edit':
                               _editTemplate(template);
                             case 'nsfw':
@@ -333,6 +360,14 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                           }
                         },
                         itemBuilder: (context) => [
+                          const PopupMenuItem(
+                            value: 'folder',
+                            child: Text('Move to…'),
+                          ),
+                          const PopupMenuItem(
+                            value: 'unfolder',
+                            child: Text('Remove from folder'),
+                          ),
                           PopupMenuItem(
                             value: 'nsfw',
                             child: Text(
