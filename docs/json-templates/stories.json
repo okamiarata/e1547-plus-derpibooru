@@ -1,0 +1,30 @@
+[
+  {
+    "id": "placeholder-story",
+    "title": "Placeholder story title",
+    "author": "Placeholder Author",
+    "authorUrl": "https://example.com/author.html?id=placeholder",
+    "rating": "Teen",
+    "status": "Complete",
+    "synopsis": "Placeholder synopsis of the story.",
+    "cover": "https://example.com/images/placeholder-cover.jpg",
+    "tags": [
+      "placeholder_tag",
+      "fandom_name"
+    ],
+    "chapters": [
+      {
+        "id": "chapter-1",
+        "title": "Placeholder chapter one",
+        "words": 1200,
+        "text": "Placeholder chapter text. Plain text or HTML."
+      },
+      {
+        "id": "chapter-2",
+        "title": "Placeholder chapter two",
+        "words": 900,
+        "html": "<p>Placeholder chapter HTML.</p>"
+      }
+    ]
+  }
+]

@@ -10,3 +10,19 @@ typedef WebsiteDocumentReader =
     Future<String> Function({required String host, required String url});
 
 WebsiteDocumentReader? websiteDocumentReader;
+
+/// Fetches [url] as JSON from inside the hidden WebView,
+/// standing on [pageUrl] first (§304 FANBOX): some signed
+/// APIs only answer the site's own XHR shape — Origin/
+/// Referer of the www page, `sec-fetch-mode: cors`,
+/// credentials included (HAR 2026-12-13:
+/// `creator.listFollowing` / `creator.listRecommended`
+/// from www.fanbox.cc). A top-level navigation straight
+/// to the API document is a different request shape
+/// (no Origin, navigate mode) and the signed surfaces
+/// rejected it while guest search/recommended loaded.
+/// Returns the raw response text; throws on failure.
+typedef WebsiteJsonFetcher =
+    Future<String> Function({required String pageUrl, required String url});
+
+WebsiteJsonFetcher? websiteJsonFetcher;

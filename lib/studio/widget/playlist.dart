@@ -337,28 +337,26 @@ class _PlaylistPageState extends State<PlaylistPage> {
   }
 
   Future<void> _addFiles() async {
-    final FilePickerResult? result = await FilePicker.platform.pickFiles(
-      dialogTitle: 'Add audio or video files',
-      type: FileType.custom,
-      allowedExtensions: const [
-        'mp3',
-        'm4a',
-        'aac',
-        'ogg',
-        'oga',
-        'opus',
-        'wav',
-        'flac',
-        'mp4',
-        'webm',
-        'mov',
-        'm4v',
-        'mkv',
-        'avi',
-      ],
-      allowMultiple: true,
-      withData: true,
-    );
+    // §283 (Okami 2026-12-13): no extension filter — the
+    // Android picker greys out files whose MIME it cannot map
+    // (e.g. .opus in Lost & Found), so any file can be picked
+    // and the audio/video check happens here instead.
+    final FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Add audio or video files',
+        type: FileType.any,
+        allowMultiple: true,
+        withData: true,
+      );
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not pick a file: $e')));
+      }
+      return;
+    }
     if (result == null || !mounted) return;
     final Directory dir = Directory(
       p.join(
@@ -368,9 +366,13 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
     if (!dir.existsSync()) await dir.create(recursive: true);
     int added = 0;
+    int skipped = 0;
     for (final PlatformFile file in result.files) {
       final PlaylistMediaKind? kind = playlistMediaKindFor(file.name);
-      if (kind == null) continue;
+      if (kind == null) {
+        skipped++;
+        continue;
+      }
       // Copy into the app (Android picker paths are content
       // URIs that do not survive), like Attach File.
       final String safe = file.name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
@@ -383,6 +385,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       } else if (file.path != null) {
         await File(file.path!).copy(stored);
       } else {
+        skipped++;
         continue;
       }
       await _repository.addItem(
@@ -396,10 +399,18 @@ class _PlaylistPageState extends State<PlaylistPage> {
       );
       added++;
     }
-    if (mounted && added > 0) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Added $added to Playlist')));
+    if (mounted && (added > 0 || skipped > 0)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            added > 0
+                ? 'Added $added to Playlist'
+                      '${skipped > 0 ? ' ($skipped skipped: not audio/video)' : ''}'
+                : 'No audio or video files were added '
+                      '($skipped skipped).',
+          ),
+        ),
+      );
     }
   }
 

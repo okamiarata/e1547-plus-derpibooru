@@ -36,6 +36,19 @@ class IdentitiesPage extends StatelessWidget {
                 icon: const Dimmed(child: Icon(Icons.more_vert)),
                 onSelected: (value) => value(),
                 itemBuilder: (context) => [
+                  // §273: Pin at top puts the source in the
+                  // Pinned section above the categories, in
+                  // Manage accounts and the source selector.
+                  PopupMenuTile(
+                    title:
+                        context.read<Settings>().isIdentityPinned(identity.id)
+                        ? 'Unpin'
+                        : 'Pin at top',
+                    icon: Icons.push_pin_outlined,
+                    value: () => context.read<Settings>().toggleIdentityPinned(
+                      identity.id,
+                    ),
+                  ),
                   PopupMenuTile(
                     title: 'Edit',
                     icon: Icons.edit,
@@ -108,12 +121,17 @@ class IdentitiesPage extends StatelessWidget {
   }
 
   Widget form(BuildContext context, List<Identity> identities) {
+    final Settings settings = context.read<Settings>();
     return ValueListenableBuilder<bool>(
-      valueListenable: context.read<Settings>().hideNsfwPublished,
-      builder: (context, hideNsfw, _) => AccountsCategoryList(
-        identities: identities,
-        hideNsfwSources: hideNsfw,
-        tileBuilder: (context, identity) => tile(context, identity),
+      valueListenable: settings.hideNsfwPublished,
+      builder: (context, hideNsfw, _) => ValueListenableBuilder<List<String>>(
+        valueListenable: settings.pinnedIdentities,
+        builder: (context, pins, _) => AccountsCategoryList(
+          identities: identities,
+          hideNsfwSources: hideNsfw,
+          pinnedIds: pins,
+          tileBuilder: (context, identity) => tile(context, identity),
+        ),
       ),
     );
   }
@@ -180,6 +198,7 @@ class AccountsCategoryList extends StatelessWidget {
     required this.identities,
     required this.tileBuilder,
     this.hideNsfwSources = false,
+    this.pinnedIds = const [],
   });
 
   final List<Identity> identities;
@@ -188,6 +207,11 @@ class AccountsCategoryList extends StatelessWidget {
   /// checkbox on are hidden here too. Accounts are kept;
   /// they reappear with NSFW on.
   final bool hideNsfwSources;
+
+  /// §273: identity ids pinned at top, in pin order; they
+  /// show in a Pinned section above the categories and are
+  /// not repeated inside them.
+  final List<String> pinnedIds;
   final Widget Function(BuildContext context, Identity identity) tileBuilder;
 
   @override
@@ -200,7 +224,15 @@ class AccountsCategoryList extends StatelessWidget {
                   .where((identity) => !sourceHiddenWhenNsfwOff(identity.host))
                   .toList()
             : identities;
-        final grouped = groupIdentitiesByCategory(visible);
+        final Set<String> pins = pinnedIds.toSet();
+        final List<Identity> pinned = [
+          for (final String id in pinnedIds)
+            ...visible.where((identity) => identity.id.toString() == id),
+        ];
+        final grouped = groupIdentitiesByCategory([
+          for (final Identity identity in visible)
+            if (!pins.contains(identity.id.toString())) identity,
+        ]);
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -212,6 +244,17 @@ class AccountsCategoryList extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleLarge,
               ),
             ),
+            if (pinned.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 20, 16, 2),
+                child: Text(
+                  'Pinned',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              for (final Identity identity in pinned)
+                tileBuilder(context, identity),
+            ],
             for (final MapEntry(key: category, value: hosts)
                 in grouped.entries) ...[
               Padding(

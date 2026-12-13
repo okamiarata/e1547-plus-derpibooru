@@ -310,4 +310,33 @@ void main() {
     expect(sourceMarksLabel('https://bsky.app'), 'NSFW · AI');
     expect(sourceHiddenWhenNsfwOff('https://bsky.app'), isTrue);
   });
+
+  testWidgets('§273 Pinned section above categories, no repeat', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: AccountsCategoryList(
+              pinnedIds: const ['2'],
+              identities: [
+                identity(1, 'https://e621.net', 'okamiarata'),
+                identity(2, 'https://bsky.app', 'okamiarata.bsky.social'),
+              ],
+              tileBuilder: (context, identity) =>
+                  ListTile(title: Text(identity.usernameOrAnon)),
+            ),
+          ),
+        ),
+      ),
+    );
+    double top(String text) => tester.getTopLeft(find.text(text)).dy;
+    expect(find.text('Pinned'), findsOneWidget);
+    expect(top('Pinned') < top('Furry'), isTrue);
+    expect(top('okamiarata.bsky.social') < top('Furry'), isTrue);
+    // Pinned source is not repeated in General.
+    expect(find.text('okamiarata.bsky.social'), findsOneWidget);
+    expect(find.text('General'), findsNothing);
+  });
 }

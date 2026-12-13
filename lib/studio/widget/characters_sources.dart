@@ -1,3 +1,4 @@
+import 'package:e1547/app/app.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
@@ -374,6 +375,210 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
                 initialSource: CharacterProfileSyncSource.kiln,
               ),
               child: const Text('Sync'),
+            ),
+          ),
+          // §267: user-declared character JSON sources.
+          FutureBuilder<void>(
+            future: JsonSourceSpecs.instance.load(),
+            builder: (context, snapshot) {
+              final List<JsonSourceSpec> specs = JsonSourceSpecs.instance
+                  .ofKind(JsonSourceKind.character);
+              if (specs.isEmpty) return const SizedBox.shrink();
+              return Column(
+                children: [
+                  const SourceMenuSection('JSON character sources'),
+                  for (final JsonSourceSpec spec in specs)
+                    _sourceTile(
+                      url: 'https://${spec.host}',
+                      title: spec.name,
+                      subtitle:
+                          'Guest characters.json — search and '
+                          'import profiles.',
+                      trailing: TextButton(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (context) =>
+                                JsonCharacterSourcePage(spec: spec),
+                          ),
+                        ),
+                        child: const Text('Search'),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// §267: search/import page for one user-declared
+/// characters.json source. Grid of profiles; tap imports.
+class JsonCharacterSourcePage extends StatefulWidget {
+  const JsonCharacterSourcePage({super.key, required this.spec});
+
+  final JsonSourceSpec spec;
+
+  @override
+  State<JsonCharacterSourcePage> createState() =>
+      _JsonCharacterSourcePageState();
+}
+
+class _JsonCharacterSourcePageState extends State<JsonCharacterSourcePage> {
+  final TextEditingController _controller = TextEditingController();
+  List<Map<String, Object?>> _items = const [];
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load('');
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load(String query) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final String body = await FeedClient().fetchText(widget.spec.jsonUrl);
+      if (!mounted) return;
+      setState(() {
+        _items = jsonSourceItems(body, query: query);
+        _busy = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _busy = false;
+      });
+    }
+  }
+
+  Future<void> _import(Map<String, Object?> item) async {
+    final Uri base = Uri.parse(widget.spec.jsonUrl);
+    String abs(String value) =>
+        value.isEmpty ? '' : base.resolve(value).toString();
+    final String avatar = abs(
+      jsonSourceText(item, const ['avatar', 'image', 'thumbnail']),
+    );
+    final List<String> images = switch (item['images']) {
+      final List list => [
+        for (final Object? e in list) abs('$e'),
+      ].where((e) => e.isNotEmpty).toList(),
+      _ => const <String>[],
+    };
+    final StudioCharacter character = StudioCharacter(
+      name: jsonSourceText(item, const ['name', 'title']),
+      species: jsonSourceText(item, const ['species']),
+      description: jsonSourceDescriptionText(item, const [
+        'description',
+        'bio',
+      ], base: widget.spec.jsonUrl),
+      franchise: jsonSourceText(item, const ['franchise']).isEmpty
+          ? null
+          : jsonSourceText(item, const ['franchise']),
+      images: [
+        if (avatar.isNotEmpty) CharacterImage.url(avatar),
+        for (final String image in images)
+          if (image != avatar) CharacterImage.url(image),
+      ],
+      tags: jsonSourceTags(item),
+      creatorArtist: jsonSourceText(item, const ['creator', 'author']),
+      creatorArtistUrl: jsonSourceText(item, const ['creatorUrl']),
+      isNsfw: item['nsfw'] == true || jsonSourceTags(item).contains('nsfw'),
+    );
+    await CharacterRepository(
+      database: context.read<AppStorage>().sqlite,
+    ).insert(character);
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Imported ${character.name}')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: DefaultAppBar(title: Text(widget.spec.name)),
+      drawer: const RouterDrawer(),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: TextField(
+              controller: _controller,
+              decoration: const InputDecoration(
+                labelText: 'Search name, species or tag',
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.search),
+              ),
+              onSubmitted: _load,
+            ),
+          ),
+          if (_busy) const LinearProgressIndicator(),
+          if (_error != null)
+            Padding(padding: const EdgeInsets.all(16), child: Text(_error!)),
+          Expanded(
+            child: GridView.builder(
+              padding: const EdgeInsets.all(16),
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 180,
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                childAspectRatio: 0.75,
+              ),
+              itemCount: _items.length,
+              itemBuilder: (context, index) {
+                final Map<String, Object?> item = _items[index];
+                final String avatar = jsonSourceText(item, const [
+                  'avatar',
+                  'image',
+                  'thumbnail',
+                ]);
+                return InkWell(
+                  onTap: () => _import(item),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: avatar.isEmpty
+                            ? const Icon(Icons.person_outline, size: 48)
+                            : Image.network(
+                                Uri.parse(
+                                  widget.spec.jsonUrl,
+                                ).resolve(avatar).toString(),
+                                fit: BoxFit.cover,
+                                errorBuilder: (context, error, stack) =>
+                                    const Icon(Icons.person_outline, size: 48),
+                              ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        jsonSourceText(item, const ['name', 'title']),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        jsonSourceText(item, const ['species']),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
           ),
         ],

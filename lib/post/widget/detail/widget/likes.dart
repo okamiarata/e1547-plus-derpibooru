@@ -17,7 +17,9 @@ import 'package:like_button/like_button.dart';
 /// button, but the heart itself must show). WildDream's heart
 /// is its favorite toggle (website session; guest taps get
 /// the sign-in hint instead of a silent failure).
-bool supportsPostFavorite(String host) =>
+bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
+    // §289: Komga has no like equivalent.
+    !isKomgaIdentity(headers) &&
     !isTwitterHost(host) &&
     !isYerfHost(host) &&
     !isRedditHost(host) &&
@@ -27,7 +29,12 @@ bool supportsPostFavorite(String host) =>
     !isRule34Host(host) &&
     !isFursuitDbHost(host) &&
     !isFurPicHost(host) &&
-    !isCustomHostGalleryHost(host);
+    // §278: a user JSON gallery with a declared like
+    // endpoint is not read-only for the heart.
+    (!isCustomHostGalleryHost(host) ||
+        jsonGalleryLikesEnabled(host) ||
+        // §286: EH/EX heart = gallery Favorites.
+        isEhentaiFamilyHost(host));
 
 class LikeDisplay extends StatelessWidget {
   const LikeDisplay({super.key, required this.post});
@@ -121,7 +128,7 @@ class LikeDisplay extends StatelessWidget {
                   );
                 },
               ),
-            if (supportsPostFavorite(host))
+            if (supportsPostFavorite(host, headers: client.identity.headers))
               Row(
                 children: [
                   Text(post.favCount.toString()),
@@ -152,7 +159,10 @@ class FavoriteButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
-    if (!supportsPostFavorite(client.identity.host)) {
+    if (!supportsPostFavorite(
+      client.identity.host,
+      headers: client.identity.headers,
+    )) {
       return const SizedBox.shrink();
     }
     final settings = context.read<Settings>();
@@ -177,6 +187,21 @@ class FavoriteButton extends StatelessWidget {
               color: isLiked ? Colors.pinkAccent : IconTheme.of(context).color,
             ),
             onTap: (isLiked) async {
+              if (isEhentaiFamilyHost(client.identity.host) &&
+                  !hasCustomHostSession(client.identity.headers)) {
+                messenger.showSnackBar(
+                  SnackBar(
+                    duration: const Duration(seconds: 4),
+                    content: Text(
+                      'Sign in to ${ehentaiDisplayName(client.identity.host)} '
+                      '(Edit account) and connect the website '
+                      'session to favorite galleries. Guest '
+                      'browsing keeps working.',
+                    ),
+                  ),
+                );
+                return isLiked;
+              }
               if (isWildDreamHost(client.identity.host) &&
                   !hasWildDreamSession(client.identity.headers)) {
                 messenger.showSnackBar(
@@ -246,7 +271,9 @@ class FavoriteButton extends StatelessWidget {
                       isInkbunnyHost(client.identity.host) ||
                       isRule34Host(client.identity.host) ||
                       isFursuitDbHost(client.identity.host) ||
-                      isReadOnlyCustomHostGalleryHost(client.identity.host))) {
+                      (isReadOnlyCustomHostGalleryHost(client.identity.host) &&
+                          !jsonGalleryLikesEnabled(client.identity.host) &&
+                          !isEhentaiFamilyHost(client.identity.host)))) {
                 messenger.showSnackBar(
                   SnackBar(
                     duration: const Duration(seconds: 3),
@@ -288,6 +315,7 @@ class FavoriteButton extends StatelessWidget {
                         isTailspaceHost(client.identity.host) ||
                         isFListHost(client.identity.host) ||
                         isWildDreamHost(client.identity.host) ||
+                        isEhentaiFamilyHost(client.identity.host) ||
                         isBoothHost(client.identity.host))
                     ? ''
                     : switch (error) {
@@ -296,6 +324,7 @@ class FavoriteButton extends StatelessWidget {
                         DeviantArtException(:final message) => message,
                         BoothException(:final message) => message,
                         WildDreamException(:final message) => message,
+                        EhentaiException(:final message) => message,
                         FormatException(:final message) => message,
                         DioException(:final message) => message ?? '',
                         _ => '',
@@ -327,6 +356,7 @@ class FavoriteButton extends StatelessWidget {
                   !isFursuitDbHost(client.identity.host) &&
                   !isReadOnlyCustomHostGalleryHost(client.identity.host) &&
                   !isWildDreamHost(client.identity.host) &&
+                  !isEhentaiFamilyHost(client.identity.host) &&
                   !isBoothHost(client.identity.host) &&
                   !isFListHost(client.identity.host) &&
                   !isSoFurryHost(client.identity.host)) {

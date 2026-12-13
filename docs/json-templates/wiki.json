@@ -1,0 +1,13 @@
+[
+  {
+    "id": "placeholder-article",
+    "title": "Placeholder article",
+    "summary": "Placeholder one-line summary for search results.",
+    "cover": "https://example.com/images/placeholder-cover.jpg",
+    "tags": [
+      "placeholder_tag"
+    ],
+    "html": "<p>Placeholder article body as HTML. Links and images are read in the app reader.</p>",
+    "text": "Or placeholder plain text instead of html."
+  }
+]

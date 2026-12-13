@@ -75,6 +75,11 @@ class UserClient {
 
   bool get _isItaku => isItakuHost(identity.host);
 
+  bool get _isKomga => isKomgaIdentity(identity.headers);
+
+  String get _komgaBase =>
+      normalizeKomgaServerUrl(identity.host) ?? identity.host;
+
   bool get _isEhentai => isEhentaiFamilyHost(identity.host);
 
   bool get _isFursuitDb => isFursuitDbHost(identity.host);
@@ -130,6 +135,22 @@ class UserClient {
       throw UnsupportedError(
         'Itaku users cannot be looked up by numeric id. '
         'Use the username instead.',
+      );
+    }
+    if (_isKomga) {
+      final KomgaRef? ref = komgaRefForId(id);
+      if (ref == null || ref.kind != 'author') {
+        throw UnsupportedError(
+          'Komga authors cannot be looked up by numeric id. '
+          'Use the author name instead.',
+        );
+      }
+      return User(
+        id: id,
+        name: ref.name ?? ref.id,
+        avatarId: null,
+        about: null,
+        stats: null,
       );
     }
     if (_isFursuitDb) {
@@ -440,6 +461,38 @@ class UserClient {
         'does not exist.',
       );
     }
+    if (_isKomga) {
+      // Author profile: one book by this author proves the
+      // name and carries the selectable artist identity.
+      final String username = name.trim().replaceFirst('@', '');
+      final KomgaPage result;
+      try {
+        result = await komgaSearchPage(
+          dio,
+          base: _komgaBase,
+          apiKey: komgaApiKey(identity.headers),
+          query: komgaSearchQuery('artist:${username.replaceAll(' ', '_')}'),
+          limit: 1,
+          cancelToken: cancelToken,
+        );
+      } on KomgaException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+      if (result.posts.isEmpty) {
+        throw UnsupportedError(
+          'Could not load author $name on Komga: no books '
+          'by that author are shared with your user.',
+        );
+      }
+      final Post post = result.posts.first;
+      return User(
+        id: post.uploaderId,
+        name: post.uploaderName ?? username,
+        avatarId: null,
+        about: null,
+        stats: null,
+      );
+    }
     if (_isItaku) {
       final String username = name.trim().replaceFirst('@', '');
       final int? ownerId;
@@ -587,6 +640,83 @@ class UserClient {
         avatarId: null,
         about: null,
         stats: null,
+      );
+    }
+    if (_customHostSource?.id == CustomHostSourceId.userJson) {
+      // §270: a JSON gallery profile is read from the JSON
+      // itself, never the homepage: the declared owner line
+      // (which artist in a multi-artist JSON is "you") is
+      // who Profile belongs to, and only that artist's
+      // content counts. Any other artist profile likewise
+      // counts only their own items, with their declared
+      // profile image when the JSON/spec carries one.
+      final CustomHostSource source = _customHostSource!;
+      await JsonGallerySpecs.instance.load();
+      final JsonGallerySpec? spec = JsonGallerySpecs.instance.forHost(
+        source.host,
+      );
+      String username = name.trim().replaceFirst('@', '');
+      final String owner = spec?.profileArtist ?? '';
+      final bool ownRequest =
+          identity.username != null &&
+          jsonGallerySameArtist(identity.username!, username);
+      if (owner.isNotEmpty &&
+          (ownRequest || jsonGallerySameArtist(owner, username))) {
+        username = owner;
+      } else if (spec != null && jsonGallerySameArtist(spec.artist, username)) {
+        username = spec.artist;
+      }
+      final List<Post> all = await fetchJsonGalleryPosts(
+        dio,
+        source,
+        identityHeaders: identity.headers,
+        cancelToken: cancelToken,
+      );
+      final String want = customHostNormalizeTag(username);
+      final List<Post> mine = [
+        for (final Post post in all)
+          if (customHostNormalizeTag(post.uploaderName ?? '') == want ||
+              (post.tags['artist'] ?? const <String>[]).any(
+                (tag) => customHostNormalizeTag(tag) == want,
+              ))
+            post,
+      ];
+      final bool declaredOwner =
+          owner.isNotEmpty && jsonGallerySameArtist(owner, username);
+      if (mine.isEmpty && !declaredOwner) {
+        throw UnsupportedError(
+          'Could not load artist $name on ${source.name}: '
+          'no items in its JSON carry that artist.',
+        );
+      }
+      return User(
+        id: customHostPostId(source, 'user:$username'),
+        name: username,
+        avatarId: null,
+        about: UserAbout(bio: source.name, comission: null),
+        stats: UserStats(
+          createdAt: null,
+          levelString: source.name,
+          favoriteCount: null,
+          postUpdateCount: null,
+          postUploadCount: mine.length,
+          forumPostCount: null,
+          commentCount: null,
+          poolUpdateCount: null,
+          artistUpdateCount: null,
+          wikiUpdateCount: null,
+          noteUpdateCount: null,
+          uploadKarma: null,
+          uploadSlots: null,
+          positiveFeedbackCount: null,
+          neutralFeedbackCount: null,
+          negativeFeedbackCount: null,
+        ),
+        avatarUrl:
+            authorAvatarFor(host: source.host, username: username) ??
+            (declaredOwner && (spec?.artistAvatar.isNotEmpty ?? false)
+                ? spec!.artistAvatar
+                : null),
       );
     }
     if (_customHostSource != null) {

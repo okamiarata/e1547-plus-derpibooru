@@ -8,6 +8,7 @@ import 'package:e1547/studio/data/studio_repository.dart';
 import 'package:e1547/studio/data/wiki_article.dart';
 import 'package:saf_util/saf_util.dart';
 import 'package:saf_util/saf_util_platform_interface.dart' show SafDocumentFile;
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Task 5 local sections (Okami 2026-12-12): Materials offers,
 /// Shop Lists, Services/Subscriptions, Wishlist and Downloads.
@@ -168,6 +169,7 @@ enum ServiceScope { service, wishlist }
 /// [lifetime] is legacy (pre-§192 rows).
 enum ServicePeriod {
   none('Full payment'),
+  weekly('Weekly'),
   biweekly('Biweekly'),
   monthly('Monthly'),
   bimonthly('Bimonthly'),
@@ -191,13 +193,20 @@ enum ServicePeriod {
 /// [fromName] keeps reading them so saved data survives
 /// the rename (new rows write product/merch).
 enum ProductFormat {
-  product('Producto'),
-  merch('Merch'),
-  service('Servicio'),
-  subscription('Suscripción');
+  product('Product', 'Producto'),
+  merch('Merch', 'Merch'),
+  service('Service', 'Servicio'),
+  subscription('Subscription', 'Suscripción');
 
-  const ProductFormat(this.label);
+  const ProductFormat(this.label, this.labelEs);
+
+  /// English label (default interface language).
   final String label;
+  final String labelEs;
+
+  /// §284: labels follow the interface language — Spanish
+  /// only when the app is in Spanish.
+  String localizedLabel(bool es) => es ? labelEs : label;
 
   static ProductFormat? fromName(String? name) => switch (name) {
     'product' || 'physical' => ProductFormat.product,
@@ -485,14 +494,16 @@ class StudioService {
     return type.labelFor(serviceFormat);
   }
 
-  String get productTypeLabel {
+  String productTypeLabelFor(bool es) {
     final List<String> parts = [
-      if (productFormat != null) productFormat!.label,
+      if (productFormat != null) productFormat!.localizedLabel(es),
       if (hasFormat && serviceFormat != null) serviceFormat!.label,
       if (serviceTypeLabel.isNotEmpty) serviceTypeLabel,
     ];
     return parts.join(' · ');
   }
+
+  String get productTypeLabel => productTypeLabelFor(false);
 
   /// §199: For Me / Gift only for Producto, Merch, Servicio.
   bool get hasGiftOption => hasFormat;
@@ -666,7 +677,30 @@ class PurchaseHistoryEntry {
       );
 }
 
-enum DownloadCategory { posts, wikis, feeds, fanfics, characters }
+/// §302 (Okami 2026-12-13): Comics and Music / Video were
+/// missing from Downloads. Comics are the imported
+/// Creator/Fiction comics (a `sourceKey` pool/post/url
+/// import, not a manual own comic); Music / Video are the
+/// Playlist items (gallery song/video, local file or link).
+enum DownloadCategory {
+  posts,
+  comics,
+  musicVideo,
+  wikis,
+  feeds,
+  fanfics,
+  characters;
+
+  String get label => switch (this) {
+    DownloadCategory.posts => 'Posts',
+    DownloadCategory.comics => 'Comics',
+    DownloadCategory.musicVideo => 'Music / Video',
+    DownloadCategory.wikis => 'Wikis',
+    DownloadCategory.feeds => 'Feeds',
+    DownloadCategory.fanfics => 'Fanfics',
+    DownloadCategory.characters => 'Characters',
+  };
+}
 
 /// One Downloads row (task 10, §179): the full info lives in
 /// the app ([metadata] carries everything the surface knew —
@@ -1255,7 +1289,7 @@ extension Task5Repository on StudioRepository {
           kind: s.productTypeLabel.isNotEmpty
               ? s.productTypeLabel
               : s.isSubscriptionType
-              ? 'Suscripción'
+              ? 'Subscription'
               : 'Service',
           sourceKind: 'service',
           sourceId: id,
@@ -1482,7 +1516,8 @@ extension Task5Repository on StudioRepository {
   /// Automatic fill (task 10): everything already downloaded /
   /// imported before Downloads was wired shows up without
   /// re-downloading — saved feed/wiki marks, imported fanfics
-  /// (incl. EPUB/PDF books) and profile-imported characters.
+  /// (incl. EPUB/PDF books), profile-imported characters,
+  /// imported comics and Playlist music/video (§302).
   /// Insert-if-absent only: a row the user deleted from
   /// Downloads (tombstone) or edited by a newer download is
   /// never overwritten or resurrected here.
@@ -1595,6 +1630,127 @@ extension Task5Repository on StudioRepository {
         ),
       );
     }
+    // §302: imported comics. Creator/Fiction comics live in
+    // SharedPreferences (`creatorComics.v1`, CreatorComicsStore
+    // in the widget layer); only an imported comic (sourceKey
+    // from a pool/post/url) is a download — a manual own comic
+    // is the user's work, not a download. The row points at
+    // the comic by id/scope and opens its reader.
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? raw = prefs.getString('creatorComics.v1');
+      final Object? decoded = raw == null ? null : jsonDecode(raw);
+      if (decoded is List) {
+        for (final Object? entry in decoded) {
+          if (entry is! Map) continue;
+          final Map<String, Object?> comic = entry.cast<String, Object?>();
+          final String sourceKey = comic['sourceKey'] as String? ?? '';
+          final String comicId = '${comic['id'] ?? ''}';
+          if (sourceKey.isEmpty || comicId.isEmpty) continue;
+          final String scope = comic['scope'] as String? ?? 'creator';
+          int pageCount(Object? pages, Object? chapters) {
+            int count = pages is List ? pages.length : 0;
+            if (chapters is List) {
+              for (final Object? chapter in chapters) {
+                if (chapter is Map) {
+                  count += pageCount(chapter['pages'], chapter['children']);
+                }
+              }
+            }
+            return count;
+          }
+
+          String cover = comic['coverUrl'] as String? ?? '';
+          String postUrl = comic['coverPostUrl'] as String? ?? '';
+          final Object? pages = comic['pages'];
+          if (pages is List && pages.isNotEmpty && pages.first is Map) {
+            final Map first = pages.first as Map;
+            if (cover.isEmpty) {
+              cover =
+                  first['previewUrl'] as String? ??
+                  first['sampleUrl'] as String? ??
+                  first['imageUrl'] as String? ??
+                  '';
+            }
+            if (postUrl.isEmpty) postUrl = first['postUrl'] as String? ?? '';
+          }
+          final List<String> keyParts = sourceKey.split(':');
+          final String host =
+              keyParts.length >= 3 &&
+                  (keyParts.first == 'pool' || keyParts.first == 'post')
+              ? keyParts[1]
+              : '';
+          await addIfAbsent(
+            StudioDownload(
+              category: DownloadCategory.comics,
+              title: comic['title'] as String? ?? '',
+              source: host.isNotEmpty
+                  ? host
+                  : scope == 'fiction'
+                  ? 'Fiction Comics'
+                  : 'Creator Comics',
+              metadata: {
+                'comic_id': comicId,
+                'scope': scope,
+                'source_key': sourceKey,
+                'dedupe_key': 'comic:$scope:$comicId',
+                'pages': pageCount(comic['pages'], comic['chapters']),
+                'status': comic['publicationStatus'] ?? 'ongoing',
+                if (cover.startsWith('http')) 'image_url': cover,
+                if (postUrl.isNotEmpty) 'post_url': postUrl,
+              },
+              nsfw: comic['nsfw'] == true,
+            ),
+          );
+        }
+      }
+    } on Object {
+      // A broken comics store must not block the other
+      // categories from filling Downloads.
+    }
+    // §302: Music / Video = Playlist items (gallery song/
+    // video, local audio/video file, or imported link). The
+    // row points at the playlist item; a local file keeps its
+    // real path so it plays offline, a gallery/link item keeps
+    // its direct media + page URLs in metadata.
+    final List<QueryRow> playlist = await database
+        .customSelect(
+          'SELECT * FROM studio_playlist_items_table ORDER BY created_at DESC,id DESC',
+        )
+        .get();
+    for (final QueryRow row in playlist) {
+      final Map<String, Object?> r = row.data;
+      final String sourceKind = r['source_kind'] as String? ?? 'gallery';
+      final String filePath = r['file_path'] as String? ?? '';
+      final String thumbnail = r['thumbnail_url'] as String? ?? '';
+      await addIfAbsent(
+        StudioDownload(
+          category: DownloadCategory.musicVideo,
+          title: r['title'] as String? ?? '',
+          source: (r['source_host'] as String? ?? '').isNotEmpty
+              ? r['source_host'] as String
+              : 'Playlist',
+          url: r['url'] as String? ?? '',
+          filePath: sourceKind == 'file' ? filePath : '',
+          metadata: {
+            'local_id': r['id'],
+            'dedupe_key': 'playlist:${r['id']}',
+            'media_kind': r['media_kind'] ?? 'audio',
+            'source_kind': sourceKind,
+            if ((r['artist'] as String?)?.isNotEmpty ?? false)
+              'artist': r['artist'],
+            if (r['source_post_id'] != null) 'post_id': r['source_post_id'],
+            if (sourceKind != 'file' && filePath.isNotEmpty)
+              'direct_url': filePath,
+            if (thumbnail.startsWith('http')) 'image_url': thumbnail,
+            if ((r['cover_path'] as String?)?.isNotEmpty ?? false)
+              'cover_path': r['cover_path'],
+            'tags': r['tags'],
+          },
+          nsfw: (r['nsfw'] as int? ?? 0) != 0,
+        ),
+      );
+    }
   }
 
   /// Removes the download record for [category]+[url] (the
@@ -1612,8 +1768,8 @@ extension Task5Repository on StudioRepository {
   /// in the chosen folder, SAF or desktop path; never a file
   /// the user merely pointed at, never the shared book file a
   /// story still uses), and for feeds/wikis the offline copy
-  /// (saved mark + content) goes with it. The story/character
-  /// a fanfic/character row points at is NOT deleted — only
+  /// (saved mark + content) goes with it. The story/character/
+  /// comic/playlist item a row points at is NOT deleted — only
   /// the download record (tombstone, see [StudioDownload]).
   Future<void> deleteDownload(int id) async {
     final List<QueryRow> rows = await database

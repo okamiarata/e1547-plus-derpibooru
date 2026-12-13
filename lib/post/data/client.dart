@@ -161,13 +161,24 @@ class PostClient {
   /// galleries, own API key for ratings/favorites.
   bool get _isWeasyl => isWeasylHost(identity.host);
 
-  /// Itaku (§255): public JSON, guest-only/read-only.
+  /// Itaku (§255, §287): JSON reads; guest or website
+  /// session, read-only.
   bool get _isItaku => isItakuHost(identity.host);
+
+  /// Komga self-hosted (§289): arbitrary server URL, the
+  /// identity marker + own API key in headers.
+  bool get _isKomga => isKomgaIdentity(identity.headers);
+
+  String get _komgaBase =>
+      normalizeKomgaServerUrl(identity.host) ?? identity.host;
+
+  String? get _komgaApiKey => komgaApiKey(identity.headers);
 
   String? get _weasylApiKey => identity.headers?[weasylApiKeyHeader];
 
   /// E-Hentai/ExHentai Custom Host compatibility (§213):
-  /// manually added only, read-only, lazy page images.
+  /// manually added only, lazy page images; the heart
+  /// writes Favorites with the website session (§286).
   bool get _isEhentai => isEhentaiFamilyHost(identity.host);
 
   /// Whether this client talks to db.fursuit.me instead of an
@@ -392,6 +403,11 @@ class PostClient {
   final Map<int, Post> _ehentaiPosts = {};
   final Map<String, Set<int>> _ehentaiSeenIds = {};
   final Map<String, int?> _ehentaiNextCursor = {};
+
+  /// §286: gallery ids known favorited this run (heart
+  /// writes + Favorites listing), so detail/grid paint the
+  /// heart filled without a per-gallery probe.
+  final Set<int> _ehentaiFavoriteGids = {};
 
   final Map<int, Post> _tailspacePosts = tailspacePostCache;
 
@@ -1714,7 +1730,11 @@ class PostClient {
     }
     if (_isInkbunny) {
       final Post post = await _getInkbunny(id, cancelToken: cancelToken);
-      if (postIsProhibited(host: identity.host, post: post)) {
+      if (postIsProhibited(
+        host: identity.host,
+        post: post,
+        headers: identity.headers,
+      )) {
         throw UnsupportedError(prohibitedContentMessage);
       }
       return post;
@@ -1726,7 +1746,11 @@ class PostClient {
         apiKey: _weasylApiKey,
         cancelToken: cancelToken,
       );
-      if (postIsProhibited(host: identity.host, post: post)) {
+      if (postIsProhibited(
+        host: identity.host,
+        post: post,
+        headers: identity.headers,
+      )) {
         throw UnsupportedError(prohibitedContentMessage);
       }
       return post;
@@ -1738,14 +1762,44 @@ class PostClient {
       } on ItakuException catch (e) {
         throw UnsupportedError(e.message);
       }
-      if (postIsProhibited(host: identity.host, post: post)) {
+      if (postIsProhibited(
+        host: identity.host,
+        post: post,
+        headers: identity.headers,
+      )) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
+    if (_isKomga) {
+      final Post post;
+      try {
+        post = await komgaSubmission(
+          dio,
+          base: _komgaBase,
+          apiKey: _komgaApiKey,
+          syntheticId: id,
+          cancelToken: cancelToken,
+        );
+      } on KomgaException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+      if (postIsProhibited(
+        host: identity.host,
+        post: post,
+        headers: identity.headers,
+      )) {
         throw UnsupportedError(prohibitedContentMessage);
       }
       return post;
     }
     if (_isRule34) {
       final Post post = await _getRule34(id, cancelToken: cancelToken);
-      if (postIsProhibited(host: identity.host, post: post)) {
+      if (postIsProhibited(
+        host: identity.host,
+        post: post,
+        headers: identity.headers,
+      )) {
         throw UnsupportedError(prohibitedContentMessage);
       }
       return post;
@@ -1761,7 +1815,11 @@ class PostClient {
     }
     if (_isEhentai) {
       final Post post = await _getEhentai(id, cancelToken: cancelToken);
-      if (postIsProhibited(host: identity.host, post: post)) {
+      if (postIsProhibited(
+        host: identity.host,
+        post: post,
+        headers: identity.headers,
+      )) {
         throw UnsupportedError(prohibitedContentMessage);
       }
       return post;
@@ -1777,7 +1835,11 @@ class PostClient {
     }
     if (_isPixiv) {
       final Post post = await _getPixiv(id, cancelToken: cancelToken);
-      if (postIsProhibited(host: identity.host, post: post)) {
+      if (postIsProhibited(
+        host: identity.host,
+        post: post,
+        headers: identity.headers,
+      )) {
         throw UnsupportedError(prohibitedContentMessage);
       }
       return post;
@@ -2012,6 +2074,7 @@ class PostClient {
         _isRule34 ||
         _isWeasyl ||
         _isItaku ||
+        _isKomga ||
         _isFursuitDb ||
         _isTailspace ||
         _isFurPic ||
@@ -2108,6 +2171,14 @@ class PostClient {
     }
     if (_isItaku) {
       return _searchItaku(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isKomga) {
+      return _searchKomga(
         page: page,
         limit: limit,
         query: query,
@@ -3078,6 +3149,12 @@ class PostClient {
         cancelToken: cancelToken,
       ).then(_filterTwitter);
     }
+    if (_isKomga) {
+      throw UnsupportedError(
+        'Komga has no favorites/likes. Your reading '
+        'progress is under read:read / ondeck: instead.',
+      );
+    }
     _throwIfYerf('Server-side favorites');
     _throwIfReddit('Server-side favorites');
     _throwIfAnthroArt('Server-side favorites');
@@ -3107,6 +3184,23 @@ class PostClient {
       );
     }
     _throwIfFurPic('Server-side favorites');
+    if (_isEhentai) {
+      // §286: Favorites listing of the signed-in account.
+      if (!hasCustomHostSession(identity.headers)) {
+        throw EhentaiException(
+          'Favorites on ${ehentaiDisplayName(identity.host)} '
+          'need your website session: open the account, sign '
+          'in on the website and save manually with the '
+          'checkmark.',
+        );
+      }
+      return _searchEhentai(
+        page: page,
+        limit: limit,
+        query: {'tags': 'fav:me'},
+        cancelToken: cancelToken,
+      );
+    }
     _throwIfCustomHostGallery('Server-side favorites');
     if (_isWildDream) {
       final String? username = identity.username;
@@ -3219,7 +3313,141 @@ class PostClient {
         .toList();
   }
 
+  /// §278: optional likes for a user JSON gallery that
+  /// declared a like endpoint in Dev Tools. Contract:
+  /// POST likeUrlTemplate / DELETE (or POST
+  /// unlikeUrlTemplate), `{id}` = stable JSON item id,
+  /// JSON body `{"id": ..., "liked": bool}`, website
+  /// session cookie only to that host, optional CSRF
+  /// token from csrfUrl (`{"csrfToken": ...}`) sent as
+  /// X-CSRF-Token. Idempotent server-side; a JSON reply
+  /// carrying `liked` must agree or the write fails
+  /// honestly. No endpoint declared = read-only, as
+  /// before (a personal page without accounts).
+  Future<void> _jsonGallerySetLike(int postId, {required bool like}) async {
+    final CustomHostSource source = _customHostSource!;
+    await JsonGallerySpecs.instance.load();
+    final JsonGallerySpec? spec = JsonGallerySpecs.instance.forHost(
+      source.host,
+    );
+    if (spec == null || !spec.hasLikes) {
+      throw CustomHostException(
+        '${source.name} is read-only in the app: its JSON '
+        'gallery spec declares no like endpoint.',
+      );
+    }
+    String? cookie;
+    for (final MapEntry<String, String> e
+        in (identity.headers ?? const {}).entries) {
+      if (e.key.toLowerCase() == 'cookie') cookie = e.value;
+    }
+    if (identity.username == null ||
+        cookie == null ||
+        cookie.isEmpty ||
+        !hasCustomHostSession(identity.headers)) {
+      throw CustomHostException(
+        'Likes on ${source.name} need your website session: '
+        'open the account, sign in on the website and save '
+        'manually with the checkmark, then like again. '
+        'Guest browsing keeps working without it.',
+      );
+    }
+    String? itemId = jsonGalleryItemIdForPost(postId);
+    if (itemId == null) {
+      await fetchJsonGalleryPosts(
+        dio,
+        source,
+        identityHeaders: identity.headers,
+      );
+      itemId = jsonGalleryItemIdForPost(postId);
+    }
+    if (itemId == null) {
+      throw CustomHostException(
+        'That ${source.name} post is not in its JSON gallery.',
+      );
+    }
+    final Map<String, String> headers = {
+      HttpHeaders.cookieHeader: cookie,
+      HttpHeaders.authorizationHeader: '',
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+    };
+    if (spec.csrfUrl.isNotEmpty) {
+      final Response csrf = await dio.get(
+        spec.csrfUrl,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: headers,
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      );
+      Object? decoded;
+      try {
+        decoded = jsonDecode('${csrf.data ?? ''}');
+      } on Object {
+        decoded = null;
+      }
+      final String token = decoded is Map
+          ? '${decoded['csrfToken'] ?? decoded['csrf_token'] ?? ''}'.trim()
+          : '';
+      if ((csrf.statusCode ?? 200) >= 400 || token.isEmpty) {
+        throw CustomHostException(
+          '${source.name} did not give a CSRF token for '
+          'likes; reconnect the website session and retry.',
+        );
+      }
+      headers['X-CSRF-Token'] = token;
+    }
+    final String template = like
+        ? spec.likeUrlTemplate
+        : (spec.unlikeUrlTemplate.isNotEmpty
+              ? spec.unlikeUrlTemplate
+              : spec.likeUrlTemplate);
+    final String url = template.replaceAll('{id}', Uri.encodeComponent(itemId));
+    final Options options = Options(
+      responseType: ResponseType.plain,
+      headers: headers,
+      validateStatus: (s) => s != null && s < 500,
+    );
+    final Map<String, Object?> body = {'id': itemId, 'liked': like};
+    final Response response = like || spec.unlikeUrlTemplate.isNotEmpty
+        ? await dio.post(url, data: jsonEncode(body), options: options)
+        : await dio.delete(url, data: jsonEncode(body), options: options);
+    final int status = response.statusCode ?? 200;
+    if (status == 401 || status == 403) {
+      throw CustomHostException(
+        '${source.name} refused the like (session expired '
+        'or CSRF): reconnect the website session in Edit '
+        'account and try again.',
+      );
+    }
+    if (status >= 400) {
+      throw CustomHostException(
+        '${source.name} answered $status for the like; '
+        'nothing was changed.',
+      );
+    }
+    Object? decoded;
+    try {
+      decoded = jsonDecode('${response.data ?? ''}');
+    } on Object {
+      decoded = null;
+    }
+    if (decoded is Map &&
+        decoded['liked'] is bool &&
+        decoded['liked'] != like) {
+      throw CustomHostException(
+        '${source.name} answered but did not confirm the '
+        'like state; check it on the website.',
+      );
+    }
+  }
+
   Future<void> addFavorite(int postId) {
+    if (_customHostSource?.id == CustomHostSourceId.userJson) {
+      return _jsonGallerySetLike(postId, like: true);
+    }
+    if (_isEhentai) return _ehentaiSetFavorite(postId, favorite: true);
     if (_isFList) return _fListSetBookmark(postId, bookmark: true);
     if (_isSoFurry) return _soFurrySetLike(postId, like: true);
     if (_isTailspace) return _tailspaceSetFavorite(postId, favorite: true);
@@ -3234,6 +3462,12 @@ class PostClient {
         postId,
         favorite: true,
         apiKey: _weasylApiKey,
+      );
+    }
+    if (_isKomga) {
+      throw UnsupportedError(
+        'Komga has no like/favorite to set. Marking read '
+        'progress is the real Komga write.',
       );
     }
     _throwIfTwitter('Adding server-side favorites');
@@ -3266,6 +3500,10 @@ class PostClient {
   }
 
   Future<void> removeFavorite(int postId) {
+    if (_customHostSource?.id == CustomHostSourceId.userJson) {
+      return _jsonGallerySetLike(postId, like: false);
+    }
+    if (_isEhentai) return _ehentaiSetFavorite(postId, favorite: false);
     if (_isFList) return _fListSetBookmark(postId, bookmark: false);
     if (_isSoFurry) return _soFurrySetLike(postId, like: false);
     if (_isTailspace) return _tailspaceSetFavorite(postId, favorite: false);
@@ -3280,6 +3518,9 @@ class PostClient {
         favorite: false,
         apiKey: _weasylApiKey,
       );
+    }
+    if (_isKomga) {
+      throw UnsupportedError('Komga has no like/favorite to remove.');
     }
     _throwIfTwitter('Removing server-side favorites');
     _throwIfYerf('Removing server-side favorites');
@@ -6826,7 +7067,12 @@ class PostClient {
       }
     }
     bool visible(Post post) {
-      if (postIsProhibited(host: identity.host, post: post)) return false;
+      if (postIsProhibited(
+        host: identity.host,
+        post: post,
+        headers: identity.headers,
+      ))
+        return false;
       if (rating != null &&
           post.rating.name != rating &&
           !(rating == 'explicit' && post.rating == Rating.e) &&
@@ -6893,7 +7139,11 @@ class PostClient {
           translated.postId!,
           cancelToken: cancelToken,
         );
-        return postIsProhibited(host: identity.host, post: post)
+        return postIsProhibited(
+              host: identity.host,
+              post: post,
+              headers: identity.headers,
+            )
             ? const []
             : [post];
       } on ItakuException catch (e) {
@@ -6930,7 +7180,12 @@ class PostClient {
       }
       cursor = result.nextCursor;
       for (final Post post in result.posts) {
-        if (postIsProhibited(host: identity.host, post: post)) continue;
+        if (postIsProhibited(
+          host: identity.host,
+          post: post,
+          headers: identity.headers,
+        ))
+          continue;
         if (translated.rating != null &&
             post.rating.name != translated.rating) {
           continue;
@@ -6945,6 +7200,43 @@ class PostClient {
     }
     _itakuCursors[key] = cursor;
     return collected.take(perPage).toList();
+  }
+
+  // ----------------------------------------------------------------
+  // Komga (§289)
+  // ----------------------------------------------------------------
+
+  Future<List<Post>> _searchKomga({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final int pageNumber = page ?? 1;
+    final int perPage = (limit ?? 30).clamp(1, 60);
+    final KomgaSearchQuery translated = komgaSearchQuery(query?['tags'] ?? '');
+    try {
+      final KomgaPage result = await komgaSearchPage(
+        dio,
+        base: _komgaBase,
+        apiKey: _komgaApiKey,
+        query: translated,
+        page: pageNumber - 1,
+        limit: perPage,
+        cancelToken: cancelToken,
+      );
+      return [
+        for (final Post post in result.posts)
+          if (!postIsProhibited(
+            host: identity.host,
+            post: post,
+            headers: identity.headers,
+          ))
+            post,
+      ];
+    } on KomgaException catch (e) {
+      throw UnsupportedError(e.message);
+    }
   }
 
   // ----------------------------------------------------------------
@@ -7056,7 +7348,11 @@ class PostClient {
     return posts
         .where(
           (post) =>
-              !postIsProhibited(host: identity.host, post: post) &&
+              !postIsProhibited(
+                host: identity.host,
+                post: post,
+                headers: identity.headers,
+              ) &&
               (rating == null || post.rating.name == rating) &&
               !post.allTags.any(excluded.contains),
         )
@@ -7088,7 +7384,12 @@ class PostClient {
   }
 
   bool _inkbunnyPostVisible(Post post, InkbunnySearchQuery translated) {
-    if (postIsProhibited(host: identity.host, post: post)) return false;
+    if (postIsProhibited(
+      host: identity.host,
+      post: post,
+      headers: identity.headers,
+    ))
+      return false;
     if (translated.rating != null && post.rating.name != translated.rating) {
       return false;
     }
@@ -7236,6 +7537,37 @@ class PostClient {
     return gallery;
   }
 
+  /// §286: heart write for one gallery (any page post of
+  /// it favorites the whole gallery, like the site).
+  Future<void> _ehentaiSetFavorite(int postId, {required bool favorite}) async {
+    if (!hasCustomHostSession(identity.headers)) {
+      throw EhentaiException(
+        'Favorites on ${ehentaiDisplayName(identity.host)} '
+        'need your website session: open the account, sign '
+        'in on the website and save manually with the '
+        'checkmark, then like again. Guest browsing keeps '
+        'working without it.',
+      );
+    }
+    final int gid = ehentaiDecodePagePostId(postId)?.gid ?? postId;
+    final EhentaiGallery gallery = await _ehentaiGallery(gid);
+    try {
+      await ehentaiSetFavorite(dio, gallery, favorite: favorite);
+    } on EhentaiException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+    if (favorite) {
+      _ehentaiFavoriteGids.add(gid);
+    } else {
+      _ehentaiFavoriteGids.remove(gid);
+    }
+    for (final int id in _ehentaiPosts.keys.toList()) {
+      if ((ehentaiDecodePagePostId(id)?.gid ?? id) == gid) {
+        _ehentaiPosts[id] = _ehentaiPosts[id]!.copyWith(isFavorited: favorite);
+      }
+    }
+  }
+
   /// One gallery page, full image fetched lazily for this
   /// page only (image quota). Grid/pool reads use thumbs.
   Future<Post> _getEhentai(int id, {CancelToken? cancelToken}) async {
@@ -7255,8 +7587,11 @@ class PostClient {
     } on EhentaiException catch (e) {
       throw UnsupportedError(e.message);
     }
-    _ehentaiPosts[post.id] = post;
-    return post;
+    final Post shown = post.copyWith(
+      isFavorited: _ehentaiFavoriteGids.contains(gallery.gid),
+    );
+    _ehentaiPosts[shown.id] = shown;
+    return shown;
   }
 
   bool _ehentaiVisible(EhentaiGallery gallery, EhentaiSearchQuery query) {
@@ -7294,7 +7629,9 @@ class PostClient {
         cancelToken: cancelToken,
       );
       if (!_ehentaiVisible(gallery, translated)) return [];
-      final Post post = gallery.toPost();
+      final Post post = gallery.toPost(
+        isFavorited: _ehentaiFavoriteGids.contains(gallery.gid),
+      );
       _ehentaiPosts[post.id] = post;
       return [post];
     }
@@ -7318,10 +7655,16 @@ class PostClient {
       } on EhentaiException catch (e) {
         throw UnsupportedError(e.message);
       }
-      for (final Post post in posts) {
+      final List<Post> shown = [
+        for (final Post post in posts)
+          post.copyWith(
+            isFavorited: _ehentaiFavoriteGids.contains(gallery.gid),
+          ),
+      ];
+      for (final Post post in shown) {
         _ehentaiPosts[post.id] = post;
       }
-      return posts;
+      return shown;
     }
     final String key = '${query?['tags'] ?? ''}|$perPage';
     final Set<int> seen = _ehentaiSeenIds.putIfAbsent(key, () => {});
@@ -7372,7 +7715,12 @@ class PostClient {
       }
       for (final EhentaiGallery gallery in galleries) {
         _ehentaiGalleries[gallery.gid] = gallery;
-        final Post post = gallery.toPost();
+        if (translated.path == '/favorites.php') {
+          _ehentaiFavoriteGids.add(gallery.gid);
+        }
+        final Post post = gallery.toPost(
+          isFavorited: _ehentaiFavoriteGids.contains(gallery.gid),
+        );
         _ehentaiPosts[post.id] = post;
         if (seen.add(post.id)) collected.add(post);
       }
@@ -8492,6 +8840,9 @@ class PostClient {
     }
     Post? post;
     if (source.id == CustomHostSourceId.userJson) {
+      // §277: a child page synthesized from `images`.
+      final Post? child = jsonGalleryChildPost(id);
+      if (child != null) return child;
       // §261: the JSON item is the detail; find it by URL.
       final List<Post> all = await fetchJsonGalleryPosts(
         dio,
@@ -8501,8 +8852,9 @@ class PostClient {
       );
       for (final Post candidate in all) {
         _customHostPosts[candidate.id] = candidate;
-        if (candidate.sources.first == url) post = candidate;
+        if (candidate.id == id) post = candidate;
       }
+      post ??= jsonGalleryChildPost(id);
       if (post == null) {
         throw CustomHostException(
           'That ${source.name} post is not in its JSON gallery.',
@@ -8583,8 +8935,9 @@ class PostClient {
     final int pageNumber = page ?? 1;
     if (source.id == CustomHostSourceId.userJson) {
       // §261: one JSON read, filtered locally by the tag box
-      // (plain words, tag:, category:, rating:, user: is the
-      // declared artist). One honest page.
+      // (plain words, tag:, category:, rating:, user:/artist:
+      // is the item artist or the declared spec artist).
+      // One honest page.
       if (pageNumber > 1) return [];
       final List<Post> all = await fetchJsonGalleryPosts(
         dio,
@@ -8600,6 +8953,27 @@ class PostClient {
           .split(RegExp(r'\s+'))
           .where((t) => t.isNotEmpty)
           .toList();
+      // §277: Children opens parent:<root>; pool:<root>
+      // is the whole multi-image item in order.
+      for (final String raw in terms) {
+        final String token = raw.toLowerCase();
+        for (final String prefix in const ['parent:', 'pool:', 'id:']) {
+          if (!token.startsWith(prefix)) continue;
+          final int? want = int.tryParse(token.substring(prefix.length));
+          if (want == null) return const [];
+          final List<Post> children = jsonGalleryChildrenOf(want);
+          for (final Post child in children) {
+            _customHostPosts[child.id] = child;
+          }
+          if (prefix == 'parent:') return children;
+          final Post? root = all.where((post) => post.id == want).firstOrNull;
+          if (prefix == 'pool:') {
+            return [if (root != null) root, ...children];
+          }
+          final Post? child = jsonGalleryChildPost(want);
+          return [if (root != null) root else if (child != null) child];
+        }
+      }
       return all.where((post) {
         for (final String raw in terms) {
           final String token = raw.toLowerCase();
@@ -8611,12 +8985,30 @@ class PostClient {
             final String want = customHostNormalizeTag(
               token.split(':').skip(1).join(':'),
             );
-            if (customHostNormalizeTag(post.uploaderName ?? '') != want) {
-              return false;
-            }
+            // §269: any per-item artist matches, not only
+            // the uploader name (first artist).
+            final bool hit =
+                customHostNormalizeTag(post.uploaderName ?? '') == want ||
+                (post.tags['artist'] ?? const <String>[]).any(
+                  (tag) => customHostNormalizeTag(tag) == want,
+                );
+            if (!hit) return false;
+          } else if (token.startsWith('category:') ||
+              token.startsWith('technique:')) {
+            // §275: exact match in that tag group, so
+            // ?filter=3D+Render (category:3d_render) finds
+            // exactly the items of that category.
+            final String group = token.split(':').first;
+            final String want = customHostNormalizeTag(
+              token.split(':').skip(1).join(':'),
+            );
+            final bool hit = (post.tags[group] ?? const <String>[]).any(
+              (tag) => customHostNormalizeTag(tag) == want,
+            );
+            if (!hit) return false;
           } else {
             final String want = customHostNormalizeTag(
-              token.startsWith('tag:') || token.startsWith('category:')
+              token.startsWith('tag:')
                   ? token.split(':').skip(1).join(':')
                   : token,
             );

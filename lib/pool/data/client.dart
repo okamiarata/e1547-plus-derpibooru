@@ -73,6 +73,11 @@ class PoolClient {
 
   bool get _isItaku => isItakuHost(identity.host);
 
+  bool get _isKomga => isKomgaIdentity(identity.headers);
+
+  String get _komgaBase =>
+      normalizeKomgaServerUrl(identity.host) ?? identity.host;
+
   bool get _isEhentai => isEhentaiFamilyHost(identity.host);
 
   bool get _isFursuitDb => isFursuitDbHost(identity.host);
@@ -152,6 +157,9 @@ class PoolClient {
     }
     if (_isItaku) {
       return _getItakuPool(id: id, cancelToken: cancelToken);
+    }
+    if (_isKomga) {
+      return _getKomgaPool(id: id, cancelToken: cancelToken);
     }
     if (_isFursuitDb) {
       throw UnsupportedError('Pools are not available on db.fursuit.me.');
@@ -256,6 +264,14 @@ class PoolClient {
     if (_isTailspace) {
       throw UnsupportedError('Pools are not available on Tailspace.');
     }
+    if (_isKomga) {
+      return _pageKomgaPools(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
     if (_isEhentai) {
       return _pageEhentaiPools(
         page: page,
@@ -322,6 +338,17 @@ class PoolClient {
     required List<int> ids,
     CancelToken? cancelToken,
   }) async {
+    if (_isKomga) {
+      final List<Pool> pools = [];
+      for (final int id in ids) {
+        try {
+          pools.add(await get(id: id, cancelToken: cancelToken));
+        } on Object {
+          continue;
+        }
+      }
+      return pools;
+    }
     if (_isEhentai) {
       final List<Pool> pools = [];
       for (final int id in ids) {
@@ -579,7 +606,12 @@ class PoolClient {
       pagesCount = result.pagesCount;
       if (result.posts.isEmpty) break;
       for (final Post post in result.posts) {
-        if (postIsProhibited(host: identity.host, post: post)) continue;
+        if (postIsProhibited(
+          host: identity.host,
+          post: post,
+          headers: identity.headers,
+        ))
+          continue;
         if (!postIds.contains(post.id)) postIds.add(post.id);
         createdAt ??= post.createdAt;
         updatedAt = post.createdAt;
@@ -628,7 +660,12 @@ class PoolClient {
         throw UnsupportedError(e.message);
       }
       for (final Post post in result.posts) {
-        if (postIsProhibited(host: identity.host, post: post)) continue;
+        if (postIsProhibited(
+          host: identity.host,
+          post: post,
+          headers: identity.headers,
+        ))
+          continue;
         if (!postIds.contains(post.id)) postIds.add(post.id);
         createdAt ??= post.createdAt;
         updatedAt = post.createdAt;
@@ -650,6 +687,144 @@ class PoolClient {
       description: '',
       postIds: postIds,
       postCount: postIds.length,
+      active: true,
+    );
+  }
+
+  /// Komga series/collection/read list as a pool (§289):
+  /// its books in order, prohibited rows excluded.
+  Future<Pool> _getKomgaPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final KomgaRef? ref = komgaRefForId(id);
+    if (ref == null ||
+        (ref.kind != 'series' &&
+            ref.kind != 'collection' &&
+            ref.kind != 'readlist')) {
+      throw UnsupportedError(
+        'That Komga series is not loaded yet. Open it from '
+        'a Gallery search on your Komga source first.',
+      );
+    }
+    try {
+      final List<Map<String, dynamic>> books = await komgaPoolBooks(
+        dio,
+        base: _komgaBase,
+        apiKey: komgaApiKey(identity.headers),
+        kind: ref.kind,
+        id: ref.id,
+        cancelToken: cancelToken,
+      );
+      final List<int> postIds = [];
+      DateTime? createdAt;
+      DateTime? updatedAt;
+      for (final Map<String, dynamic> book in books) {
+        final Post? post = komgaPostFromBook(_komgaBase, book);
+        if (post == null) continue;
+        if (postIsProhibited(
+          host: identity.host,
+          post: post,
+          headers: identity.headers,
+        ))
+          continue;
+        if (!postIds.contains(post.id)) postIds.add(post.id);
+        createdAt ??= post.createdAt;
+        updatedAt = post.createdAt;
+      }
+      if (postIds.isEmpty) {
+        throw UnsupportedError(
+          'That Komga ${ref.kind} has no readable books for '
+          'your user.',
+        );
+      }
+      final DateTime now = DateTime.now();
+      return Pool(
+        id: id,
+        name: ref.name ?? 'Komga ${ref.kind}',
+        createdAt: createdAt ?? now,
+        updatedAt: updatedAt ?? now,
+        description: '',
+        postIds: postIds,
+        postCount: postIds.length,
+        active: true,
+      );
+    } on KomgaException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// Pools page on Komga: series as pools, name search.
+  Future<List<Pool>> _pageKomgaPools({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final PoolParams params = PoolParams.fromQuery(query);
+    try {
+      final Object? data = await komgaApi(
+        dio,
+        base: _komgaBase,
+        apiKey: komgaApiKey(identity.headers),
+        path: '/series/list',
+        method: 'POST',
+        query: {
+          'page': (page ?? 1) - 1,
+          'size': (limit ?? 30).clamp(1, 60),
+          'sort': 'metadata.titleSort,asc',
+        },
+        body: {
+          if ((params.name ?? '').trim().isNotEmpty)
+            'fullTextSearch': params.name!.trim(),
+          'condition': {
+            'allOf': [
+              {
+                'deleted': {'operator': 'is', 'value': false},
+              },
+            ],
+          },
+        },
+        cancelToken: cancelToken,
+      );
+      final Object? content = data is Map ? data['content'] : null;
+      return [
+        if (content is List)
+          for (final Object? item in content)
+            if (item is Map && item['id'] is String)
+              _komgaSeriesPool(item.cast<String, dynamic>()),
+      ];
+    } on KomgaException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Pool _komgaSeriesPool(Map<String, dynamic> series) {
+    final String seriesId = series['id'] as String;
+    final Object? meta = series['metadata'];
+    final String name =
+        (meta is Map ? meta['title'] as String? : null) ??
+        series['name'] as String? ??
+        'Komga series';
+    final int poolId = komgaSeriesPoolId(_komgaBase, seriesId);
+    registerKomgaRef(
+      poolId,
+      KomgaRef(base: _komgaBase, kind: 'series', id: seriesId, name: name),
+    );
+    final DateTime created =
+        DateTime.tryParse('${series['created'] ?? ''}') ?? DateTime.now();
+    final DateTime updated =
+        DateTime.tryParse('${series['lastModified'] ?? ''}') ?? created;
+    return Pool(
+      id: poolId,
+      name: name,
+      createdAt: created,
+      updatedAt: updated,
+      description: (meta is Map ? meta['summary'] as String? : null) ?? '',
+      postIds: const [],
+      postCount: series['booksCount'] is num
+          ? (series['booksCount'] as num).round()
+          : 0,
       active: true,
     );
   }

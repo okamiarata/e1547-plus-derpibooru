@@ -312,6 +312,30 @@ Future<Object?> _fanboxGet(
 /// same parsers. Nothing auto-saves; a guest WebView
 /// returns null and the honest sign-in error stands.
 Future<Object?> _fanboxWebViewJson(String path) async {
+  // §304 (HAR 2026-12-13 fanbox-followed/recomended):
+  // the signed surfaces answer the site's own XHR from
+  // www.fanbox.cc (Origin/Referer www, cors mode,
+  // credentials) — `creator.listFollowing` with no query
+  // served body.creators (5, all isFollowed) and
+  // `creator.listRecommended` 20. The old read navigated
+  // top-level to api.fanbox.cc (no Origin, navigate
+  // mode), which those endpoints rejected on the phone
+  // while guest search/recommended/subscriptions loaded.
+  // Fetch from the www page first; the document read
+  // stays as fallback where no fetcher is registered.
+  final WebsiteJsonFetcher? fetcher = websiteJsonFetcher;
+  if (fetcher != null) {
+    try {
+      final String text = await fetcher(
+        pageUrl: 'https://www.fanbox.cc/',
+        url: 'https://api.fanbox.cc$path',
+      ).timeout(const Duration(seconds: 20));
+      final Object? payload = fanboxJsonFromDocument(text);
+      if (payload != null) return payload;
+    } on Object {
+      // Fall through to the document read below.
+    }
+  }
   final WebsiteDocumentReader? reader = websiteDocumentReader;
   if (reader == null) return null;
   try {

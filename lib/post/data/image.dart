@@ -20,6 +20,18 @@ bool postSampleIsFile(PostSummary post) =>
     post.preview != null &&
     post.preview != post.file;
 
+/// Detail tier (§268): a two-tier source whose sample is
+/// only its thumbnail (sample == preview, file distinct —
+/// user JSON galleries) shows the file in detail, with the
+/// thumbnail bridging; every other source keeps sample.
+PostImageSize postDetailImageSize(PostSummary post) =>
+    post.sample != null &&
+        post.sample == post.preview &&
+        post.file != null &&
+        post.file != post.sample
+    ? PostImageSize.file
+    : PostImageSize.sample;
+
 /// Read-down tier for pool/Gallery pages (§141): sample is
 /// enough at display width; a cropped `-mini` sample (the
 /// Tailspace thumbnail) is not a page, so those keep file.

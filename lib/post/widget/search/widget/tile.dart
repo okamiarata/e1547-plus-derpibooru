@@ -266,6 +266,7 @@ class PostInfoBar extends StatelessWidget {
                     ),
                     if (supportsPostFavorite(
                       context.read<Client>().identity.host,
+                      headers: context.read<Client>().identity.headers,
                     ))
                       Row(
                         mainAxisSize: MainAxisSize.min,
@@ -535,6 +536,7 @@ class PostFeedTile extends StatelessWidget {
     Widget actions() {
       final bool canFavorite = supportsPostFavorite(
         context.read<Client>().identity.host,
+        headers: context.read<Client>().identity.headers,
       );
       return Dimmed(
         child: Row(

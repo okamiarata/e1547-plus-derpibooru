@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:e1547/shared/data/json_source.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
@@ -83,6 +84,56 @@ Future<ImportedProduct> fetchImportedProduct(String link, {Dio? dio}) async {
   // §255 Gumroad: the public product JSON first (no
   // session/cookies, no OAuth, no checkout), HTML parser
   // as fallback for custom domains / `/p/` links.
+  // §267: a product link on a user-declared shop JSON host
+  // resolves from its products.json.
+  await JsonSourceSpecs.instance.load();
+  for (final JsonSourceSpec spec in JsonSourceSpecs.instance.ofKind(
+    JsonSourceKind.shop,
+  )) {
+    if (uri.host.toLowerCase().replaceFirst('www.', '') != spec.host) {
+      continue;
+    }
+    final String id =
+        uri.queryParameters['id'] ??
+        (uri.pathSegments.isEmpty
+            ? ''
+            : Uri.decodeComponent(uri.pathSegments.last));
+    try {
+      final Response<String> jsonResponse = await client.get<String>(
+        spec.jsonUrl,
+        options: Options(responseType: ResponseType.plain),
+      );
+      for (final Map<String, Object?> item in jsonSourceItems(
+        jsonResponse.data ?? '',
+      )) {
+        if (jsonSourceText(item, const ['id']) != id) continue;
+        final String image = jsonSourceText(item, const [
+          'image',
+          'thumbnail',
+          'cover',
+        ]);
+        return ImportedProduct(
+          name: jsonSourceText(item, const ['title', 'name']),
+          provider:
+              jsonSourceText(item, const ['provider', 'shop', 'artist']).isEmpty
+              ? spec.name
+              : jsonSourceText(item, const ['provider', 'shop', 'artist']),
+          price: (item['price'] as num?)?.toDouble(),
+          currency: jsonSourceText(item, const ['currency']),
+          link: uri.toString(),
+          imageUrl: image.isEmpty
+              ? ''
+              : Uri.parse(spec.jsonUrl).resolve(image).toString(),
+          notes: jsonSourceDescriptionText(item, const [
+            'description',
+            'notes',
+          ], base: spec.jsonUrl),
+        );
+      }
+    } on Object {
+      // Fall through to the page parser.
+    }
+  }
   if (isGumroadProductLink(uri)) {
     final ImportedProduct? gumroad = await _fetchGumroadProduct(client, uri);
     if (gumroad != null && !gumroad.isEmpty) return gumroad;

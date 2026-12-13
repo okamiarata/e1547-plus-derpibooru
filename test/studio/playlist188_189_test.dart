@@ -117,6 +117,14 @@ void main() {
     );
     expect(playlistMediaKindFor('movie.webm'), PlaylistMediaKind.video);
     expect(playlistMediaKindFor('notes.txt'), isNull);
+    // §283: .opus (Snow) and other audio/video formats.
+    expect(
+      playlistMediaKindFor('4everfreebrony_-_Snow.opus'),
+      PlaylistMediaKind.audio,
+    );
+    expect(playlistMediaKindFor('song.aiff'), PlaylistMediaKind.audio);
+    expect(playlistMediaKindFor('clip.3gp'), PlaylistMediaKind.video);
+    expect(playlistMediaKindFor('clip.wmv'), PlaylistMediaKind.video);
   });
 
   test('§190 Creator sections exist as kinds', () {
@@ -161,20 +169,21 @@ void main() {
       ServiceScope.wishlist,
     );
     final StudioService badge = items.firstWhere((s) => s.name == 'Badge');
-    expect(badge.productTypeLabel, 'Servicio · Mixed Media');
+    expect(badge.productTypeLabel, 'Service · Mixed Media');
     final StudioService print = items.firstWhere((s) => s.name == 'Print');
     expect(print.productFormat, ProductFormat.product);
     // §198: Producto keeps its digital format.
     expect(print.serviceFormat, ServiceFormat.digital);
-    expect(print.productTypeLabel, 'Producto · Digital');
+    expect(print.productTypeLabel, 'Product · Digital');
+    expect(print.productTypeLabelFor(true), 'Producto · Digital');
   });
 
   test('§197 product types renamed, saved rows survive', () {
     expect(ProductFormat.values.map((f) => f.label), [
-      'Producto',
+      'Product',
       'Merch',
-      'Servicio',
-      'Suscripción',
+      'Service',
+      'Subscription',
     ]);
     // Rows saved before §197 keep reading.
     expect(ProductFormat.fromName('physical'), ProductFormat.product);
@@ -218,13 +227,13 @@ void main() {
     );
     StudioService byName(String name) =>
         items.firstWhere((s) => s.name == name);
-    expect(byName('Keyboard').productTypeLabel, 'Producto · Physical');
+    expect(byName('Keyboard').productTypeLabel, 'Product · Physical');
     expect(
       byName('Artist sticker pack').productTypeLabel,
       'Merch · Mixed Media',
     );
     expect(byName('Streaming').serviceFormat, isNull);
-    expect(byName('Streaming').productTypeLabel, 'Suscripción');
+    expect(byName('Streaming').productTypeLabel, 'Subscription');
     // Pre-§197 rows: physical/digital was the format itself.
     final StudioService legacyProduct = StudioService.fromRow({
       'name': 'Old print',
@@ -233,7 +242,7 @@ void main() {
     });
     expect(legacyProduct.productFormat, ProductFormat.product);
     expect(legacyProduct.serviceFormat, ServiceFormat.physical);
-    expect(legacyProduct.productTypeLabel, 'Producto · Physical');
+    expect(legacyProduct.productTypeLabel, 'Product · Physical');
     final StudioService legacyMerch = StudioService.fromRow({
       'name': 'Old download',
       'product_format': 'digital',
@@ -263,12 +272,9 @@ void main() {
     await tester.tap(find.text('Choose type'));
     await tester.pumpAndSettle();
     // Producto is general; Merch is artist/franchise only.
-    expect(find.text('General, cualquier producto'), findsOneWidget);
-    expect(
-      find.text('Solo mercancía de artistas o franquicias'),
-      findsOneWidget,
-    );
-    await tester.tap(find.text('Producto'));
+    expect(find.text('General, any product'), findsOneWidget);
+    expect(find.text('Only artist or franchise merchandise'), findsOneWidget);
+    await tester.tap(find.text('Product'));
     await tester.pumpAndSettle();
     expect(find.text('Format'), findsOneWidget);
     await tester.tap(find.text('Mixed Media'));
@@ -356,7 +362,7 @@ void main() {
       (s) => s.name == 'Streaming',
     );
     expect(streaming.productFormat, ProductFormat.subscription);
-    expect(streaming.productTypeLabel, 'Suscripción');
+    expect(streaming.productTypeLabel, 'Subscription');
     expect(streaming.period, ServicePeriod.monthly);
     expect(streaming.installmentsTotal, 0);
     expect(streaming.isSubscription, isTrue);
@@ -416,8 +422,8 @@ void main() {
 
     await tester.tap(find.text('Choose type'));
     await tester.pumpAndSettle();
-    expect(find.text('Suscripción'), findsOneWidget);
-    await tester.tap(find.text('Suscripción'));
+    expect(find.text('Subscription'), findsOneWidget);
+    await tester.tap(find.text('Subscription'));
     await tester.pumpAndSettle();
     expect(chosen?.format, ProductFormat.subscription);
     expect(chosen?.serviceFormat, isNull);
@@ -555,7 +561,7 @@ void main() {
     expect(byName('Print').serviceType, isNull);
     // §198: a Producto keeps its format, just no service type.
     expect(byName('Print').serviceFormat, ServiceFormat.physical);
-    expect(byName('Print').productTypeLabel, 'Producto · Physical');
+    expect(byName('Print').productTypeLabel, 'Product · Physical');
   });
 
   testWidgets('§196 chooser: service format, type, Other text', (tester) async {

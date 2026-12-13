@@ -20,6 +20,8 @@
 /// hosts); desktop runs in a hidden native browser window
 /// ([PhilomenaDesktopWebExecutor]).
 
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/data/philomena_desktop.dart';
@@ -182,6 +184,76 @@ abstract final class FurAffinityWebExecutor {
       'length': result.length,
     });
     return _checkDocumentResult(result, url);
+  }
+
+  /// Fetches [url] as JSON from inside the hidden WebView,
+  /// standing on [pageUrl] (§304): the request is the
+  /// site's own XHR — Origin/Referer of the page,
+  /// `sec-fetch-mode: cors`, credentials included — the
+  /// exact shape the FANBOX HARs prove for its signed
+  /// surfaces (`creator.listFollowing`, `post.listHome`
+  /// from www.fanbox.cc). Navigating top-level straight
+  /// to the API document (the old §123 read) sends no
+  /// Origin and navigate mode instead, which the signed
+  /// endpoints rejected on the phone while guest
+  /// search/recommended loaded. HTTPS only; the caller
+  /// parses the raw text. A non-200 answer throws with
+  /// its status, never a silent empty body.
+  static Future<String> fetchJson({
+    required String pageUrl,
+    required String url,
+  }) async {
+    final Uri? page = Uri.tryParse(pageUrl);
+    final Uri? target = Uri.tryParse(url);
+    if (page == null ||
+        target == null ||
+        page.scheme != 'https' ||
+        target.scheme != 'https') {
+      throw UnsupportedError('Website JSON fetch needs https URLs.');
+    }
+    String script(String post) =>
+        '''
+        (async () => {
+          const post = (value) => $post;
+          try {
+            const res = await fetch(${jsonEncode(url)}, {
+              credentials: 'include',
+              headers: {'accept': 'application/json, text/plain, */*'},
+            });
+            const text = await res.text();
+            post(res.ok ? 'json:' + text : 'error:status:' + res.status);
+          } catch (e) {
+            post('error:' + e);
+          }
+        })();
+      ''';
+    final String result;
+    if (philomenaDesktopWebView) {
+      result = await PhilomenaDesktopWebExecutor.navigateAndRun(
+        host: page.host,
+        url: pageUrl,
+        script: script(
+          "window.desktopWebview.postMessage("
+          "'${PhilomenaDesktopWebExecutor.channelName}', value)",
+        ),
+        readyScript: desktopReadyScript,
+      );
+    } else {
+      result = await PhilomenaWebExecutor.navigateAndRun(
+        pageUrl,
+        script('${PhilomenaWebExecutor.channelName}.postMessage(value)'),
+        timeout: const Duration(seconds: 20),
+      );
+    }
+    _logger.debug('Website JSON fetch answered', {
+      'url': url,
+      'length': result.length,
+    });
+    if (result.startsWith('json:')) return result.substring('json:'.length);
+    throw UnsupportedError(
+      'Website JSON fetch failed for $url '
+      '(${result.startsWith('error:') ? result.substring(6) : result}).',
+    );
   }
 
   static String _checkDocumentResult(String result, String url) {

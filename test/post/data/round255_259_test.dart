@@ -34,6 +34,15 @@ void main() {
       expect(parseItakuLink('https://example.com/images/1'), isNull);
     });
 
+    test('§287 website session detection', () {
+      expect(hasItakuSession(null), isFalse);
+      expect(hasItakuSession({'Cookie': 'csrftoken=abc'}), isFalse);
+      expect(
+        hasItakuSession({'Cookie': 'csrftoken=abc; sessionid=xyz'}),
+        isTrue,
+      );
+    });
+
     test('preset is Furry and guest info exists', () {
       expect(
         sourcePresets.any((p) => p.name == 'Itaku' && isItakuHost(p.host)),

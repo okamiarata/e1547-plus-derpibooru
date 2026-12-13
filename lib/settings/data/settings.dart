@@ -19,6 +19,7 @@ class Settings extends NotifiedSettings {
     syncAiSwitch();
     ContentMarks.instance.load();
     JsonGallerySpecs.instance.load();
+    JsonSourceSpecs.instance.load();
     enableNsfwContent = () => hideNsfwPublished.value = false;
     // Task 13: the current mode must always be an enabled one,
     // however the disabled set changed (Settings switch, restored
@@ -187,6 +188,23 @@ class Settings extends NotifiedSettings {
         key: 'pinnedIdentities',
         initialValue: const [],
       );
+
+  /// §273: Pin at top / unpin one source identity. Pinned
+  /// sources live in their own Pinned section above the
+  /// categories, in pin order.
+  bool isIdentityPinned(int id) =>
+      pinnedIdentities.value.contains(id.toString());
+
+  void toggleIdentityPinned(int id) {
+    final List<String> pins = List.of(pinnedIdentities.value);
+    final String key = id.toString();
+    if (pins.contains(key)) {
+      pins.remove(key);
+    } else {
+      pins.add(key);
+    }
+    pinnedIdentities.value = pins;
+  }
 
   /// User-created Feed/Creator categories (encoded definitions with
   /// label + picked/imported icon). The registry lets an empty

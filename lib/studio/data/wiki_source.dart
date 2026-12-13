@@ -104,6 +104,8 @@ Future<List<WikiSearchResult>> searchWikiSite(
       return _searchE621Wiki(site, trimmed, dio: dio);
     case WikiSiteKind.philomena:
       return _searchPhilomenaTags(site, trimmed, dio: dio);
+    case WikiSiteKind.jsonSource:
+      return _searchJsonWiki(site, trimmed, dio: dio);
     case WikiSiteKind.getFursuit:
       return (getFursuitClient ?? GetFursuitClient(dio: dio)).search(
         site,
@@ -210,6 +212,8 @@ Future<WikiArticle?> fetchWikiArticleForSite(
         tag: trimmed,
         tagClient: TagClient(dio: clientDio),
       );
+    case WikiSiteKind.jsonSource:
+      return _fetchJsonWikiArticle(site, trimmed, dio: dio);
     case WikiSiteKind.getFursuit:
       return (getFursuitClient ?? GetFursuitClient(dio: dio)).fetchArticle(
         trimmed,
@@ -219,6 +223,96 @@ Future<WikiArticle?> fetchWikiArticleForSite(
         trimmed,
       );
   }
+}
+
+/// §267: user-declared wiki JSON — local search over the
+/// published items, article body from html/text.
+Future<List<Map<String, Object?>>> _jsonWikiItems(
+  WikiSite site, {
+  Dio? dio,
+}) async {
+  try {
+    final Response<String> response = await (dio ?? _defaultDio()).get<String>(
+      site.apiUrl,
+      options: Options(responseType: ResponseType.plain),
+    );
+    return jsonSourceItems(response.data ?? '');
+  } on DioException catch (error) {
+    throw WikiSearchException(
+      error.response?.statusCode == null
+          ? 'Could not search ${site.name}.'
+          : '${site.name} answered with HTTP ${error.response!.statusCode}.',
+    );
+  } on Object {
+    throw WikiSearchException('${site.name} did not answer with JSON.');
+  }
+}
+
+Future<List<WikiSearchResult>> _searchJsonWiki(
+  WikiSite site,
+  String query, {
+  Dio? dio,
+}) async {
+  final List<Map<String, Object?>> items = await _jsonWikiItems(site, dio: dio);
+  return [
+    for (final Map<String, Object?> item in items)
+      if (jsonSourceItemMatches(item, query))
+        WikiSearchResult(
+          title: jsonSourceText(item, const ['title', 'name']),
+          summary: cleanWikiExcerpt(
+            jsonSourceDescriptionText(item, const [
+              'summary',
+              'description',
+            ], base: site.jsonSpec?.jsonUrl ?? ''),
+          ),
+          url: site.articleLink(jsonSourceText(item, const ['id'])),
+          wiki: site,
+          imageUrl: () {
+            final String cover = jsonSourceText(item, const [
+              'cover',
+              'image',
+              'thumbnail',
+            ]);
+            return cover.isEmpty
+                ? null
+                : Uri.parse(site.apiUrl).resolve(cover).toString();
+          }(),
+          tag: jsonSourceText(item, const ['id']),
+          sourceHost: site.sourceHost,
+        ),
+  ].where((result) => result.title.isNotEmpty).take(20).toList();
+}
+
+Future<WikiArticle?> _fetchJsonWikiArticle(
+  WikiSite site,
+  String idOrTitle, {
+  Dio? dio,
+}) async {
+  final List<Map<String, Object?>> items = await _jsonWikiItems(site, dio: dio);
+  for (final Map<String, Object?> item in items) {
+    final String id = jsonSourceText(item, const ['id']);
+    final String title = jsonSourceText(item, const ['title', 'name']);
+    if (id != idOrTitle && title != idOrTitle) continue;
+    final String html = jsonSourceText(item, const ['html', 'body']);
+    final String text = jsonSourceText(item, const ['text', 'summary']);
+    final String url = site.articleLink(id);
+    return WikiArticle(
+      title: title.isEmpty ? id : title,
+      wikiName: site.name,
+      articleUrl: url,
+      blocks: html.isNotEmpty
+          ? wikiArticleBlocksFromHtml(html, baseUrl: url)
+          : [
+              for (final String paragraph in text.split(RegExp(r'\n\s*\n')))
+                if (paragraph.trim().isNotEmpty)
+                  JournalBlock.text(paragraph.trim()),
+            ],
+      sourceKind: 'json',
+      tag: id,
+      sourceHost: site.sourceHost,
+    );
+  }
+  return null;
 }
 
 Future<List<WikiSearchResult>> _searchE621Wiki(

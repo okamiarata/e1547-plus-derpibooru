@@ -1,6 +1,7 @@
 import 'package:e1547/app/app.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/pdf_viewer.dart';
 import 'package:flutter/material.dart';
 
 class PostDetailImage extends StatelessWidget {
@@ -12,7 +13,7 @@ class PostDetailImage extends StatelessWidget {
   Widget build(BuildContext context) {
     return PostImageWidget(
       post: post,
-      size: PostImageSize.sample,
+      size: postDetailImageSize(post),
       fit: BoxFit.contain,
       lowResCacheSize: context.watch<ImageCacheSize?>()?.size,
     );
@@ -78,7 +79,14 @@ class PostDetailImageActions extends StatelessWidget {
 
     if (visible) {
       onTap = post.type == PostType.unsupported
-          ? () => launch(post.file!)
+          ? () => isPdfUrl(post.file!)
+                ? openPdfViewer(
+                    context,
+                    url: post.file,
+                    title: 'PDF',
+                    headers: mediaHttpHeaders(post.file!),
+                  )
+                : launch(post.file!)
           : onOpen;
     }
 

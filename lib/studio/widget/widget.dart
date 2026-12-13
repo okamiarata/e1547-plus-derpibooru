@@ -39,6 +39,7 @@ export 'manual_editor.dart';
 export 'manual_viewer.dart';
 export 'materials.dart';
 export 'media_viewer.dart';
+export 'pdf_viewer.dart';
 export 'notes.dart';
 export 'nsfw_section.dart';
 export 'placeholder.dart';

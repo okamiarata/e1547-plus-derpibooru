@@ -91,6 +91,14 @@ class IdentityPage extends StatelessWidget {
           );
           return;
         }
+        if (isItakuHost(target.host)) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (context) => itakuWebSessionCapturePage(context, target),
+            ),
+          );
+          return;
+        }
         if (isWildDreamHost(target.host)) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
@@ -220,6 +228,11 @@ class IdentityPage extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: Rule34WebSessionSection(identity: editedIdentity),
+                  ),
+                if (editedIdentity != null && isItakuHost(editedIdentity.host))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: ItakuWebSessionSection(identity: editedIdentity),
                   ),
                 if (editedIdentity != null &&
                     isWildDreamHost(editedIdentity.host))

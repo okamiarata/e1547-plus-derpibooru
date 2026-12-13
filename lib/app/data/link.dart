@@ -228,6 +228,7 @@ class E621LinkParser extends BranchLinkParser {
     const InkbunnyLinkParser(),
     const WeasylLinkParser(),
     const ItakuLinkParser(),
+    const KomgaLinkParser(),
     const Rule34LinkParser(),
     const EhentaiLinkParser(),
     const FursuitDbLinkParser(),
@@ -567,6 +568,42 @@ class ItakuLinkParser extends LinkParser {
         type: LinkType.post,
         query: {'tags': parsed.username ?? ''},
         host: 'https://itaku.ee',
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// Komga web UI links on a registered self-hosted server
+/// (§289): book opens the post, series/collection/read
+/// list open the pool.
+class KomgaLinkParser extends LinkParser {
+  const KomgaLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final KomgaRef? ref = parseKomgaLink(link);
+    if (ref == null) return null;
+    return switch (ref.kind) {
+      'book' => Link(
+        type: LinkType.post,
+        id: komgaBookPostId(ref.base, ref.id),
+        host: ref.base,
+      ),
+      'series' => Link(
+        type: LinkType.pool,
+        id: komgaSeriesPoolId(ref.base, ref.id),
+        host: ref.base,
+      ),
+      'collection' => Link(
+        type: LinkType.pool,
+        id: komgaCollectionPoolId(ref.base, ref.id),
+        host: ref.base,
+      ),
+      'readlist' => Link(
+        type: LinkType.pool,
+        id: komgaReadListPoolId(ref.base, ref.id),
+        host: ref.base,
       ),
       _ => null,
     };

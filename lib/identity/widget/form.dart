@@ -45,6 +45,7 @@ class _AccountFormState extends State<AccountForm> {
         widget.identity?.headers?[HttpHeaders.authorizationHeader] != null ||
             widget.identity?.headers?[philomenaApiKeyHeader] != null ||
             hasBlueskySession(widget.identity?.headers) ||
+            komgaApiKey(widget.identity?.headers) != null ||
             soFurrySessionFromHeaders(widget.identity?.headers)?.method == 'pat'
         ? OmittedPasswordTextInputFormatter.passwordOmitted
         : null,
@@ -98,6 +99,10 @@ class _AccountFormState extends State<AccountForm> {
       );
   String? error;
 
+  /// Komga self-hosted template (§289): arbitrary server
+  /// URL + own API key, no guest, no password.
+  late bool _komgaMode = isKomgaIdentity(widget.identity?.headers);
+
   /// Bumped when a preset is picked, so the host field (which keeps
   /// its own text controller) is rebuilt from the new host instead
   /// of showing the old one.
@@ -107,6 +112,10 @@ class _AccountFormState extends State<AccountForm> {
 
   bool get isFulfilled {
     if (isEditing) return true;
+    if (_komgaMode) {
+      return normalizeKomgaServerUrl(hostController.text) != null &&
+          apikeyController.text.trim().isNotEmpty;
+    }
     switch (withAuth) {
       case null:
         return false;
@@ -135,6 +144,7 @@ class _AccountFormState extends State<AccountForm> {
             isRedditHost(hostController.text) ||
             isFListHost(hostController.text) ||
             isWildDreamHost(hostController.text) ||
+            isItakuHost(hostController.text) ||
             isCustomHostWebsiteSessionHost(hostController.text)) {
           return usernameController.text.trim().isNotEmpty;
         }
@@ -205,7 +215,6 @@ class _AccountFormState extends State<AccountForm> {
         (isTwitterHost(hostController.text) ||
             isYerfHost(hostController.text) ||
             isAnthroArtHost(hostController.text) ||
-            isItakuHost(hostController.text) ||
             isFursuitDbHost(hostController.text) ||
             isFurPicHost(hostController.text)) &&
         withAuth != false) {
@@ -275,6 +284,11 @@ class _AccountFormState extends State<AccountForm> {
         isCustomHostGalleryHost(hostController.text) ||
         isTailspaceHost(hostController.text);
     final bool wildDream = isWildDreamHost(hostController.text);
+    final bool itaku = isItakuHost(hostController.text);
+    if (_komgaMode && normalizeKomgaServerUrl(hostController.text) == null) {
+      setState(() => error = komgaServerUrlError(hostController.text));
+      return;
+    }
     // An existing Twitter identity keeps its stored Nitter
     // instance (per-identity config in the headers map, never sent
     // as a header) through this edit unchanged; there is no field
@@ -286,7 +300,9 @@ class _AccountFormState extends State<AccountForm> {
       barrierDismissible: false,
       builder: (context) => LoginLoadingDialog(
         identity: widget.identity,
-        host: hostController.text,
+        host: _komgaMode
+            ? normalizeKomgaServerUrl(hostController.text)!
+            : hostController.text,
         username: withAuth!
             ? (isDeviantArtHost(hostController.text)
                   ? deviantArtSessionFromHeaders(
@@ -300,10 +316,13 @@ class _AccountFormState extends State<AccountForm> {
                 !pixiv &&
                 !reddit &&
                 !customHost &&
-                !wildDream
+                !wildDream &&
+                !itaku
             ? apikeyController.text
             : null,
-        extraHeaders: twitter
+        extraHeaders: _komgaMode
+            ? const {komgaSourceHeader: 'komga'}
+            : twitter
             ? {
                 twitterNitterInstanceHeader: normalizeTwitterNitterInstance(
                   nitterController.text,
@@ -422,10 +441,21 @@ class _AccountFormState extends State<AccountForm> {
           if (!isEditing)
             _SourcePresetPicker(
               controller: hostController,
+              komgaMode: _komgaMode,
               onPresetSelected: (preset) {
+                _komgaMode = false;
                 hostController.text = preset.host;
                 setState(() => _hostFieldVersion++);
               },
+              onKomgaSelected: () {
+                setState(() {
+                  _komgaMode = true;
+                  withAuth = true;
+                  hostController.text = '';
+                  _hostFieldVersion++;
+                });
+              },
+              onCustomSelected: () => setState(() => _komgaMode = false),
             ),
           HostFormField(
             key: ValueKey(_hostFieldVersion),
@@ -443,6 +473,9 @@ class _AccountFormState extends State<AccountForm> {
             ListenableBuilder(
               listenable: hostController,
               builder: (context, _) {
+                if (_komgaMode) {
+                  return const _KomgaAddInfoCard();
+                }
                 if (isPhilomenaHost(hostController.text)) {
                   return const _PhilomenaAddInfoCard();
                 }
@@ -574,6 +607,7 @@ class _AccountFormState extends State<AccountForm> {
                     withAuth: withAuth,
                     // FurAffinity is login-only: no guest mode.
                     showGuest:
+                        !_komgaMode &&
                         !isFurAffinityHost(hostController.text) &&
                         !isRule34Host(hostController.text),
                     // Twitter and yerf are guest-only: no sign-in.
@@ -582,7 +616,6 @@ class _AccountFormState extends State<AccountForm> {
                         !isTwitterHost(hostController.text) &&
                         !isYerfHost(hostController.text) &&
                         !isAnthroArtHost(hostController.text) &&
-                        !isItakuHost(hostController.text) &&
                         !isFursuitDbHost(hostController.text) &&
                         !isFurPicHost(hostController.text),
                     onChanged: (value) => setState(() {
@@ -646,8 +679,14 @@ class _AccountFormState extends State<AccountForm> {
                                 ? 'FANBOX username'
                                 : isRule34Host(hostController.text)
                                 ? 'user_id (optional)'
+                                : _komgaMode
+                                ? 'Komga username (optional)'
                                 : 'Username',
-                            helperText: isSoFurryHost(hostController.text)
+                            helperText: _komgaMode
+                                ? 'Optional: read from your API key '
+                                      'when empty. No password is '
+                                      'entered here.'
+                                : isSoFurryHost(hostController.text)
                                 ? 'Your SoFurry handle (sofurry.com/u/<handle>).'
                                 : isBlueskyHost(hostController.text)
                                 ? 'Your handle (name.bsky.social), email '
@@ -666,6 +705,11 @@ class _AccountFormState extends State<AccountForm> {
                                 ? 'Your Reddit username, without u/.'
                                 : isWildDreamHost(hostController.text)
                                 ? 'Your WildDream username. The '
+                                      'website session is connected '
+                                      'after adding; no password or '
+                                      'API key is entered here.'
+                                : isItakuHost(hostController.text)
+                                ? 'Your Itaku username. The '
                                       'website session is connected '
                                       'after adding; no password or '
                                       'API key is entered here.'
@@ -693,7 +737,8 @@ class _AccountFormState extends State<AccountForm> {
                                       'weasyl.com/control/apikeys; '
                                       'no password is entered here.'
                                 : null,
-                            optional: isRule34Host(hostController.text),
+                            optional:
+                                isRule34Host(hostController.text) || _komgaMode,
                           );
                         },
                       ),
@@ -713,6 +758,7 @@ class _AccountFormState extends State<AccountForm> {
                               isTailspaceHost(hostController.text) ||
                               isFListHost(hostController.text) ||
                               isWildDreamHost(hostController.text) ||
+                              isItakuHost(hostController.text) ||
                               (isSoFurryHost(hostController.text) &&
                                   soFurryMode != _SoFurryAuthMode.pat)) {
                             return const SizedBox.shrink();
@@ -724,6 +770,7 @@ class _AccountFormState extends State<AccountForm> {
                             bluesky: isBlueskyHost(hostController.text),
                             soFurry: isSoFurryHost(hostController.text),
                             rule34: isRule34Host(hostController.text),
+                            komga: _komgaMode,
                           );
                         },
                       ),
@@ -811,10 +858,16 @@ class _SourcePresetPicker extends StatelessWidget {
   const _SourcePresetPicker({
     required this.controller,
     required this.onPresetSelected,
+    this.komgaMode = false,
+    this.onKomgaSelected,
+    this.onCustomSelected,
   });
 
   final TextEditingController controller;
   final ValueChanged<SourcePreset> onPresetSelected;
+  final bool komgaMode;
+  final VoidCallback? onKomgaSelected;
+  final VoidCallback? onCustomSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -828,8 +881,10 @@ class _SourcePresetPicker extends StatelessWidget {
             // The field keeps its own state after creation, so the
             // key recreates it whenever the host text matches a
             // different preset (or stops matching any).
-            key: ValueKey<Object>(active ?? _customHost),
-            initialValue: active ?? _customHost,
+            key: ValueKey<Object>(
+              komgaMode ? _komgaHost : (active ?? _customHost),
+            ),
+            initialValue: komgaMode ? _komgaHost : (active ?? _customHost),
             decoration: const InputDecoration(
               labelText: 'Source',
               border: OutlineInputBorder(),
@@ -850,12 +905,22 @@ class _SourcePresetPicker extends StatelessWidget {
                   ),
                 ),
               const DropdownMenuItem<Object>(
+                value: _komgaHost,
+                child: Text('Komga (self-hosted) · General · Mixed'),
+              ),
+              const DropdownMenuItem<Object>(
                 value: _customHost,
                 child: Text('Custom host...'),
               ),
             ],
             onChanged: (value) {
-              if (value is SourcePreset) onPresetSelected(value);
+              if (value is SourcePreset) {
+                onPresetSelected(value);
+              } else if (value == _komgaHost) {
+                onKomgaSelected?.call();
+              } else if (value == _customHost) {
+                onCustomSelected?.call();
+              }
             },
           ),
         );
@@ -866,6 +931,9 @@ class _SourcePresetPicker extends StatelessWidget {
 
 /// The value of the "Custom host..." picker entry.
 const String _customHost = 'custom';
+
+/// The value of the "Komga (self-hosted)" picker entry.
+const String _komgaHost = 'komga';
 
 /// Tells the user, before submitting, that a Philomena source needs
 /// two steps: the API key below, and the website sign-in that opens
@@ -1433,6 +1501,32 @@ class _WeasylAddInfoCard extends StatelessWidget {
   }
 }
 
+class _KomgaAddInfoCard extends StatelessWidget {
+  const _KomgaAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          'Komga is your own comics/manga/eBook server: '
+          'enter its URL (port/subpath included) and your '
+          'own API key from Komga → Account → API keys. No '
+          'password and no guest mode. Series open as pools, '
+          'books as posts with their pages in the reader, '
+          'authors are selectable, and read progress syncs '
+          'with your server. Komga has no like, so none is '
+          'shown. HTTPS is required outside your local '
+          'network.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+    );
+  }
+}
+
 class _ItakuAddInfoCard extends StatelessWidget {
   const _ItakuAddInfoCard();
 
@@ -1443,12 +1537,14 @@ class _ItakuAddInfoCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Text(
-          'Itaku is guest-only and read-only in the app: tag '
-          'search, artist galleries, text posts and gallery '
-          'sections as pools through its public JSON, with no '
-          'account password, API key, cookies, likes or '
-          'follows. NSFW filtering is local; nothing is '
-          'changed on any account.',
+          'Itaku guest reads public content: tag search, '
+          'artist galleries, text posts and gallery sections '
+          'as pools through its JSON. Sign in with your '
+          'username to connect the website session after '
+          'adding (no password or API key in the app) for '
+          'account/mature content the site gates behind '
+          'login. Reading stays read-only and NSFW filtering '
+          'is local.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),

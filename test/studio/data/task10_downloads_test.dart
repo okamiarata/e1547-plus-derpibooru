@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Task 10 (§179): Downloads fills from the real surfaces —
 /// record/upsert, automatic sync of what was already
@@ -202,4 +204,123 @@ void main() {
     expect(row.metadata['tags'], ['wolf']);
     expect(row.nsfw, isTrue);
   });
+
+  test(
+    '§302 sync fills Comics and Music / Video, manual comic excluded',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({
+        'creatorComics.v1': jsonEncode([
+          {
+            'id': 'comic-1',
+            'title': 'Imported comic',
+            'scope': 'fiction',
+            'sourceKey': 'pool:derpibooru.org:42',
+            'nsfw': true,
+            'coverUrl': 'https://example.com/cover.jpg',
+            'pages': [
+              {
+                'title': 'p1',
+                'postUrl': 'https://derpibooru.org/images/1',
+                'previewUrl': 'https://example.com/p1.jpg',
+              },
+            ],
+            'chapters': [
+              {
+                'id': 'ch1',
+                'title': 'Chapter 1',
+                'pages': [
+                  {'title': 'p2'},
+                  {'title': 'p3'},
+                ],
+                'children': [
+                  {
+                    'id': 'ch1a',
+                    'title': 'Extra',
+                    'pages': [
+                      {'title': 'p4'},
+                    ],
+                    'children': [],
+                  },
+                ],
+              },
+            ],
+            'publicationStatus': 'ongoing',
+          },
+          {
+            'id': 'own-1',
+            'title': 'My own comic',
+            'scope': 'creator',
+            'pages': [
+              {'title': 'mine'},
+            ],
+            'chapters': [],
+          },
+        ]),
+      });
+      final PlaylistRepository playlist = PlaylistRepository(database: db);
+      final int songId = await playlist.addItem(
+        const PlaylistItem(
+          title: 'Snow',
+          mediaKind: PlaylistMediaKind.audio,
+          sourceKind: PlaylistSourceKind.file,
+          artist: '4everfreebrony',
+          filePath: '/music/snow.opus',
+        ),
+      );
+      final int videoId = await playlist.addItem(
+        const PlaylistItem(
+          title: 'Gallery video',
+          mediaKind: PlaylistMediaKind.video,
+          sourceKind: PlaylistSourceKind.gallery,
+          sourceHost: 'e621.net',
+          sourcePostId: 7,
+          url: 'https://e621.net/posts/7',
+          filePath: 'https://cdn.example/7.webm',
+          thumbnailUrl: 'https://example.com/7.jpg',
+        ),
+      );
+
+      await repo.syncDownloadsFromExisting();
+      await repo.syncDownloadsFromExisting();
+
+      final StudioDownload comic = (await repo.allDownloads(
+        DownloadCategory.comics,
+      )).single;
+      expect(comic.title, 'Imported comic');
+      expect(comic.source, 'derpibooru.org');
+      expect(comic.metadata['comic_id'], 'comic-1');
+      expect(comic.metadata['scope'], 'fiction');
+      expect(comic.metadata['pages'], 4);
+      expect(comic.imageUrl, 'https://example.com/cover.jpg');
+      expect(comic.nsfw, isTrue);
+      expect(DownloadCategory.comics.label, 'Comics');
+      expect(DownloadCategory.musicVideo.label, 'Music / Video');
+
+      final List<StudioDownload> music = await repo.allDownloads(
+        DownloadCategory.musicVideo,
+      );
+      expect(music, hasLength(2));
+      final StudioDownload song = music.firstWhere((d) => d.localId == songId);
+      expect(song.filePath, '/music/snow.opus');
+      expect(song.metadata['artist'], '4everfreebrony');
+      expect(song.metadata['media_kind'], 'audio');
+      final StudioDownload video = music.firstWhere(
+        (d) => d.localId == videoId,
+      );
+      expect(video.filePath, isEmpty);
+      expect(video.metadata['direct_url'], 'https://cdn.example/7.webm');
+      expect(video.imageUrl, 'https://example.com/7.jpg');
+
+      // Deleting a Music / Video download keeps the playlist
+      // item and the sync does not resurrect the row.
+      await repo.deleteDownload(song.id!);
+      await repo.syncDownloadsFromExisting();
+      expect(
+        (await repo.allDownloads(DownloadCategory.musicVideo)),
+        hasLength(1),
+      );
+      expect((await playlist.allItems()).map((i) => i.id), contains(songId));
+    },
+  );
 }

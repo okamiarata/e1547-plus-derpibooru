@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/settings/settings.dart';
@@ -8,6 +10,13 @@ import 'package:flutter/material.dart';
 StudioRepository _repo(BuildContext c) =>
     StudioRepository(database: c.read<AppStorage>().sqlite);
 bool _hideNsfw(BuildContext c) => c.watch<Settings>().hideNsfwPublished.value;
+bool _isEs(BuildContext c) {
+  try {
+    return c.read<Settings>().normalizedInterfaceLanguage == 'es';
+  } on Object {
+    return false;
+  }
+}
 
 Widget _page(
   BuildContext context,
@@ -682,7 +691,8 @@ class _WishlistCartPickerDialogState extends State<_WishlistCartPickerDialog> {
                       title: Text(s.name),
                       subtitle: Text(
                         [
-                          if (s.productTypeLabel.isNotEmpty) s.productTypeLabel,
+                          if (s.productTypeLabelFor(_isEs(context)).isNotEmpty)
+                            s.productTypeLabelFor(_isEs(context)),
                           if (s.provider.isNotEmpty) s.provider,
                           formatCurrencyAmount(s.price, s.currency),
                           s.wishlistStatusLabel,
@@ -1065,34 +1075,43 @@ Future<ProductTypeChoice?> showProductTypeChooser(
   ServiceType? initialType,
   String initialCustomType = '',
 }) async {
+  final bool es = _isEs(context);
   final ProductFormat? format = await showDialog<ProductFormat>(
     context: context,
     builder: (context) => SimpleDialog(
-      title: const Text('Product type'),
+      title: Text(es ? 'Tipo de producto' : 'Product type'),
       children: [
-        for (final (ProductFormat, IconData, String) option in const [
+        for (final (ProductFormat, IconData, String) option in [
           (
             ProductFormat.product,
             Icons.inventory_2_outlined,
-            'General, cualquier producto',
+            es ? 'General, cualquier producto' : 'General, any product',
           ),
           (
             ProductFormat.merch,
             Icons.storefront_outlined,
-            'Solo mercancía de artistas o franquicias',
+            es
+                ? 'Solo mercancía de artistas o franquicias'
+                : 'Only artist or franchise merchandise',
           ),
-          (ProductFormat.service, Icons.handshake_outlined, 'Un servicio'),
+          (
+            ProductFormat.service,
+            Icons.handshake_outlined,
+            es ? 'Un servicio' : 'A service',
+          ),
           (
             ProductFormat.subscription,
             Icons.subscriptions_outlined,
-            'Una suscripción, pago por periodo',
+            es
+                ? 'Una suscripción, pago por periodo'
+                : 'A subscription, paid by period',
           ),
         ])
           SimpleDialogOption(
             onPressed: () => Navigator.pop(context, option.$1),
             child: ListTile(
               leading: Icon(option.$2),
-              title: Text(option.$1.label),
+              title: Text(option.$1.localizedLabel(es)),
               subtitle: Text(option.$3),
               trailing: initial == option.$1 ? const Icon(Icons.check) : null,
             ),
@@ -2042,6 +2061,7 @@ class _ServiceEditDialogState extends State<_ServiceEditDialog> {
                 ),
                 items: [
                   for (final ServicePeriod period in const [
+                    ServicePeriod.weekly,
                     ServicePeriod.biweekly,
                     ServicePeriod.monthly,
                     ServicePeriod.bimonthly,
@@ -2337,7 +2357,7 @@ class _ServicesPageState extends State<ServicesPage> {
         kind: s.productTypeLabel.isNotEmpty
             ? s.productTypeLabel
             : s.isSubscriptionType
-            ? 'Suscripción'
+            ? 'Subscription'
             : 'Service',
         sourceKind: 'service',
         sourceId: s.id,
@@ -2537,8 +2557,10 @@ class _ServicesPageState extends State<ServicesPage> {
                             ),
                             subtitle: Text(
                               [
-                                if (s.productTypeLabel.isNotEmpty)
-                                  s.productTypeLabel,
+                                if (s
+                                    .productTypeLabelFor(_isEs(context))
+                                    .isNotEmpty)
+                                  s.productTypeLabelFor(_isEs(context)),
                                 if (s.provider.isNotEmpty) s.provider,
                                 if (s.giftLabel.isNotEmpty) s.giftLabel,
                                 if (s.nsfw) 'NSFW',
@@ -2772,8 +2794,253 @@ Future<int> recordCharacterDownload(
   ),
 );
 
+/// §300: one download opened from what the app kept — the
+/// downloaded file on the phone (when it is a real path) and
+/// the original metadata recorded at download time. The
+/// original post/source links are explicit buttons only;
+/// opening a download never navigates to a foreign page.
+class DownloadDetailPage extends StatelessWidget {
+  const DownloadDetailPage({super.key, required this.download});
+
+  final StudioDownload download;
+
+  static const Set<String> _hiddenKeys = {
+    'image_url',
+    'sample_url',
+    'dedupe_key',
+    'mark_key',
+    'local_id',
+    'own_file',
+    'file_dir',
+    'identity_id',
+    'deleted',
+    'post_url',
+    'sources',
+    'tags',
+    'description',
+    // §302 internal pointers, not metadata to read.
+    'comic_id',
+    'source_key',
+    'cover_path',
+    'direct_url',
+  };
+
+  String get _originalLink {
+    final StudioDownload d = download;
+    if (d.category == DownloadCategory.posts) {
+      return repairedDownloadPostLink(
+        postUrl: d.metadata['post_url'] as String? ?? '',
+        source: d.source,
+        postId: d.metadata['post_id'],
+      );
+    }
+    return d.metadata['post_url'] as String? ?? d.url;
+  }
+
+  File? get _localFile {
+    final String path = download.filePath;
+    if (path.isEmpty || path.startsWith('content://')) return null;
+    final File file = File(path);
+    return file.existsSync() ? file : null;
+  }
+
+  Future<void> _openMedia(BuildContext context) async {
+    final StudioDownload d = download;
+    final File? file = _localFile;
+    final String ext = (d.metadata['ext'] as String? ?? '').toLowerCase();
+    if (file != null) {
+      if (isPdfPath(file.path)) {
+        await openPdfViewer(context, file: file, title: d.title);
+      } else {
+        await openMediaViewer(context, file: file, title: d.title);
+      }
+      return;
+    }
+    // §302: a Music / Video row whose playlist item is gone
+    // still plays what was recorded with it.
+    if (d.category == DownloadCategory.musicVideo) {
+      final String direct = d.metadata['direct_url'] as String? ?? '';
+      final String playable = direct.isNotEmpty ? direct : d.url;
+      if (playable.isNotEmpty) {
+        final bool video = d.metadata['media_kind'] == 'video';
+        await openMediaViewer(
+          context,
+          audioUrl: video ? null : playable,
+          videoUrl: video ? playable : null,
+          posterUrl: d.imageUrl.isEmpty ? null : d.imageUrl,
+          title: d.title,
+          caption: d.metadata['artist'] as String?,
+        );
+        return;
+      }
+    }
+    final String sample = d.metadata['sample_url'] as String? ?? '';
+    final String image = sample.isNotEmpty ? sample : d.imageUrl;
+    if (ext == 'pdf' && d.url.isNotEmpty) {
+      await openPdfViewer(context, url: d.url, title: d.title);
+    } else if (image.isNotEmpty) {
+      await openMediaViewer(context, imageUrl: image, title: d.title);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final StudioDownload d = download;
+    final String description = d.metadata['description'] as String? ?? '';
+    final Object? tags = d.metadata['tags'];
+    final Object? sources = d.metadata['sources'];
+    final String link = _originalLink;
+    final File? file = _localFile;
+    String pretty(Object? value) => switch (value) {
+      List() => value.join(', '),
+      Map() => value.entries.map((e) => '${e.key}: ${e.value}').join('\n'),
+      _ => '$value',
+    };
+    return _page(
+      context,
+      d.title,
+      ListView(
+        padding: defaultActionListPadding,
+        children: [
+          if (d.imageUrl.isNotEmpty ||
+              file != null ||
+              d.category == DownloadCategory.comics ||
+              d.category == DownloadCategory.musicVideo)
+            Card(
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => _openMedia(context),
+                child: AspectRatio(
+                  aspectRatio: 4 / 3,
+                  child: file != null && isPdfPath(file.path)
+                      ? const Icon(Icons.picture_as_pdf, size: 72)
+                      : d.imageUrl.isNotEmpty
+                      ? CachedNetworkImage(
+                          imageUrl: d.imageUrl,
+                          fit: BoxFit.contain,
+                          errorWidget: (_, _, _) =>
+                              const Icon(Icons.broken_image_outlined, size: 56),
+                        )
+                      : Icon(switch (d.category) {
+                          DownloadCategory.comics => Icons.auto_stories,
+                          DownloadCategory.musicVideo =>
+                            d.metadata['media_kind'] == 'video'
+                                ? Icons.play_circle_outline
+                                : Icons.library_music,
+                          _ => Icons.download_done,
+                        }, size: 56),
+                ),
+              ),
+            ),
+          const SizedBox(height: 12),
+          Text(d.title, style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 4),
+          Text(
+            [
+              d.category.label,
+              if (d.source.isNotEmpty) d.source,
+              if (d.metadata['status'] == 'queued') 'downloading…',
+              if (file != null) 'file on this device',
+              if (file == null &&
+                  (d.metadata['file_dir'] as String? ?? '').startsWith(
+                    'content://',
+                  ))
+                'file in your chosen download folder',
+            ].join(' • '),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          if (description.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(description),
+          ],
+          if (tags is Map && tags.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text('Tags', style: Theme.of(context).textTheme.titleMedium),
+            for (final MapEntry<dynamic, dynamic> group in tags.entries) ...[
+              const SizedBox(height: 8),
+              Text(
+                '${group.key}',
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final String tag in '${group.value}'.split(', '))
+                    if (tag.trim().isNotEmpty) Chip(label: Text(tag.trim())),
+                ],
+              ),
+            ],
+          ],
+          const SizedBox(height: 16),
+          for (final MapEntry<String, Object?> e in d.metadata.entries)
+            if (!_hiddenKeys.contains(e.key) &&
+                e.value != null &&
+                '${e.value}'.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: RichText(
+                  text: TextSpan(
+                    style: Theme.of(context).textTheme.bodyMedium,
+                    children: [
+                      TextSpan(
+                        text: '${e.key}: ',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      TextSpan(text: pretty(e.value)),
+                    ],
+                  ),
+                ),
+              ),
+          if (d.filePath.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: RichText(
+                text: TextSpan(
+                  style: Theme.of(context).textTheme.bodyMedium,
+                  children: [
+                    const TextSpan(
+                      text: 'file: ',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    TextSpan(text: d.filePath),
+                  ],
+                ),
+              ),
+            ),
+          if (link.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => openInlineLink(context, link),
+              icon: const Icon(Icons.open_in_new),
+              label: const Text('Original post'),
+            ),
+          ],
+          if (sources is List)
+            for (final Object? source in sources)
+              if ('$source'.startsWith('http'))
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: OutlinedButton.icon(
+                    onPressed: () => openInlineLink(context, '$source'),
+                    icon: const Icon(Icons.link),
+                    label: Text(
+                      '$source',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Downloads in every mode (task 5 section, task 10 fill):
-/// Posts/Wikis/Feeds/Fanfics/Characters, full info kept in
+/// Posts/Comics/Music-Video/Wikis/Feeds/Fanfics/Characters
+/// (§302), full info kept in
 /// the app, only the file on the phone when there is one,
 /// delete per item (its own file goes too). Opening it also
 /// syncs everything downloaded/imported before the wiring.
@@ -2819,11 +3086,66 @@ class _DownloadsPageState extends State<DownloadsPage> {
   }
 
   /// Opens the exact downloaded item in its own surface:
-  /// story, character, feed reader (offline copy), wiki
-  /// reader (stored blocks) or the post link.
+  /// story, character, comic reader, Playlist playback
+  /// (§302), feed reader (offline copy), wiki reader (stored
+  /// blocks) or — posts and anything whose local item is
+  /// gone — the downloaded file with its original metadata
+  /// (§300), never the foreign link.
   Future<void> _open(StudioDownload d) async {
     final NavigatorState navigator = Navigator.of(context);
     switch (d.category) {
+      case DownloadCategory.comics:
+        final String comicId = d.metadata['comic_id'] as String? ?? '';
+        final List<CreatorComic> comics = await CreatorComicsStore.all();
+        if (!mounted) return;
+        for (final CreatorComic comic in comics) {
+          if (comic.id == comicId) {
+            await navigator.push(
+              MaterialPageRoute<void>(
+                builder: (context) => CreatorComicReaderPage(comic: comic),
+              ),
+            );
+            return;
+          }
+        }
+      case DownloadCategory.musicVideo:
+        if (d.localId != null) {
+          final PlaylistRepository playlist = PlaylistRepository(
+            database: context.read<AppStorage>().sqlite,
+          );
+          final List<PlaylistItem> items = await playlist.allItems();
+          if (!mounted) return;
+          for (final PlaylistItem item in items) {
+            if (item.id != d.localId) continue;
+            // Same playback as Playlist (§247): direct media
+            // plays under the bottom bar; audio stays here,
+            // video/file also opens the viewer; an embed/link
+            // item opens the viewer on its page URL.
+            final bool direct = playPlaylistQueueItem(context, item);
+            if (direct && !item.isVideo) return;
+            if (item.sourceKind == PlaylistSourceKind.file) {
+              await openMediaViewer(
+                context,
+                file: File(item.filePath),
+                title: item.title,
+                caption: item.artist.isEmpty ? null : item.artist,
+              );
+            } else {
+              await openMediaViewer(
+                context,
+                audioUrl: item.isVideo ? null : item.playableUrl,
+                videoUrl: item.isVideo ? item.playableUrl : null,
+                posterUrl: item.thumbnailUrl.isEmpty ? null : item.thumbnailUrl,
+                title: item.title,
+                caption: [
+                  if (item.artist.isNotEmpty) item.artist,
+                  if (item.sourceHost.isNotEmpty) item.sourceHost,
+                ].join(' • '),
+              );
+            }
+            return;
+          }
+        }
       case DownloadCategory.fanfics:
         if (d.localId != null) {
           await navigator.push(
@@ -2898,17 +3220,16 @@ class _DownloadsPageState extends State<DownloadsPage> {
         break;
     }
     if (!mounted) return;
-    // §237: downloaded posts open their post page in the
-    // Gallery viewer; legacy rows stored a doubled-scheme
-    // `/posts/<id>` link that landed in the article reader.
-    final String link = d.category == DownloadCategory.posts
-        ? repairedDownloadPostLink(
-            postUrl: d.metadata['post_url'] as String? ?? '',
-            source: d.source,
-            postId: d.metadata['post_id'],
-          )
-        : d.metadata['post_url'] as String? ?? d.url;
-    if (link.isNotEmpty) await openInlineLink(context, link);
+    // §300: a download opens its own file + the original
+    // metadata stored with it, never the foreign link (a
+    // downloaded DeviantArt post landed on DeviantArt's 404).
+    // The original post link stays inside as an explicit
+    // button. This also covers rows whose local item is gone.
+    await navigator.push(
+      MaterialPageRoute<void>(
+        builder: (context) => DownloadDetailPage(download: d),
+      ),
+    );
   }
 
   /// Full info kept in the app, readable in place.
@@ -2919,7 +3240,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
       _ => '$value',
     };
     final List<(String, String)> rows = [
-      ('Category', d.category.name),
+      ('Category', d.category.label),
       if (d.source.isNotEmpty) ('Source', d.source),
       if (d.url.isNotEmpty) ('URL', d.url),
       if (d.filePath.isNotEmpty) ('File on phone', d.filePath),
@@ -2988,9 +3309,11 @@ class _DownloadsPageState extends State<DownloadsPage> {
                 for (final c in DownloadCategory.values)
                   (
                     value: c,
-                    label: c.name[0].toUpperCase() + c.name.substring(1),
+                    label: c.label,
                     icon: switch (c) {
                       DownloadCategory.posts => Icons.image_outlined,
+                      DownloadCategory.comics => Icons.auto_stories,
+                      DownloadCategory.musicVideo => Icons.library_music,
                       DownloadCategory.wikis => Icons.menu_book_outlined,
                       DownloadCategory.feeds => Icons.rss_feed,
                       DownloadCategory.fanfics => Icons.auto_stories_outlined,
@@ -3018,7 +3341,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                   return _empty(
                     Icons.download_outlined,
                     'No downloads yet',
-                    'Downloaded posts, wikis, feeds, fanfics and characters will live here.',
+                    'Downloaded posts, comics, music/video, wikis, feeds, fanfics and characters will live here.',
                   );
                 return GridView.builder(
                   padding: defaultActionListPadding,
@@ -3051,7 +3374,15 @@ class _DownloadsPageState extends State<DownloadsPage> {
                               onTap: () => _open(d),
                               onLongPress: () => _details(d),
                               child: image.isEmpty
-                                  ? const Icon(Icons.download, size: 48)
+                                  ? Icon(switch (d.category) {
+                                      DownloadCategory.comics =>
+                                        Icons.auto_stories,
+                                      DownloadCategory.musicVideo =>
+                                        d.metadata['media_kind'] == 'video'
+                                            ? Icons.play_circle_outline
+                                            : Icons.library_music,
+                                      _ => Icons.download,
+                                    }, size: 48)
                                   : CachedNetworkImage(
                                       imageUrl: image,
                                       fit: BoxFit.cover,
@@ -3070,7 +3401,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                             ),
                             subtitle: Text(
                               [
-                                d.category.name,
+                                d.category.label,
                                 if (d.source.isNotEmpty) d.source,
                                 if (d.metadata['status'] == 'queued')
                                   'downloading…',

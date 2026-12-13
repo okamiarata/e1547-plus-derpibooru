@@ -41,6 +41,7 @@ export 'manual_published.dart';
 export 'material.dart';
 export 'medium.dart';
 export 'note.dart';
+export 'offline_feed.dart';
 export 'playlist.dart';
 export 'overdue.dart';
 export 'post_link.dart';

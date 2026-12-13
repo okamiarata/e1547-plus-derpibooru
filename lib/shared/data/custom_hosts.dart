@@ -211,8 +211,10 @@ CustomHostSource? customHostGallerySourceForHost(String input) {
       name: spec.name,
       host: spec.host,
       baseUrl: spec.baseUrl,
-      signInMethod: 'Guest (JSON gallery spec from Dev Tools)',
-      websiteSession: false,
+      signInMethod: spec.hasLikes
+          ? 'Website session (optional, for likes)'
+          : 'Guest (JSON gallery spec from Dev Tools)',
+      websiteSession: spec.hasLikes,
       defaultRating: spec.defaultRating,
     );
   }
@@ -221,6 +223,13 @@ CustomHostSource? customHostGallerySourceForHost(String input) {
 
 bool isCustomHostGalleryHost(String input) =>
     customHostGallerySourceForHost(input) != null;
+
+/// §278: a user JSON gallery that declared a like
+/// endpoint is the one Custom Host that is not read-only
+/// for the heart; everything else stays read-only.
+bool jsonGalleryLikesEnabled(String input) =>
+    JsonGallerySpecs.instance.forHost(bareCustomHostName(input))?.hasLikes ??
+    false;
 
 bool isCustomHostWebsiteSessionHost(String input) =>
     bareCustomHostName(input) == 'tailspace.com' ||
@@ -603,31 +612,54 @@ CustomHostLink? parseCustomHostLink(String link) {
         source.host,
       );
       if (spec == null) return null;
-      // §263: listing search/category links (?q= / ?filter=,
-      // the artwork + commissions pattern) open Gallery
-      // search, with or without a declared listing URL.
-      final String q =
-          (uri.queryParameters['q'] ??
-                  uri.queryParameters['search'] ??
-                  uri.queryParameters['query'] ??
-                  '')
-              .trim();
-      final String filter =
-          (uri.queryParameters['filter'] ??
-                  uri.queryParameters['tag'] ??
-                  uri.queryParameters['category'] ??
-                  '')
-              .trim();
-      final bool listing = spec.sections.any((section) {
+      // §263/§276: listing links open Gallery search:
+      // ?q= search, ?filter= category, ?tag= tag and
+      // ?artist= artist (detail posts use ?id= below).
+      // Declared section parameter names win; canonical
+      // aliases stay as fallback for older specs.
+      String valueFor(List<String> names) {
+        for (final String name in names) {
+          final String value = (uri.queryParameters[name] ?? '').trim();
+          if (value.isNotEmpty) return value;
+        }
+        return '';
+      }
+
+      final JsonGallerySection? listingSection = spec.sections.where((section) {
         final Uri? declared = Uri.tryParse(section.listingUrl);
         return declared != null && declared.path == uri.path;
-      });
-      if ((q.isNotEmpty || filter.isNotEmpty) &&
+      }).firstOrNull;
+      final JsonGallerySection params =
+          listingSection ??
+          (spec.sections.isEmpty
+              ? const JsonGallerySection(
+                  label: '',
+                  jsonUrl: '',
+                  detailTemplate: '',
+                )
+              : spec.sections.first);
+      final String q = valueFor([params.searchParam, 'q', 'search', 'query']);
+      final String filter = valueFor([
+        params.filterParam,
+        'filter',
+        'category',
+      ]);
+      final String tag = valueFor([params.tagParam, 'tag']);
+      final String artist = valueFor([params.artistParam, 'artist']);
+      final bool listing = listingSection != null;
+      if ((q.isNotEmpty ||
+              filter.isNotEmpty ||
+              tag.isNotEmpty ||
+              artist.isNotEmpty) &&
           (listing || uri.path.endsWith('.html'))) {
         final List<String> terms = [
           if (q.isNotEmpty) q,
           if (filter.isNotEmpty && filter.toLowerCase() != 'all')
             'category:${customHostNormalizeTag(filter)}',
+          if (tag.isNotEmpty && tag.toLowerCase() != 'all')
+            customHostNormalizeTag(tag),
+          if (artist.isNotEmpty && artist.toLowerCase() != 'all')
+            'artist:${customHostNormalizeTag(artist)}',
         ];
         if (terms.isNotEmpty) {
           return CustomHostLink(
@@ -931,6 +963,8 @@ String customHostTagSearchTag(String category, String tag) =>
       'fursuiter' => 'fursuiter:$tag',
       'event' => 'event:$tag',
       'species' => 'species:$tag',
+      'category' => 'category:$tag',
+      'technique' => 'technique:$tag',
       _ => tag,
     };
 

@@ -1498,6 +1498,13 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
         ],
       ),
       drawer: const RouterDrawer(),
+      // §303: Comics (Creator and Fiction) also gets the
+      // FAB + the other Creator sections have.
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => _create(context),
+        tooltip: 'New comic',
+        child: const Icon(Icons.add),
+      ),
       body: ValueListenableBuilder<int>(
         valueListenable: CreatorComicsStore.version,
         builder: (context, _, _) => FutureBuilder<List<CreatorComic>>(

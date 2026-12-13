@@ -496,16 +496,8 @@ class IdentitySwitcherSheet extends StatelessWidget {
   /// pages after the sheet itself is closed.
   final BuildContext parentContext;
 
-  void _togglePin(Settings settings, int id) {
-    final List<String> pins = List.of(settings.pinnedIdentities.value);
-    final String key = id.toString();
-    if (pins.contains(key)) {
-      pins.remove(key);
-    } else {
-      pins.add(key);
-    }
-    settings.pinnedIdentities.value = pins;
-  }
+  void _togglePin(Settings settings, int id) =>
+      settings.toggleIdentityPinned(id);
 
   @override
   Widget build(BuildContext context) {
@@ -559,11 +551,12 @@ class IdentitySwitcherSheet extends StatelessWidget {
     );
   }
 
-  /// Same category order as Manage accounts (Okami
-  /// 2026-12-12): Furry, Brony, Commissions / Shop,
-  /// Characters, General; pinned first inside each category,
-  /// then alphabetical by source/user. AI sources and Pixiv
-  /// R-18 stay hidden while their switches are off.
+  /// §273: a Pinned section above everything (pin order),
+  /// then the same category order as Manage accounts
+  /// (Okami 2026-12-12): Furry, Brony, Commissions / Shop,
+  /// Characters, General. Pinned sources are not repeated
+  /// in their category. AI sources and Pixiv R-18 stay
+  /// hidden while their switches are off.
   List<Widget> _groupedTiles(
     BuildContext context,
     Settings settings,
@@ -578,29 +571,28 @@ class IdentitySwitcherSheet extends StatelessWidget {
                   !settings.hideNsfwPublished.value),
         )
         .toList();
-    final grouped = groupIdentitiesByCategory(visible);
+    final List<Identity> pinned = [
+      for (final String id in settings.pinnedIdentities.value)
+        ...visible.where((identity) => identity.id.toString() == id),
+    ];
+    final grouped = groupIdentitiesByCategory([
+      for (final Identity identity in visible)
+        if (!pins.contains(identity.id.toString())) identity,
+    ]);
     return [
+      if (pinned.isNotEmpty) ...[
+        const SourceMenuSection('Pinned'),
+        for (final Identity identity in pinned)
+          _tile(context, settings, pins, identity),
+      ],
       for (final MapEntry(key: category, value: hosts) in grouped.entries) ...[
         SourceMenuSection(category.label),
-        for (final Identity identity in _pinnedFirst([
+        for (final Identity identity in [
           for (final group in hosts.values) ...group,
-        ], pins))
+        ])
           _tile(context, settings, pins, identity),
       ],
     ];
-  }
-
-  List<Identity> _pinnedFirst(List<Identity> identities, Set<String> pins) {
-    final List<Identity> pinned = [];
-    final List<Identity> rest = [];
-    for (final Identity identity in identities) {
-      if (pins.contains(identity.id.toString())) {
-        pinned.add(identity);
-      } else {
-        rest.add(identity);
-      }
-    }
-    return [...pinned, ...rest];
   }
 
   Widget _tile(
@@ -638,7 +630,7 @@ class IdentitySwitcherSheet extends StatelessWidget {
       selected: selected,
       trailing: IconButton(
         icon: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined),
-        tooltip: pinned ? 'Unpin source' : 'Pin source',
+        tooltip: pinned ? 'Unpin' : 'Pin at top',
         onPressed: () => _togglePin(settings, identity.id),
       ),
       onTap: () {

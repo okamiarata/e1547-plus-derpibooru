@@ -46,6 +46,18 @@ bool _visibleInFeeds(BuildContext context) =>
 /// shows the Characters/Stories change log, and feeds has its
 /// own Timeline entry below New Submissions
 /// (`/feeds/timeline`, every source's subscriptions as text).
+/// §270: who Profile opens for. A Dev Tools JSON gallery
+/// is guest-only, but its spec can declare which artist in
+/// the JSON is the owner; Profile then belongs to that
+/// artist (only their content) even without a username.
+String? _profileName(BuildContext context) {
+  final Identity identity = context.watch<IdentityClient>().identity;
+  final String owner =
+      JsonGallerySpecs.instance.forHost(identity.host)?.profileArtist ?? '';
+  if (owner.isNotEmpty) return owner;
+  return identity.username;
+}
+
 bool _visibleInViewerCreatorOrCharacters(BuildContext context) {
   final DrawerMode mode = _drawerMode(context);
   return mode == DrawerMode.viewer ||
@@ -194,14 +206,13 @@ final List<RouterDrawerDestination> rootDestintations = [
     // Same page the drawer header avatar opens
     // (CurrentIdentityTile): the current user's profile. Hidden
     // for guests, exactly like the avatar tap is disabled without
-    // a username (round 24, Okami's request).
-    builder: (context) =>
-        UserLoadingPage.name(context.read<IdentityClient>().identity.username!),
+    // a username (round 24, Okami's request) — except a JSON
+    // gallery spec that declares its owner artist (§270).
+    builder: (context) => UserLoadingPage.name(_profileName(context)!),
     unique: true,
     group: _drawerSearchGroup,
     visible: (context) =>
-        _visibleInViewer(context) &&
-        context.watch<IdentityClient>().identity.username != null,
+        _visibleInViewer(context) && _profileName(context) != null,
   ),
   NamedRouterDrawerDestination(
     path: '/favorites',

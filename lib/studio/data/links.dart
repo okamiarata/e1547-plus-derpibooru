@@ -10,6 +10,7 @@ import 'package:e1547/shared/data/furpic.dart';
 import 'package:e1547/shared/data/fursuitdb.dart';
 import 'package:e1547/shared/data/inkbunny.dart';
 import 'package:e1547/shared/data/itaku.dart';
+import 'package:e1547/shared/data/komga.dart';
 import 'package:e1547/shared/data/rule34.dart';
 import 'package:e1547/shared/data/pixiv.dart';
 import 'package:e1547/shared/data/reddit.dart';
@@ -548,6 +549,11 @@ String postPageUrl({required Post post, required String host}) {
       if (link != null && link.kind == 'gallery') return source.trim();
     }
     return manualPublishedUrl(host: host, postId: post.id);
+  }
+  // §289 Komga: the book URL on the user's own server.
+  registerKomgaBase(host);
+  for (final String source in post.sources) {
+    if (parseKomgaLink(source) != null) return source.trim();
   }
   if (isItakuHost(host)) {
     for (final String source in post.sources) {

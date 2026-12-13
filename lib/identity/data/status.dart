@@ -121,6 +121,18 @@ IdentityStatus identityStatus(Identity identity) {
         ? IdentityStatus.ok
         : IdentityStatus.warning;
   }
+  if (isKomgaIdentity(identity.headers)) {
+    // No guest mode: complete only with the own API key.
+    return (komgaApiKey(identity.headers)?.isNotEmpty ?? false)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
+  }
+  if (isItakuHost(identity.host)) {
+    if (identity.username == null) return IdentityStatus.ok;
+    return hasItakuSession(identity.headers)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
+  }
   if (isWildDreamHost(identity.host)) {
     // WildDream has both modes: guest is a complete setup
     // (public reads), signed-in is complete while its

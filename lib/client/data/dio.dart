@@ -54,11 +54,25 @@ Dio createDefaultDio(
     // base Cookie header leaking to FxTwitter.
     headers.remove(HttpHeaders.cookieHeader);
   }
-  if (isInkbunnyHost(identity.host) || isItakuHost(identity.host)) {
+  if (isInkbunnyHost(identity.host)) {
     // Guest API only: no website cookie is captured or sent.
     headers.remove(HttpHeaders.cookieHeader);
   }
   headers.remove(rule34ApiKeyHeader);
+  // Komga (§289): marker + API key are per-identity config,
+  // never base headers; the key rides only as X-API-Key to
+  // the exact server (API + registered media headers).
+  headers.remove(komgaSourceHeader);
+  headers.remove(komgaApiKeyHeader);
+  if (isKomgaIdentity(identity.headers)) {
+    headers.remove(HttpHeaders.authorizationHeader);
+    headers.remove(HttpHeaders.cookieHeader);
+    registerKomgaBase(identity.host);
+    registerMediaApiKeyHeaders(
+      normalizeKomgaServerUrl(identity.host) ?? identity.host,
+      apiKey: komgaApiKey(identity.headers),
+    );
+  }
   headers.remove(weasylApiKeyHeader);
   headers.remove(inkbunnyApiKeyHeader);
   if (isWeasylHost(identity.host)) {
@@ -326,6 +340,49 @@ Dio createDefaultDio(
           options.headers.remove(HttpHeaders.authorizationHeader);
           options.headers.remove(customHostWebStorageSessionHeader);
           if (!wildDreamSessionCookieAllowed(options.uri.host)) {
+            options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          handler.next(options);
+        },
+      ),
+    );
+  }
+  if (isKomgaIdentity(identity.headers)) {
+    // §289: X-API-Key only under the exact server base.
+    final Uri baseUri = Uri.parse(
+      normalizeKomgaServerUrl(identity.host) ?? identity.host,
+    );
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          final Uri uri = options.uri;
+          final bool underBase =
+              uri.scheme == baseUri.scheme &&
+              uri.host.toLowerCase() == baseUri.host &&
+              (uri.hasPort ? uri.port : null) ==
+                  (baseUri.hasPort ? baseUri.port : null) &&
+              (baseUri.path.isEmpty ||
+                  uri.path == baseUri.path ||
+                  uri.path.startsWith('${baseUri.path}/'));
+          if (!underBase) {
+            options.headers.remove('X-API-Key');
+            options.headers.remove(HttpHeaders.authorizationHeader);
+            options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          handler.next(options);
+        },
+      ),
+    );
+  }
+  if (isItakuHost(identity.host)) {
+    // §287: Itaku website session only to itaku.ee/www.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          options.headers.remove(HttpHeaders.authorizationHeader);
+          options.headers.remove(customHostWebStorageSessionHeader);
+          final String host = options.uri.host.toLowerCase();
+          if (host != 'itaku.ee' && host != 'www.itaku.ee') {
             options.headers.remove(HttpHeaders.cookieHeader);
           }
           handler.next(options);

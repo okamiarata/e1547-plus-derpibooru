@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -322,12 +323,231 @@ class _AttachmentSectionState extends State<AttachmentSection> {
       );
       return;
     }
+    if (isPdfPath(attachment.path)) {
+      await openPdfViewer(
+        context,
+        file: File(attachment.path),
+        title: attachment.name,
+      );
+      return;
+    }
     final OpenResult result = await OpenFilex.open(attachment.path);
     if (result.type != ResultType.done && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Could not open file: ${result.message}')),
       );
     }
+  }
+
+  static const Set<String> _imageExts = {
+    'jpg',
+    'jpeg',
+    'png',
+    'gif',
+    'webp',
+    'bmp',
+    'avif',
+  };
+  static const Set<String> _videoExts = {
+    'mp4',
+    'webm',
+    'mov',
+    'm4v',
+    'mkv',
+    'avi',
+  };
+  static const Set<String> _audioExts = {
+    'mp3',
+    'ogg',
+    'oga',
+    'opus',
+    'wav',
+    'flac',
+    'm4a',
+    'aac',
+  };
+  static const Set<String> _textExts = {
+    'txt',
+    'md',
+    'json',
+    'csv',
+    'log',
+    'xml',
+    'html',
+    'htm',
+    'yaml',
+    'yml',
+    'ini',
+    'srt',
+  };
+
+  /// Tap opens media in the shared Gallery viewer; documents
+  /// and other files keep the external opener (§282).
+  Future<void> _openPreview(StudioAttachment a) async {
+    if (!a.exists) {
+      await _open(a);
+      return;
+    }
+    final String ext = a.extension;
+    if (_imageExts.contains(ext) ||
+        _videoExts.contains(ext) ||
+        _audioExts.contains(ext)) {
+      await openMediaViewer(context, file: File(a.path), title: a.name);
+      return;
+    }
+    await _open(a);
+  }
+
+  String _textSnippet(StudioAttachment a) {
+    try {
+      final RandomAccessFile raf = File(a.path).openSync();
+      try {
+        final List<int> bytes = raf.readSync(2048);
+        return utf8.decode(bytes, allowMalformed: true).trim();
+      } finally {
+        raf.closeSync();
+      }
+    } on Object {
+      return '';
+    }
+  }
+
+  Widget _attachmentPreview(StudioAttachment a) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    if (!a.exists) {
+      return ColoredBox(
+        color: colors.surfaceContainerHighest,
+        child: const Center(child: Icon(Icons.broken_image_outlined, size: 44)),
+      );
+    }
+    final String ext = a.extension;
+    if (_imageExts.contains(ext)) {
+      return Image.file(
+        File(a.path),
+        fit: BoxFit.cover,
+        cacheWidth: 480,
+        errorBuilder: (context, error, stackTrace) => ColoredBox(
+          color: colors.surfaceContainerHighest,
+          child: const Center(
+            child: Icon(Icons.image_not_supported_outlined, size: 44),
+          ),
+        ),
+      );
+    }
+    if (_textExts.contains(ext)) {
+      final String snippet = _textSnippet(a);
+      if (snippet.isNotEmpty) {
+        return ColoredBox(
+          color: colors.surfaceContainerHighest,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Text(
+              snippet,
+              maxLines: 7,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 11, height: 1.25),
+            ),
+          ),
+        );
+      }
+    }
+    final IconData icon = _videoExts.contains(ext)
+        ? Icons.play_circle_outline
+        : _audioExts.contains(ext)
+        ? Icons.music_note
+        : ext == 'pdf' || ext == 'epub'
+        ? Icons.menu_book_outlined
+        : _textExts.contains(ext)
+        ? Icons.description_outlined
+        : Icons.insert_drive_file_outlined;
+    return ColoredBox(
+      color: colors.surfaceContainerHighest,
+      child: Center(child: Icon(icon, size: 52)),
+    );
+  }
+
+  Widget _attachmentTile(StudioAttachment a) {
+    final String meta = [
+      if (!a.exists) 'Missing file',
+      if (a.mode == AttachmentMode.copied) 'Copy in app' else 'Linked original',
+      if (_sizeLabel(a.sizeBytes).isNotEmpty) _sizeLabel(a.sizeBytes),
+    ].join(' · ');
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      margin: EdgeInsets.zero,
+      child: InkWell(
+        onTap: () => _openPreview(a),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _attachmentPreview(a),
+                  if (a.extension.isNotEmpty)
+                    Positioned(
+                      left: 6,
+                      bottom: 6,
+                      child: Chip(
+                        label: Text(a.extension.toUpperCase()),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 2, 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          a.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          meta,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: 'Attachment actions',
+                    onSelected: (action) {
+                      switch (action) {
+                        case 'open':
+                          _openPreview(a);
+                        case 'relink':
+                          _relink(a);
+                        case 'remove':
+                          _remove(a);
+                      }
+                    },
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(value: 'open', child: Text('Open')),
+                      PopupMenuItem(value: 'relink', child: Text('Relink…')),
+                      PopupMenuItem(value: 'remove', child: Text('Remove')),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   String _sizeLabel(int bytes) {
@@ -365,59 +585,30 @@ class _AttachmentSectionState extends State<AttachmentSection> {
             if (items.isEmpty) {
               return const Text('No files attached yet.');
             }
-            return Column(
-              children: [
-                for (final StudioAttachment a in items)
-                  Card(
-                    child: ListTile(
-                      leading: Icon(
-                        a.exists
-                            ? Icons.attach_file
-                            : Icons.broken_image_outlined,
-                      ),
-                      title: Text(
-                        a.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        [
-                          if (!a.exists) 'Missing file',
-                          a.mode == AttachmentMode.copied
-                              ? 'Copy in app'
-                              : 'Linked original',
-                          if (_sizeLabel(a.sizeBytes).isNotEmpty)
-                            _sizeLabel(a.sizeBytes),
-                          a.path,
-                        ].join(' · '),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      onTap: () => _open(a),
-                      trailing: PopupMenuButton<String>(
-                        tooltip: 'Attachment actions',
-                        onSelected: (action) {
-                          switch (action) {
-                            case 'open':
-                              _open(a);
-                            case 'relink':
-                              _relink(a);
-                            case 'remove':
-                              _remove(a);
-                          }
-                        },
-                        itemBuilder: (context) => const [
-                          PopupMenuItem(value: 'open', child: Text('Open')),
-                          PopupMenuItem(
-                            value: 'relink',
-                            child: Text('Relink…'),
-                          ),
-                          PopupMenuItem(value: 'remove', child: Text('Remove')),
-                        ],
-                      ),
-                    ),
+            // §282 (Okami 2026-12-13): attachments are content,
+            // not a list — grid tiles with a real preview
+            // (image thumbnail, text snippet, type icon).
+            return LayoutBuilder(
+              builder: (context, constraints) {
+                final int columns = constraints.maxWidth > 720
+                    ? 4
+                    : constraints.maxWidth > 460
+                    ? 3
+                    : 2;
+                return GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                    mainAxisExtent: 216,
                   ),
-              ],
+                  itemCount: items.length,
+                  itemBuilder: (context, index) =>
+                      _attachmentTile(items[index]),
+                );
+              },
             );
           },
         ),

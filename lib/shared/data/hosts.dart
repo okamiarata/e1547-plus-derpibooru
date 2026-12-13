@@ -122,8 +122,8 @@ const Set<String> faviconHosts = {
   'furtrack.com',
   // Built-in wikis (Okami, 2026-12-12 §163): a linked wiki
   // shows its real icon, never the generic globe. WikiFur
-  // could not be bundled (403 from the VM); the linked-wiki
-  // chip loads its favicon from the site instead.
+  // and Fanlore could not be bundled; SiteFavicon loads
+  // their favicon from the site instead (§296).
   'wikipedia.org',
   'equestripedia.org',
   'urbandictionary.com',

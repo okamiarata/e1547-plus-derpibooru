@@ -86,9 +86,49 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     );
     Identity? savedIdentity;
     try {
-      if (isAnthroArtHost(host) ||
+      if (widget.extraHeaders?[komgaSourceHeader] == 'komga' ||
+          isKomgaIdentity(headers)) {
+        // Komga self-hosted (§289): prove server + own API
+        // key before saving; username from the key when the
+        // field stayed empty. No password, no guest.
+        final String? base = normalizeKomgaServerUrl(host);
+        if (base == null) {
+          throw KomgaException(komgaServerUrlError(host));
+        }
+        host = base;
+        String? key = apikey?.trim();
+        if (key == null ||
+            key.isEmpty ||
+            key == OmittedPasswordTextInputFormatter.passwordOmitted) {
+          key = komgaApiKey(headers);
+        }
+        if (key == null || key.isEmpty) {
+          throw const KomgaException(
+            'Enter your Komga API key (Komga → Account → '
+            'API keys).',
+          );
+        }
+        final String? me = await komgaMe(
+          Dio(
+            BaseOptions(
+              connectTimeout: const Duration(seconds: 20),
+              sendTimeout: const Duration(seconds: 20),
+              receiveTimeout: const Duration(seconds: 20),
+            ),
+          ),
+          base: base,
+          apiKey: key,
+        );
+        username = (username?.trim().isNotEmpty ?? false)
+            ? username!.trim()
+            : (me ?? identity?.username ?? 'Komga');
+        headers.remove(HttpHeaders.authorizationHeader);
+        headers.remove(HttpHeaders.cookieHeader);
+        headers.remove(philomenaApiKeyHeader);
+        headers[komgaSourceHeader] = 'komga';
+        headers[komgaApiKeyHeader] = key;
+      } else if (isAnthroArtHost(host) ||
           isInkbunnyHost(host) ||
-          isItakuHost(host) ||
           isFursuitDbHost(host) ||
           isFurPicHost(host)) {
         // Guest-only sources: no username, no API key, and no
@@ -98,6 +138,7 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
         headers.remove(philomenaApiKeyHeader);
       } else if (isCustomHostWebsiteSessionHost(host) ||
           isFListHost(host) ||
+          isItakuHost(host) ||
           isWildDreamHost(host)) {
         // Optional website session: keep stored cookies while
         // signed in, drop stale auth/API-key headers, and let
@@ -331,6 +372,10 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
       }
       await navigator.maybePop();
       widget.onError?.call(reason);
+      return;
+    } on KomgaException catch (e) {
+      await navigator.maybePop();
+      widget.onError?.call(e.message);
       return;
     } on SoFurryException catch (e) {
       await navigator.maybePop();

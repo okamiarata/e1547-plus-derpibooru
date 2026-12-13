@@ -1,0 +1,47 @@
+[
+  {
+    "id": "placeholder-artwork",
+    "title": "Placeholder artwork title",
+    "artist": {
+      "name": "Placeholder Artist",
+      "avatar": "https://example.com/images/placeholder-avatar.jpg"
+    },
+    "category": "Placeholder category",
+    "year": "2026",
+    "thumbnail": "https://example.com/images/placeholder-thumb.jpg",
+    "image": "https://example.com/images/placeholder.jpg",
+    "description": "Placeholder description of the artwork.",
+    "tags": [
+      "placeholder_tag",
+      "another_tag"
+    ],
+    "techniques": [
+      "Digital"
+    ],
+    "likes": 0,
+    "liked": false,
+    "images": [
+      {
+        "src": "https://example.com/images/placeholder-2.jpg",
+        "alt": "Placeholder second image of the artwork.",
+        "thumbnail": "https://example.com/images/placeholder-2-thumb.jpg"
+      }
+    ]
+  },
+  {
+    "id": "placeholder-adult-artwork",
+    "title": "Placeholder adult artwork (note the nsfw tag)",
+    "category": "Placeholder category",
+    "year": "2026",
+    "thumbnail": "https://example.com/images/placeholder-thumb.jpg",
+    "image": "https://example.com/images/placeholder.jpg",
+    "description": "Adult items carry the nsfw tag; the rest are safe.",
+    "tags": [
+      "placeholder_tag",
+      "nsfw"
+    ],
+    "techniques": [
+      "Digital"
+    ]
+  }
+]

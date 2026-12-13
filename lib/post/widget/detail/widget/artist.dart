@@ -1,4 +1,9 @@
+import 'dart:io';
+
 import 'package:e1547/client/client.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
@@ -150,10 +155,117 @@ class ArtistDisplay extends StatelessWidget {
   final Post post;
 }
 
-class ArtistName extends StatelessWidget {
+class ArtistName extends StatefulWidget {
   const ArtistName({super.key, required this.post});
 
   final Post post;
+
+  @override
+  State<ArtistName> createState() => _ArtistNameState();
+}
+
+class _ArtistNameState extends State<ArtistName> {
+  Post get post => widget.post;
+
+  /// §279: when the JSON carries no profile image, let the
+  /// user set one by file or URL for Profile (local only).
+  Future<void> _setProfileImage(String host, String username) async {
+    final TextEditingController urlController = TextEditingController();
+    final String? choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Profile image for $username'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'This JSON carries no profile image. Choose a '
+              'file or paste an image URL; it is kept on this '
+              'device and shown on Profile.',
+            ),
+            TextField(
+              controller: urlController,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(
+                labelText: 'Image URL',
+                hintText: 'https://example.com/avatar.jpg',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (hasAuthorAvatarOverride(host: host, username: username))
+            TextButton(
+              onPressed: () => Navigator.of(context).pop('remove'),
+              child: const Text('Remove'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop('file'),
+            child: const Text('Choose file'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop('url'),
+            child: const Text('Use URL'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    try {
+      if (choice == 'remove') {
+        await setAuthorAvatarOverride(
+          host: host,
+          username: username,
+          avatarUrl: null,
+        );
+      } else if (choice == 'url') {
+        final String url = urlController.text.trim();
+        final Uri? uri = Uri.tryParse(url);
+        if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+          throw const FormatException('Image URL must be https.');
+        }
+        await setAuthorAvatarOverride(
+          host: host,
+          username: username,
+          avatarUrl: url,
+        );
+      } else {
+        final FilePickerResult? result = await FilePicker.platform.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'],
+        );
+        final String? path = result?.files.single.path;
+        if (path == null) return;
+        final Directory dir = Directory(
+          p.join(
+            (await getApplicationSupportDirectory()).path,
+            'artist_avatars',
+          ),
+        );
+        await dir.create(recursive: true);
+        final String dest = p.join(
+          dir.path,
+          '${host}_${username}${p.extension(path)}'.replaceAll(
+            RegExp(r'[^A-Za-z0-9_.-]'),
+            '_',
+          ),
+        );
+        await File(path).copy(dest);
+        await setAuthorAvatarOverride(
+          host: host,
+          username: username,
+          avatarUrl: Uri.file(dest).toString(),
+        );
+      }
+      if (mounted) setState(() {});
+    } on Object catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -221,7 +333,8 @@ class ArtistName extends StatelessWidget {
           ? soFurryAvatarForHandle(post.uploaderName)
           : isTailspaceHost(host)
           ? tailspaceAvatarForArtist(post.uploaderName)
-          : null;
+          // §279: JSON/spec/override profile image.
+          : authorAvatarFor(host: host, username: post.uploaderName);
       final Widget row = Padding(
         padding: const EdgeInsets.all(4),
         child: Row(
@@ -232,14 +345,23 @@ class ArtistName extends StatelessWidget {
               child: avatarUrl == null
                   ? const Icon(Icons.account_circle)
                   : ClipOval(
-                      child: Image.network(
-                        avatarUrl,
-                        width: 24,
-                        height: 24,
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stack) =>
-                            const Icon(Icons.account_circle),
-                      ),
+                      child: avatarUrl.startsWith('file://')
+                          ? Image.file(
+                              File(Uri.parse(avatarUrl).toFilePath()),
+                              width: 24,
+                              height: 24,
+                              fit: BoxFit.cover,
+                              errorBuilder: (context, error, stack) =>
+                                  const Icon(Icons.account_circle),
+                            )
+                          : Image.network(
+                              avatarUrl,
+                              width: 24,
+                              height: 24,
+                              fit: BoxFit.cover,
+                              errorBuilder: (context, error, stack) =>
+                                  const Icon(Icons.account_circle),
+                            ),
                     ),
             ),
             Flexible(
@@ -249,6 +371,15 @@ class ArtistName extends StatelessWidget {
                 style: const TextStyle(fontSize: 14),
               ),
             ),
+            // §279: no profile image in the JSON -> offer
+            // file/URL for Profile, right in the artist row.
+            if (isCustomHostGalleryHost(host) &&
+                (post.uploaderName ?? '').isNotEmpty)
+              IconButton(
+                icon: const Icon(Icons.add_a_photo_outlined, size: 18),
+                tooltip: 'Set profile image (file or URL)',
+                onPressed: () => _setProfileImage(host, post.uploaderName!),
+              ),
           ],
         ),
       );

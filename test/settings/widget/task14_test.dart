@@ -138,25 +138,36 @@ void main() {
       expect(htmlReport, contains('Detail parser:'));
     });
 
-    testWidgets('guide sections expand with requirements', (tester) async {
+    testWidgets('requirements live in How to use, Dev Tools links', (
+      tester,
+    ) async {
       final Settings settings = await settingsWith({});
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: ListView(children: [DevToolsSettings(settings: settings)]),
+        Provider<Settings>.value(
+          value: settings,
+          child: MaterialApp(
+            home: Scaffold(
+              body: ListView(children: [DevToolsSettings(settings: settings)]),
+            ),
           ),
         ),
       );
       expect(find.text('Check a host or link'), findsOneWidget);
-      expect(find.text('Make your pages importable by link'), findsOneWidget);
-      expect(find.text('Experiment with the app'), findsOneWidget);
+      // §266: no requirement sections in Dev Tools anymore.
+      expect(find.text('Requirements every Custom Host obeys'), findsNothing);
+      expect(find.text('Gallery adapter'), findsNothing);
+      expect(find.text('Make your pages importable by link'), findsNothing);
+      expect(find.text('Experiment with the app'), findsNothing);
       expect(find.text('Test a feed URL'), findsOneWidget);
       expect(find.text('HTML tester source'), findsOneWidget);
       expect(find.text('Copy adapter spec template'), findsOneWidget);
-      await tester.tap(find.text('Gallery adapter'));
+      // The link opens How to use at the requirements section.
+      await tester.tap(find.text('See full requirements here'));
       await tester.pumpAndSettle();
+      expect(find.text('How to use?'), findsOneWidget);
+      expect(find.text('Requirements every Custom Host obeys'), findsOneWidget);
+      expect(find.text('Gallery adapter'), findsOneWidget);
       expect(find.textContaining('Registry entry'), findsOneWidget);
-      expect(find.textContaining('Session proof'), findsOneWidget);
     });
 
     testWidgets('Spanish strings follow the language setting', (tester) async {

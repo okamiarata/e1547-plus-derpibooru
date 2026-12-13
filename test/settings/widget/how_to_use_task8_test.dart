@@ -102,6 +102,18 @@ void main() {
       expect(titles, contains('Custom Hosts (limited compatibility)'));
       expect(titles, contains('Shared links'));
       expect(titles, contains('Dev Tools'));
+      // §266: full requirements moved here from Dev Tools.
+      for (final String title in [
+        'Requirements every Custom Host obeys',
+        'Gallery adapter',
+        'Make your pages importable by link',
+        'Feeds source',
+        'Experiment with the app',
+        'Fiction source',
+        'Creator source',
+      ]) {
+        expect(titles, contains(title));
+      }
       // Honest limits, in the text itself.
       final String all = howToUseSections.expand((s) => s.bulletsEn).join('\n');
       expect(all, contains('Enable custom hosts'));
@@ -110,9 +122,12 @@ void main() {
       expect(all, contains('Abrir post'));
       expect(all, contains('invalid-link notice'));
       expect(all, contains('Settings > Dev Tools'));
+      expect(all, contains('Registry entry'));
+      expect(all, contains('Session proof'));
       expect(all, contains('JSON gallery builder'));
       expect(all, contains('?q= and ?filter='));
-      expect(all, contains('journal2.html'));
+      expect(all, contains('journal.html'));
+      expect(all, isNot(contains('journal2.html')));
       expect(all, contains('journal_entry.html?id='));
       final String allEs = howToUseSections
           .expand((s) => s.bulletsEs)

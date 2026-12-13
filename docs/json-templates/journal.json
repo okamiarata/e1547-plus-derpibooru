@@ -1,0 +1,25 @@
+[
+  {
+    "id": "placeholder-entry",
+    "title": "Placeholder journal entry",
+    "date": "2026-01-01",
+    "description": "Placeholder summary shown on the feed card.",
+    "cover": "https://example.com/images/placeholder-cover.jpg",
+    "tags": [
+      "placeholder_tag"
+    ],
+    "blocks": [
+      {
+        "type": "text",
+        "text": "Placeholder paragraph of the entry."
+      },
+      {
+        "type": "image",
+        "url": "https://example.com/images/placeholder.jpg",
+        "caption": "Placeholder caption"
+      }
+    ],
+    "draft": false,
+    "nsfw": false
+  }
+]

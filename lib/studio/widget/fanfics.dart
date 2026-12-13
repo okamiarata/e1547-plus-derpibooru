@@ -951,6 +951,9 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
   @override
   void initState() {
     super.initState();
+    JsonSourceSpecs.instance.load().then((_) {
+      if (mounted) setState(() {});
+    });
     if (widget.initialQuery.trim().isNotEmpty &&
         !isFanficImportInput(widget.initialQuery)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -978,18 +981,114 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
     super.dispose();
   }
 
-  Set<String> get _searchSources => _sourceFilter == null
-      ? const {
-          fimfictionSource,
-          deviantArtSource,
-          soFurrySource,
-          furAffinitySource,
-          wildDreamSource,
-          furrySearchEngineSource,
-          mlpFictionsSource,
-          ao3Source,
-        }
-      : {_sourceFilter!};
+  /// §294: every searchable fanfic source, in menu order. The
+  /// source picker beside the search field (like Wikis §152/§162)
+  /// and the All search both read this one list, including the
+  /// §267 user-declared fanfic JSON sources.
+  List<String> get _availableSources => [
+    fimfictionSource,
+    deviantArtSource,
+    soFurrySource,
+    furAffinitySource,
+    wildDreamSource,
+    furrySearchEngineSource,
+    mlpFictionsSource,
+    ao3Source,
+    for (final JsonSourceSpec spec in JsonSourceSpecs.instance.ofKind(
+      JsonSourceKind.fanfic,
+    ))
+      jsonFanficSourceKey(spec),
+  ];
+
+  Set<String> get _searchSources =>
+      _sourceFilter == null ? _availableSources.toSet() : {_sourceFilter!};
+
+  String _sourceHost(String source) {
+    if (source.startsWith('json-fanfic:')) {
+      return source.substring('json-fanfic:'.length);
+    }
+    return switch (source) {
+      fimfictionSource => 'www.fimfiction.net',
+      deviantArtSource => 'www.deviantart.com',
+      soFurrySource => 'sofurry.com',
+      furAffinitySource => 'www.furaffinity.net',
+      wildDreamSource => 'www.wilddream.net',
+      furrySearchEngineSource => 'fse.anthro.fr',
+      mlpFictionsSource => 'mlpfictions.com',
+      ao3Source => 'archiveofourown.org',
+      _ => source,
+    };
+  }
+
+  Widget _sourceIcon(String? source, {double size = 26}) {
+    if (source == null) return Icon(Icons.select_all, size: size);
+    final String host = _sourceHost(source);
+    final String url = 'https://$host';
+    if (getFaviconHost(url) != null) {
+      return SiteFavicon(url: url, size: size);
+    }
+    // Fimfiction / MLP Fictions / FSE / JSON hosts have no bundled
+    // favicon: try the site's own, then the book glyph the old
+    // segmented selector used — never a broken image.
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: Image.network(
+        'https://$host/favicon.ico',
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (context, _, _) =>
+            Icon(Icons.menu_book_outlined, size: size),
+      ),
+    );
+  }
+
+  void _selectSource(String? source) {
+    setState(() => _sourceFilter = source);
+    // Like the wiki picker: changing source with a query typed
+    // searches the newly selected source right away.
+    if (_controller.text.trim().isNotEmpty && !_busy) {
+      unawaited(_search());
+    }
+  }
+
+  /// §294: mini sources-style menu for fanfics — All sources
+  /// plus every searchable source with its icon and check, the
+  /// same presentation as the Wikis menu (§152).
+  Future<void> _showSourceMenu() async {
+    final String? selected = _sourceFilter;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => SourceMenuSheet(
+        title: 'Fanfic sources',
+        children: [
+          SourceMenuTile(
+            leading: _sourceIcon(null),
+            title: 'All sources',
+            subtitle: 'Search every fanfic source',
+            selected: selected == null,
+            onTap: () {
+              Navigator.of(sheetContext).pop();
+              _selectSource(null);
+            },
+          ),
+          for (final String source in _availableSources)
+            SourceMenuTile(
+              leading: _sourceIcon(source),
+              title: fanficSourceLabel(source),
+              subtitle: _sourceHost(source),
+              selected: selected == source,
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                _selectSource(source);
+              },
+            ),
+        ],
+      ),
+    );
+  }
 
   Future<void> _search() async {
     final String query = _controller.text.trim();
@@ -1134,39 +1233,34 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        TextField(
-          controller: _controller,
-          decoration: const InputDecoration(
-            labelText: 'Search title, author or tag',
-            hintText: 'furry, tag:dragon, author:name',
-            border: OutlineInputBorder(),
-            prefixIcon: Icon(Icons.search),
-          ),
-          textInputAction: TextInputAction.search,
-          onSubmitted: (_) => _busy ? null : _search(),
-        ),
-        const SizedBox(height: 8),
-        CategorySegmentedButton<String?>(
-          segments: [
-            (value: null, label: 'All', icon: Icons.select_all),
-            for (final String source in const [
-              fimfictionSource,
-              deviantArtSource,
-              soFurrySource,
-              furAffinitySource,
-              wildDreamSource,
-              furrySearchEngineSource,
-              mlpFictionsSource,
-              ao3Source,
-            ])
-              (
-                value: source,
-                label: fanficSourceLabel(source),
-                icon: Icons.menu_book_outlined,
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _controller,
+                decoration: const InputDecoration(
+                  labelText: 'Search title, author or tag',
+                  hintText: 'furry, tag:dragon, author:name',
+                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.search),
+                ),
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) => _busy ? null : _search(),
               ),
+            ),
+            const SizedBox(width: 8),
+            // §294: source picker beside the search field, like
+            // Wikis (§152/§162): selected source icon (All =
+            // select_all) with chevron; wide screens name it,
+            // narrow keeps icon-only with the name as tooltip.
+            _FanficSourceButton(
+              label: _sourceFilter == null
+                  ? 'All sources'
+                  : fanficSourceLabel(_sourceFilter),
+              icon: _sourceIcon(_sourceFilter),
+              onTap: _busy ? null : _showSourceMenu,
+            ),
           ],
-          selected: _sourceFilter,
-          onChanged: (value) => setState(() => _sourceFilter = value),
         ),
         const SizedBox(height: 8),
         FilledButton.tonalIcon(
@@ -1274,6 +1368,58 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
           ],
         ],
       ],
+    );
+  }
+}
+
+/// §294: the fanfic source picker as a source-style button,
+/// mirroring the wiki picker (§162): the selected source's icon
+/// — or the All icon for All sources — with a chevron; wide
+/// screens also name it, narrow keeps icon-only with the name
+/// as tooltip.
+class _FanficSourceButton extends StatelessWidget {
+  const _FanficSourceButton({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String label;
+  final Widget icon;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool showLabel =
+        Theme.of(context).isDesktop || MediaQuery.sizeOf(context).width >= 600;
+    return Tooltip(
+      message: label,
+      child: InkWell(
+        borderRadius: const BorderRadius.all(Radius.circular(4)),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              icon,
+              if (showLabel) ...[
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 240),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+              const SizedBox(width: 2),
+              const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -677,6 +677,14 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
         ],
       ),
       drawer: const RouterDrawer(),
+      // §303 (Okami 2026-12-13, captura Commissions): Creator
+      // sections were missing the FAB + that Creator Home has;
+      // the appbar + alone was not enough. Same add dialog.
+      floatingActionButton: FloatingActionButton(
+        onPressed: _showAddDialog,
+        tooltip: widget.kind == null ? 'Add manually' : 'Add to $title',
+        child: const Icon(Icons.add),
+      ),
       // The NSFW switch lives in Settings, not on the page: when
       // it is on, NSFW-flagged works disappear from every section
       // and from the manual group, on all four pages.

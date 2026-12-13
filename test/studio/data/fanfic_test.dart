@@ -485,7 +485,7 @@ void main() {
     tearDown(() => sqlite.close());
 
     test('schemaVersion is current and import stores every field', () async {
-      expect(sqlite.schemaVersion, 49);
+      expect(sqlite.schemaVersion, 51);
       final FanficStory fanfic = parseFimfictionStoryJson(
         _payload(chapters: 2),
       );
@@ -956,6 +956,62 @@ void main() {
       expect(fanficResultIsProhibited(results.first), isTrue);
       expect(fanficResultIsProhibited(results.last), isFalse);
       expect(results.last.rating, 'Everyone');
+    });
+
+    test('AO3 one-shot text, interstitial and download (§295)', () {
+      // Real one-shot shape: one chapter wrapper, landmark
+      // heading inside the prose, summary userstuff outside
+      // #chapters that must not become the chapter.
+      const String oneShot =
+          '<html><body>'
+          '<h2 class="title heading">Nick and Judy\'s Movie Night</h2>'
+          '<h3 class="byline heading"><a rel="author" '
+          'href="/users/SomeAuthor">SomeAuthor</a></h3>'
+          '<dl class="work meta group">'
+          '<dd class="rating tags"><ul><li><a class="tag">Mature</a>'
+          '</li></ul></dd>'
+          '<dd class="stats"><dl class="stats">'
+          '<dt>Words:</dt><dd>1,234</dd>'
+          '<dt>Chapters:</dt><dd>1/1</dd></dl></dd></dl>'
+          '<div class="summary module"><blockquote class="userstuff">'
+          '<p>Summary only.</p></blockquote></div>'
+          '<ul><li><a href="/downloads/777/Nick.html?updated_at=1">'
+          'HTML</a></li></ul>'
+          '<div id="chapters" role="article">'
+          '<div class="chapter" id="chapter-1">'
+          '<div class="userstuff module" role="article">'
+          '<h3 class="landmark heading" id="work">Chapter Text</h3>'
+          '<p>The movie started.</p></div></div></div>'
+          '</body></html>';
+      final FanficStory story = ao3StoryFromHtml(oneShot, id: '777');
+      expect(story.hasChapterText, isTrue);
+      expect(story.chapters.single.title, "Nick and Judy's Movie Night");
+      final String text = story.chapters.single.blocks
+          .map((b) => b.text)
+          .join('\n');
+      expect(text, contains('The movie started.'));
+      expect(text, isNot(contains('Chapter Text')));
+      expect(text, isNot(contains('Summary only.')));
+      expect(ao3HtmlHasChapterText(oneShot, id: '777'), isTrue);
+      expect(
+        ao3DownloadHtmlUrl(oneShot),
+        'https://archiveofourown.org/downloads/777/Nick.html?updated_at=1',
+      );
+      // Adult interstitial: metadata, no prose — detected so
+      // the fetch retries instead of importing metadata only.
+      const String interstitial =
+          '<html><body><h2 class="title heading">Nick</h2>'
+          '<p>This work could have adult content.</p></body></html>';
+      expect(ao3HtmlHasChapterText(interstitial, id: '777'), isFalse);
+      expect(ao3DownloadHtmlUrl(interstitial), isNull);
+      expect(
+        ao3DownloadHtmlUrl(
+          '<a href="https://evil.example/downloads/1/x.html">x</a>',
+        ),
+        isNull,
+      );
+      // Guest reads carry AO3's own view_adult cookie.
+      expect(ao3GuestHeaders['Cookie'], 'view_adult=true');
     });
 
     test('Pixiv novel JSON imports series chapter text by page', () {

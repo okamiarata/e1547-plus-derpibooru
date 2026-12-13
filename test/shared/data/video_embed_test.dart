@@ -39,6 +39,30 @@ void main() {
       );
     });
 
+    test('§297 embed base is the app origin, never youtube.com', () {
+      // Error 152-4: page claiming to be youtube.com.
+      expect(embedPlayerBaseUrl, 'https://net.e1547/');
+      expect(
+        embedBaseUrlFor(
+          'https://www.youtube.com/watch?v=abc123',
+          'https://www.youtube.com/watch?v=abc123',
+        ),
+        embedPlayerBaseUrl,
+      );
+      expect(
+        embedBaseUrlFor('https://youtu.be/abc123', 'https://youtu.be/abc123'),
+        embedPlayerBaseUrl,
+      );
+      // Article pages keep their own base for relative media.
+      expect(
+        embedBaseUrlFor(
+          'https://example.com/post/1',
+          'https://example.com/post/1',
+        ),
+        'https://example.com/post/1',
+      );
+    });
+
     test('watch and unrelated URLs pass through unchanged', () {
       expect(
         canonicalExternalVideoUrl(

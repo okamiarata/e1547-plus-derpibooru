@@ -1150,6 +1150,26 @@ void main() {
       await tester.pump(const Duration(minutes: 5, seconds: 1));
     }
 
+    testWidgets('§303 Creator section has the FAB + (Commissions)', (
+      tester,
+    ) async {
+      await tester.pumpWidget(wrapPage());
+      await env.settle(tester, animating: true);
+      final Finder fab = find.byType(FloatingActionButton);
+      expect(fab, findsOneWidget);
+      expect(
+        tester.widget<FloatingActionButton>(fab).tooltip,
+        'Add to Commissions',
+      );
+      await tester.tap(fab);
+      await tester.pumpAndSettle();
+      // Same add dialog as the appbar +.
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await disposePage(tester);
+    });
+
     testWidgets('a section with no uploads hides its header', (tester) async {
       await identities.add(
         const IdentityRequest(host: 'https://e621.net', username: 'okamiarata'),

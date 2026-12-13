@@ -859,15 +859,13 @@ bool feedsTimelineShowsPost(Post post, String host) {
   return (posts: plain, pools: pools);
 }
 
-/// The Gallery Timeline (§232): the source's own timeline —
-/// subscriptions already show here, so there is no separate
-/// Subscribed Timeline (Okami 2026-12-13) — with a Pools
-/// column beside it. Posts keep the paged Timeline stream
-/// (infinite scroll drives the shared query); Pools is its
-/// own independently scrolling Timeline column with one
-/// entry per pool/comic and a Load more footer on the same
-/// query, so a sparse Pools column never cascades fetches.
-class GalleryTimelineColumns extends StatelessWidget {
+/// The Gallery Timeline (§232, §280): the source's own
+/// timeline — subscriptions already show here, so there is
+/// no separate Subscribed Timeline (Okami 2026-12-13).
+/// Posts/Pools are buttons like the character columns
+/// (Okami 2026-12-13 §280: not a two-column table): tap
+/// one and only that column shows, full width.
+class GalleryTimelineColumns extends StatefulWidget {
   const GalleryTimelineColumns({
     super.key,
     required this.state,
@@ -880,14 +878,20 @@ class GalleryTimelineColumns extends StatelessWidget {
   final Future<void> Function() onRefresh;
 
   @override
+  State<GalleryTimelineColumns> createState() => _GalleryTimelineColumnsState();
+}
+
+class _GalleryTimelineColumnsState extends State<GalleryTimelineColumns> {
+  bool _pools = false;
+
+  @override
   Widget build(BuildContext context) {
+    final PagingState<int, Post> state = widget.state;
     final List<Post> loaded = [
       for (final List<Post> page in state.pages ?? const <List<Post>>[])
         ...page,
     ];
     final columns = galleryTimelineColumns(loaded);
-    // Posts paging: filter each loaded page in place, keys
-    // preserved, like the other filtered paged lists.
     final PagingState<int, Post> postsState = PagingState(
       pages: state.pages
           ?.map(
@@ -900,136 +904,95 @@ class GalleryTimelineColumns extends StatelessWidget {
       isLoading: state.isLoading,
       hasNextPage: state.hasNextPage,
     );
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: _GalleryTimelineColumn(
-            title: 'Posts',
-            icon: Icons.article_outlined,
-            count: columns.posts.length,
-            child: PullToRefresh(
-              onRefresh: onRefresh,
-              child: CustomScrollView(
-                primary: true,
-                slivers: [
-                  SliverPadding(
-                    padding: defaultActionListPadding,
-                    sliver: PostTimelineSliver(
-                      state: postsState,
-                      fetchNextPage: fetchNextPage,
-                      compact: true,
-                      emptyText: 'No posts yet',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        const VerticalDivider(width: 1),
-        Expanded(
-          child: _GalleryTimelineColumn(
-            title: 'Pools',
-            icon: Icons.auto_stories,
-            count: columns.pools.length,
-            child: PullToRefresh(
-              onRefresh: onRefresh,
-              child: ListView.builder(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: defaultActionListPadding,
-                itemCount: columns.pools.length + 1,
-                itemBuilder: (context, index) {
-                  if (index < columns.pools.length) {
-                    final Post post = columns.pools[index];
-                    return _PoolTimelineTile(
-                      item: (
-                        identity: context.watch<Client>().identity,
-                        post: post,
-                      ),
-                      poolKey: comicKeyForPost(post)!,
-                      compact: true,
-                    );
-                  }
-                  if (columns.pools.isEmpty) {
-                    return const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Text(
-                        'No pools yet. New pages of pools and '
-                        'comics in this timeline will show up '
-                        'here.',
-                        textAlign: TextAlign.center,
-                      ),
-                    );
-                  }
-                  if (!state.hasNextPage) {
-                    return const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Center(child: Text('No more pools')),
-                    );
-                  }
-                  return Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: FilledButton(
-                      onPressed: state.isLoading ? null : fetchNextPage,
-                      child: const Text('Load more'),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// One Gallery Timeline column (§232): titled header over an
-/// independently scrolling Timeline stream.
-class _GalleryTimelineColumn extends StatelessWidget {
-  const _GalleryTimelineColumn({
-    required this.title,
-    required this.icon,
-    required this.count,
-    required this.child,
-  });
-
-  final String title;
-  final IconData icon;
-  final int count;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: Row(
-            children: [
-              Icon(icon, size: 20),
-              const SizedBox(width: 8),
-              Text(
-                title,
-                style: Theme.of(
-                  context,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+          child: SegmentedButton<bool>(
+            segments: [
+              ButtonSegment<bool>(
+                value: false,
+                icon: const Icon(Icons.article_outlined),
+                label: Text('Posts ${columns.posts.length}'),
               ),
-              const SizedBox(width: 6),
-              Dimmed(
-                opacity: 0.6,
-                child: Text(
-                  '$count',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+              ButtonSegment<bool>(
+                value: true,
+                icon: const Icon(Icons.auto_stories),
+                label: Text('Pools ${columns.pools.length}'),
               ),
             ],
+            selected: {_pools},
+            onSelectionChanged: (selection) =>
+                setState(() => _pools = selection.first),
           ),
         ),
         const Divider(height: 1),
-        Expanded(child: child),
+        Expanded(
+          child: _pools
+              ? PullToRefresh(
+                  onRefresh: widget.onRefresh,
+                  child: ListView.builder(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: defaultActionListPadding,
+                    itemCount: columns.pools.length + 1,
+                    itemBuilder: (context, index) {
+                      if (index < columns.pools.length) {
+                        final Post post = columns.pools[index];
+                        return _PoolTimelineTile(
+                          item: (
+                            identity: context.watch<Client>().identity,
+                            post: post,
+                          ),
+                          poolKey: comicKeyForPost(post)!,
+                        );
+                      }
+                      if (columns.pools.isEmpty) {
+                        return const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Text(
+                            'No pools yet. New pages of pools and '
+                            'comics in this timeline will show up '
+                            'here.',
+                            textAlign: TextAlign.center,
+                          ),
+                        );
+                      }
+                      if (!state.hasNextPage) {
+                        return const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Center(child: Text('No more pools')),
+                        );
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: FilledButton(
+                          onPressed: state.isLoading
+                              ? null
+                              : widget.fetchNextPage,
+                          child: const Text('Load more'),
+                        ),
+                      );
+                    },
+                  ),
+                )
+              : PullToRefresh(
+                  onRefresh: widget.onRefresh,
+                  child: CustomScrollView(
+                    primary: true,
+                    slivers: [
+                      SliverPadding(
+                        padding: defaultActionListPadding,
+                        sliver: PostTimelineSliver(
+                          state: postsState,
+                          fetchNextPage: widget.fetchNextPage,
+                          emptyText: 'No posts yet',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
       ],
     );
   }

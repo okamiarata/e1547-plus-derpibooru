@@ -1,3 +1,31 @@
+/// §297: embedding origin for in-app iframe players.
+/// YouTube requires a real HTTP Referer identifying the
+/// embedding client: no referrer answers Error 153, and a
+/// page claiming to BE youtube.com answers Error 152-4
+/// (Okami's phone, 2026-12-13 — §251's youtube.com base URL
+/// caused exactly that). The documented mobile form is
+/// `https://<app-id>`, so local embed pages load under the
+/// app id origin; the iframe still targets youtube.com.
+const String embedPlayerBaseUrl = 'https://net.e1547/';
+
+/// Base URL for a locally-built reader/player page: the app
+/// origin when [url] is a YouTube page (its own host as base
+/// would trigger Error 152-4), else [fallback] unchanged so
+/// article-relative resources keep resolving.
+String embedBaseUrlFor(String url, String fallback) {
+  final String host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+  const Set<String> youTubeHosts = {
+    'youtube.com',
+    'www.youtube.com',
+    'm.youtube.com',
+    'music.youtube.com',
+    'youtube-nocookie.com',
+    'www.youtube-nocookie.com',
+    'youtu.be',
+  };
+  return youTubeHosts.contains(host) ? embedPlayerBaseUrl : fallback;
+}
+
 /// Canonical watch-page URL for an external video embed.
 ///
 /// Embed URLs (`youtube-nocookie.com/embed/<id>`,

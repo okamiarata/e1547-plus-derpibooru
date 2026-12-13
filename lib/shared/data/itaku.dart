@@ -3,10 +3,14 @@
 /// Itaku's public JSON endpoints answer guests without an
 /// account: `/api/galleries/images/` (tag/text search with
 /// `maturity_rating`), `/api/posts/` and `/api/feed/`.
-/// The app uses them read-only and guest-only — no account
-/// password, API key, cookies, likes or follows are ever
-/// sent; NSFW filtering and the hard prohibited-content
-/// rule stay local.
+/// Guest is complete for public content; the optional
+/// sign-in (§287) is a website session captured on
+/// itaku.ee itself (manual checkmark save, no password or
+/// API key in the app) whose cookie only ever travels to
+/// itaku.ee, unlocking account/mature content the site
+/// gates behind login. Reads stay read-only; NSFW
+/// filtering and the hard prohibited-content rule stay
+/// local.
 library;
 
 import 'package:dio/dio.dart';
@@ -32,6 +36,36 @@ bool isItakuHost(String host) {
   }
   if (name.startsWith('www.')) name = name.substring(4);
   return name == 'itaku.ee';
+}
+
+const String itakuLoginUrl = 'https://itaku.ee/';
+
+/// Whether stored headers carry an Itaku website session
+/// (Django `sessionid` or an auth/token cookie; CSRF and
+/// preference cookies alone never count).
+bool hasItakuSession(Map<String, String>? headers) {
+  if (headers == null) return false;
+  String? cookie;
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() == 'cookie') cookie = entry.value;
+  }
+  if (cookie == null || cookie.isEmpty) return false;
+  for (final String pair in cookie.split(';')) {
+    final int split = pair.indexOf('=');
+    if (split <= 0) continue;
+    final String name = pair.substring(0, split).trim().toLowerCase();
+    final String value = pair.substring(split + 1).trim();
+    if (value.isEmpty || name.contains('csrf') || name.contains('xsrf')) {
+      continue;
+    }
+    if (name == 'sessionid' ||
+        name.contains('session') ||
+        name.contains('auth') ||
+        name.contains('token')) {
+      return true;
+    }
+  }
+  return false;
 }
 
 String itakuImageUrl(int id) => '$itakuBaseUrl/images/$id';
@@ -98,9 +132,9 @@ ItakuLink? parseItakuLink(String link) {
   return null;
 }
 
-/// One public-JSON call. Guest only: no cookie, token or
-/// account header is attached here, and the dio layer
-/// strips any identity cookie for this host.
+/// One JSON call. As guest no cookie rides; with a saved
+/// website session the dio layer sends it only to
+/// itaku.ee (never image/other hosts).
 Future<Object?> itakuApi(
   Dio dio,
   String path, {
@@ -124,8 +158,9 @@ Future<Object?> itakuApi(
   }
   if (status == 401 || status == 403) {
     throw const ItakuException(
-      'Itaku refused that guest request: the content may '
-      'not be public. Open it on itaku.ee (Browse).',
+      'Itaku refused that request: the content may need '
+      'sign-in. Connect the website session in Edit '
+      'account, or open it on itaku.ee (Browse).',
     );
   }
   if (status == 429) {

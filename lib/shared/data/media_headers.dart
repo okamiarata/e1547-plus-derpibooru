@@ -17,6 +17,51 @@
 /// to a sibling subdomain, and never logged.
 final Map<String, Map<String, String>> _mediaSessionHeaders = {};
 
+/// §289 Komga cover/page media needs the user's API key.
+/// Registered per exact server base (scheme+host+port+path
+/// prefix): the key is only ever sent back under that
+/// base, never to another service on the same host, and
+/// never logged.
+final Map<String, Map<String, String>> _mediaApiKeyHeaders = {};
+
+void registerMediaApiKeyHeaders(String base, {String? apiKey}) {
+  final Uri? uri = Uri.tryParse(base.trim());
+  if (uri == null || uri.host.isEmpty) return;
+  String path = uri.path;
+  while (path.endsWith('/')) {
+    path = path.substring(0, path.length - 1);
+  }
+  final String key = Uri(
+    scheme: uri.scheme,
+    host: uri.host.toLowerCase(),
+    port: uri.hasPort ? uri.port : null,
+    path: path,
+  ).toString();
+  if (apiKey == null || apiKey.isEmpty) {
+    _mediaApiKeyHeaders.remove(key);
+  } else {
+    _mediaApiKeyHeaders[key] = {'X-API-Key': apiKey};
+  }
+}
+
+Map<String, String>? _mediaApiKeyFor(Uri uri) {
+  for (final MapEntry<String, Map<String, String>> entry
+      in _mediaApiKeyHeaders.entries) {
+    final Uri base = Uri.parse(entry.key);
+    if (base.scheme != uri.scheme ||
+        base.host != uri.host.toLowerCase() ||
+        (base.hasPort ? base.port : null) != (uri.hasPort ? uri.port : null)) {
+      continue;
+    }
+    if (base.path.isEmpty ||
+        uri.path == base.path ||
+        uri.path.startsWith('${base.path}/')) {
+      return entry.value;
+    }
+  }
+  return null;
+}
+
 void registerMediaSessionHeaders(
   String host, {
   String? cookie,
@@ -78,13 +123,15 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
   final Map<String, String>? session =
       _mediaSessionHeaders[host] ??
       _mediaSessionHeaders[host.replaceFirst(RegExp(r'^www\.'), '')];
-  if (fallback == null && session == null) return null;
+  final Map<String, String>? apiKey = _mediaApiKeyFor(uri);
+  if (fallback == null && session == null && apiKey == null) return null;
   final String? value = referer != null && referer.trim().isNotEmpty
       ? referer.trim()
       : fallback;
   return {
     if (value != null) 'Referer': value,
     ...?session,
+    ...?apiKey,
     if (fallback == 'https://www.reddit.com/')
       'User-Agent':
           'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '

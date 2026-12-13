@@ -1013,15 +1013,18 @@ bool _isAudioPath(String path) {
 bool _isPdfPath(String path) =>
     path.trim().toLowerCase().split('?').first.endsWith('.pdf');
 
-/// Opens a local reference file with the system viewer
-/// ("Open with"): a PDF reference has no in-app renderer, and
-/// treating it as an image left a broken tile with no way out.
-/// Failures are shown, never silent.
+/// Opens a local reference file: PDF in the basic in-app
+/// viewer (§298), anything else with the system viewer
+/// ("Open with"). Failures are shown, never silent.
 Future<void> openLocalReferenceFile(
   BuildContext context,
   File file, {
   String? type,
 }) async {
+  if (isPdfPath(file.path)) {
+    await openPdfViewer(context, file: file, title: 'PDF');
+    return;
+  }
   final OpenResult result = await OpenFilex.open(file.path, type: type);
   if (result.type != ResultType.done && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -2116,8 +2119,9 @@ class ReferenceViewerPage extends StatelessWidget {
       );
     }
     if (!_isImagePath(reference.path)) {
-      // PDF (or any non-image file): no in-app renderer, so
-      // offer the system viewer instead of a broken image.
+      // PDF opens in the in-app viewer (§298); any other
+      // non-image file offers the system viewer instead of a
+      // broken image.
       final bool pdf = _isPdfPath(reference.path);
       return Card(
         child: Padding(

@@ -189,7 +189,8 @@ const List<SourcePreset> sourcePresets = [
   // Weasyl (§240): official API, guest frontpage/artist
   // galleries + web search (§257), optional own API key.
   SourcePreset(name: 'Weasyl', host: 'https://www.weasyl.com'),
-  // Itaku (§255): public JSON, guest-only/read-only preset;
+  // Itaku (§255, §287): public JSON preset; guest or
+  // optional website session, reads read-only.
   // tag search, artist galleries, sections as pools.
   SourcePreset(name: 'Itaku', host: 'https://itaku.ee'),
   // Fursuit Database temporarily discarded 2026-12-07 (HTTP

@@ -19,7 +19,10 @@ void main() {
       expect(samplePost(ext: ext).type, PostType.unsupported, reason: ext);
     }
     expect(samplePost(ext: 'png').type, PostType.image);
-    expect(isExternalOnlyUrl('https://example.com/doc.pdf'), isTrue);
+    expect(
+      isExternalOnlyUrl('https://example.com/doc.pdf'),
+      isFalse,
+    ); // §298 in-app PDF viewer
     expect(isExternalOnlyUrl('https://example.com/model.glb'), isTrue);
   });
 

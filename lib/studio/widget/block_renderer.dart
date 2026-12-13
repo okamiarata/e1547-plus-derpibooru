@@ -437,7 +437,7 @@ class _BlockDisplay extends StatelessWidget {
     return switch (block.type) {
       JournalBlockType.text => Padding(
         padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-        child: LinkedJournalText(
+        child: LinkedJournalTextWithMediaPreviews(
           spans: block.textSpans,
           style: Theme.of(context).textTheme.bodyLarge,
           linkResolver: linkResolver,

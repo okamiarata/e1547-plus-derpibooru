@@ -346,6 +346,7 @@ Post _post({
   required String url,
   required String? file,
   required String? preview,
+  String? sample,
   required Map<String, List<String>> tags,
   required String? uploaderName,
   required DateTime createdAt,
@@ -355,6 +356,11 @@ Post _post({
   int height = 640,
   int score = 0,
   int commentCount = 0,
+  bool isFavorited = false,
+  int favCount = 0,
+  int? idOverride,
+  Relationships? relationships,
+  List<int> pools = const [],
 }) {
   // NSFW-off filtering keys on tags: YCH.art on `nsfw`,
   // YCH.Commishes on `explicit`/`shock`. An explicit-rated
@@ -380,7 +386,7 @@ Post _post({
         };
   final String? effectiveFile = _commishesMediaUrl(source, file);
   String? effectivePreview = _commishesMediaUrl(source, preview ?? file);
-  String? effectiveSample = effectiveFile;
+  String? effectiveSample = _commishesMediaUrl(source, sample) ?? effectiveFile;
   if (source.id == CustomHostSourceId.ychCommishes) {
     // Never let the placeholder-prone full form become the
     // preview/sample: the detail post replaces the list
@@ -403,7 +409,7 @@ Post _post({
     }
   }
   return Post(
-    id: registerCustomHostPostUrl(source, url),
+    id: idOverride ?? registerCustomHostPostUrl(source, url),
     file: effectiveFile,
     sample: effectiveSample,
     preview: effectivePreview,
@@ -421,18 +427,20 @@ Post _post({
     vote: null,
     isDeleted: false,
     rating: rating,
-    favCount: 0,
-    isFavorited: false,
+    favCount: favCount,
+    isFavorited: isFavorited,
     commentCount: commentCount,
     description: description,
     sources: [url],
-    pools: const [],
-    relationships: const Relationships(
-      parentId: null,
-      hasChildren: false,
-      hasActiveChildren: false,
-      children: [],
-    ),
+    pools: pools,
+    relationships:
+        relationships ??
+        const Relationships(
+          parentId: null,
+          hasChildren: false,
+          hasActiveChildren: false,
+          children: [],
+        ),
   );
 }
 
@@ -2482,6 +2490,24 @@ Future<Post?> fetchCustomHostPostByLink(Dio dio, String link) async {
   return post;
 }
 
+/// §277: child posts synthesized from a JSON item's
+/// `images` list. They are not listing posts (the grid
+/// shows the root once), so they live in this registry for
+/// detail, Children and the pool reader.
+final Map<int, Post> _jsonGalleryChildPosts = {};
+final Map<int, List<Post>> _jsonGalleryChildrenByRoot = {};
+
+Post? jsonGalleryChildPost(int id) => _jsonGalleryChildPosts[id];
+
+/// §278: stable JSON item id per synthesized post id, so
+/// a like write can address the site's own id.
+final Map<int, String> _jsonGalleryItemIds = {};
+
+String? jsonGalleryItemIdForPost(int postId) => _jsonGalleryItemIds[postId];
+
+List<Post> jsonGalleryChildrenOf(int rootId) =>
+    _jsonGalleryChildrenByRoot[rootId] ?? const [];
+
 /// §261: posts of one user-declared JSON gallery section.
 /// The JSON is the listing and the detail at once (title,
 /// media, description, tags), so no detail page is fetched.
@@ -2491,6 +2517,30 @@ List<Post> jsonGalleryPosts(
   JsonGallerySection section,
   String body,
 ) {
+  // §270: profile images ride the author-avatar registry
+  // (the Post model carries none): per-item artist objects,
+  // the spec's declared gallery-artist image, and the JSON
+  // root owner line/avatar when the file declares them.
+  registerAuthorAvatar(
+    host: source.host,
+    username: spec.profileArtist,
+    avatarUrl: spec.artistAvatar,
+  );
+  try {
+    final meta = jsonGalleryRootMeta(
+      jsonDecode(body),
+      base: Uri.parse(section.jsonUrl),
+    );
+    registerAuthorAvatar(
+      host: source.host,
+      username: meta.ownerArtist.isNotEmpty
+          ? meta.ownerArtist
+          : spec.profileArtist,
+      avatarUrl: meta.artistAvatar,
+    );
+  } on Object {
+    // readJsonGallerySection reports a broken body itself.
+  }
   final List<Post> posts = [];
   for (final JsonGalleryItem item in readJsonGallerySection(
     spec,
@@ -2499,38 +2549,139 @@ List<Post> jsonGalleryPosts(
   )) {
     final String? file = item.image ?? item.thumbnail;
     if (file == null) continue;
-    final List<String> general = [
-      for (final String tag in item.tags) customHostNormalizeTag(tag),
-      if (item.category.isNotEmpty) customHostNormalizeTag(item.category),
-      if (section.label.isNotEmpty) customHostNormalizeTag(section.label),
-      if (item.year.isNotEmpty) item.year,
+    // §275: the JSON category is its own Category group
+    // (tappable as category:3d_render, the site's
+    // ?filter=3D+Render), never buried in General; the
+    // techniques list gets its own Technique group too.
+    final List<String> categories = [
+      for (final String c in item.categories) customHostNormalizeTag(c),
     ].where((tag) => tag.isNotEmpty).toSet().toList();
+    final List<String> techniques = [
+      for (final String t in item.techniques) customHostNormalizeTag(t),
+    ].where((tag) => tag.isNotEmpty).toSet().toList();
+    final List<String> general =
+        [
+              for (final String tag in item.tags) customHostNormalizeTag(tag),
+              if (section.label.isNotEmpty)
+                customHostNormalizeTag(section.label),
+              if (item.year.isNotEmpty) item.year,
+            ]
+            .where(
+              (tag) =>
+                  tag.isNotEmpty &&
+                  !categories.contains(tag) &&
+                  !techniques.contains(tag),
+            )
+            .toSet()
+            .toList();
     final int year = int.tryParse(item.year) ?? 0;
+    // §269: the item's own artist(s) win; a personal page
+    // omits them and the spec-wide artist applies instead.
+    final List<String> artists = item.artists.isNotEmpty
+        ? item.artists
+        : [if (spec.artist.isNotEmpty) spec.artist];
+    for (final JsonGalleryArtist profile in item.artistProfiles) {
+      registerAuthorAvatar(
+        host: source.host,
+        username: profile.name,
+        avatarUrl: profile.avatar,
+      );
+    }
+    // §277: additional JSON images are child posts and
+    // the item's pool (Sketch Practices 2023: five
+    // sketches, four in `images`), like a multi-image
+    // Pixiv/BOOTH work — never only "N more image(s)".
+    final int rootId = registerCustomHostPostUrl(source, item.detailUrl);
+    _jsonGalleryItemIds[rootId] = item.id;
+    final List<int> childIds = [
+      for (int i = 0; i < item.extraImages.length; i++)
+        registerCustomHostPostUrl(
+          source,
+          '${item.detailUrl}#fluffyhoof-image-${i + 2}',
+        ),
+    ];
+    final Rating rating = switch (item.rating) {
+      's' => Rating.s,
+      'e' => Rating.e,
+      _ => Rating.q,
+    };
+    final DateTime createdAt = year > 0
+        ? DateTime.utc(year)
+        : DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+    final Map<String, List<String>> postTags = {
+      'general': general,
+      if (categories.isNotEmpty) 'category': categories,
+      if (techniques.isNotEmpty) 'technique': techniques,
+      if (artists.isNotEmpty)
+        'artist': [
+          for (final String artist in artists) customHostNormalizeTag(artist),
+        ],
+    };
+    final List<Post> children = [
+      for (int i = 0; i < item.extraImages.length; i++)
+        _post(
+          source: source,
+          url: item.detailUrl,
+          idOverride: childIds[i],
+          file: item.extraImages[i].src,
+          sample: item.extraImages[i].thumbnail ?? item.extraImages[i].src,
+          preview: item.extraImages[i].thumbnail ?? item.extraImages[i].src,
+          tags: postTags,
+          uploaderName: artists.isEmpty ? null : artists.first,
+          createdAt: createdAt,
+          rating: rating,
+          pools: [rootId],
+          relationships: Relationships(
+            parentId: rootId,
+            hasChildren: i + 1 < childIds.length,
+            hasActiveChildren: i + 1 < childIds.length ? true : null,
+            // Chain to the next page so the shared pool
+            // reader walks every image in order.
+            children: i + 1 < childIds.length ? [childIds[i + 1]] : const [],
+          ),
+          description: [
+            '${item.title} (${i + 2}/${childIds.length + 1})',
+            if (item.extraImages[i].alt.isNotEmpty) item.extraImages[i].alt,
+            if (item.description.isNotEmpty) item.description,
+          ].join('\n\n'),
+        ),
+    ];
+    for (final Post child in children) {
+      _jsonGalleryChildPosts[child.id] = child;
+    }
+    if (children.isNotEmpty) {
+      _jsonGalleryChildrenByRoot[rootId] = children;
+    }
     posts.add(
       _post(
         source: source,
         url: item.detailUrl,
+        idOverride: rootId,
         file: file,
+        // §268: the grid loads sample, so sample is the
+        // JSON thumbnail — never the full image. Detail
+        // upgrades to file (postDetailImageSize), with
+        // this thumbnail bridging while it loads.
+        sample: item.thumbnail ?? file,
         preview: item.thumbnail ?? file,
-        tags: {
-          'general': general,
-          if (spec.artist.isNotEmpty)
-            'artist': [customHostNormalizeTag(spec.artist)],
-        },
-        uploaderName: spec.artist.isEmpty ? null : spec.artist,
-        createdAt: year > 0
-            ? DateTime.utc(year)
-            : DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-        rating: switch (item.rating) {
-          's' => Rating.s,
-          'e' => Rating.e,
-          _ => Rating.q,
-        },
+        tags: postTags,
+        uploaderName: artists.isEmpty ? null : artists.first,
+        createdAt: createdAt,
+        rating: rating,
+        score: item.likes,
+        favCount: item.likes,
+        isFavorited: item.liked,
+        pools: children.isEmpty ? const [] : [rootId],
+        relationships: Relationships(
+          parentId: null,
+          hasChildren: children.isNotEmpty,
+          hasActiveChildren: children.isNotEmpty ? true : null,
+          children: childIds,
+        ),
         description: [
           item.title,
+          if (item.alt.isNotEmpty && item.alt != item.description) item.alt,
           if (item.description.isNotEmpty) item.description,
-          if (item.extraImages.isNotEmpty)
-            '${item.extraImages.length} more image(s) on the site.',
         ].join('\n\n'),
       ),
     );
@@ -2547,6 +2698,7 @@ Future<List<Post>> fetchJsonGalleryPosts(
   CancelToken? cancelToken,
 }) async {
   await JsonGallerySpecs.instance.load();
+  await loadAuthorAvatarOverrides();
   final JsonGallerySpec? spec = JsonGallerySpecs.instance.forHost(source.host);
   if (spec == null) {
     throw CustomHostException(

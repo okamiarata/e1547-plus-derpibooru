@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
@@ -157,15 +159,24 @@ class Avatar extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         width: radius * 2,
         height: radius * 2,
-        child: CachedNetworkImage(
-          imageUrl: url,
-          fit: BoxFit.cover,
-          cacheManager: context.read<BaseCacheManager>(),
-          placeholder: (context, url) => EmptyAvatar(radius: radius),
-          errorWidget: (context, url, error) => EmptyAvatar(radius: radius),
-          fadeInDuration: Duration.zero,
-          fadeOutDuration: Duration.zero,
-        ),
+        // §279: a local profile image chosen by file.
+        child: url.startsWith('file://')
+            ? Image.file(
+                File(Uri.parse(url).toFilePath()),
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stack) =>
+                    EmptyAvatar(radius: radius),
+              )
+            : CachedNetworkImage(
+                imageUrl: url,
+                fit: BoxFit.cover,
+                cacheManager: context.read<BaseCacheManager>(),
+                placeholder: (context, url) => EmptyAvatar(radius: radius),
+                errorWidget: (context, url, error) =>
+                    EmptyAvatar(radius: radius),
+                fadeInDuration: Duration.zero,
+                fadeOutDuration: Duration.zero,
+              ),
       ),
       null => EmptyAvatar(radius: radius),
     },

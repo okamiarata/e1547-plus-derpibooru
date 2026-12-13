@@ -14,7 +14,138 @@ library;
 
 import 'dart:convert';
 
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html_parser;
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// §274: a JSON description may carry inserted HTML (`<br>`,
+/// `<a href=…>`, `<p>`, `<b>`… — Okami's own descriptions do).
+/// Convert it to the DText the description card renders: breaks
+/// become newlines, links become `"label":url` (relative hrefs
+/// resolved against [base], the JSON URL), emphasis becomes
+/// `[b]`/`[i]`/`[u]`/`[s]`, entities decode, script/style drop.
+/// Plain text (including DText the owner wrote) passes through.
+String jsonDescriptionText(String raw, {String base = ''}) {
+  final String text = raw.trim();
+  if (text.isEmpty ||
+      !RegExp(
+        r'<\s*/?\s*(br|p|div|a|b|strong|i|em|u|s|strike|del|span|ul|ol|li|blockquote|code|pre|h[1-6]|img|hr|table|tr|td|th)\b',
+        caseSensitive: false,
+      ).hasMatch(text)) {
+    return text;
+  }
+  final dom.Document doc = html_parser.parse(text);
+  final StringBuffer out = StringBuffer();
+  void newline() {
+    if (out.isNotEmpty && !out.toString().endsWith('\n')) out.write('\n');
+  }
+
+  void walk(dom.Node node) {
+    if (node is dom.Text) {
+      out.write(node.text.replaceAll(RegExp(r'[ \t]+'), ' '));
+      return;
+    }
+    if (node is! dom.Element) return;
+    final String tag = node.localName ?? '';
+    switch (tag) {
+      case 'script' || 'style' || 'noscript':
+        return;
+      case 'br':
+        out.write('\n');
+        return;
+      case 'hr':
+        newline();
+        out.write('---\n');
+        return;
+      case 'img':
+        final String alt = (node.attributes['alt'] ?? '').trim();
+        if (alt.isNotEmpty) out.write(alt);
+        return;
+      case 'a':
+        final String label = node.text.trim().replaceAll('"', "'");
+        final String href = (node.attributes['href'] ?? '').trim();
+        final Uri? resolved = href.isEmpty
+            ? null
+            : Uri.tryParse(base)?.resolve(href) ?? Uri.tryParse(href);
+        if (label.isEmpty) return;
+        if (resolved != null &&
+            (resolved.scheme == 'http' || resolved.scheme == 'https')) {
+          out.write('"$label":$resolved');
+        } else {
+          out.write(label);
+          if (href.isNotEmpty && href != label) out.write(' ($href)');
+        }
+        return;
+      case 'b' || 'strong':
+        out.write('[b]');
+        node.nodes.forEach(walk);
+        out.write('[/b]');
+        return;
+      case 'i' || 'em':
+        out.write('[i]');
+        node.nodes.forEach(walk);
+        out.write('[/i]');
+        return;
+      case 'u':
+        out.write('[u]');
+        node.nodes.forEach(walk);
+        out.write('[/u]');
+        return;
+      case 's' || 'strike' || 'del':
+        out.write('[s]');
+        node.nodes.forEach(walk);
+        out.write('[/s]');
+        return;
+      case 'code':
+        out.write('`');
+        node.nodes.forEach(walk);
+        out.write('`');
+        return;
+      case 'blockquote':
+        newline();
+        out.write('[quote]');
+        node.nodes.forEach(walk);
+        out.write('[/quote]');
+        newline();
+        return;
+      case 'li':
+        newline();
+        out.write('* ');
+        node.nodes.forEach(walk);
+        newline();
+        return;
+      case 'p' ||
+          'div' ||
+          'section' ||
+          'article' ||
+          'ul' ||
+          'ol' ||
+          'table' ||
+          'tr' ||
+          'h1' ||
+          'h2' ||
+          'h3' ||
+          'h4' ||
+          'h5' ||
+          'h6' ||
+          'pre':
+        newline();
+        node.nodes.forEach(walk);
+        newline();
+        if (tag == 'p') out.write('\n');
+        return;
+      default:
+        node.nodes.forEach(walk);
+    }
+  }
+
+  doc.body?.nodes.forEach(walk);
+  return out
+      .toString()
+      .replaceAll(RegExp(r'[ \t]+\n'), '\n')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+}
 
 class JsonGallerySection {
   const JsonGallerySection({
@@ -24,6 +155,8 @@ class JsonGallerySection {
     this.listingUrl = '',
     this.searchParam = 'q',
     this.filterParam = 'filter',
+    this.tagParam = 'tag',
+    this.artistParam = 'artist',
   });
 
   final String label;
@@ -34,9 +167,11 @@ class JsonGallerySection {
   final String listingUrl;
   final String searchParam;
   final String filterParam;
+  final String tagParam;
+  final String artistParam;
 
   /// Detail link with `{id}` where the item id goes, e.g.
-  /// `https://example.com/artwork/artwork_detail.html?id={id}`.
+  /// `https://example.com/artwork_detail.html?id={id}`.
   final String detailTemplate;
 
   Map<String, Object?> toJson() => {
@@ -46,6 +181,8 @@ class JsonGallerySection {
     if (listingUrl.isNotEmpty) 'listingUrl': listingUrl,
     'searchParam': searchParam,
     'filterParam': filterParam,
+    'tagParam': tagParam,
+    'artistParam': artistParam,
   };
 
   static JsonGallerySection? fromJson(Object? value) {
@@ -59,6 +196,8 @@ class JsonGallerySection {
       listingUrl: '${value['listingUrl'] ?? ''}'.trim(),
       searchParam: '${value['searchParam'] ?? 'q'}'.trim(),
       filterParam: '${value['filterParam'] ?? 'filter'}'.trim(),
+      tagParam: '${value['tagParam'] ?? 'tag'}'.trim(),
+      artistParam: '${value['artistParam'] ?? 'artist'}'.trim(),
     );
   }
 }
@@ -78,6 +217,10 @@ class JsonGalleryFields {
     this.year = 'year',
     this.images = 'images',
     this.rating = 'rating',
+    this.artist = 'artist',
+    this.artistAvatar = 'artistAvatar',
+    this.liked = 'liked',
+    this.likes = 'likes',
   });
 
   final String id;
@@ -85,6 +228,7 @@ class JsonGalleryFields {
   final String thumbnail;
   final String image;
   final String description;
+
   final String tags;
   final String category;
   final String year;
@@ -95,6 +239,26 @@ class JsonGalleryFields {
   /// an SFW/NSFW switch usually signal adult items only by
   /// tag; then this field simply never appears.
   final String rating;
+
+  /// §269: optional per-item artist (`artist`, also read
+  /// from `author`/`creator`/`uploader`/`artists`). A
+  /// personal page can omit it and declare one artist for
+  /// the whole spec instead; when an item carries its own,
+  /// that artist wins for that post.
+  final String artist;
+
+  /// §270: optional profile image for the item artist,
+  /// either beside it (`artistAvatar`, also read from
+  /// `avatar`/`profileImage`) or inside an artist object
+  /// (`{"name": ..., "avatar": ...}`).
+  final String artistAvatar;
+
+  /// §278: optional per-user like state/count. Only
+  /// meaningful when the JSON is personalized for the
+  /// signed-in session (the app sends its cookie on the
+  /// JSON read); guest JSON omits [liked].
+  final String liked;
+  final String likes;
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -107,6 +271,10 @@ class JsonGalleryFields {
     'year': year,
     'images': images,
     'rating': rating,
+    'artist': artist,
+    'artistAvatar': artistAvatar,
+    'liked': liked,
+    'likes': likes,
   };
 
   static JsonGalleryFields fromJson(Object? value) {
@@ -128,6 +296,10 @@ class JsonGalleryFields {
       year: pick('year', d.year),
       images: pick('images', d.images),
       rating: pick('rating', d.rating),
+      artist: pick('artist', d.artist),
+      artistAvatar: pick('artistAvatar', d.artistAvatar),
+      liked: pick('liked', d.liked),
+      likes: pick('likes', d.likes),
     );
   }
 }
@@ -142,6 +314,13 @@ class JsonGallerySpec {
     this.defaultRating = 'q',
     this.feedUrl = '',
     this.feedEntryTemplate = '',
+    this.artistAvatar = '',
+    this.ownerArtist = '',
+    this.faviconUrl = '',
+    this.loginUrl = '',
+    this.likeUrlTemplate = '',
+    this.unlikeUrlTemplate = '',
+    this.csrfUrl = '',
     this.nsfwTags = const ['nsfw', 'adult', 'explicit', 'r18', '18+'],
   });
 
@@ -159,7 +338,45 @@ class JsonGallerySpec {
   /// entry link template, declared by the owner in Dev Tools.
   final String feedUrl;
   final String feedEntryTemplate;
+
+  /// §270: profile image for the declared gallery artist
+  /// (personal page), shown on their Profile.
+  final String artistAvatar;
+
+  /// §270: optional line naming which artist in a
+  /// multi-artist JSON is the site owner ("you"), so
+  /// Profile detects only that artist's content. Empty on
+  /// a personal page: the spec-wide [artist] is the owner.
+  final String ownerArtist;
+
+  /// §272: the site's own favicon, detected from its page
+  /// (`<link rel="icon">`) or declared in Dev Tools; used
+  /// as the source icon instead of the generic globe.
+  final String faviconUrl;
+
+  /// §278: optional sign-in + likes. Empty (the default,
+  /// e.g. a personal page with no accounts) keeps the
+  /// source guest read-only. Declaring [likeUrlTemplate]
+  /// opts into website-session likes: [loginUrl] is where
+  /// the session capture opens, POST likes and DELETE (or
+  /// [unlikeUrlTemplate]) unlikes, both https on [host]
+  /// with `{id}` = the stable JSON item id.
+  final String loginUrl;
+  final String likeUrlTemplate;
+  final String unlikeUrlTemplate;
+
+  /// Optional same-host endpoint returning JSON
+  /// `{"csrfToken": "..."}` for the signed-in session;
+  /// sent back as `X-CSRF-Token` on the like write.
+  final String csrfUrl;
   final List<String> nsfwTags;
+
+  bool get hasLikes => likeUrlTemplate.trim().isNotEmpty;
+
+  /// The artist Profile belongs to: the declared owner in
+  /// a multi-artist JSON, else the whole-gallery artist.
+  String get profileArtist =>
+      ownerArtist.trim().isNotEmpty ? ownerArtist.trim() : artist.trim();
 
   String get baseUrl => 'https://$host';
 
@@ -205,6 +422,44 @@ class JsonGallerySpec {
     if (feedEntryTemplate.isNotEmpty && !feedEntryTemplate.contains('{id}')) {
       errors.add('Feed entry template needs {id}.');
     }
+    if (artistAvatar.isNotEmpty) {
+      final Uri? avatar = Uri.tryParse(artistAvatar);
+      if (avatar == null || avatar.scheme != 'https' || avatar.host.isEmpty) {
+        errors.add('Artist profile image must be an https URL.');
+      }
+    }
+    if (faviconUrl.isNotEmpty) {
+      final Uri? icon = Uri.tryParse(faviconUrl);
+      if (icon == null || icon.scheme != 'https' || icon.host.isEmpty) {
+        errors.add('Favicon must be an https URL.');
+      }
+    }
+    for (final (String label, String value) in [
+      ('Login URL', loginUrl),
+      ('CSRF URL', csrfUrl),
+    ]) {
+      if (value.isEmpty) continue;
+      final Uri? uri = Uri.tryParse(value);
+      if (uri == null || uri.scheme != 'https' || _bare(uri.host) != host) {
+        errors.add('$label must be https on $host.');
+      }
+    }
+    for (final (String label, String value) in [
+      ('Like URL template', likeUrlTemplate),
+      ('Unlike URL template', unlikeUrlTemplate),
+    ]) {
+      if (value.isEmpty) continue;
+      final Uri? uri = Uri.tryParse(value.replaceAll('{id}', 'x'));
+      if (!value.contains('{id}') ||
+          uri == null ||
+          uri.scheme != 'https' ||
+          _bare(uri.host) != host) {
+        errors.add('$label must be https on $host with {id}.');
+      }
+    }
+    if (unlikeUrlTemplate.isNotEmpty && !hasLikes) {
+      errors.add('Unlike URL needs a like URL template.');
+    }
     if (!const {'s', 'q', 'e'}.contains(defaultRating)) {
       errors.add('Default rating must be s, q or e.');
     }
@@ -220,6 +475,13 @@ class JsonGallerySpec {
     'defaultRating': defaultRating,
     if (feedUrl.isNotEmpty) 'feedUrl': feedUrl,
     if (feedEntryTemplate.isNotEmpty) 'feedEntryTemplate': feedEntryTemplate,
+    if (artistAvatar.isNotEmpty) 'artistAvatar': artistAvatar,
+    if (ownerArtist.isNotEmpty) 'ownerArtist': ownerArtist,
+    if (faviconUrl.isNotEmpty) 'faviconUrl': faviconUrl,
+    if (loginUrl.isNotEmpty) 'loginUrl': loginUrl,
+    if (likeUrlTemplate.isNotEmpty) 'likeUrlTemplate': likeUrlTemplate,
+    if (unlikeUrlTemplate.isNotEmpty) 'unlikeUrlTemplate': unlikeUrlTemplate,
+    if (csrfUrl.isNotEmpty) 'csrfUrl': csrfUrl,
     'nsfwTags': nsfwTags,
     'fields': fields.toJson(),
     'sections': [for (final s in sections) s.toJson()],
@@ -245,6 +507,14 @@ class JsonGallerySpec {
       defaultRating: '${value['defaultRating'] ?? 'q'}'.trim(),
       feedUrl: '${value['feedUrl'] ?? ''}'.trim(),
       feedEntryTemplate: '${value['feedEntryTemplate'] ?? ''}'.trim(),
+      artistAvatar: '${value['artistAvatar'] ?? ''}'.trim(),
+      ownerArtist:
+          '${value['ownerArtist'] ?? value['you'] ?? value['me'] ?? ''}'.trim(),
+      faviconUrl: '${value['faviconUrl'] ?? value['favicon'] ?? ''}'.trim(),
+      loginUrl: '${value['loginUrl'] ?? ''}'.trim(),
+      likeUrlTemplate: '${value['likeUrlTemplate'] ?? ''}'.trim(),
+      unlikeUrlTemplate: '${value['unlikeUrlTemplate'] ?? ''}'.trim(),
+      csrfUrl: '${value['csrfUrl'] ?? ''}'.trim(),
       nsfwTags: [
         for (final Object? t in (value['nsfwTags'] as List? ?? const []))
           '$t'.trim().toLowerCase(),
@@ -322,8 +592,11 @@ class JsonGalleryPageReport {
     this.nsfwSwitch = false,
     this.searchParam,
     this.filterParam,
+    this.tagParam,
+    this.artistParam,
     this.journalFeedUrl,
     this.journalEntryTemplate,
+    this.faviconUrl,
   });
 
   /// Same-host `.json` URLs the page fetches or links.
@@ -343,15 +616,62 @@ class JsonGalleryPageReport {
   /// everything else is safe. It is not a missing tag.
   final bool nsfwSwitch;
 
-  /// §263: `?q=` search and `?filter=`/`?tag=` category
+  /// §263/§276: `?q=` search, `?filter=` category,
+  /// `?tag=` journal/tag and `?artist=` artist
   /// parameters the listing page itself reads.
   final String? searchParam;
   final String? filterParam;
+  final String? tagParam;
+  final String? artistParam;
 
   /// §263: journal page rendered from a same-host JSON: that
   /// JSON is the site's own feed, entries link by template.
   final String? journalFeedUrl;
   final String? journalEntryTemplate;
+
+  /// §272: favicon the page declares (`<link rel="icon">`
+  /// / apple-touch-icon), absolute; null when it declares
+  /// none (the source icon then tries /favicon.ico).
+  final String? faviconUrl;
+}
+
+/// §272: the favicon a page declares, preferring a raster
+/// icon Flutter can decode (png/jpg/webp/ico) over svg.
+String? jsonGalleryFaviconFromHtml(String html, String pageUrl) {
+  final Uri base = Uri.parse(pageUrl);
+  final List<({int score, String url})> found = [];
+  for (final RegExpMatch m in RegExp(
+    r'<link[^>]+>',
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final String tag = m.group(0)!;
+    final String? rel = RegExp(
+      r'''rel=["']([^"']+)["']''',
+      caseSensitive: false,
+    ).firstMatch(tag)?.group(1)?.toLowerCase();
+    if (rel == null || !(rel.contains('icon') || rel.contains('apple-touch'))) {
+      continue;
+    }
+    final String? href = RegExp(
+      r'''href=["']([^"']+)["']''',
+      caseSensitive: false,
+    ).firstMatch(tag)?.group(1);
+    if (href == null || href.trim().isEmpty) continue;
+    final Uri resolved = base.resolve(href.trim());
+    if (resolved.scheme != 'https' && resolved.scheme != 'http') continue;
+    final String path = resolved.path.toLowerCase();
+    int score = rel.contains('apple-touch') ? 3 : 2;
+    if (path.endsWith('.png')) score += 4;
+    if (path.endsWith('.ico')) score += 3;
+    if (path.endsWith('.jpg') || path.endsWith('.webp')) score += 2;
+    if (path.endsWith('.svg')) score -= 4;
+    final int size =
+        int.tryParse(RegExp(r'(\d+)x\d+').firstMatch(tag)?.group(1) ?? '') ?? 0;
+    found.add((score: score * 1000 + size, url: resolved.toString()));
+  }
+  if (found.isEmpty) return null;
+  found.sort((a, b) => b.score.compareTo(a.score));
+  return found.first.url;
 }
 
 JsonGalleryPageReport analyzeJsonGalleryPage(String html, String pageUrl) {
@@ -412,7 +732,9 @@ JsonGalleryPageReport analyzeJsonGalleryPage(String html, String pageUrl) {
     ).hasMatch(html),
     nsfwSwitch: _hasSfwNsfwSwitch(html),
     searchParam: param(const ['q', 'search', 'query']),
-    filterParam: param(const ['filter', 'tag', 'category']),
+    filterParam: param(const ['filter', 'category']),
+    tagParam: param(const ['tag']),
+    artistParam: param(const ['artist']),
     journalFeedUrl: journal ? (journalJson ?? pageUrl) : null,
     journalEntryTemplate: journal
         ? base
@@ -420,6 +742,7 @@ JsonGalleryPageReport analyzeJsonGalleryPage(String html, String pageUrl) {
               .toString()
               .replaceAll('%7Bid%7D', '{id}')
         : null,
+    faviconUrl: jsonGalleryFaviconFromHtml(html, pageUrl),
   );
 }
 
@@ -513,11 +836,18 @@ class JsonGalleryItem {
     this.thumbnail,
     this.image,
     this.description = '',
+    this.alt = '',
     this.tags = const [],
     this.category = '',
+    this.categories = const [],
+    this.techniques = const [],
     this.year = '',
     this.extraImages = const [],
     this.rating = 'q',
+    this.artists = const [],
+    this.artistProfiles = const [],
+    this.liked = false,
+    this.likes = 0,
   });
 
   final String id;
@@ -527,12 +857,69 @@ class JsonGalleryItem {
   final String? thumbnail;
   final String? image;
   final String description;
+
+  /// Alt text of the main image (the pool cover).
+  final String alt;
   final List<String> tags;
   final String category;
+
+  /// §275: every category the item declares (the field may
+  /// be one string, a list, or {name} objects) — shown as
+  /// its own Category tag group, searchable as
+  /// `category:3d_render` (the site's `?filter=3D+Render`).
+  final List<String> categories;
+
+  /// §275: techniques / made-with lists, shown as their own
+  /// Technique tag group instead of vanishing.
+  final List<String> techniques;
   final String year;
-  final List<String> extraImages;
+
+  /// §277: additional images declared by the item
+  /// (`images: [{src, alt, thumbnail}]` or plain URLs),
+  /// excluding the main image. They become child posts
+  /// and the item's pool, never just a count in text.
+  final List<JsonGalleryImage> extraImages;
   final String rating;
+
+  /// §269: artists declared by this item itself; empty on
+  /// a personal page that declares one spec-wide artist.
+  final List<String> artists;
+
+  /// §270: the same artists with their optional profile
+  /// images (absolute URLs), in declaration order.
+  final List<JsonGalleryArtist> artistProfiles;
+  final bool liked;
+  final int likes;
 }
+
+/// §277: one additional image of a multi-image item.
+class JsonGalleryImage {
+  const JsonGalleryImage({required this.src, this.alt = '', this.thumbnail});
+
+  final String src;
+  final String alt;
+  final String? thumbnail;
+}
+
+/// §270: one artist credit with an optional profile image.
+class JsonGalleryArtist {
+  const JsonGalleryArtist({required this.name, this.avatar});
+
+  final String name;
+  final String? avatar;
+}
+
+/// §270: artist-name comparison that ignores case and
+/// space/underscore/hyphen separators, so the owner line
+/// matches the JSON spelling of the same artist.
+String jsonGalleryArtistKey(String name) => name
+    .trim()
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+    .replaceAll(RegExp(r'^_+|_+$'), '');
+
+bool jsonGallerySameArtist(String a, String b) =>
+    a.trim().isNotEmpty && jsonGalleryArtistKey(a) == jsonGalleryArtistKey(b);
 
 /// The item list inside a decoded JSON payload: a root list,
 /// or the first list-of-objects value of a root map.
@@ -577,6 +964,20 @@ JsonGalleryFields detectJsonGalleryFields(Map<String, Object?> sample) {
     category: pick(['category', 'type', 'section'], d.category),
     year: pick(['year', 'date', 'created_at', 'createdAt'], d.year),
     images: pick(['images', 'gallery', 'pages'], d.images),
+    artist: pick([
+      'artist',
+      'artists',
+      'author',
+      'creator',
+      'uploader',
+    ], d.artist),
+    artistAvatar: pick([
+      'artistAvatar',
+      'avatar',
+      'profileImage',
+      'profile_image',
+      'avatarUrl',
+    ], d.artistAvatar),
     rating: pick([
       'rating',
       'nsfw',
@@ -587,6 +988,151 @@ JsonGalleryFields detectJsonGalleryFields(Map<String, Object?> sample) {
       'sfw',
     ], d.rating),
   );
+}
+
+/// §269/§270: per-item artists with optional profile
+/// images, from the declared field or the usual aliases; a
+/// string, a comma list, or a JSON list of names /
+/// {name, avatar} objects. A sibling avatar field
+/// (`artistAvatar`/`avatar`/`profileImage`) belongs to the
+/// first artist. Empty when the item omits the artist
+/// (personal page: the spec-wide artist applies).
+List<JsonGalleryArtist> jsonGalleryItemArtistProfiles(
+  Map<String, Object?> raw,
+  JsonGalleryFields fields, {
+  Uri? base,
+}) {
+  String? avatarOf(Map map) {
+    for (final String key in const [
+      'avatar',
+      'artistAvatar',
+      'profileImage',
+      'profile_image',
+      'avatarUrl',
+      'image',
+    ]) {
+      final String text = '${map[key] ?? ''}'.trim();
+      if (text.isNotEmpty) {
+        return base == null ? text : base.resolve(text).toString();
+      }
+    }
+    return null;
+  }
+
+  for (final String key in <String>{
+    fields.artist,
+    'artist',
+    'artists',
+    'author',
+    'creator',
+    'uploader',
+  }) {
+    if (!raw.containsKey(key)) continue;
+    final List<JsonGalleryArtist> profiles = switch (raw[key]) {
+      final List list => [
+        for (final Object? e in list)
+          if (e is Map)
+            JsonGalleryArtist(
+              name: '${e['name'] ?? e['artist'] ?? ''}'.trim(),
+              avatar: avatarOf(e),
+            )
+          else
+            JsonGalleryArtist(name: '$e'.trim()),
+      ],
+      final Map map => [
+        JsonGalleryArtist(
+          name: '${map['name'] ?? map['artist'] ?? ''}'.trim(),
+          avatar: avatarOf(map),
+        ),
+      ],
+      final String text => [
+        for (final String name in text.split(RegExp(r'[,;]')))
+          JsonGalleryArtist(name: name.trim()),
+      ],
+      _ => const <JsonGalleryArtist>[],
+    }.where((artist) => artist.name.isNotEmpty).toList();
+    if (profiles.isEmpty) continue;
+    // Sibling avatar field: the first artist's profile image.
+    if (profiles.first.avatar == null) {
+      for (final String avatarKey in <String>{
+        fields.artistAvatar,
+        'artistAvatar',
+        'avatar',
+        'profileImage',
+        'profile_image',
+        'avatarUrl',
+      }) {
+        final String text = '${raw[avatarKey] ?? ''}'.trim();
+        if (text.isEmpty) continue;
+        profiles[0] = JsonGalleryArtist(
+          name: profiles.first.name,
+          avatar: base == null ? text : base.resolve(text).toString(),
+        );
+        break;
+      }
+    }
+    return profiles;
+  }
+  return const [];
+}
+
+List<String> jsonGalleryItemArtists(
+  Map<String, Object?> raw,
+  JsonGalleryFields fields,
+) => [
+  for (final JsonGalleryArtist artist in jsonGalleryItemArtistProfiles(
+    raw,
+    fields,
+  ))
+    artist.name,
+];
+
+/// §270: optional root metadata of a gallery JSON object:
+/// one line naming which artist is the site owner
+/// (`"ownerArtist": "Placeholder Artist"`, also `you`/`me`)
+/// and that artist's profile image (`artistAvatar`). The
+/// spec's own owner line wins when both are declared.
+({String ownerArtist, String? artistAvatar}) jsonGalleryRootMeta(
+  Object? decoded, {
+  Uri? base,
+}) {
+  if (decoded is! Map) return (ownerArtist: '', artistAvatar: null);
+  final String owner =
+      '${decoded['ownerArtist'] ?? decoded['you'] ?? decoded['me'] ?? ''}'
+          .trim();
+  String? avatar;
+  for (final String key in const [
+    'artistAvatar',
+    'ownerAvatar',
+    'avatar',
+    'profileImage',
+  ]) {
+    final String text = '${decoded[key] ?? ''}'.trim();
+    if (text.isNotEmpty) {
+      avatar = base == null ? text : base.resolve(text).toString();
+      break;
+    }
+  }
+  return (ownerArtist: owner, artistAvatar: avatar);
+}
+
+/// §275: string-list field (list, comma string, or {name}
+/// objects) from any of [keys].
+List<String> _stringListField(Map<String, Object?> raw, List<String> keys) {
+  for (final String key in keys) {
+    final List<String> values = switch (raw[key]) {
+      final List list => [
+        for (final Object? e in list)
+          (e is Map ? '${e['name'] ?? e['label'] ?? ''}' : '$e').trim(),
+      ],
+      final String text =>
+        text.split(RegExp(r'[,;]')).map((t) => t.trim()).toList(),
+      final Map map => ['${map['name'] ?? map['label'] ?? ''}'.trim()],
+      _ => const <String>[],
+    }.where((t) => t.isNotEmpty && t != 'null').toList();
+    if (values.isNotEmpty) return values;
+  }
+  return const [];
 }
 
 String? _abs(String? value, Uri base) {
@@ -613,13 +1159,52 @@ List<JsonGalleryItem> readJsonGallerySection(
       _ => const <String>[],
     }.where((t) => t.isNotEmpty).toList();
     final String? signal = jsonGalleryItemRating(raw, f, spec.nsfwTags);
-    final List<String> extra = switch (raw[f.images]) {
-      final List list => [
-        for (final Object? e in list)
-          ?_abs(e is Map ? '${e['src'] ?? e['image'] ?? ''}' : '$e', base),
-      ],
-      _ => const <String>[],
-    };
+    final String? mainImage = _abs('${raw[f.image] ?? ''}', base);
+    final String? mainThumbnail = _abs('${raw[f.thumbnail] ?? ''}', base);
+    // §277: `images` may be plain URLs or {src, alt,
+    // thumbnail} objects (Okami's artworks.json). The main
+    // image repeated inside the list is not a child.
+    final List<JsonGalleryImage> extra = [];
+    final Set<String> seenImages = {if (mainImage != null) mainImage};
+    Object? rawImages = raw[f.images];
+    if (rawImages == null) {
+      for (final String alias in const ['images', 'gallery', 'pages']) {
+        if (raw[alias] != null) {
+          rawImages = raw[alias];
+          break;
+        }
+      }
+    }
+    if (rawImages is List) {
+      for (final Object? e in rawImages) {
+        final String? src = _abs(
+          e is Map
+              ? '${e['src'] ?? e['image'] ?? e['file'] ?? e['url'] ?? ''}'
+              : '$e',
+          base,
+        );
+        if (src == null || !seenImages.add(src)) continue;
+        extra.add(
+          JsonGalleryImage(
+            src: src,
+            alt: e is Map
+                ? '${e['alt'] ?? e['caption'] ?? e['title'] ?? ''}'.trim()
+                : '',
+            thumbnail: e is Map
+                ? _abs(
+                    '${e['thumbnail'] ?? e['thumb'] ?? e['preview'] ?? ''}',
+                    base,
+                  )
+                : null,
+          ),
+        );
+      }
+    }
+    final List<JsonGalleryArtist> profiles = jsonGalleryItemArtistProfiles(
+      raw,
+      f,
+      base: base,
+    );
     items.add(
       JsonGalleryItem(
         id: id,
@@ -629,14 +1214,39 @@ List<JsonGalleryItem> readJsonGallerySection(
           Uri.encodeComponent(id),
         ),
         sectionLabel: section.label,
-        thumbnail: _abs('${raw[f.thumbnail] ?? ''}', base),
-        image: _abs('${raw[f.image] ?? ''}', base),
-        description: '${raw[f.description] ?? ''}'.trim(),
+        thumbnail: mainThumbnail,
+        image: mainImage,
+        description: jsonDescriptionText(
+          '${raw[f.description] ?? ''}',
+          base: section.jsonUrl,
+        ),
+        alt: '${raw['alt'] ?? raw['caption'] ?? ''}'.trim(),
         tags: tags,
-        category: '${raw[f.category] ?? ''}'.trim(),
+        category: _stringListField(raw, [f.category]).firstOrNull ?? '',
+        categories: _stringListField(raw, [f.category]),
+        techniques: _stringListField(raw, const [
+          'techniques',
+          'technique',
+          'made_with',
+          'madeWith',
+          'medium',
+          'media',
+        ]),
         year: '${raw[f.year] ?? ''}'.trim(),
         extraImages: extra,
         rating: signal ?? spec.defaultRating,
+        artists: [for (final a in profiles) a.name],
+        artistProfiles: profiles,
+        liked:
+            raw[f.liked] == true ||
+            raw['isLiked'] == true ||
+            raw['favorited'] == true ||
+            raw['isFavorited'] == true,
+        likes: switch (raw[f.likes] ?? raw['likeCount'] ?? raw['favCount']) {
+          final num n => n.toInt(),
+          final String s => int.tryParse(s) ?? 0,
+          _ => 0,
+        },
       ),
     );
   }

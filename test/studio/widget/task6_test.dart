@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:e1547/app/app.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/studio/studio.dart';
@@ -119,5 +121,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Relink…'), findsOneWidget);
     expect(find.text('Remove'), findsOneWidget);
+  });
+
+  testWidgets('§282 attachments grid previews image and text', (tester) async {
+    final Directory dir = Directory.systemTemp.createTempSync('fh282');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final File note = File('${dir.path}/note.txt')
+      ..writeAsStringSync('Preview this attachment content');
+    await repo.addAttachment(
+      const StudioAttachment(
+        ownerKind: AttachmentOwner.task,
+        ownerId: '282',
+        name: 'icon.png',
+        path: 'assets/icon/app/icon.png',
+      ),
+    );
+    await repo.addAttachment(
+      StudioAttachment(
+        ownerKind: AttachmentOwner.task,
+        ownerId: '282',
+        name: 'note.txt',
+        path: note.path,
+      ),
+    );
+    await tester.pumpWidget(
+      wrap(
+        const Scaffold(
+          body: SingleChildScrollView(
+            child: AttachmentSection(
+              ownerKind: AttachmentOwner.task,
+              ownerId: '282',
+            ),
+          ),
+        ),
+      ),
+    );
+    // Image.file decode keeps frames scheduled in tests;
+    // pump fixed frames instead of settling.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(GridView), findsOneWidget);
+    expect(find.byType(ListTile), findsNothing);
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.textContaining('Preview this attachment'), findsOneWidget);
+    expect(find.text('icon.png'), findsOneWidget);
+    expect(find.text('note.txt'), findsOneWidget);
   });
 }

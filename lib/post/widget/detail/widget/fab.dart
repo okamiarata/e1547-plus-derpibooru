@@ -55,7 +55,10 @@ class PostDetailActions extends StatelessWidget {
       // may carry only the website session, no username.
       if ((context.read<Client>().hasLogin ||
               hasFListSession(context.read<Client>().identity.headers)) &&
-          supportsPostFavorite(context.read<Client>().identity.host)) ...[
+          supportsPostFavorite(
+            context.read<Client>().identity.host,
+            headers: context.read<Client>().identity.headers,
+          )) ...[
         const SizedBox(height: 12),
         PostDetailFab(post: post),
       ],
@@ -249,6 +252,21 @@ class PostDetailQuickSave extends StatelessWidget {
           title: 'Add to Playlist',
           icon: Icons.queue_music,
         ),
+      // §289 Komga: read progress is the real write (no
+      // like exists to fake).
+      if (isKomgaIdentity(context.read<Client>().identity.headers) &&
+          komgaRefForId(post.id) != null) ...[
+        _menuItem(
+          value: () => _komgaMarkRead(context, completed: true),
+          title: 'Mark read on Komga',
+          icon: Icons.done_all,
+        ),
+        _menuItem(
+          value: () => _komgaMarkRead(context, completed: false),
+          title: 'Mark unread on Komga',
+          icon: Icons.remove_done,
+        ),
+      ],
       _menuItem(
         value: () => _copyUrl(context, url),
         title: 'Copy link',
@@ -312,6 +330,34 @@ class PostDetailQuickSave extends StatelessWidget {
     PublishedWorkKind.mixedMediaOthers => Icons.category,
     _ => customCategoryIconData(kind.custom?.iconName),
   };
+
+  Future<void> _komgaMarkRead(
+    BuildContext context, {
+    required bool completed,
+  }) async {
+    final Client client = context.read<Client>();
+    final KomgaRef? ref = komgaRefForId(post.id);
+    if (ref == null) return;
+    try {
+      await komgaMarkReadProgress(
+        client.dio,
+        base:
+            normalizeKomgaServerUrl(client.identity.host) ??
+            client.identity.host,
+        apiKey: komgaApiKey(client.identity.headers),
+        bookId: ref.bookId ?? ref.id,
+        completed: completed,
+      );
+      if (context.mounted) {
+        _snack(
+          context,
+          completed ? 'Marked read on Komga' : 'Marked unread on Komga',
+        );
+      }
+    } on KomgaException catch (e) {
+      if (context.mounted) _snack(context, e.message);
+    }
+  }
 
   Future<void> _saveToReferences(
     BuildContext context, {

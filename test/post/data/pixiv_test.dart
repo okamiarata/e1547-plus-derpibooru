@@ -3665,6 +3665,49 @@ void main() {
         headers: headers,
       );
       expect(wvPosts2.single.title, 'WV post');
+      // §304 (HAR 2026-12-13 fanbox-followed/recomended):
+      // signed reads fetch as the site's own XHR from
+      // www.fanbox.cc, never a top-level navigation to
+      // api.fanbox.cc. Dio rejected + fetcher signed in
+      // serves Follows and New (post.listHome).
+      final WebsiteJsonFetcher? previousFetcher = websiteJsonFetcher;
+      addTearDown(() => websiteJsonFetcher = previousFetcher);
+      final List<({String pageUrl, String url})> fetches = [];
+      websiteJsonFetcher = ({required pageUrl, required url}) async {
+        fetches.add((pageUrl: pageUrl, url: url));
+        return url.contains('listFollowing')
+            ? '{"body":{"creators":[{"creatorId":"har",'
+                  '"user":{"userId":"9","name":"HAR"},'
+                  '"isFollowed":true}]}}'
+            : '{"body":{"items":[{"id":"5","title":"Home post",'
+                  '"creatorId":"har","feeRequired":0,'
+                  '"publishedDatetime":"2026-12-13T00:00:00+09:00",'
+                  '"tags":[],"user":{"name":"HAR"}}],'
+                  '"nextUrl":""}}';
+      };
+      final List<FanboxCreator> harFollowing = await fetchFanboxFollowing(
+        dio: rejected,
+        headers: headers,
+      );
+      expect(harFollowing.single.creatorId, 'har');
+      expect(fetches.last.pageUrl, 'https://www.fanbox.cc/');
+      expect(fetches.last.url, 'https://api.fanbox.cc/creator.listFollowing');
+      final Dio homeRejected = Dio()
+        ..httpClientAdapter = _FakeAdapter([
+          (
+            (o) => o.uri.path == '/post.listHome',
+            (o) => _json({'error': 'unauthorized'}, status: 401),
+          ),
+        ]);
+      final harHome = await fetchFanboxFeed(
+        fanboxHomeFeedUrl,
+        dio: homeRejected,
+        headers: headers,
+      );
+      expect(harHome.single.title, 'Home post');
+      expect(fetches.last.pageUrl, 'https://www.fanbox.cc/');
+      expect(fetches.last.url, 'https://api.fanbox.cc/post.listHome?limit=10');
+      websiteJsonFetcher = null;
     });
 
     test('fanbox HAR: home/search/profile/post/like', () async {

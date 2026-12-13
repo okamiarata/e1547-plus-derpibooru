@@ -482,10 +482,14 @@ class _WikiTabState extends State<_WikiTab> {
   }
 
   Future<void> _reloadCustomWikis() async {
+    await JsonSourceSpecs.instance.load();
     final List<CustomWiki> customs = await _studio.allCustomWikis();
     if (!mounted) return;
     setState(() {
-      _customWikis = customs.map((wiki) => wiki.asSite).toList();
+      _customWikis = [
+        ...customs.map((wiki) => wiki.asSite),
+        ...WikiSite.jsonSourceSites(),
+      ];
       // A deleted custom wiki stops being the selection.
       if (_wiki != null && !_allWikis.contains(_wiki)) {
         _wiki = null;
@@ -795,6 +799,7 @@ class WikiSearchResultCard extends StatelessWidget {
         WikiSiteKind.urbanDictionary => 'urban-dictionary',
         WikiSiteKind.getFursuit => 'getfursuit',
         WikiSiteKind.mediaWiki => 'mediawiki',
+        WikiSiteKind.jsonSource => 'json',
       },
       sourceHost: result.sourceHost ?? result.wiki.sourceHost,
       tag: result.tag ?? result.title,

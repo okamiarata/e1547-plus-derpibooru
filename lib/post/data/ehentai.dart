@@ -10,7 +10,11 @@
 /// fetched only when that page is opened (each image view
 /// consumes the site's image quota; 509 is reported
 /// honestly). No prefetch, no GP/credits, no archives, no
-/// writes of any kind.
+/// The one write is the heart (§286): add/remove the
+/// gallery from the signed-in account's Favorites through
+/// the site's own `gallerypopups.php?act=addfav` form
+/// (`favcat=0` add, `favcat=favdel` remove), session
+/// cookie only to that host. No GP/credits/archives.
 library;
 
 import 'dart:convert';
@@ -117,7 +121,12 @@ class EhentaiGallery {
     return result;
   }
 
-  Post toPost({int page = 1, String? thumbUrl, String? fullUrl}) {
+  Post toPost({
+    int page = 1,
+    String? thumbUrl,
+    String? fullUrl,
+    bool isFavorited = false,
+  }) {
     final List<int> children = [
       for (int p = 2; p <= fileCount; p++) ehentaiPagePostId(gid, p),
     ];
@@ -142,7 +151,7 @@ class EhentaiGallery {
       isDeleted: expunged,
       rating: ehentaiRating(category),
       favCount: 0,
-      isFavorited: false,
+      isFavorited: isFavorited,
       commentCount: 0,
       description: page <= 1 ? title : '$title — page $page/$fileCount',
       sources: [url],
@@ -742,6 +751,83 @@ Future<Post> ehentaiPageFullPost(
     );
   }
   return gallery.toPost(page: page, thumbUrl: link.thumb, fullUrl: full);
+}
+
+/// §286: heart = the gallery in the account's Favorites.
+/// The site's own popup form: POST
+/// `gallerypopups.php?gid=<gid>&t=<token>&act=addfav` with
+/// `favcat=0` (first favorites category) to add and
+/// `favcat=favdel` to remove, `update=1`. The session
+/// cookie rides only to this host (Dio interceptor); a
+/// guest/expired session answers a login/sad-panda page,
+/// which fails honestly instead of claiming the like.
+Future<void> ehentaiSetFavorite(
+  Dio dio,
+  EhentaiGallery gallery, {
+  required bool favorite,
+  CancelToken? cancelToken,
+}) async {
+  final String base = ehentaiBaseUrl(gallery.host);
+  final Response response;
+  try {
+    response = await dio.post(
+      '$base/gallerypopups.php',
+      queryParameters: {
+        'gid': gallery.gid,
+        't': gallery.token,
+        'act': 'addfav',
+      },
+      data: {
+        'favcat': favorite ? '0' : 'favdel',
+        'favnote': '',
+        'apply': 'Apply Changes',
+        'update': '1',
+      },
+      options: Options(
+        responseType: ResponseType.plain,
+        contentType: Headers.formUrlEncodedContentType,
+        headers: const {'Accept': 'text/html,application/xhtml+xml'},
+        validateStatus: (status) => status != null && status < 600,
+      ),
+      cancelToken: cancelToken,
+    );
+  } on DioException catch (e) {
+    throw EhentaiException(
+      'Could not reach ${ehentaiDisplayName(base)} to '
+      '${favorite ? 'add' : 'remove'} the favorite. Check '
+      'your connection and try again.',
+      statusCode: e.response?.statusCode,
+    );
+  }
+  final String html = '${response.data ?? ''}';
+  final int status = response.statusCode ?? 0;
+  final String lower = html.toLowerCase();
+  if (ehentaiIsChallenge(html)) {
+    throw EhentaiException(
+      '${ehentaiDisplayName(base)} answered with a bot check. '
+      'Reconnect the website session in Edit account and '
+      'try again.',
+      statusCode: status,
+    );
+  }
+  if (ehentaiIsSadPanda(html) ||
+      lower.contains('you must be logged in') ||
+      lower.contains('log in to') && lower.contains('favorites')) {
+    throw EhentaiException(
+      'Favorites on ${ehentaiDisplayName(base)} need your '
+      'website session: open the account, sign in on the '
+      'website and save manually with the checkmark, then '
+      'like again.',
+      statusCode: status,
+    );
+  }
+  if (status >= 400) {
+    throw EhentaiException(
+      '${ehentaiDisplayName(base)} answered HTTP $status for '
+      'the favorite; nothing was changed.',
+      statusCode: status,
+    );
+  }
 }
 
 bool isEhentaiPartialPost(Post post) =>

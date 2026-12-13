@@ -1,0 +1,15 @@
+[
+  {
+    "id": "placeholder-product",
+    "title": "Placeholder product / material",
+    "provider": "Placeholder Shop or Artist",
+    "price": 25.0,
+    "currency": "USD",
+    "image": "https://example.com/images/placeholder-product.jpg",
+    "description": "Placeholder product description.",
+    "tags": [
+      "placeholder_tag"
+    ],
+    "nsfw": false
+  }
+]

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:e1547/settings/settings.dart';
+import 'package:e1547/shared/data/json_source.dart';
 import 'package:e1547/studio/data/journal_block.dart';
 import 'package:e1547/studio/data/wiki_article.dart';
 import 'package:flutter/foundation.dart';
@@ -9,7 +10,16 @@ import 'package:flutter/foundation.dart';
 /// Which backend a Wikis-tab source uses. Most are MediaWiki;
 /// Gallery sources and Urban Dictionary have their own adapters
 /// dispatched in `wiki_source.dart`.
-enum WikiSiteKind { mediaWiki, e621, philomena, urbanDictionary, getFursuit }
+enum WikiSiteKind {
+  mediaWiki,
+  e621,
+  philomena,
+  urbanDictionary,
+  getFursuit,
+
+  /// §267: user-declared wiki JSON (Dev Tools builder).
+  jsonSource,
+}
 
 /// A wiki/dictionary searchable from the Feeds Wikis tab.
 ///
@@ -29,6 +39,7 @@ class WikiSite {
     this.supportsExtracts = true,
     this.kind = WikiSiteKind.mediaWiki,
     this.sourceHost,
+    this.jsonSpec,
   });
 
   final String id;
@@ -46,7 +57,30 @@ class WikiSite {
   /// Bare Gallery host for e621/Philomena sources.
   final String? sourceHost;
 
+  /// §267: declared spec when [kind] is jsonSource.
+  final JsonSourceSpec? jsonSpec;
+
+  /// §267: saved Wiki JSON specs as searchable sites.
+  static List<WikiSite> jsonSourceSites() => [
+    for (final JsonSourceSpec spec in JsonSourceSpecs.instance.ofKind(
+      JsonSourceKind.wiki,
+    ))
+      WikiSite(
+        id: 'json:${spec.id}',
+        name: spec.name,
+        apiUrl: spec.jsonUrl,
+        articleUrl: spec.detailTemplate,
+        supportsExtracts: false,
+        kind: WikiSiteKind.jsonSource,
+        sourceHost: spec.host,
+        jsonSpec: spec,
+      ),
+  ];
+
   String articleLink(String title) {
+    if (kind == WikiSiteKind.jsonSource) {
+      return jsonSpec?.detailUrlFor(title) ?? articleUrl;
+    }
     if (kind == WikiSiteKind.urbanDictionary) {
       return '$articleUrl${Uri.encodeQueryComponent(title)}';
     }

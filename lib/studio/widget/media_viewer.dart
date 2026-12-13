@@ -5,6 +5,7 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/links.dart';
+import 'package:e1547/studio/widget/pdf_viewer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:open_filex/open_filex.dart';
@@ -56,15 +57,15 @@ bool _isAudioFile(File file) {
   }.any(path.endsWith);
 }
 
-/// Whether [url] is a PDF or other complex file (Flash, 3D…)
-/// that must open in an external viewer/browser, never render
-/// as an image or in the internal viewer.
+/// Whether [url] is a complex file (Flash, 3D…) that must open
+/// in an external viewer/browser, never render as an image or
+/// in the internal viewer. PDF is not here anymore: it opens
+/// in the basic in-app viewer (§298, pdf_viewer.dart).
 bool isExternalOnlyUrl(String url) {
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null) return false;
   final String path = uri.path.toLowerCase();
   return const {
-    '.pdf',
     '.swf',
     '.glb',
     '.gltf',
@@ -194,17 +195,13 @@ class MediaViewerPage extends StatelessWidget {
       if (_isVideoFile(localFile)) {
         return _DirectVideoPlayer(url: localFile.path);
       }
+      if (isPdfPath(localFile.path)) {
+        return PdfViewerBody(file: localFile);
+      }
       if (_isExternalOnlyFile(localFile)) {
         return _ExternalOnlyCard(
-          label: localFile.path.toLowerCase().endsWith('.pdf')
-              ? 'PDF document'
-              : 'External file',
-          onOpen: () => OpenFilex.open(
-            localFile.path,
-            type: localFile.path.toLowerCase().endsWith('.pdf')
-                ? 'application/pdf'
-                : null,
-          ),
+          label: 'External file',
+          onOpen: () => OpenFilex.open(localFile.path),
         );
       }
       if (_isAudioFile(localFile)) {
@@ -262,11 +259,15 @@ class MediaViewerPage extends StatelessWidget {
       return const Center(child: Icon(Icons.image_not_supported, size: 56));
     }
     if (isDirectVideoUrl(image)) return _DirectVideoPlayer(url: image);
+    if (isPdfUrl(image)) {
+      return PdfViewerBody(
+        url: image,
+        headers: mediaHttpHeaders(image, referer: referer),
+      );
+    }
     if (isExternalOnlyUrl(image)) {
       return _ExternalOnlyCard(
-        label: image.toLowerCase().contains('.pdf')
-            ? 'PDF document'
-            : 'Web-only content',
+        label: 'Web-only content',
         onOpen: () => launch(image),
       );
     }
@@ -439,10 +440,12 @@ class _EmbedVideoPlayer extends StatefulWidget {
   State<_EmbedVideoPlayer> createState() => _EmbedVideoPlayerState();
 }
 
-/// §251: HTML page hosting the embed in an iframe. Loading
-/// a YouTube embed URL directly in a WebView answers Error
-/// 153 (no embedding page/referrer); an iframe page with a
-/// youtube.com base URL gives the embed its referrer.
+/// §251/§297: HTML page hosting the embed in an iframe.
+/// Loading a YouTube embed URL directly answers Error 153
+/// (no referrer); §251's youtube.com base URL then answered
+/// Error 152-4 (page claiming to be youtube.com). The page
+/// loads under the app-id origin instead — see
+/// [embedPlayerBaseUrl].
 String embedPlayerHtml(String embedUrl) =>
     '<!doctype html><html><head><meta name="viewport" '
     'content="width=device-width, initial-scale=1">'
@@ -457,10 +460,7 @@ class _EmbedVideoPlayerState extends State<_EmbedVideoPlayer> {
   late final WebViewController _controller = WebViewController()
     ..setJavaScriptMode(JavaScriptMode.unrestricted)
     ..setBackgroundColor(Colors.transparent)
-    ..loadHtmlString(
-      embedPlayerHtml(widget.url),
-      baseUrl: 'https://www.youtube.com/',
-    );
+    ..loadHtmlString(embedPlayerHtml(widget.url), baseUrl: embedPlayerBaseUrl);
 
   @override
   Widget build(BuildContext context) {

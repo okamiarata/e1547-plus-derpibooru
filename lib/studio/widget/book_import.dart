@@ -11,7 +11,7 @@ import 'package:path/path.dart' as p;
 
 /// EPUB/PDF import UI for Stories and Characters (Okami,
 /// 2026-12-07). EPUB imports its content; PDF is only
-/// attached and opens in the external viewer. Picker errors
+/// attached and opens in the in-app PDF viewer (§298). Picker errors
 /// are always visible (never a silent no-op), and the picker
 /// uses a custom extension filter with a bytes fallback —
 /// never FileType.image on Okami's phone.
@@ -182,7 +182,7 @@ Future<int?> importBookToCharacters(
           name: title,
           type: type,
           isNsfw: nsfw,
-          description: 'PDF attached — opens in the external viewer.',
+          description: 'PDF attached — opens in the in-app PDF viewer.',
           tags: const [pdfSource],
           bookAttachments: [
             CharacterBookAttachment(
@@ -415,7 +415,7 @@ Future<int?> importBookToLore(BuildContext context) async {
             JournalBlock.text('by ${book!.author}'),
           JournalBlock.text(
             picked.isPdf
-                ? 'PDF attached — opens in the external viewer.'
+                ? 'PDF attached — opens in the in-app PDF viewer.'
                 : cleanImportedDescription(book?.synopsis ?? ''),
           ),
           if ((book?.tags ?? const []).isNotEmpty)
@@ -476,8 +476,8 @@ Future<int?> importBookToLore(BuildContext context) async {
   }
 }
 
-/// Opens a stored book file in the external viewer (PDF
-/// always; EPUB original file on request).
+/// Opens a stored book file: PDF in the basic in-app viewer
+/// (§298); the EPUB original file in the external viewer.
 Future<void> openStoredBook(BuildContext context, String storedName) async {
   final File file = await storedBookFile(storedName);
   if (!await file.exists()) {
@@ -487,13 +487,19 @@ Future<void> openStoredBook(BuildContext context, String storedName) async {
     return;
   }
   final String ext = p.extension(storedName).toLowerCase();
+  if (ext == '.pdf') {
+    if (context.mounted) {
+      await openPdfViewer(
+        context,
+        file: file,
+        title: p.basenameWithoutExtension(storedName),
+      );
+    }
+    return;
+  }
   final OpenResult result = await OpenFilex.open(
     file.path,
-    type: ext == '.pdf'
-        ? 'application/pdf'
-        : ext == '.epub'
-        ? 'application/epub+zip'
-        : null,
+    type: ext == '.epub' ? 'application/epub+zip' : null,
   );
   if (result.type != ResultType.done && context.mounted) {
     _showBookError(context, 'Could not open file: ${result.message}');

@@ -167,6 +167,7 @@ class ApikeyFormField extends StatefulWidget {
     this.bluesky = false,
     this.soFurry = false,
     this.rule34 = false,
+    this.komga = false,
   });
 
   final TextEditingController controller;
@@ -192,6 +193,10 @@ class ApikeyFormField extends StatefulWidget {
   /// carry the whole `&api_key=...&user_id=...` line pasted
   /// from Account options — no strict key shape.
   final bool rule34;
+
+  /// Komga (§289): the user's own API key from their
+  /// server (Account → API keys) — only non-empty checked.
+  final bool komga;
 
   @override
   State<ApikeyFormField> createState() => _ApikeyFormFieldState();
@@ -223,6 +228,9 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
               : widget.soFurry
               ? 'Create one in SoFurry Settings → Personal '
                     'Access Tokens. Never use your main password here.'
+              : widget.komga
+              ? 'Create one in Komga → Account → API keys. '
+                    'Never use your account password here.'
               : widget.rule34
               ? 'Optional: leave empty to sign in on '
                     'r34-react Preferences right after adding, '
@@ -278,9 +286,9 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
             return null;
           }
 
-          if (widget.soFurry) {
+          if (widget.soFurry || widget.komga) {
             if (value.trim().length < 4) {
-              return 'That token looks too short.';
+              return 'That key looks too short.';
             }
             return null;
           }

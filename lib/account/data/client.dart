@@ -688,6 +688,15 @@ class AccountClient with Disposable {
       await itakuSearchPage(dio, itakuSearchQuery(''), limit: 1);
       return;
     }
+    if (isKomgaIdentity(identity.headers)) {
+      // Proves server + own API key (§289).
+      await komgaMe(
+        dio,
+        base: normalizeKomgaServerUrl(identity.host) ?? identity.host,
+        apiKey: komgaApiKey(identity.headers),
+      );
+      return;
+    }
     if (isWeasylHost(identity.host)) {
       // Frontpage proves the API answers (and the own API
       // key, when saved, is accepted).
@@ -972,6 +981,7 @@ class AccountClient with Disposable {
     if (isRule34Host(identity.host)) return;
     if (isWeasylHost(identity.host)) return;
     if (isItakuHost(identity.host)) return;
+    if (isKomgaIdentity(identity.headers)) return;
     if (isFursuitDbHost(identity.host)) return;
     if (isTailspaceHost(identity.host)) return;
     if (isFurPicHost(identity.host)) return;
@@ -1015,6 +1025,7 @@ class AccountClient with Disposable {
         isRule34Host(identity.host) ||
         isWeasylHost(identity.host) ||
         isItakuHost(identity.host) ||
+        isKomgaIdentity(identity.headers) ||
         isFursuitDbHost(identity.host) ||
         isTailspaceHost(identity.host) ||
         isFurPicHost(identity.host) ||

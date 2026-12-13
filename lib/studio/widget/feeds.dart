@@ -466,10 +466,17 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       _newPosts = await fetchFanboxFeed(fanboxHomeFeedUrl, headers: headers);
       _newError = null;
     } on Object catch (e) {
-      // New falls back to the subscribed creators' own feeds,
-      // the same posts the normal Feeds stream already shows.
+      // New falls back to the followed creators' own feeds
+      // (§304: the HAR following list is real even when the
+      // signed post.listHome is rejected — their public
+      // post.listCreator reads are guest reads), then the
+      // locally subscribed ones, deduped by creator.
       final List<FeedItem> fallback = [];
-      for (final FanboxCreator c in subscribed.take(10)) {
+      final Set<String> fallbackCreators = {};
+      for (final FanboxCreator c in [
+        ..._following,
+        ...subscribed,
+      ].where((c) => fallbackCreators.add(c.creatorId)).take(10)) {
         try {
           fallback.addAll(
             await fetchFanboxFeed(
@@ -3920,30 +3927,75 @@ class _FeedItemActionsState extends State<FeedItemActions>
   String? get _downloadContent =>
       widget.contentSnapshot?.call() ?? widget.item.content;
 
-  Future<String?> _loadDownloadContent() async {
+  /// §301: Download stores the complete article with its
+  /// images inlined, never the list-card stub. A FANBOX list
+  /// item carries no body at all (post.info has it), an
+  /// excerpt carries only its intro, and remote `<img>` URLs
+  /// are dead offline — so resolve the full item first, then
+  /// inline its images into the stored snapshot.
+  Future<({FeedItem item, OfflineFeedSnapshot? snapshot})>
+  _loadDownloadSnapshot() async {
+    FeedItem item = widget.item;
+    String? content = _downloadContent;
     final Future<String?> Function()? loader = widget.contentSnapshotLoader;
     if (loader != null) {
       try {
         final String? loaded = await loader();
-        if (loaded != null && loaded.isNotEmpty) return loaded;
+        if (loaded != null && loaded.isNotEmpty) content = loaded;
       } on Object catch (_) {
         // Fall back to whatever snapshot the item already has.
       }
     }
-    if (widget.item.isExcerpt || parseFListThreadId(widget.item.link) != null) {
+    // Wiki blocks JSON is not HTML: it stores as-is (its own
+    // reader renders it), never image-inlined here.
+    final bool blocksJson =
+        content != null && content.trimLeft().startsWith('[');
+    if (!blocksJson) {
       try {
-        final FeedItem full = await resolveFeedItemForReader(
-          context,
-          widget.item,
-        );
-        if (full.content != null && full.content!.isNotEmpty) {
-          return full.content;
+        final String? fanboxPostId = fanboxPostIdFromLink(item.link);
+        if (fanboxPostId != null &&
+            offlineSnapshotIsIncomplete(content, title: item.title)) {
+          item = await fetchFanboxPost(
+            fanboxPostId,
+            headers: mounted ? await fanboxSessionHeaders(context) : null,
+          );
+          content = item.content;
+        } else if (item.isExcerpt ||
+            parseFListThreadId(item.link) != null ||
+            offlineSnapshotIsIncomplete(content, title: item.title)) {
+          if (mounted) {
+            final FeedItem full = await resolveFeedItemForReader(context, item);
+            if (full.content != null && full.content!.isNotEmpty) {
+              item = full;
+              content = full.content;
+            }
+          }
         }
       } on Object catch (_) {
-        // Keep the excerpt rather than failing the download.
+        // Keep whatever body we have rather than failing the
+        // download outright; the snapshot builder still
+        // inlines its images.
       }
     }
-    return _downloadContent;
+    if (content == null || content.trim().isEmpty) {
+      return (item: item, snapshot: null);
+    }
+    if (blocksJson) {
+      return (
+        item: item,
+        snapshot: OfflineFeedSnapshot(
+          html: content,
+          inlinedImages: 0,
+          failedImages: 0,
+        ),
+      );
+    }
+    final OfflineFeedSnapshot snapshot = await buildOfflineFeedSnapshot(
+      content,
+      baseUrl: item.link,
+      coverUrl: item.imageUrl,
+    );
+    return (item: item, snapshot: snapshot);
   }
 
   @override
@@ -3953,6 +4005,9 @@ class _FeedItemActionsState extends State<FeedItemActions>
     final bool watchLater = mark?.watchLater ?? false;
     final bool read = mark?.read ?? false;
     final bool saved = mark?.saved ?? false;
+    final bool savedIncomplete =
+        saved &&
+        offlineSnapshotIsIncomplete(mark?.content, title: widget.item.title);
     return Flex(
       direction: widget.direction,
       mainAxisSize: MainAxisSize.min,
@@ -3975,14 +4030,25 @@ class _FeedItemActionsState extends State<FeedItemActions>
                   );
                 }
               case 'download':
-                if (saved) {
+                // §301: a download stored before the full-
+                // snapshot fix can be a title-only stub; tapping
+                // Download on it repairs it instead of removing.
+                final bool repair =
+                    saved &&
+                    offlineSnapshotIsIncomplete(
+                      mark?.content,
+                      title: widget.item.title,
+                    );
+                if (saved && !repair) {
                   await _setFields(saved: false, content: null);
                   await studio?.removeDownloadFor(
                     widget.downloadCategory,
                     widget.item.link,
                   );
                 } else {
-                  final String? content = await _loadDownloadContent();
+                  final ({FeedItem item, OfflineFeedSnapshot? snapshot})
+                  loaded = await _loadDownloadSnapshot();
+                  final String? content = loaded.snapshot?.html;
                   await _setFields(saved: true, content: content);
                   // Task 10: the same download fills Downloads
                   // with the full info; the offline copy itself
@@ -4009,14 +4075,23 @@ class _FeedItemActionsState extends State<FeedItemActions>
                         'tags': widget.item.tags,
                         'has_offline_content':
                             content != null && content.isNotEmpty,
+                        'offline_images_inlined':
+                            loaded.snapshot?.inlinedImages ?? 0,
+                        'offline_images_failed':
+                            loaded.snapshot?.failedImages ?? 0,
                       },
                       nsfw: widget.item.nsfw || (mark?.nsfw ?? false),
                     ),
                   );
                   if (context.mounted) {
+                    final int failedImages = loaded.snapshot?.failedImages ?? 0;
                     showDownloadRecordedSnackBar(
                       context,
-                      message: 'Downloaded ${widget.item.title}',
+                      message: failedImages > 0
+                          ? 'Downloaded ${widget.item.title} '
+                                '($failedImages image(s) could not be '
+                                'saved offline)'
+                          : 'Downloaded ${widget.item.title}',
                       category: widget.downloadCategory,
                       downloadId: downloadId,
                     );
@@ -4080,9 +4155,21 @@ class _FeedItemActionsState extends State<FeedItemActions>
               value: 'download',
               child: Row(
                 children: [
-                  Icon(saved ? Icons.check : Icons.download_outlined),
+                  Icon(
+                    saved && !savedIncomplete
+                        ? Icons.check
+                        : Icons.download_outlined,
+                  ),
                   const SizedBox(width: 16),
-                  Flexible(child: Text(saved ? 'Remove download' : 'Download')),
+                  Flexible(
+                    child: Text(
+                      savedIncomplete
+                          ? 'Complete download'
+                          : saved
+                          ? 'Remove download'
+                          : 'Download',
+                    ),
+                  ),
                 ],
               ),
             ),

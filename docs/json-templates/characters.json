@@ -1,0 +1,19 @@
+[
+  {
+    "id": "placeholder-character",
+    "name": "Placeholder Character",
+    "species": "Placeholder species",
+    "description": "Placeholder character description / bio.",
+    "avatar": "https://example.com/images/placeholder-avatar.jpg",
+    "images": [
+      "https://example.com/images/placeholder.jpg"
+    ],
+    "tags": [
+      "placeholder_tag"
+    ],
+    "franchise": "Placeholder franchise (optional)",
+    "creator": "Placeholder Creator",
+    "creatorUrl": "https://example.com/author.html?id=placeholder",
+    "nsfw": false
+  }
+]

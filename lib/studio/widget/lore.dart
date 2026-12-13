@@ -1114,12 +1114,16 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
 
   Future<void> _loadCustomWikis() async {
     try {
+      await JsonSourceSpecs.instance.load();
       final List<CustomWiki> customs = await StudioRepository(
         database: context.read<AppStorage>().sqlite,
       ).allCustomWikis();
       if (!mounted) return;
       setState(
-        () => _customWikis = customs.map((wiki) => wiki.asSite).toList(),
+        () => _customWikis = [
+          ...customs.map((wiki) => wiki.asSite),
+          ...WikiSite.jsonSourceSites(),
+        ],
       );
     } on Object catch (_) {
       // Built-ins still work without the custom list.

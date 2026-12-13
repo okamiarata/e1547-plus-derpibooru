@@ -210,7 +210,11 @@ bool isProhibitedTag(String tag) => hasMinorSignal(tag);
 /// Okami's rule;
 /// safe works with a minor character and no sexual context
 /// are allowed.
-bool postIsProhibited({required String host, required PostSummary post}) {
+bool postIsProhibited({
+  required String host,
+  required PostSummary post,
+  Map<String, String>? headers,
+}) {
   final bool pixiv = isPixivHost(host);
   final bool fList = isFListHost(host);
   final bool inkbunny = isInkbunnyHost(host);
@@ -218,13 +222,16 @@ bool postIsProhibited({required String host, required PostSummary post}) {
   final bool weasyl = isWeasylHost(host);
   final bool ehentai = isEhentaiFamilyHost(host);
   final bool itaku = isItakuHost(host);
+  // §289 Komga: arbitrary server host, marker in headers.
+  final bool komga = isKomgaIdentity(headers);
   if (!pixiv &&
       !fList &&
       !inkbunny &&
       !rule34 &&
       !weasyl &&
       !ehentai &&
-      !itaku) {
+      !itaku &&
+      !komga) {
     return false;
   }
   final List<String> tags = post.allTags.toList();

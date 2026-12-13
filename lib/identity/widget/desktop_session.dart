@@ -236,7 +236,17 @@ class WildDreamDesktopSessionCapturePage extends DesktopSessionCapturePage {
 class CustomHostDesktopSessionCapturePage extends DesktopSessionCapturePage {
   CustomHostDesktopSessionCapturePage({super.key, required super.identity})
     : super(
-        signInPath: '/',
+        // §278: declared login page of a JSON gallery with likes.
+        signInUrl:
+            (JsonGallerySpecs.instance.forHost(identity.host)?.loginUrl ?? '')
+                .isNotEmpty
+            ? JsonGallerySpecs.instance.forHost(identity.host)!.loginUrl
+            : null,
+        signInPath:
+            (JsonGallerySpecs.instance.forHost(identity.host)?.loginUrl ?? '')
+                .isEmpty
+            ? '/'
+            : null,
         sessionCookieNames: const {},
         instructions: isFurTrackHost(identity.host)
             ? 'Tap the profile icon at the top right of '

@@ -72,6 +72,22 @@ void main() {
       getFaviconHost('https://pics.tailspace.com/comics/1/a.jpg'),
       'tailspace.com',
     );
+    // §296: WikiFur/Fanlore showed the generic globe in the
+    // wiki menu — no bundled asset, so SiteFavicon loads the
+    // site's own favicon for exactly these known hosts.
+    expect(
+      networkFaviconCandidates['en.wikifur.com']!.first,
+      'https://en.wikifur.com/favicon.png',
+    );
+    expect(
+      networkFaviconCandidates['es.wikifur.com'],
+      contains('https://en.wikifur.com/favicon.png'),
+    );
+    expect(
+      networkFaviconCandidates['fanlore.org']!.first,
+      'https://fanlore.org/favicon.ico',
+    );
+    expect(networkFaviconCandidates['example.org'], isNull);
     for (final SourcePreset preset in sourcePresets) {
       final String? favicon = getFaviconHost(preset.host);
       expect(favicon, isNotNull, reason: preset.name);

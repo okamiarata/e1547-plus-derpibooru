@@ -1,8 +1,10 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 /// Text with preserved hyperlinks. Link color is always the
 /// active theme accent, never the source site's blue.
@@ -74,6 +76,249 @@ class _LinkedJournalTextState extends State<LinkedJournalText> {
   }
 }
 
+/// Splits [spans] into paragraphs on newlines, preserving each
+/// span's link. Pure, for the media-preview rule below.
+List<List<JournalTextSpan>> splitSpanParagraphs(List<JournalTextSpan> spans) {
+  final List<List<JournalTextSpan>> paragraphs = [[]];
+  for (final JournalTextSpan span in spans) {
+    final List<String> parts = span.text.split('\n');
+    for (int i = 0; i < parts.length; i++) {
+      if (i > 0) paragraphs.add([]);
+      if (parts[i].isNotEmpty) {
+        paragraphs.last.add(JournalTextSpan(text: parts[i], url: span.url));
+      }
+    }
+  }
+  return paragraphs;
+}
+
+/// The media URL a paragraph previews, or null: the paragraph
+/// must be one single link (anchor text plus whitespace only)
+/// to a direct video, a YouTube video or a PDF (§299 — Okami's
+/// journal showed bare "PDF" / "Video" text links with no
+/// preview). Links inside a sentence stay inline text.
+String? mediaPreviewUrl(List<JournalTextSpan> paragraph) {
+  String? url;
+  for (final JournalTextSpan span in paragraph) {
+    if (span.text.trim().isEmpty) continue;
+    final String? spanUrl = span.url?.trim();
+    if (spanUrl == null || spanUrl.isEmpty) return null;
+    if (url != null && url != spanUrl) return null;
+    url = spanUrl;
+  }
+  if (url == null) return null;
+  return (isPdfUrl(url) || isDirectVideoUrl(url) || isYouTubeUrl(url))
+      ? url
+      : null;
+}
+
+/// Journal text where a paragraph that is a single video/PDF
+/// link renders as a preview card instead of a bare text link
+/// (§299). Everything else is [LinkedJournalText] unchanged.
+class LinkedJournalTextWithMediaPreviews extends StatelessWidget {
+  const LinkedJournalTextWithMediaPreviews({
+    super.key,
+    required this.spans,
+    this.style,
+    this.linkResolver,
+  });
+
+  final List<JournalTextSpan> spans;
+  final TextStyle? style;
+  final PublicationLinkResolver? linkResolver;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<List<JournalTextSpan>> paragraphs = splitSpanParagraphs(spans);
+    if (paragraphs.every((p) => mediaPreviewUrl(p) == null)) {
+      return LinkedJournalText(
+        spans: spans,
+        style: style,
+        linkResolver: linkResolver,
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final List<JournalTextSpan> paragraph in paragraphs)
+          if (paragraph.any((span) => span.text.trim().isNotEmpty))
+            if (mediaPreviewUrl(paragraph) case final String url)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: _MediaLinkPreview(
+                  url: url,
+                  label: paragraph.map((span) => span.text).join().trim(),
+                  linkResolver: linkResolver,
+                ),
+              )
+            else
+              LinkedJournalText(
+                spans: paragraph,
+                style: style,
+                linkResolver: linkResolver,
+              ),
+      ],
+    );
+  }
+}
+
+/// Preview card for one video/PDF link: YouTube shows its real
+/// thumbnail; a direct video shows a play card and a PDF its
+/// document card (name + host) — neither downloads the file
+/// just to preview it. Tap opens the same in-app destination
+/// as the text link did.
+class _MediaLinkPreview extends StatelessWidget {
+  const _MediaLinkPreview({
+    required this.url,
+    required this.label,
+    this.linkResolver,
+  });
+
+  final String url;
+  final String label;
+  final PublicationLinkResolver? linkResolver;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    final Uri? uri = Uri.tryParse(url);
+    final String host = uri?.host ?? '';
+    final String fileName = (uri?.pathSegments.isNotEmpty ?? false)
+        ? Uri.decodeComponent(uri!.pathSegments.last)
+        : '';
+    final String title = (label.isNotEmpty && label != url)
+        ? label
+        : (fileName.isNotEmpty ? fileName : host);
+    void open() => openInlineLink(context, url, linkResolver: linkResolver);
+
+    if (isPdfUrl(url)) {
+      return Card(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: open,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Container(
+                  width: 56,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: colors.primaryContainer,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    Icons.picture_as_pdf,
+                    size: 32,
+                    color: colors.onPrimaryContainer,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        host.isEmpty ? 'PDF' : 'PDF · $host',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_right),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final String? youtubeId = youTubeVideoId(url);
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: open,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (youtubeId != null)
+                    CachedNetworkImage(
+                      imageUrl:
+                          'https://img.youtube.com/vi/$youtubeId/hqdefault.jpg',
+                      cacheManager: context.read<BaseCacheManager>(),
+                      fit: BoxFit.cover,
+                      errorWidget: (context, url, error) => ColoredBox(
+                        color: colors.surfaceContainerHighest,
+                        child: const Icon(Icons.smart_display, size: 56),
+                      ),
+                    )
+                  else
+                    ColoredBox(
+                      color: colors.surfaceContainerHighest,
+                      child: const Icon(Icons.movie, size: 56),
+                    ),
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: const BoxDecoration(
+                        color: Colors.black54,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.play_arrow,
+                        size: 36,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          host.isEmpty ? 'Video' : 'Video · $host',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Opens a hyperlink inside the app whenever FluffyHoof knows
 /// the destination: Gallery posts, e621/Philomena tag wikis,
 /// MediaWiki articles, Urban Dictionary terms, getfursu.it
@@ -96,6 +341,10 @@ Future<void> openInlineLink(
     '',
   );
 
+  if (isPdfUrl(trimmed)) {
+    await openPdfViewer(context, url: trimmed, title: 'PDF');
+    return;
+  }
   if (isExternalOnlyUrl(trimmed)) {
     await launch(trimmed);
     return;

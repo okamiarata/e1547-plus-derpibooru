@@ -1180,9 +1180,16 @@ CookieCapturePage customHostWebSessionCapturePage(
     identity.host,
   )!;
   final bool ehentai = isEhentaiFamilyHost(identity.host);
+  // §278: a JSON gallery with likes declares its login page.
+  final String loginUrl =
+      JsonGallerySpecs.instance.forHost(identity.host)?.loginUrl ?? '';
   return CookieCapturePage(
     title: Text('Sign in on ${source.name}'),
-    initialUrl: ehentai ? ehentaiLoginUrl : '${source.baseUrl}/',
+    initialUrl: ehentai
+        ? ehentaiLoginUrl
+        : loginUrl.isNotEmpty
+        ? loginUrl
+        : '${source.baseUrl}/',
     captureAllCookies: true,
     useDefaultUserAgent: true,
     sessionCookieNames: const {},
@@ -1651,6 +1658,132 @@ class WildDreamWebSessionSection extends StatelessWidget {
                       builder: (context) => philomenaDesktopWebView
                           ? WildDreamDesktopSessionCapturePage(identity: shown)
                           : wildDreamWebSessionCapturePage(context, shown),
+                    ),
+                  );
+                  await refresh();
+                },
+                child: Text(
+                  connected
+                      ? 'Reconnect website session'
+                      : 'Sign in on the website',
+                ),
+              ),
+              if (connected) ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: () async {
+                    await disconnect(context, shown);
+                    await refresh();
+                  },
+                  child: const Text('Disconnect website session'),
+                ),
+              ],
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Itaku website-session capture (§287): sign in on
+/// itaku.ee itself; manual checkmark save, guest complete.
+CookieCapturePage itakuWebSessionCapturePage(
+  BuildContext context,
+  Identity identity,
+) {
+  return CookieCapturePage(
+    title: const Text('Sign in on Itaku'),
+    initialUrl: itakuLoginUrl,
+    captureAllCookies: true,
+    useDefaultUserAgent: true,
+    sessionCookieNames: const {},
+    expectedUsername: identity.username,
+    targetIdentity: identity,
+    instructions: Text(
+      'Sign in on Itaku itself. When the check button '
+      'lights up, tap it to save the session for '
+      'account/mature content. Guest browsing keeps '
+      'working without it; nothing saves itself.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
+class ItakuWebSessionSection extends StatelessWidget {
+  const ItakuWebSessionSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  Future<void> disconnect(BuildContext context, Identity shown) async {
+    final IdentityClient client = context.read<IdentityClient>();
+    final Map<String, String> headers = Map.of(shown.headers ?? {});
+    headers.remove(HttpHeaders.cookieHeader);
+    headers.remove(customHostWebStorageSessionHeader);
+    await client.replace(shown.copyWith(headers: headers));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _StoredIdentityBuilder(
+      identity: identity,
+      builder: (context, shown, refresh) {
+        final bool connected = hasItakuSession(shown.headers);
+        final bool guest = shown.username == null;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 24),
+            Text(
+              'Website session',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              guest
+                  ? 'Guest browsing reads public content on '
+                        'Itaku. Sign in above first, then '
+                        'connect the website session for '
+                        'account/mature content.'
+                  : 'Itaku has no API key in the app: '
+                        'account/mature content needs a '
+                        'website session. Sign in on the '
+                        'website and the app saves the '
+                        'session; it only ever travels to '
+                        'itaku.ee. Reading stays read-only.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  connected || guest ? Icons.check_circle : Icons.warning_amber,
+                  size: 18,
+                  color: connected || guest
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    connected
+                        ? 'Website session connected'
+                        : guest
+                        ? 'Guest — public content only'
+                        : 'No website session connected',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (!guest) ...[
+              OutlinedButton(
+                onPressed: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          itakuWebSessionCapturePage(context, shown),
                     ),
                   );
                   await refresh();

@@ -468,9 +468,20 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
 
   Future<FeedItem> _resolveItem() async {
     FeedItem item = widget.item;
-    final String? saved = await _loadSavedContent();
+    final ({bool downloaded, String? content}) loaded =
+        await _loadSavedContent();
+    final String? saved = loaded.content;
+    // §301: a downloaded snapshot from before the full-
+    // snapshot fix may be a title-only stub or carry remote
+    // images that die offline. A stub is not used as the
+    // article: the full item resolves below and the repaired
+    // snapshot (images inlined) replaces it in the mark.
+    final bool downloaded = loaded.downloaded;
+    final bool savedIncomplete =
+        downloaded && offlineSnapshotIsIncomplete(saved, title: item.title);
     if (saved != null &&
         saved.trim().isNotEmpty &&
+        !savedIncomplete &&
         !feedContentIsExcerpt(saved, item.link)) {
       item = item.copyWith(content: saved, isExcerpt: false);
     }
@@ -493,7 +504,7 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
       }
     }
     final String? fanboxPostId = fanboxPostIdFromLink(item.link);
-    if (fanboxPostId != null && !item.hasContent) {
+    if (fanboxPostId != null && (!item.hasContent || savedIncomplete)) {
       // A FANBOX post reached outside the FANBOX section
       // (normal Feeds, Favorites, downloads) interprets via
       // post.info exactly like inside it — never the
@@ -511,14 +522,57 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
           isExcerpt: false,
         );
       }
-    } else if (item.isExcerpt) {
+    } else if (item.isExcerpt || savedIncomplete) {
       try {
         item = await resolveFeedItemForReader(context, item);
       } on Object catch (_) {
         // Keep the excerpt if the article page cannot be read.
       }
     }
+    if (downloaded && item.hasContent) {
+      item = await _repairDownloadedSnapshot(item, saved);
+    }
     return item;
+  }
+
+  /// §301: keeps a downloaded article truly offline. When the
+  /// stored snapshot was a stub or still points at remote
+  /// images, the resolved body is stored back with its images
+  /// inlined. Offline (image fetch fails) the original saved
+  /// copy stays untouched and still renders.
+  Future<FeedItem> _repairDownloadedSnapshot(
+    FeedItem item,
+    String? saved,
+  ) async {
+    final String content = item.content ?? '';
+    final bool remoteImages = RegExp(
+      r'''<img\b[^>]*\bsrc\s*=\s*["']https?://''',
+      caseSensitive: false,
+    ).hasMatch(content);
+    final bool stub =
+        offlineSnapshotIsIncomplete(saved, title: item.title) &&
+        !offlineSnapshotIsIncomplete(content, title: item.title);
+    if (!remoteImages && !stub) return item;
+    try {
+      final OfflineFeedSnapshot snapshot = await buildOfflineFeedSnapshot(
+        content,
+        baseUrl: item.link,
+        coverUrl: item.imageUrl,
+      );
+      if (snapshot.inlinedImages == 0 && !stub) return item;
+      final StudioRepository? repository = _maybeStudioRepository(context);
+      await repository?.setFeedMarkFields(
+        item.link,
+        saved: true,
+        content: snapshot.html,
+        title: item.title,
+        feedTitle: item.feedTitle,
+        imageUrl: item.imageUrl,
+      );
+      return item.copyWith(content: snapshot.html, isExcerpt: false);
+    } on Object catch (_) {
+      return item;
+    }
   }
 
   Future<void> _loadInitial(ThemeData theme) async {
@@ -534,7 +588,9 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
           muted: theme.colorScheme.onSurfaceVariant,
           link: theme.colorScheme.primary,
         ),
-        baseUrl: item.link,
+        // §297: a YouTube item's own host as base triggers
+        // embed Error 152-4; use the app origin there.
+        baseUrl: embedBaseUrlFor(item.link, item.link),
       );
     } else {
       _embeddedInitialLoad = true;
@@ -545,12 +601,14 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
   /// The downloaded body of this item, when it was downloaded
   /// (the "+" menu's Download stores the feed item's HTML body
   /// in the mark's content). Null when nothing was downloaded.
-  Future<String?> _loadSavedContent() async {
+  Future<({bool downloaded, String? content})> _loadSavedContent() async {
     final StudioRepository? repository = _maybeStudioRepository(context);
-    if (repository == null) return null;
+    if (repository == null) return (downloaded: false, content: null);
     final FeedMark? mark = await repository.getFeedMark(widget.item.link);
-    if (mark == null || !mark.saved) return null;
-    return mark.content;
+    if (mark == null || !mark.saved) {
+      return (downloaded: false, content: null);
+    }
+    return (downloaded: true, content: mark.content);
   }
 
   void _reload() {
@@ -682,17 +740,48 @@ class _FeedReaderDesktopState extends State<_FeedReaderDesktop> {
     try {
       final StudioRepository? repository = _maybeStudioRepository(context);
       final FeedMark? mark = await repository?.getFeedMark(item.link);
+      final bool downloaded = mark?.saved ?? false;
+      final bool savedIncomplete =
+          downloaded &&
+          offlineSnapshotIsIncomplete(mark?.content, title: item.title);
       if (mark != null &&
           mark.saved &&
           mark.content != null &&
           mark.content!.trim().isNotEmpty &&
+          !savedIncomplete &&
           !feedContentIsExcerpt(mark.content, item.link)) {
         item = item.copyWith(content: mark.content, isExcerpt: false);
       }
-      if (item.isExcerpt ||
+      final String? fanboxPostId = fanboxPostIdFromLink(item.link);
+      if (fanboxPostId != null && (!item.hasContent || savedIncomplete)) {
+        item = await fetchFanboxPost(
+          fanboxPostId,
+          headers: mounted ? await fanboxSessionHeaders(context) : null,
+        );
+      } else if (item.isExcerpt ||
+          savedIncomplete ||
           (parseFListThreadId(item.link) != null &&
               (item.content ?? '').contains('Open the thread to read it'))) {
         item = await resolveFeedItemForReader(context, item);
+      }
+      // §301: same offline repair as the mobile reader.
+      if (downloaded && item.hasContent) {
+        final OfflineFeedSnapshot snapshot = await buildOfflineFeedSnapshot(
+          item.content!,
+          baseUrl: item.link,
+          coverUrl: item.imageUrl,
+        );
+        if (snapshot.inlinedImages > 0 || savedIncomplete) {
+          await repository?.setFeedMarkFields(
+            item.link,
+            saved: true,
+            content: snapshot.html,
+            title: item.title,
+            feedTitle: item.feedTitle,
+            imageUrl: item.imageUrl,
+          );
+          item = item.copyWith(content: snapshot.html, isExcerpt: false);
+        }
       }
     } on Object catch (_) {
       // Open whatever body the feed carried.

@@ -45,7 +45,7 @@ class PostDetail extends StatelessWidget {
                   prominentVideo: true,
                   child: PostImageWidget(
                     post: summary,
-                    size: PostImageSize.sample,
+                    size: postDetailImageSize(summary),
                     fit: BoxFit.cover,
                   ),
                 ),

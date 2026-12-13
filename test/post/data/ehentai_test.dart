@@ -265,6 +265,37 @@ void main() {
     );
   });
 
+  test('§286 heart adds/removes gallery favorite', () async {
+    final List<RequestOptions> requests = [];
+    final Dio dio = Dio()
+      ..httpClientAdapter = _CaptureAdapter(requests, '<p>done</p>');
+    final EhentaiGallery gallery = ehentaiGalleryFromMetadata(
+      'https://exhentai.org',
+      metadata(),
+    )!;
+    await ehentaiSetFavorite(dio, gallery, favorite: true);
+    await ehentaiSetFavorite(dio, gallery, favorite: false);
+    expect(requests, hasLength(2));
+    for (final RequestOptions r in requests) {
+      expect(r.uri.host, 'exhentai.org');
+      expect(r.uri.path, '/gallerypopups.php');
+      expect(r.uri.queryParameters['gid'], '123456');
+      expect(r.uri.queryParameters['t'], '0123456789');
+      expect(r.uri.queryParameters['act'], 'addfav');
+      expect(r.method, 'POST');
+    }
+    expect((requests[0].data as Map)['favcat'], '0');
+    expect((requests[1].data as Map)['favcat'], 'favdel');
+    expect(gallery.toPost(isFavorited: true).isFavorited, isTrue);
+    // Guest/expired session page fails honestly.
+    final Dio guest = Dio()
+      ..httpClientAdapter = _StaticAdapter(200, 'sad panda');
+    await expectLater(
+      ehentaiSetFavorite(guest, gallery, favorite: true),
+      throwsA(isA<EhentaiException>()),
+    );
+  });
+
   test('509, challenge and sad panda are honest errors', () async {
     for (final (int status, String body, String needle) in [
       (509, 'bandwidth', 'Image limit'),
@@ -284,6 +315,26 @@ void main() {
       );
     }
   });
+}
+
+class _CaptureAdapter implements HttpClientAdapter {
+  _CaptureAdapter(this.requests, this.body);
+
+  final List<RequestOptions> requests;
+  final String body;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    return ResponseBody.fromString(body, 200);
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _StaticAdapter implements HttpClientAdapter {

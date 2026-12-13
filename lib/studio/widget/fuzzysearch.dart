@@ -30,7 +30,8 @@ class FuzzySearchPage extends StatefulWidget {
 class _FuzzySearchPageState extends State<FuzzySearchPage> {
   final TextEditingController _keyController = TextEditingController();
   final TextEditingController _urlController = TextEditingController();
-  ReverseSearchEngine _engine = ReverseSearchEngine.fuzzySearch;
+  // §281: Fluffle first and default (no API key needed).
+  ReverseSearchEngine _engine = ReverseSearchEngine.fluffle;
   bool _busy = false;
   String? _error;
   List<_ReverseResult>? _results;
@@ -174,14 +175,14 @@ class _FuzzySearchPageState extends State<FuzzySearchPage> {
           SegmentedButton<ReverseSearchEngine>(
             segments: const [
               ButtonSegment(
-                value: ReverseSearchEngine.fuzzySearch,
-                icon: Icon(Icons.search),
-                label: Text('FuzzySearch'),
-              ),
-              ButtonSegment(
                 value: ReverseSearchEngine.fluffle,
                 icon: Icon(Icons.pets_outlined),
                 label: Text('Fluffle'),
+              ),
+              ButtonSegment(
+                value: ReverseSearchEngine.fuzzySearch,
+                icon: Icon(Icons.search),
+                label: Text('FuzzySearch'),
               ),
             ],
             selected: {_engine},

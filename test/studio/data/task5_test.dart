@@ -90,7 +90,9 @@ void main() {
       expect(await repo.allServices(ServiceScope.service), isEmpty);
       for (final c in DownloadCategory.values)
         await repo.saveDownload(StudioDownload(category: c, title: c.name));
-      expect((await repo.allDownloads()).length, 5);
+      // §302: Posts/Comics/Music-Video/Wikis/Feeds/Fanfics/
+      // Characters.
+      expect((await repo.allDownloads()).length, 7);
       expect(
         (await repo.allDownloads(DownloadCategory.wikis)).single.title,
         'wikis',

@@ -25,7 +25,10 @@ class PostSelectionAppBar extends StatelessWidget with AppBarBuilderWidget {
             data.onChanged({});
           },
         ),
-        if (supportsPostFavorite(context.read<Client>().identity.host))
+        if (supportsPostFavorite(
+          context.read<Client>().identity.host,
+          headers: context.read<Client>().identity.headers,
+        ))
           InkResponse(
             onTap: () {},
             child: LikeButton(

@@ -17,6 +17,8 @@ import '../../_support/harness.dart';
 /// no network.
 class _FakeFanficClient extends FanficClient {
   int chapters = 2;
+  Set<String>? lastSearchSources;
+  int searchCalls = 0;
 
   @override
   Future<FanficSearchPage> search(
@@ -28,6 +30,8 @@ class _FakeFanficClient extends FanficClient {
     },
     int page = 1,
   }) async {
+    searchCalls++;
+    lastSearchSources = sources;
     return const FanficSearchPage(
       results: [
         FanficSearchResult(
@@ -123,7 +127,7 @@ void main() {
     await tester.enterText(
       find.widgetWithText(
         TextField,
-        'Fanfic story URL (Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, MLP Fictions, FSE)',
+        'Fanfic story URL (Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions, FSE)',
       ),
       'https://www.fimfiction.net/story/289663/summer-island',
     );
@@ -236,6 +240,74 @@ void main() {
     await tester.tap(find.textContaining('Import').last);
     await env.settle(tester, animating: true);
     expect(importedId, isNotNull);
+  });
+
+  testWidgets('§294 source icon beside search, All included', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      wrap(
+        Scaffold(
+          body: SingleChildScrollView(
+            child: FanficSearchPanel(
+              client: client,
+              onImported: (storyId, result) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await env.settle(tester, animating: true);
+    // Icon-only All button beside the field; no segmented source
+    // bar under it anymore.
+    expect(find.byTooltip('All sources'), findsOneWidget);
+    expect(find.byIcon(Icons.select_all), findsOneWidget);
+    expect(find.text('Fimfiction'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search title, author or tag'),
+      'Summer Island',
+    );
+    await tester.tap(find.byTooltip('All sources'));
+    await env.settle(tester, animating: true);
+    expect(find.text('Fanfic sources'), findsOneWidget);
+    expect(find.text('All sources'), findsOneWidget);
+    expect(find.text('Search every fanfic source'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Archive of Our Own'),
+      200,
+      scrollable: find.descendant(
+        of: find.byType(SourceMenuSheet),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(find.text('Archive of Our Own'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Fimfiction'),
+      -200,
+      scrollable: find.descendant(
+        of: find.byType(SourceMenuSheet),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.tap(find.text('Fimfiction'));
+    await env.settle(tester, animating: true);
+    // Selecting a source with a query typed searches only it.
+    expect(find.byTooltip('Fimfiction'), findsOneWidget);
+    expect(client.lastSearchSources, {fimfictionSource});
+    expect(find.text('Summer Island'), findsWidgets);
+
+    await tester.tap(find.byTooltip('Fimfiction'));
+    await env.settle(tester, animating: true);
+    await tester.tap(find.text('All sources'));
+    await env.settle(tester, animating: true);
+    expect(find.byTooltip('All sources'), findsOneWidget);
+    expect(client.lastSearchSources, contains(fimfictionSource));
+    expect(client.lastSearchSources, contains(ao3Source));
+    expect(client.lastSearchSources!.length, greaterThan(1));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('characters sources sheet lists only its section', (

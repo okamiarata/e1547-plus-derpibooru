@@ -488,7 +488,12 @@ typedef TagPostsFetcher =
 /// (Artist Alley, Commissions.gg, YCH.Commishes…). Mirrors
 /// `supportsPostFavorite`: Tailspace stays in (its like/save
 /// is implemented), every Custom Host gallery stays out.
-bool galleryFavouritesIncludesHost(String host) =>
+bool galleryFavouritesIncludesHost(
+  String host, {
+  Map<String, String>? headers,
+}) =>
+    // §289: Komga has no favorites/likes.
+    !isKomgaIdentity(headers) &&
     !isTwitterHost(host) &&
     !isYerfHost(host) &&
     !isRedditHost(host) &&
@@ -501,7 +506,9 @@ bool galleryFavouritesIncludesHost(String host) =>
     !isItakuHost(host) &&
     !isFursuitDbHost(host) &&
     !isFurPicHost(host) &&
-    !isCustomHostGalleryHost(host);
+    // §286: EH/EX favorites are readable/writable with
+    // the website session, unlike other Custom Hosts.
+    (!isCustomHostGalleryHost(host) || isEhentaiFamilyHost(host));
 
 class NewSubmissionsSource {
   NewSubmissionsSource({
@@ -654,7 +661,10 @@ class NewSubmissionsSource {
               identity.username != null &&
               identity.username!.isNotEmpty &&
               // §235: read-only sources are not asked at all.
-              galleryFavouritesIncludesHost(identity.host),
+              galleryFavouritesIncludesHost(
+                identity.host,
+                headers: identity.headers,
+              ),
         )
         .toList();
     if (accounts.isEmpty) return const NewSubmissionsLoad(posts: []);
@@ -708,7 +718,7 @@ class NewSubmissionsSource {
     (identity) =>
         identity.username != null &&
         identity.username!.isNotEmpty &&
-        galleryFavouritesIncludesHost(identity.host),
+        galleryFavouritesIncludesHost(identity.host, headers: identity.headers),
   );
 
   /// §236: the saved identity behind an error card's host key

@@ -23,8 +23,8 @@ import 'package:flutter/services.dart';
 ///   will not read the site;
 /// - a copyable adapter spec template with every field an
 ///   implementation needs to gather first;
-/// - the requirements per mode (Gallery/Feeds/Fiction/
-///   Creator) and the shared rules every Custom Host obeys.
+/// The full requirements live in How to use? > Dev Tools
+/// (§266); this page only links to them.
 ///
 /// The existing import shortcuts stay below the guide. The
 /// "Enable custom hosts" switch stays in Sources; it is not
@@ -106,12 +106,12 @@ List<String> devToolsHostReport(String input, {required bool es}) {
             'the site: someone first has to implement an adapter '
             '(registry entry, URL patterns, listing/detail '
             'parsing, session detection) following the '
-            'requirements below.',
+            'requirements in How to use? > Dev Tools.',
         'Adaptador: todavía no hay. Añadir este host solo no '
             'leerá el sitio: primero alguien tiene que implementar '
             'un adaptador (registro, patrones de URL, parseo de '
             'listado/detalle, detección de sesión) siguiendo los '
-            'requerimientos de abajo.',
+            'requerimientos en How to use? > Dev Tools.',
       ),
     );
   }
@@ -421,19 +421,27 @@ List<String> devToolsPageReport(
                       'también a Feeds.'
           : 'Feed anunciada: ${report.feedUrls.join(', ')}',
     ),
-    if (report.searchParam != null || report.filterParam != null)
+    if (report.searchParam != null ||
+        report.filterParam != null ||
+        report.tagParam != null ||
+        report.artistParam != null)
       t(
         'Listing links resolve in Gallery: '
             '${report.searchParam != null ? '?${report.searchParam}= search' : ''}'
             '${report.searchParam != null && report.filterParam != null ? ' and ' : ''}'
-            '${report.filterParam != null ? '?${report.filterParam}= category' : ''} '
-            'open Gallery search (same rule in every section).',
+            '${report.filterParam != null ? '?${report.filterParam}= category' : ''}'
+            '${report.tagParam != null ? ' ?${report.tagParam}= tag' : ''}'
+            '${report.artistParam != null ? ' ?${report.artistParam}= artist' : ''} '
+            'open Gallery search (same rule in every section; '
+            'detail posts use ?id=).',
         'Los links de listado resuelven en Gallery: '
             '${report.searchParam != null ? 'búsqueda ?${report.searchParam}=' : ''}'
             '${report.searchParam != null && report.filterParam != null ? ' y ' : ''}'
-            '${report.filterParam != null ? 'categoría ?${report.filterParam}=' : ''} '
+            '${report.filterParam != null ? 'categoría ?${report.filterParam}=' : ''}'
+            '${report.tagParam != null ? ' tag ?${report.tagParam}=' : ''}'
+            '${report.artistParam != null ? ' artista ?${report.artistParam}=' : ''} '
             'abren la búsqueda de Gallery (misma regla en '
-            'todas las secciones).',
+            'todas las secciones; el post usa ?id=).',
       ),
     if (report.journalFeedUrl != null)
       t(
@@ -450,19 +458,27 @@ List<String> devToolsPageReport(
             '${report.journalEntryTemplate} y los links '
             '?q=/?tag= del journal filtran esa feed.',
       ),
-    if (report.searchParam != null || report.filterParam != null)
+    if (report.searchParam != null ||
+        report.filterParam != null ||
+        report.tagParam != null ||
+        report.artistParam != null)
       t(
         'Listing links resolve in Gallery: '
             '${report.searchParam != null ? '?${report.searchParam}= search' : ''}'
             '${report.searchParam != null && report.filterParam != null ? ' and ' : ''}'
-            '${report.filterParam != null ? '?${report.filterParam}= category' : ''} '
-            'open Gallery search (same rule in every section).',
+            '${report.filterParam != null ? '?${report.filterParam}= category' : ''}'
+            '${report.tagParam != null ? ' ?${report.tagParam}= tag' : ''}'
+            '${report.artistParam != null ? ' ?${report.artistParam}= artist' : ''} '
+            'open Gallery search (same rule in every section; '
+            'detail posts use ?id=).',
         'Los links de listado resuelven en Gallery: '
             '${report.searchParam != null ? 'búsqueda ?${report.searchParam}=' : ''}'
             '${report.searchParam != null && report.filterParam != null ? ' y ' : ''}'
-            '${report.filterParam != null ? 'categoría ?${report.filterParam}=' : ''} '
+            '${report.filterParam != null ? 'categoría ?${report.filterParam}=' : ''}'
+            '${report.tagParam != null ? ' tag ?${report.tagParam}=' : ''}'
+            '${report.artistParam != null ? ' artista ?${report.artistParam}=' : ''} '
             'abren la búsqueda de Gallery (misma regla en '
-            'todas las secciones).',
+            'todas las secciones; el post usa ?id=).',
       ),
     if (report.journalFeedUrl != null)
       t(
@@ -478,6 +494,13 @@ List<String> devToolsPageReport(
             'a custom feed; las entradas enlazan como '
             '${report.journalEntryTemplate} y los links '
             '?q=/?tag= del journal filtran esa feed.',
+      ),
+    if (report.faviconUrl != null)
+      t(
+        'Favicon detected: ${report.faviconUrl} — it '
+            'becomes the source icon.',
+        'Favicon detectado: ${report.faviconUrl} — será '
+            'el icono de la fuente.',
       ),
     if (report.nsfwSwitch)
       t(
@@ -534,6 +557,19 @@ List<String> devToolsJsonReport(String body, {required bool es}) {
   final int nsfw = items
       .where((item) => jsonGalleryItemRating(item, f, nsfwTags) == 'e')
       .length;
+  final int withArtist = items
+      .where((item) => jsonGalleryItemArtists(item, f).isNotEmpty)
+      .length;
+  // §270: artist profile images + root owner line.
+  final int withAvatar = items
+      .where(
+        (item) => jsonGalleryItemArtistProfiles(
+          item,
+          f,
+        ).any((artist) => artist.avatar != null),
+      )
+      .length;
+  final meta = jsonGalleryRootMeta(decoded);
   final bool ratingField = items.any(
     (item) => const [
       'rating',
@@ -551,12 +587,14 @@ List<String> devToolsJsonReport(String body, {required bool es}) {
           'title: ${f.title}, thumbnail: ${f.thumbnail}, '
           'image: ${f.image}, description: ${f.description}, '
           'tags: ${f.tags}, category: ${f.category}, '
-          'year: ${f.year}, images: ${f.images}.',
+          'year: ${f.year}, images: ${f.images}, '
+          'artist: ${f.artist} (optional).',
       '${items.length} items. Campos detectados — id: ${f.id}, '
           'title: ${f.title}, thumbnail: ${f.thumbnail}, '
           'image: ${f.image}, description: ${f.description}, '
           'tags: ${f.tags}, category: ${f.category}, '
-          'year: ${f.year}, images: ${f.images}.',
+          'year: ${f.year}, images: ${f.images}, '
+          'artist: ${f.artist} (opcional).',
     ),
     t(
       'Missing — id: ${missing(f.id)}, title: ${missing(f.title)}, '
@@ -591,439 +629,100 @@ List<String> devToolsJsonReport(String body, {required bool es}) {
             'filtre por él) para ocultar exacto con NSFW '
             'apagado.',
       ),
+    t(
+      withArtist > 0
+          ? 'Artist per item: $withArtist of ${items.length} '
+                'items carry one; it wins over the spec artist '
+                'for that post and stays selectable.'
+          : 'No per-item artist: fine for a personal page — '
+                'declare one artist for the whole gallery in '
+                'the builder, or add an artist field per item '
+                'for a multi-artist site.',
+      withArtist > 0
+          ? 'Artista por item: $withArtist de ${items.length} '
+                'items traen uno; manda sobre el artista de la '
+                'spec en ese post y queda seleccionable.'
+          : 'Sin artista por item: está bien en una página '
+                'personal — declara un artista para toda la '
+                'galería en el constructor, o añade el campo '
+                'artist por item en un sitio multi-artista.',
+    ),
+    if (withAvatar > 0)
+      t(
+        'Artist profile image: $withAvatar items carry one '
+            '(artist object avatar or artistAvatar field); '
+            'it shows on that artist Profile.',
+        'Imagen de perfil de artista: $withAvatar items '
+            'traen una (avatar en el objeto artist o campo '
+            'artistAvatar); se muestra en el Profile de '
+            'ese artista.',
+      ),
+    if (meta.ownerArtist.isNotEmpty)
+      t(
+        'Owner line found: "${meta.ownerArtist}" is declared '
+            'the site owner in the JSON root; Profile will '
+            'detect only that artist content.',
+        'Línea de dueño encontrada: "${meta.ownerArtist}" '
+            'está declarado dueño del sitio en la raíz del '
+            'JSON; Profile detectará solo el contenido de '
+            'ese artista.',
+      ),
     for (final Map<String, Object?> item in items.take(3))
       '${item[f.id]} — ${item[f.title]}',
   ];
 }
 
-class _GuideSection {
-  const _GuideSection({
-    required this.icon,
-    required this.titleEn,
-    required this.titleEs,
-    required this.bulletsEn,
-    required this.bulletsEs,
-  });
-
-  final IconData icon;
-  final String titleEn;
-  final String titleEs;
-  final List<String> bulletsEn;
-  final List<String> bulletsEs;
+/// §267: what a section JSON carries, per kind, against the
+/// downloadable placeholder shape.
+List<String> devToolsJsonSourceReport(
+  String body,
+  JsonSourceKind kind, {
+  required bool es,
+}) {
+  String t(String en, String esText) => es ? esText : en;
+  final List<Map<String, Object?>> items;
+  try {
+    items = jsonSourceItems(body);
+  } on Object {
+    return [t('That is not valid JSON.', 'Eso no es JSON válido.')];
+  }
+  if (items.isEmpty) {
+    return [
+      t(
+        'No list of items found. Download the ${kind.templateFile} '
+            'template in How to use? > JSON templates and publish '
+            'that shape.',
+        'No se encontró lista de items. Descarga la plantilla '
+            '${kind.templateFile} en How to use? > Plantillas JSON '
+            'y publica esa forma.',
+      ),
+    ];
+  }
+  final Map<String, Object?> first = items.first;
+  final List<String> expected = switch (kind) {
+    JsonSourceKind.gallery => ['id', 'title', 'thumbnail', 'image', 'tags'],
+    JsonSourceKind.feed => ['id', 'title', 'date', 'blocks'],
+    JsonSourceKind.fanfic => ['id', 'title', 'author', 'chapters'],
+    JsonSourceKind.character => ['id', 'name', 'description'],
+    JsonSourceKind.wiki => ['id', 'title', 'summary'],
+    JsonSourceKind.shop => ['id', 'title', 'price', 'currency'],
+  };
+  final List<String> missing = [
+    for (final String field in expected)
+      if (!first.containsKey(field)) field,
+  ];
+  return [
+    t(
+      '${items.length} items for ${kind.label}. '
+          '${missing.isEmpty ? 'All expected fields present.' : 'Missing in first item: ${missing.join(', ')}.'}',
+      '${items.length} items para ${kind.label}. '
+          '${missing.isEmpty ? 'Todos los campos esperados están.' : 'Faltan en el primer item: ${missing.join(', ')}.'}',
+    ),
+    for (final Map<String, Object?> item in items.take(3))
+      '${jsonSourceText(item, const ['id'])} — '
+          '${jsonSourceText(item, const ['title', 'name'])}',
+  ];
 }
-
-const List<_GuideSection> _guideSections = [
-  _GuideSection(
-    icon: Icons.rule_outlined,
-    titleEn: 'Requirements every Custom Host obeys',
-    titleEs: 'Requerimientos de todo Custom Host',
-    bulletsEn: [
-      'A Custom Host is never a preset or a recommendation: '
-          'the adapter only activates after the user enables '
-          'custom hosts in Sources and types or pastes the '
-          'exact host or a link on it.',
-      'Check the site terms first. If automated reading is '
-          'forbidden or needs approval/an official API, the '
-          'source stays out or read-only guest until that '
-          'exists; compatibility is the user decision and '
-          'responsibility.',
-      'https only. The app never asks for or stores the '
-          'password: a website session is captured in the '
-          'browser view and saved only when the user taps the '
-          'lit check/Confirm, never automatically.',
-      'Cookies and tokens only ever go to that host (and its '
-          'www variant), never to another site or a third '
-          'party, and never appear in errors or logs.',
-      'Reads are user-initiated, sequential and paced. '
-          'Purchases, bids, messages, orders and payments are '
-          'never automated.',
-      'No invented endpoints: browse, search, pagination and '
-          'writes use routes the site itself serves. The /api/ '
-          'routes of a site are not used for compatibility '
-          '(Tailspace is the one exception its owner approved).',
-      'Filtering is local: NSFW/AI hiding and blacklists live '
-          'in the app and never change the account or its '
-          'settings on the site.',
-      'Every adapter ships with tests over saved listing, '
-          'detail and profile fixtures with cookies and tokens '
-          'removed, so a site redesign fails a test instead of '
-          'failing silently.',
-    ],
-    bulletsEs: [
-      'Un Custom Host nunca es un preset ni una recomendación: '
-          'el adaptador solo se activa cuando el usuario activa '
-          'los custom hosts en Sources y escribe o pega el host '
-          'exacto o un link suyo.',
-      'Revisa primero los términos del sitio. Si la lectura '
-          'automatizada está prohibida o necesita aprobación/API '
-          'oficial, la fuente queda fuera o guest de solo '
-          'lectura hasta que eso exista; la compatibilidad es '
-          'decisión y responsabilidad del usuario.',
-      'Solo https. La app nunca pide ni guarda la contraseña: '
-          'una website session se captura en la vista del '
-          'navegador y se guarda solo cuando el usuario toca la '
-          'palomita/Confirm encendida, nunca sola.',
-      'Cookies y tokens solo van a ese host (y su variante '
-          'www), nunca a otro sitio ni a un tercero, y nunca '
-          'aparecen en errores ni logs.',
-      'Las lecturas son iniciadas por el usuario, secuenciales '
-          'y con pausa. Compras, pujas, mensajes, órdenes y '
-          'pagos nunca se automatizan.',
-      'Sin endpoints inventados: browse, búsqueda, paginación '
-          'y escrituras usan rutas que el propio sitio sirve. '
-          'Las rutas /api/ de un sitio no se usan por '
-          'compatibilidad (Tailspace es la única excepción '
-          'aprobada por su dueño).',
-      'El filtrado es local: ocultar NSFW/IA y las blacklists '
-          'viven en la app y nunca cambian la cuenta ni sus '
-          'ajustes en el sitio.',
-      'Cada adaptador lleva tests sobre fixtures guardados de '
-          'listado, detalle y perfil sin cookies ni tokens, para '
-          'que un rediseño del sitio falle un test y no en '
-          'silencio.',
-    ],
-  ),
-  _GuideSection(
-    icon: Icons.photo_library_outlined,
-    titleEn: 'Gallery adapter',
-    titleEs: 'Adaptador Gallery',
-    bulletsEn: [
-      'Registry entry: id, name, exact host, base https URL, '
-          'sign-in method, whether a website session unlocks '
-          'real content, and the default rating when a card '
-          'shows none (s only where the site forbids adult '
-          'content, otherwise q).',
-      'URL patterns for browse/home, search, artist profile '
-          'and post detail, plus a link parser so a shared '
-          'post/profile/search link opens in the app instead '
-          'of the browser.',
-      'Listing cards must yield link, real thumbnail, title, '
-          'artist, tags, rating and date where the site shows '
-          'them; chrome (logos, badges, buttons) is never '
-          'media.',
-      'Detail must yield the full media, description, tags, '
-          'rating and a selectable artist that shows their '
-          'uploads; pools/series map to pools where the site '
-          'has them.',
-      'Search translates the tag box honestly: user:/artist: '
-          'for uploads, rating:s|q|e where the tier exists, '
-          'plain words through a real site route or a local '
-          'filter — never a pretend endpoint.',
-      'Pagination follows the site (page, cursor or next '
-          'link) and ends honestly; an empty result is an '
-          'empty state, not an endless spinner.',
-      'Session proof: a candidate session cookie or storage '
-          'token plus a signed-in page marker lights the save '
-          'check; guest cookies alone never do.',
-    ],
-    bulletsEs: [
-      'Registro: id, nombre, host exacto, URL base https, '
-          'método de inicio de sesión, si una website session '
-          'desbloquea contenido real, y el rating por defecto '
-          'si una tarjeta no muestra ninguno (s solo donde el '
-          'sitio prohíbe contenido adulto, si no q).',
-      'Patrones de URL para browse/home, búsqueda, perfil de '
-          'artista y detalle de post, más un parser de links '
-          'para que un link compartido de post/perfil/búsqueda '
-          'abra en la app y no en el navegador.',
-      'Las tarjetas de listado deben dar link, thumbnail real, '
-          'título, artista, tags, rating y fecha donde el sitio '
-          'los muestre; el chrome (logos, badges, botones) '
-          'nunca es media.',
-      'El detalle debe dar la media completa, descripción, '
-          'tags, rating y un artista seleccionable que muestre '
-          'sus uploads; pools/series se mapean a pools donde '
-          'el sitio los tenga.',
-      'La búsqueda traduce la caja de tags con honestidad: '
-          'user:/artist: para uploads, rating:s|q|e donde el '
-          'nivel exista, palabras por una ruta real del sitio o '
-          'filtro local — nunca un endpoint fingido.',
-      'La paginación sigue al sitio (página, cursor o link '
-          'next) y termina con honestidad; un resultado vacío '
-          'es un estado vacío, no un spinner infinito.',
-      'Prueba de sesión: una cookie de sesión candidata o '
-          'token de storage más un marcador de página firmada '
-          'enciende la palomita de guardar; las cookies guest '
-          'solas nunca.',
-    ],
-  ),
-  _GuideSection(
-    icon: Icons.link_outlined,
-    titleEn: 'Make your pages importable by link',
-    titleEs: 'Haz tus páginas importables por link',
-    bulletsEn: [
-      'Import by link works when the app can tell what a '
-          'shared URL is. Give each kind its own stable URL '
-          'pattern: post/detail, artist profile, search, '
-          'story/chapter and feed. The checker above reports '
-          'whether a pasted link already parses, and as what.',
-      'Keep one canonical https URL per post/profile (no '
-          'session ids, tracking parameters or shorteners in '
-          'the shared link), and serve link rel=canonical '
-          'pointing at it when aliases exist.',
-      'Serve OpenGraph on detail and profile pages: '
-          'og:title, og:image (the real cover, not the site '
-          'logo) and og:description, plus twitter:title/ '
-          'twitter:image if you use them. The detail parser '
-          'reads them when the markup carries no better '
-          'signal.',
-      'Server-render the meaningful content (title, media, '
-          'artist, tags, rating, date) in the HTML itself. '
-          'Content that only appears after JavaScript, a '
-          'login wall or a bot challenge cannot be imported '
-          'reliably.',
-      'Link the artist from every post and the posts from '
-          'the artist profile with ordinary anchors, so the '
-          'artist stays selectable and shows their uploads.',
-      'Declare the rating where a human sees it (badge, tag '
-          'or category). Without a signal the app must guess '
-          'a default instead of inventing a Safe tier.',
-      'A new site still needs its link patterns registered '
-          'in the adapter; adapting the pages this way is '
-          'what makes that registration small and reliable. '
-          'An unrecognized link shows the invalid-link notice '
-          'with a button to How to use?.',
-    ],
-    bulletsEs: [
-      'Importar por link funciona cuando la app puede saber '
-          'qué es una URL compartida. Dale a cada tipo su '
-          'patrón de URL estable: post/detalle, perfil de '
-          'artista, búsqueda, historia/capítulo y feed. El '
-          'revisor de arriba dice si un link pegado ya se '
-          'reconoce, y como qué.',
-      'Mantén una URL https canónica por post/perfil (sin '
-          'ids de sesión, parámetros de tracking ni '
-          'acortadores en el link compartido), y sirve link '
-          'rel=canonical apuntando a ella si hay alias.',
-      'Sirve OpenGraph en detalle y perfil: og:title, '
-          'og:image (la portada real, no el logo del sitio) y '
-          'og:description, más twitter:title/twitter:image si '
-          'los usas. El parser de detalle los lee cuando el '
-          'markup no trae mejor señal.',
-      'Renderiza en el servidor el contenido importante '
-          '(título, media, artista, tags, rating, fecha) en '
-          'el propio HTML. El contenido que solo aparece tras '
-          'JavaScript, un muro de login o un reto anti-bot no '
-          'se puede importar con fiabilidad.',
-      'Enlaza al artista desde cada post y los posts desde '
-          'el perfil con anchors normales, para que el artista '
-          'sea seleccionable y muestre sus uploads.',
-      'Declara el rating donde lo ve un humano (badge, tag o '
-          'categoría). Sin señal, la app debe adivinar un '
-          'defecto en vez de inventar un nivel Safe.',
-      'Un sitio nuevo igual necesita registrar sus patrones '
-          'de link en el adaptador; adaptar las páginas así '
-          'hace ese registro chico y fiable. Un link no '
-          'reconocido muestra el aviso de enlace no válido con '
-          'botón a How to use?.',
-    ],
-  ),
-  _GuideSection(
-    icon: Icons.rss_feed,
-    titleEn: 'Feeds source',
-    titleEs: 'Fuente Feeds',
-    bulletsEn: [
-      'The site must serve a real feed: RSS 2.0, Atom, RDF '
-          '(RSS 1.0) or JSON Feed at a stable https URL. That '
-          'URL is all a custom feed needs; no adapter code.',
-      'Each item should carry title, link, date, author, '
-          'tags/categories and a summary or full body '
-          '(content:encoded / Atom content); media rides as '
-          'enclosure or media:content with its MIME type.',
-      'A feed that only excerpts still works: the reader '
-          'opens the article link. A page with no feed cannot '
-          'be a Feeds source until the site (or a bridge the '
-          'user runs) publishes one.',
-      'Signed feeds are not custom feeds: content behind a '
-          'login needs a dedicated source with its own session '
-          'handling, like the built-in ones.',
-      'To add yours: publish the feed, test its URL in the '
-          'feed tester below (title, items, covers and media '
-          'exactly as the app reads them), then Feeds > Add a '
-          'feed > Add a custom feed and paste the same URL.',
-      'Technical shape: RSS 2.0 is rss/channel/item with '
-          'title, link, description or content:encoded, '
-          'pubDate, category and enclosure; Atom is '
-          'feed/entry with title, link rel=alternate, summary '
-          'or content, published/updated and category term; '
-          'JSON Feed is an items array with title, url, '
-          'content_html/content_text, date_published, tags '
-          'and attachments.',
-      'Dates must parse: RFC 822 for RSS pubDate, ISO 8601 '
-          'for Atom/JSON. Covers come from media:thumbnail, '
-          'an image enclosure or the first real image in the '
-          'body; repeated site chrome is dropped as cover.',
-      'Advertise the feed on your pages with link '
-          'rel=alternate type=application/rss+xml (or '
-          'atom+xml) so people and tools can find it, and '
-          'keep the feed URL stable and public https.',
-    ],
-    bulletsEs: [
-      'El sitio debe servir una feed real: RSS 2.0, Atom, RDF '
-          '(RSS 1.0) o JSON Feed en una URL https estable. Esa '
-          'URL es todo lo que una feed propia necesita; sin '
-          'código de adaptador.',
-      'Cada item debería traer título, link, fecha, autor, '
-          'tags/categorías y resumen o cuerpo completo '
-          '(content:encoded / contenido Atom); la media va '
-          'como enclosure o media:content con su tipo MIME.',
-      'Una feed de solo extractos igual funciona: el lector '
-          'abre el link del artículo. Una página sin feed no '
-          'puede ser fuente Feeds hasta que el sitio (o un '
-          'puente que corra el usuario) publique una.',
-      'Las feeds firmadas no son feeds propias: el contenido '
-          'tras un login necesita una fuente dedicada con su '
-          'propio manejo de sesión, como las integradas.',
-      'Para añadir la tuya: publica la feed, prueba su URL '
-          'en el probador de feeds de abajo (título, items, '
-          'portadas y media tal como los lee la app), y luego '
-          'Feeds > Add a feed > Add a custom feed pegando la '
-          'misma URL.',
-      'Forma técnica: RSS 2.0 es rss/channel/item con '
-          'title, link, description o content:encoded, '
-          'pubDate, category y enclosure; Atom es feed/entry '
-          'con title, link rel=alternate, summary o content, '
-          'published/updated y category term; JSON Feed es un '
-          'array items con title, url, '
-          'content_html/content_text, date_published, tags y '
-          'attachments.',
-      'Las fechas deben parsear: RFC 822 para pubDate RSS, '
-          'ISO 8601 para Atom/JSON. Las portadas salen de '
-          'media:thumbnail, un enclosure de imagen o la '
-          'primera imagen real del cuerpo; el chrome repetido '
-          'del sitio se descarta como portada.',
-      'Anuncia la feed en tus páginas con link '
-          'rel=alternate type=application/rss+xml (o '
-          'atom+xml) para que la gente y las herramientas la '
-          'encuentren, y mantén la URL de la feed estable y '
-          'https pública.',
-    ],
-  ),
-  _GuideSection(
-    icon: Icons.science_outlined,
-    titleEn: 'Experiment with the app',
-    titleEs: 'Experimentar con la app',
-    bulletsEn: [
-      'Host/link checker (above): paste any host or link and '
-          'see the adapter, sign-in method, category and link '
-          'kind the app itself resolves. Nothing is saved.',
-      'Feed tester (below): fetch a feed URL through the '
-          'same client Feeds uses and inspect title, items, '
-          'dates, tags, covers and media before subscribing.',
-      'HTML tester (below): paste listing/detail HTML '
-          '(cookies and tokens removed) and run the real '
-          'Custom Host parsers for a known source over it. '
-          'The HTML never leaves the device.',
-      'Copy the adapter spec template and fill it in while '
-          'experimenting; it is the checklist an implementation '
-          'needs, including link patterns and feed fields.',
-      'Experimenting never subscribes, saves a session or '
-          'writes to a site. Adding for real stays in Sources '
-          'and Add a feed, with the manual save check.',
-    ],
-    bulletsEs: [
-      'Revisor de host/link (arriba): pega cualquier host o '
-          'link y ve el adaptador, método de sesión, categoría '
-          'y tipo de link que la propia app resuelve. Nada se '
-          'guarda.',
-      'Probador de feeds (abajo): trae una URL de feed con '
-          'el mismo cliente que usa Feeds e inspecciona '
-          'título, items, fechas, tags, portadas y media antes '
-          'de suscribirte.',
-      'Probador HTML (abajo): pega HTML de listado/detalle '
-          '(sin cookies ni tokens) y corre los parsers Custom '
-          'Host reales de una fuente conocida sobre él. El '
-          'HTML nunca sale del dispositivo.',
-      'Copia la plantilla de especificación y llénala '
-          'mientras experimentas; es la checklist que una '
-          'implementación necesita, incluidos patrones de '
-          'link y campos de feed.',
-      'Experimentar nunca suscribe, guarda una sesión ni '
-          'escribe en un sitio. Añadir de verdad sigue en '
-          'Sources y Add a feed, con la palomita manual de '
-          'guardar.',
-    ],
-  ),
-  _GuideSection(
-    icon: Icons.person_outline,
-    titleEn: 'Fiction source',
-    titleEs: 'Fuente Fiction',
-    bulletsEn: [
-      'A character-profile source needs a search route and a '
-          'profile page that yields name, avatar/profile '
-          'image, description and the profile sections '
-          '(fields, images, links) without header/footer '
-          'chrome.',
-      'A story source needs search by title/author/tag, a '
-          'chapter list and chapter text that imports clean '
-          '(no raw markup); EPUB imports content, PDF only '
-          'attaches.',
-      'Importing must respect the NSFW mark: characters from '
-          'an adult source import marked NSFW, and with NSFW '
-          'off the import asks before proceeding.',
-      'Sessions follow the same rule as Gallery: website '
-          'session captured manually, saved only on the lit '
-          'check, cookies scoped to that host.',
-    ],
-    bulletsEs: [
-      'Una fuente de perfiles necesita ruta de búsqueda y una '
-          'página de perfil que dé nombre, avatar/imagen de '
-          'perfil, descripción y las secciones del perfil '
-          '(campos, imágenes, links) sin chrome de '
-          'header/footer.',
-      'Una fuente de historias necesita búsqueda por '
-          'título/autor/tag, lista de capítulos y texto de '
-          'capítulo que importe limpio (sin markup crudo); '
-          'EPUB importa contenido, PDF solo se adjunta.',
-      'Importar respeta la marca NSFW: los characters de una '
-          'fuente adulta importan marcados NSFW, y con NSFW '
-          'apagado la importación pregunta antes de seguir.',
-      'Las sesiones siguen la misma regla que Gallery: website '
-          'session capturada a mano, guardada solo con la '
-          'palomita encendida, cookies solo para ese host.',
-    ],
-  ),
-  _GuideSection(
-    icon: Icons.brush_outlined,
-    titleEn: 'Creator source',
-    titleEs: 'Fuente Creator',
-    bulletsEn: [
-      'Creator reuses the Gallery accounts and sessions: a '
-          'published work resolves through the same identity, '
-          'so a Creator source first needs its Gallery adapter '
-          'or a manual/link entry.',
-      'Commission platforms without a Gallery adapter stay '
-          'manual/link in Creator Requests: the request, bid, '
-          'message, payment and delivery happen on the site, '
-          'never automated.',
-      'A shop or listing source needs price, currency, '
-          'provider/shop name and the listing link to fill '
-          'Materials/Wishlist; buying and marking bought stay '
-          'manual and outside the app.',
-      'An official API with OAuth only ever covers the '
-          'user own account/campaign, and its secret never '
-          'ships inside the app.',
-    ],
-    bulletsEs: [
-      'Creator reutiliza las cuentas y sesiones de Gallery: '
-          'una obra publicada se resuelve con la misma '
-          'identidad, así que una fuente Creator primero '
-          'necesita su adaptador Gallery o una entrada '
-          'manual/link.',
-      'Las plataformas de comisiones sin adaptador Gallery '
-          'quedan manual/link en Creator Requests: la request, '
-          'puja, mensaje, pago y entrega pasan en el sitio, '
-          'nunca automatizados.',
-      'Una fuente de tienda o listing necesita precio, '
-          'moneda, proveedor/tienda y el link del listing para '
-          'llenar Materials/Wishlist; comprar y marcar '
-          'comprado quedan manuales y fuera de la app.',
-      'Una API oficial con OAuth solo cubre la cuenta/ '
-          'campaña propia del usuario, y su secreto nunca va '
-          'dentro de la app.',
-    ],
-  ),
-];
 
 class DevToolsSettings extends StatefulWidget {
   const DevToolsSettings({
@@ -1064,18 +763,41 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
   final TextEditingController _specNameController = TextEditingController();
   final TextEditingController _specHostController = TextEditingController();
   final TextEditingController _specArtistController = TextEditingController();
+  final TextEditingController _specArtistAvatarController =
+      TextEditingController();
+  final TextEditingController _specOwnerArtistController =
+      TextEditingController();
+  final TextEditingController _specFaviconController = TextEditingController();
   final TextEditingController _specSectionsController = TextEditingController();
   final TextEditingController _specImportController = TextEditingController();
   final TextEditingController _specFeedController = TextEditingController();
   final TextEditingController _specFeedEntryController =
       TextEditingController();
+  final TextEditingController _specLoginController = TextEditingController();
+  final TextEditingController _specLikeController = TextEditingController();
+  final TextEditingController _specUnlikeController = TextEditingController();
+  final TextEditingController _specCsrfController = TextEditingController();
   List<String> _pageReport = const [];
   List<String> _jsonReport = const [];
   List<String> _specReport = const [];
+  // §271: the just-saved gallery spec, for the direct
+  // Add button that opens the Custom Host form prefilled.
+  JsonGallerySpec? _savedSpec;
   bool _builderBusy = false;
   // §262: untagged-item rating; an SFW/NSFW switch on the
   // analyzed page preselects safe.
   String _specDefaultRating = 'q';
+  // §267: generalized JSON source builder (fanfics,
+  // characters, wiki, feed, shop — same system as gallery).
+  JsonSourceKind _sourceKind = JsonSourceKind.fanfic;
+  final TextEditingController _sourceNameController = TextEditingController();
+  final TextEditingController _sourceHostController = TextEditingController();
+  final TextEditingController _sourceJsonController = TextEditingController();
+  final TextEditingController _sourceDetailController = TextEditingController();
+  final TextEditingController _sourceListingController =
+      TextEditingController();
+  final TextEditingController _sourceImportController = TextEditingController();
+  List<String> _sourceReport = const [];
 
   @override
   void dispose() {
@@ -1088,10 +810,23 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
     _specNameController.dispose();
     _specHostController.dispose();
     _specArtistController.dispose();
+    _specArtistAvatarController.dispose();
+    _specOwnerArtistController.dispose();
+    _specFaviconController.dispose();
     _specSectionsController.dispose();
     _specImportController.dispose();
     _specFeedController.dispose();
     _specFeedEntryController.dispose();
+    _specLoginController.dispose();
+    _specLikeController.dispose();
+    _specUnlikeController.dispose();
+    _specCsrfController.dispose();
+    _sourceNameController.dispose();
+    _sourceHostController.dispose();
+    _sourceJsonController.dispose();
+    _sourceDetailController.dispose();
+    _sourceListingController.dispose();
+    _sourceImportController.dispose();
     super.dispose();
   }
 
@@ -1126,6 +861,10 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
           _jsonUrlController.text = report.jsonUrls.first;
         }
         if (report.nsfwSwitch) _specDefaultRating = 's';
+        if (report.faviconUrl != null &&
+            _specFaviconController.text.trim().isEmpty) {
+          _specFaviconController.text = report.faviconUrl!;
+        }
         final Uri? uri = Uri.tryParse(url);
         if (uri != null && _specHostController.text.trim().isEmpty) {
           _specHostController.text = bareCustomHostName(uri.host);
@@ -1173,10 +912,17 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
       name: _specNameController.text.trim(),
       host: bareCustomHostName(_specHostController.text),
       artist: _specArtistController.text.trim(),
+      artistAvatar: _specArtistAvatarController.text.trim(),
+      ownerArtist: _specOwnerArtistController.text.trim(),
+      faviconUrl: _specFaviconController.text.trim(),
       sections: sections,
       defaultRating: _specDefaultRating,
       feedUrl: _specFeedController.text.trim(),
       feedEntryTemplate: _specFeedEntryController.text.trim(),
+      loginUrl: _specLoginController.text.trim(),
+      likeUrlTemplate: _specLikeController.text.trim(),
+      unlikeUrlTemplate: _specUnlikeController.text.trim(),
+      csrfUrl: _specCsrfController.text.trim(),
     );
   }
 
@@ -1190,15 +936,80 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
     await JsonGallerySpecs.instance.save(spec);
     if (!mounted) return;
     setState(() {
+      _savedSpec = spec;
       _specReport = [
         es
-            ? 'Guardada. Activa "Enable custom hosts" en Sources '
-                  'y añade ${spec.host}: Gallery leerá su JSON '
-                  'como guest. Nada quedó integrado sin tu alta.'
-            : 'Saved. Enable custom hosts in Sources and add '
-                  '${spec.host}: Gallery will read its JSON as '
-                  'guest. Nothing was integrated without your '
+            ? 'Guardada. Pulsa Agregar para dar de alta '
+                  '${spec.host} como Custom Host con la URL '
+                  'ya colocada; Gallery leerá su JSON como '
+                  'guest. Nada quedó integrado sin tu alta.'
+            : 'Saved. Tap Add to register ${spec.host} as '
+                  'a Custom Host with the URL already placed; '
+                  'Gallery will read its JSON as guest. '
+                  'Nothing was integrated without your '
                   'adding it.',
+      ];
+    });
+  }
+
+  /// §271: straight to adding the saved site as a Custom
+  /// Host, URL already placed in the form. Tapping Add is
+  /// the manual step, so it also turns Enable custom hosts
+  /// on (the form would otherwise refuse the host).
+  void _addSavedSpec(JsonGallerySpec spec) {
+    widget.settings.customHostsEnabled.value = true;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => IdentityPage(initialHost: spec.baseUrl),
+      ),
+    );
+  }
+
+  JsonSourceSpec _sourceSpecFromFields() => JsonSourceSpec(
+    kind: _sourceKind,
+    name: _sourceNameController.text.trim(),
+    host: bareCustomHostName(_sourceHostController.text),
+    jsonUrl: _sourceJsonController.text.trim(),
+    detailTemplate: _sourceDetailController.text.trim(),
+    listingUrl: _sourceListingController.text.trim(),
+  );
+
+  Future<void> _testSourceJson(bool es) async {
+    final String url = _sourceJsonController.text.trim();
+    if (url.isEmpty || _builderBusy) return;
+    setState(() => _builderBusy = true);
+    try {
+      final String body = await FeedClient().fetchText(url);
+      if (mounted) {
+        setState(() {
+          _sourceReport = devToolsJsonSourceReport(body, _sourceKind, es: es);
+        });
+      }
+    } on Object catch (error) {
+      if (mounted) setState(() => _sourceReport = [error.toString()]);
+    } finally {
+      if (mounted) setState(() => _builderBusy = false);
+    }
+  }
+
+  Future<void> _saveSourceSpec(bool es) async {
+    final JsonSourceSpec spec = _sourceSpecFromFields();
+    final List<String> errors = spec.validate();
+    if (errors.isNotEmpty) {
+      setState(() => _sourceReport = errors);
+      return;
+    }
+    await JsonSourceSpecs.instance.save(spec);
+    if (!mounted) return;
+    setState(() {
+      _sourceReport = [
+        es
+            ? 'Guardada: ${spec.name} entra como fuente JSON de '
+                  '${spec.kind.label}. Nada quedó integrado sin '
+                  'tu alta.'
+            : 'Saved: ${spec.name} joins as a ${spec.kind.label} '
+                  'JSON source. Nothing was integrated without '
+                  'your adding it.',
       ];
     });
   }
@@ -1232,12 +1043,12 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Text(
                 t(
-                  'How a Custom Host is adapted to the app and '
-                      'what it requires, per mode. Custom hosts '
+                  'Tools to check a host or link and experiment '
+                      'before adding a Custom Host. Custom hosts '
                       'are enabled with the "Enable custom hosts" '
                       'switch in Sources.',
-                  'Cómo se adapta un Custom Host a la app y qué '
-                      'requerimientos necesita, por modo. Los '
+                  'Herramientas para revisar un host o link y '
+                      'experimentar antes de añadir un Custom Host. Los '
                       'custom hosts se activan con el interruptor '
                       '"Enable custom hosts" en Sources.',
                 ),
@@ -1276,20 +1087,28 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
               ),
             ),
             if (_report.isNotEmpty) _reportLines(_report),
-            for (final _GuideSection section in _guideSections)
-              ExpansionTile(
-                leading: Icon(section.icon),
-                title: Text(es ? section.titleEs : section.titleEn),
-                children: [
-                  for (final String bullet
-                      in es ? section.bulletsEs : section.bulletsEn)
-                    ListTile(
-                      dense: true,
-                      leading: const Icon(Icons.check, size: 18),
-                      title: Text(bullet),
+            // §266: requirements live in How to use?; Dev
+            // Tools keeps only the tools and this link.
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => const HowToUsePage(
+                      initialSectionTitleEn:
+                          'Requirements every Custom Host obeys',
                     ),
-                ],
+                  ),
+                ),
+                icon: const Icon(Icons.help_outline),
+                label: Text(
+                  t(
+                    'See full requirements here',
+                    'Ver requerimientos completos aquí',
+                  ),
+                ),
               ),
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
               child: Row(
@@ -1434,8 +1253,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                               'Analyze a gallery page URL',
                               'Analizar URL de página de galería',
                             ),
-                            hintText:
-                                'https://example.com/artwork/artwork.html',
+                            hintText: 'https://example.com/artwork.html',
                           ),
                           onSubmitted: (_) => _analyzePage(es),
                         ),
@@ -1459,8 +1277,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                               'Test a gallery JSON URL',
                               'Probar URL de JSON de galería',
                             ),
-                            hintText:
-                                'https://example.com/artwork/artworks.json',
+                            hintText: 'https://example.com/artworks.json',
                           ),
                           onSubmitted: (_) => _testJson(es),
                         ),
@@ -1493,9 +1310,49 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                     controller: _specArtistController,
                     decoration: InputDecoration(
                       labelText: t(
-                        'Artist (selectable, shows uploads)',
-                        'Artista (seleccionable, muestra uploads)',
+                        'Artist for the whole gallery (optional; '
+                            'per-item artist in the JSON wins)',
+                        'Artista de toda la galería (opcional; '
+                            'el artist por item del JSON manda)',
                       ),
+                    ),
+                  ),
+                  TextField(
+                    controller: _specArtistAvatarController,
+                    keyboardType: TextInputType.url,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Artist profile image URL (optional)',
+                        'URL de imagen de perfil del artista '
+                            '(opcional)',
+                      ),
+                      hintText: 'https://example.com/avatar.jpg',
+                    ),
+                  ),
+                  TextField(
+                    controller: _specOwnerArtistController,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Which artist in the JSON is you? '
+                            '(optional; Profile shows only '
+                            'that artist)',
+                        '¿Cuál artista del JSON eres tú? '
+                            '(opcional; Profile muestra solo '
+                            'ese artista)',
+                      ),
+                    ),
+                  ),
+                  TextField(
+                    controller: _specFaviconController,
+                    keyboardType: TextInputType.url,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Site favicon URL (optional; detected '
+                            'when analyzing the page)',
+                        'URL del favicon del sitio (opcional; '
+                            'se detecta al analizar la página)',
+                      ),
+                      hintText: 'https://example.com/favicon.png',
                     ),
                   ),
                   TextField(
@@ -1512,9 +1369,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                             '| URL listado (opcional)',
                       ),
                       hintText:
-                          'Artwork | https://example.com/artwork/'
-                          'artworks.json | https://example.com/'
-                          'artwork/artwork_detail.html?id={id}',
+                          'Artwork | https://example.com/artworks.json | '
+                          'https://example.com/artwork_detail.html?id={id} | '
+                          'https://example.com/artwork.html',
                     ),
                   ),
                   TextField(
@@ -1525,7 +1382,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         'Journal / feed URL (optional)',
                         'URL de journal / feed (opcional)',
                       ),
-                      hintText: 'https://example.com/journal2.html',
+                      hintText: 'https://example.com/journal.html',
                     ),
                   ),
                   TextField(
@@ -1539,6 +1396,59 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                       ),
                       hintText:
                           'https://example.com/journal_entry.html?id={id}',
+                    ),
+                  ),
+
+                  // §278: optional sign-in + likes. Empty =
+                  // guest read-only (personal page).
+                  TextField(
+                    controller: _specLoginController,
+                    keyboardType: TextInputType.url,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Login URL (optional, only with likes)',
+                        'URL de login (opcional, solo con likes)',
+                      ),
+                      hintText: 'https://example.com/login.html',
+                    ),
+                  ),
+                  TextField(
+                    controller: _specLikeController,
+                    keyboardType: TextInputType.url,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Like endpoint {id} (optional; empty = '
+                            'read-only)',
+                        'Endpoint de like {id} (opcional; vacío '
+                            '= solo lectura)',
+                      ),
+                      hintText: 'https://example.com/like?id={id}',
+                    ),
+                  ),
+                  TextField(
+                    controller: _specUnlikeController,
+                    keyboardType: TextInputType.url,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Unlike endpoint {id} (optional; default '
+                            'DELETE on the like endpoint)',
+                        'Endpoint de unlike {id} (opcional; por '
+                            'defecto DELETE al de like)',
+                      ),
+                      hintText: 'https://example.com/unlike?id={id}',
+                    ),
+                  ),
+                  TextField(
+                    controller: _specCsrfController,
+                    keyboardType: TextInputType.url,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'CSRF token URL (optional, returns '
+                            '{"csrfToken": "..."})',
+                        'URL de token CSRF (opcional, devuelve '
+                            '{"csrfToken": "..."})',
+                      ),
+                      hintText: 'https://example.com/csrf.json',
                     ),
                   ),
                   DropdownButtonFormField<String>(
@@ -1589,11 +1499,24 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                     ),
                   ),
                   if (_specReport.isNotEmpty) _reportLines(_specReport),
+                  if (_savedSpec != null) ...[
+                    FilledButton.icon(
+                      onPressed: () => _addSavedSpec(_savedSpec!),
+                      icon: const Icon(Icons.add),
+                      label: Text(
+                        t(
+                          'Add ${_savedSpec!.host}',
+                          'Agregar ${_savedSpec!.host}',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   for (final JsonGallerySpec saved
                       in JsonGallerySpecs.instance.all)
                     ListTile(
                       dense: true,
-                      leading: const Icon(Icons.check_circle_outline),
+                      leading: SiteFavicon(url: saved.baseUrl, size: 28),
                       title: Text('${saved.name} — ${saved.host}'),
                       subtitle: Text(
                         saved.sections
@@ -1603,6 +1526,14 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          IconButton(
+                            icon: const Icon(Icons.add),
+                            tooltip: t(
+                              'Add as Custom Host',
+                              'Agregar como Custom Host',
+                            ),
+                            onPressed: () => _addSavedSpec(saved),
+                          ),
                           IconButton(
                             icon: const Icon(Icons.content_copy_outlined),
                             tooltip: t('Copy spec', 'Copiar especificación'),
@@ -1617,7 +1548,13 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                               await JsonGallerySpecs.instance.remove(
                                 saved.host,
                               );
-                              if (mounted) setState(() {});
+                              if (mounted) {
+                                setState(() {
+                                  if (_savedSpec?.host == saved.host) {
+                                    _savedSpec = null;
+                                  }
+                                });
+                              }
                             },
                           ),
                         ],
@@ -1657,10 +1594,209 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                           return;
                         }
                         await JsonGallerySpecs.instance.save(spec);
-                        if (mounted) setState(() {});
+                        if (mounted) {
+                          setState(() => _savedSpec = spec);
+                        }
                       } on Object catch (error) {
                         if (mounted) {
                           setState(() => _specReport = [error.toString()]);
+                        }
+                      }
+                    },
+                    child: Text(t('Import spec', 'Importar especificación')),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.source_outlined),
+              title: Text(
+                t(
+                  'JSON source builder — every section',
+                  'Constructor de fuentes JSON — todas las secciones',
+                ),
+              ),
+              subtitle: Text(
+                t(
+                  'Same system as the gallery builder, for the '
+                      'sections with their own sources: fanfics, '
+                      'characters, wiki/lore, feed/journal and '
+                      'shop/materials. Download the placeholder '
+                      'JSON in How to use? > JSON templates, '
+                      'publish that shape, test it here and save '
+                      'the spec; the section then reads it '
+                      'guest-only.',
+                  'El mismo sistema del constructor de galería, '
+                      'para las secciones con fuentes propias: '
+                      'fanfics, characters, wiki/lore, '
+                      'feed/journal y shop/materials. Descarga '
+                      'el JSON placeholder en How to use? > '
+                      'Plantillas JSON, publica esa forma, '
+                      'pruébala aquí y guarda la especificación; '
+                      'la sección la lee como guest.',
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DropdownButtonFormField<JsonSourceKind>(
+                    initialValue: _sourceKind,
+                    decoration: InputDecoration(
+                      labelText: t('Section', 'Sección'),
+                    ),
+                    items: [
+                      for (final JsonSourceKind kind in JsonSourceKind.values)
+                        DropdownMenuItem(
+                          value: kind,
+                          child: Text('${kind.label} (${kind.templateFile})'),
+                        ),
+                    ],
+                    onChanged: (value) => setState(() {
+                      if (value != null) _sourceKind = value;
+                    }),
+                  ),
+                  TextField(
+                    controller: _sourceNameController,
+                    decoration: InputDecoration(
+                      labelText: t('Site name', 'Nombre del sitio'),
+                    ),
+                  ),
+                  TextField(
+                    controller: _sourceHostController,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Exact host (no www)',
+                        'Host exacto (sin www)',
+                      ),
+                      hintText: 'example.com',
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _sourceJsonController,
+                          keyboardType: TextInputType.url,
+                          decoration: InputDecoration(
+                            labelText: t('JSON URL', 'URL del JSON'),
+                            hintText:
+                                'https://example.com/'
+                                '${_sourceKind.templateFile}',
+                          ),
+                          onSubmitted: (_) => _testSourceJson(es),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: _builderBusy
+                            ? null
+                            : () => _testSourceJson(es),
+                        child: Text(t('Test JSON', 'Probar JSON')),
+                      ),
+                    ],
+                  ),
+                  TextField(
+                    controller: _sourceDetailController,
+                    keyboardType: TextInputType.url,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Detail template {id}',
+                        'Plantilla de detalle {id}',
+                      ),
+                      hintText: 'https://example.com/detail.html?id={id}',
+                    ),
+                  ),
+                  TextField(
+                    controller: _sourceListingController,
+                    keyboardType: TextInputType.url,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Listing URL (optional, ?q=/?filter=/?tag=)',
+                        'URL de listado (opcional, ?q=/?filter=/?tag=)',
+                      ),
+                      hintText: 'https://example.com/artwork.html',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  FilledButton(
+                    onPressed: () => _saveSourceSpec(es),
+                    child: Text(
+                      t(
+                        'Save source spec on this device',
+                        'Guardar fuente en este dispositivo',
+                      ),
+                    ),
+                  ),
+                  if (_sourceReport.isNotEmpty) _reportLines(_sourceReport),
+                  for (final JsonSourceSpec saved
+                      in JsonSourceSpecs.instance.all)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.check_circle_outline),
+                      title: Text('${saved.name} — ${saved.host}'),
+                      subtitle: Text(saved.kind.label),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.content_copy_outlined),
+                            tooltip: t('Copy spec', 'Copiar especificación'),
+                            onPressed: () => Clipboard.setData(
+                              ClipboardData(text: saved.encode()),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            tooltip: t('Delete spec', 'Borrar especificación'),
+                            onPressed: () async {
+                              await JsonSourceSpecs.instance.remove(saved.id);
+                              if (mounted) setState(() {});
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  TextField(
+                    controller: _sourceImportController,
+                    minLines: 2,
+                    maxLines: 6,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Import a source spec (paste its JSON)',
+                        'Importar fuente (pega su JSON)',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: () async {
+                      try {
+                        final JsonSourceSpec? spec = JsonSourceSpec.decode(
+                          _sourceImportController.text,
+                        );
+                        if (spec == null || spec.validate().isNotEmpty) {
+                          setState(() {
+                            _sourceReport =
+                                spec?.validate() ??
+                                [
+                                  t(
+                                    'That spec JSON is not valid.',
+                                    'Ese JSON de especificación no '
+                                        'es válido.',
+                                  ),
+                                ];
+                          });
+                          return;
+                        }
+                        await JsonSourceSpecs.instance.save(spec);
+                        if (mounted) setState(() {});
+                      } on Object catch (error) {
+                        if (mounted) {
+                          setState(() => _sourceReport = [error.toString()]);
                         }
                       }
                     },

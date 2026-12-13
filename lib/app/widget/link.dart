@@ -34,6 +34,25 @@ class _AppLinkHandlerState extends State<AppLinkHandler> {
   /// identity. Returns false when no preset matches (the link
   /// then opens in the browser).
   Future<bool> _ensureIdentityFor(Uri url) async {
+    // §289: Komga links only parse on a registered server
+    // base; register every saved Komga identity first.
+    final BuildContext? earlyContext = widget.navigatorKey.currentContext;
+    final IdentityClient? earlyIdentities = earlyContext
+        ?.read<IdentityClient?>();
+    if (earlyIdentities != null) {
+      try {
+        for (final Identity identity in await earlyIdentities.page(
+          page: 1,
+          limit: 9999,
+        )) {
+          if (isKomgaIdentity(identity.headers)) {
+            registerKomgaBase(identity.host);
+          }
+        }
+      } on Object {
+        // Link handling below still runs for other sources.
+      }
+    }
     final Link? parsed = const E621LinkParser().parse(url.toString());
     final String? host = parsed?.host;
     if (host == null) return true;

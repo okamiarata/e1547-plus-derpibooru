@@ -408,6 +408,52 @@ class PoolDisplay extends StatelessWidget {
         ],
       );
     }
+    if (JsonGallerySpecs.instance.forHost(client.host) != null) {
+      // §277: a JSON item with `images` is a pool, like a
+      // multi-image Pixiv/BOOTH work; its extra images are
+      // the child pages chained in order.
+      final int? rootId = post.relationships.children.isNotEmpty
+          ? post.id
+          : post.relationships.parentId;
+      if (rootId == null) return const SizedBox.shrink();
+      final int imageCount = post.relationships.children.isNotEmpty
+          ? post.relationships.children.length + 1
+          : 0;
+      final String title = post.description.split('\n').first.trim().isEmpty
+          ? 'Gallery item'
+          : post.description.split('\n').first.trim();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const RelationHeader(title: 'Pools'),
+          ListTile(
+            leading: _poolCover(
+              post.preview ?? post.sample,
+              kind: postMediaKind(post),
+            ),
+            title: Text(title, maxLines: 2),
+            subtitle: Text(
+              imageCount > 0 ? '$imageCount images · Open pool' : 'Open pool',
+            ),
+            trailing: const Icon(Icons.arrow_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => Provider<Client>.value(
+                  value: client,
+                  child: SyntheticChainPoolPage(
+                    title: title,
+                    rootId: rootId,
+                    poolKey: 'json-gallery:$rootId',
+                    shareUrl: post.sources.firstOrNull,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const Divider(),
+        ],
+      );
+    }
     final List<int> pools = post.pools ?? const [];
     if (pools.isEmpty) return const SizedBox.shrink();
     return Column(

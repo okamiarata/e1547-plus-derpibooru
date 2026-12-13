@@ -172,6 +172,10 @@ void main() {
       expect(supportsPostFavorite('https://www.commissions.gg'), isFalse);
       expect(supportsPostFavorite('https://tailspace.com'), isTrue);
       expect(supportsPostFavorite('https://www.wilddream.net'), isTrue);
+      // §286 EH/EX heart; §287 Itaku reads stay read-only.
+      expect(supportsPostFavorite('https://e-hentai.org'), isTrue);
+      expect(supportsPostFavorite('https://exhentai.org'), isTrue);
+      expect(supportsPostFavorite('https://itaku.ee'), isFalse);
       expect(find.byIcon(Icons.favorite), findsNothing);
       // The local quick-save "+" is not a server-side like.
       expect(find.byIcon(Icons.add), findsOneWidget);
