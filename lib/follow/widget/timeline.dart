@@ -131,6 +131,21 @@ class FollowTimelinePostList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
+    if (tags.isEmpty) {
+      // No subscriptions on this source yet: say so instead of
+      // an unexplained empty Timeline (§224).
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: Text(
+            'No subscriptions on this source yet. Subscribe to '
+            'a tag or an artist and their new posts will show '
+            'up here.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
     return ValueListenableBuilder<bool>(
       valueListenable: nsfwHiddenSwitch,
       builder: (context, _, _) {
@@ -163,7 +178,9 @@ class FollowTimelinePostList extends StatelessWidget {
 }
 
 /// Watched submissions: the FurAffinity viewer Timeline, in
-/// the same feed-tile pattern as every other source.
+/// the same Timeline format as every other source (author,
+/// date, title/description, full-width image and actions —
+/// Okami 2026-12-13 §223: it showed the Gallery grid instead).
 class FurAffinityWatchedTimeline extends StatelessWidget {
   const FurAffinityWatchedTimeline({super.key});
 
@@ -183,7 +200,7 @@ class FurAffinityWatchedTimeline extends StatelessWidget {
             slivers: [
               SliverPadding(
                 padding: defaultActionListPadding,
-                sliver: PostGridSliver(
+                sliver: PostTimelineSliver(
                   state: state.paging,
                   fetchNextPage: query.getNextPage,
                 ),
@@ -234,6 +251,9 @@ class NewSubmissionsPage extends StatefulWidget {
     this.source,
     this.activeSourceOnly = false,
     this.timeline = false,
+    this.favourites = false,
+    this.comicsTimeline = false,
+    this.subscribedTimeline = false,
     this.activeIdentityId,
   });
 
@@ -250,11 +270,34 @@ class NewSubmissionsPage extends StatefulWidget {
   /// source's subscriptions instead of the image grid.
   final bool timeline;
 
+  /// Gallery Favourites (§227, below New Comics in Feeds):
+  /// every liked post of every Gallery source in the same
+  /// grid, instead of subscribed tags.
+  final bool favourites;
+
+  /// §230 Comics Timeline (Feeds): the posts of the
+  /// subscribed pools/comics behind New Comics, as a
+  /// Timeline stream instead of the deduped pool grid.
+  final bool comicsTimeline;
+
+  /// §231 Gallery Subscribed Timeline: two columns with the
+  /// selected source's subscribed posts and pools (pool
+  /// posts deduped to one tile per pool).
+  final bool subscribedTimeline;
+
   /// The active identity for [activeSourceOnly]; production
   /// reads it from the active client, tests pass it directly.
   final int? activeIdentityId;
 
-  String get title => timeline ? 'Timeline' : 'New Submissions';
+  String get title => favourites
+      ? 'Gallery Favourites'
+      : subscribedTimeline
+      ? 'Subscribed Timeline'
+      : comicsTimeline
+      ? 'Comics Timeline'
+      : timeline
+      ? 'Timeline'
+      : 'New Submissions';
 
   @override
   State<NewSubmissionsPage> createState() => _NewSubmissionsPageState();
@@ -335,24 +378,37 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
     });
     try {
       final int? onlyIdentityId = _onlyIdentityId;
-      final bool hasSubscriptions = (await _tagRepository.all()).any(
-        (s) => onlyIdentityId == null || s.identityId == onlyIdentityId,
-      );
+      final bool hasSubscriptions = widget.favourites
+          ? await _source.hasFavouriteAccounts()
+          : (await _tagRepository.all()).any(
+              (s) => onlyIdentityId == null || s.identityId == onlyIdentityId,
+            );
       if (mounted) setState(() => _hasSubscriptions = hasSubscriptions);
       // §153: paint each source as it lands; a hung source
       // times out into its error card instead of holding the
       // spinner over everything.
-      final NewSubmissionsLoad load = await _source.fetchPage(
-        1,
-        onlyIdentityId: onlyIdentityId,
-        onPartial: (partial) {
-          if (!mounted) return;
-          setState(() {
-            _posts = partial.posts;
-            _errors = partial.errors;
-          });
-        },
-      );
+      final NewSubmissionsLoad load = widget.favourites
+          ? await _source.fetchFavouritesPage(
+              1,
+              onPartial: (partial) {
+                if (!mounted) return;
+                setState(() {
+                  _posts = partial.posts;
+                  _errors = partial.errors;
+                });
+              },
+            )
+          : await _source.fetchPage(
+              1,
+              onlyIdentityId: onlyIdentityId,
+              onPartial: (partial) {
+                if (!mounted) return;
+                setState(() {
+                  _posts = partial.posts;
+                  _errors = partial.errors;
+                });
+              },
+            );
       if (!mounted) return;
       setState(() {
         _posts = load.posts;
@@ -409,7 +465,8 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
   void _openManage() {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) => const TagSubscriptionsManagePage(),
+        builder: (context) =>
+            TagSubscriptionsManagePage(onlyIdentityId: _onlyIdentityId),
       ),
     );
   }
@@ -452,7 +509,22 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
           // sources (Bluesky/Reddit/Telegram/Twitter) — a
           // writing post from an image source stays in its
           // reading sections, not as a blank stream item.
-          final List<SourcedPost> visible = widget.timeline
+          final List<SourcedPost> visible = widget.subscribedTimeline
+              ? () {
+                  final Set<String> seenPools = {};
+                  return allowed.where((item) {
+                    final String? key = comicKeyForPost(item.post);
+                    // Posts show as themselves; a pool shows
+                    // once, by its newest subscribed page.
+                    return key == null ||
+                        seenPools.add('${item.identity.host}|$key');
+                  }).toList();
+                }()
+              : widget.comicsTimeline
+              ? allowed
+                    .where((item) => comicKeyForPost(item.post) != null)
+                    .toList()
+              : widget.timeline
               ? allowed
                     .where(
                       (item) =>
@@ -470,7 +542,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                 // subscription exists.
                 if (_loading)
                   const SliverToBoxAdapter(child: LinearProgressIndicator()),
-                if (_hasSubscriptions)
+                if (_hasSubscriptions && !widget.favourites)
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -491,12 +563,22 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                       child: ListTile(
                         leading: const Icon(Icons.inbox),
                         title: Text(
-                          widget.timeline
+                          widget.favourites
+                              ? 'No favourites yet'
+                              : widget.comicsTimeline
+                              ? 'No comic posts yet'
+                              : widget.timeline
                               ? 'No timeline posts'
                               : 'No new submissions',
                         ),
                         subtitle: Text(
-                          widget.timeline
+                          widget.favourites
+                              ? 'Posts you like on any Gallery source '
+                                    'will show up here.'
+                              : widget.comicsTimeline
+                              ? 'New pages of your subscribed pools '
+                                    'and comics will show up here.'
+                              : widget.timeline
                               ? 'None of your subscribed tags has new '
                                     'posts yet.'
                               : 'None of your subscribed tags has new '
@@ -505,7 +587,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                       ),
                     ),
                   )
-                else if (widget.timeline)
+                else if (widget.timeline || widget.comicsTimeline)
                   SliverPadding(
                     padding: defaultActionListPadding,
                     sliver: SliverList.builder(
@@ -519,7 +601,9 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                     padding: defaultActionListPadding,
                     sliver: SliverGrid(
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: TileLayout.of(context).crossAxisCount,
+                        crossAxisCount: widget.subscribedTimeline
+                            ? 2
+                            : TileLayout.of(context).crossAxisCount,
                         childAspectRatio:
                             1 / TileLayout.of(context).tileHeightFactor,
                         mainAxisSpacing: 4,
@@ -590,16 +674,25 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.fiber_new, size: 48),
+            Icon(
+              widget.favourites ? Icons.favorite : Icons.fiber_new,
+              size: 48,
+            ),
             const SizedBox(height: 16),
-            const Text(
-              'No subscriptions yet',
-              style: TextStyle(fontSize: 20),
+            Text(
+              widget.favourites
+                  ? 'No Gallery accounts yet'
+                  : 'No subscriptions yet',
+              style: const TextStyle(fontSize: 20),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
             Text(
-              widget.activeSourceOnly
+              widget.favourites
+                  ? 'Sign in on a Gallery source and the posts '
+                        'you like there will show up here, '
+                        'together with every other source.'
+                  : widget.activeSourceOnly
                   ? 'Subscribe to a tag on this source and its '
                         'new images will show up here. Other '
                         'sources\' subscriptions live in the '
@@ -611,11 +704,12 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _openManage,
-              icon: const Icon(Icons.add),
-              label: const Text('Manage Subscriptions'),
-            ),
+            if (!widget.favourites)
+              FilledButton.icon(
+                onPressed: _openManage,
+                icon: const Icon(Icons.add),
+                label: const Text('Manage Subscriptions'),
+              ),
           ],
         ),
       ),
@@ -683,6 +777,14 @@ class _NewSubmissionTile extends StatelessWidget {
 /// Manage Subscriptions button on top.
 class FeedsTimelinePage extends NewSubmissionsPage {
   const FeedsTimelinePage({super.key, super.source}) : super(timeline: true);
+}
+
+/// §230 Comics Timeline in Feeds: Timeline stream of the
+/// posts belonging to the subscribed pools/comics that New
+/// Comics dedupes into its grid.
+class ComicsTimelinePage extends NewSubmissionsPage {
+  const ComicsTimelinePage({super.key, super.source})
+    : super(comicsTimeline: true);
 }
 
 /// Whether [post] from [host] belongs in the Feeds Timeline:
@@ -783,7 +885,12 @@ class _FeedsTimelineTile extends StatelessWidget {
 /// page and the main feed behind this page refresh when it
 /// closes.
 class TagSubscriptionsManagePage extends StatefulWidget {
-  const TagSubscriptionsManagePage({super.key});
+  const TagSubscriptionsManagePage({super.key, this.onlyIdentityId});
+
+  /// §229: from Gallery New Submissions/New Comics, only
+  /// the selected source's subscriptions; null (Feeds) shows
+  /// every source.
+  final int? onlyIdentityId;
 
   @override
   State<TagSubscriptionsManagePage> createState() =>
@@ -820,8 +927,13 @@ class _TagSubscriptionsManagePageState
   }
 
   Future<_ManageData> _load() async {
-    final List<Identity> identities = await _identityRepository.all();
-    final List<TagSubscription> subscriptions = await _tagRepository.all();
+    final int? only = widget.onlyIdentityId;
+    final List<Identity> identities = (await _identityRepository.all())
+        .where((identity) => only == null || identity.id == only)
+        .toList();
+    final List<TagSubscription> subscriptions = (await _tagRepository.all())
+        .where((sub) => only == null || sub.identityId == only)
+        .toList();
     return _ManageData(identities: identities, subscriptions: subscriptions);
   }
 
@@ -1247,8 +1359,21 @@ Widget _wrapRecord(BuildContext context, Identity? identity, Widget child) =>
     identity == null ? child : withIdentityClient(context, identity, child);
 
 class NewComicsPage extends StatefulWidget {
-  const NewComicsPage({super.key, this.source});
+  const NewComicsPage({
+    super.key,
+    this.source,
+    this.activeSourceOnly = false,
+    this.activeIdentityId,
+    this.activeHost,
+  });
   final NewSubmissionsSource? source;
+
+  /// §228 Gallery New Comics (below Gallery New
+  /// Submissions): only the selected source's subscribed
+  /// pools/comics, instead of every source's (Feeds).
+  final bool activeSourceOnly;
+  final int? activeIdentityId;
+  final String? activeHost;
   @override
   State<NewComicsPage> createState() => _NewComicsPageState();
 }
@@ -1268,6 +1393,21 @@ class _NewComicsPageState extends State<NewComicsPage> {
   List<PoolSubscriptionRecord> _records = [];
   int _tab = 0;
   bool _loading = true;
+
+  int? get _onlyIdentityId => !widget.activeSourceOnly
+      ? null
+      : widget.activeIdentityId ??
+            _NewSubmissionsPageState._maybeClient(context)?.identity.id;
+
+  String? get _onlyHost {
+    if (!widget.activeSourceOnly) return null;
+    final String? host =
+        widget.activeHost ??
+        _NewSubmissionsPageState._maybeClient(context)?.identity.host;
+    if (host == null) return null;
+    final String bare = Uri.tryParse(host)?.host ?? host;
+    return bare.startsWith('www.') ? bare.substring(4) : bare;
+  }
 
   @override
   void initState() {
@@ -1290,7 +1430,7 @@ class _NewComicsPageState extends State<NewComicsPage> {
     setState(() => _loading = true);
     final NewSubmissionsLoad load;
     try {
-      load = await _source.fetchPage(1);
+      load = await _source.fetchPage(1, onlyIdentityId: _onlyIdentityId);
     } on Object {
       if (mounted) setState(() => _loading = false);
       return;
@@ -1328,11 +1468,17 @@ class _NewComicsPageState extends State<NewComicsPage> {
     // only controls the main feed): Manage lists them as
     // tag subscriptions, so synthesize records from those
     // too and dedupe against stored pool records.
+    final String? onlyHost = _onlyHost;
     final List<PoolSubscriptionRecord> records = [
-      ...ContentMarks.instance.poolSubscriptions(),
+      ...ContentMarks.instance.poolSubscriptions().where(
+        (r) => onlyHost == null || r.host == onlyHost,
+      ),
     ];
     try {
       for (final TagSubscription sub in await _tagRepository.all()) {
+        if (_onlyIdentityId != null && sub.identityId != _onlyIdentityId) {
+          continue;
+        }
         final String tag = sub.tag;
         if (!tag.startsWith('pool:') &&
             !tag.startsWith('comic:') &&
@@ -1610,7 +1756,9 @@ class _NewComicsPageState extends State<NewComicsPage> {
                     child: FilledButton.tonalIcon(
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute(
-                          builder: (_) => const TagSubscriptionsManagePage(),
+                          builder: (_) => TagSubscriptionsManagePage(
+                            onlyIdentityId: _onlyIdentityId,
+                          ),
                         ),
                       ),
                       icon: const Icon(Icons.manage_accounts),

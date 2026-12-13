@@ -109,4 +109,116 @@ void main() {
     );
     expect(paths, contains('/downloads'));
   });
+
+  test(
+    '§201 bought marking, subscription active/inactive, shop list cart',
+    () async {
+      // Full payment and specific-periods elements can be
+      // marked bought; a subscription never can.
+      final fullId = await repo.saveService(
+        const StudioService(
+          scope: ServiceScope.wishlist,
+          name: 'Figure',
+          productFormat: ProductFormat.merch,
+          price: 100,
+        ),
+      );
+      final periodId = await repo.saveService(
+        const StudioService(
+          scope: ServiceScope.wishlist,
+          name: 'Commission',
+          productFormat: ProductFormat.service,
+          period: ServicePeriod.monthly,
+          installmentsTotal: 3,
+        ),
+      );
+      final subId = await repo.saveService(
+        const StudioService(
+          scope: ServiceScope.wishlist,
+          name: 'Patreon',
+          productFormat: ProductFormat.subscription,
+          period: ServicePeriod.monthly,
+          installmentsTotal: 0,
+          bought: true,
+        ),
+      );
+      var items = await repo.allServices(ServiceScope.wishlist);
+      StudioService byId(int id) => items.firstWhere((s) => s.id == id);
+      expect(byId(fullId).canMarkBought, isTrue);
+      expect(byId(periodId).canMarkBought, isTrue);
+      expect(byId(subId).canMarkBought, isFalse);
+      expect(byId(subId).effectiveBought, isFalse);
+      expect(byId(subId).wishlistStatusLabel, 'Active');
+      await repo.saveService(byId(subId).copyWith(active: false));
+      items = await repo.allServices(ServiceScope.wishlist);
+      expect(byId(subId).wishlistStatusLabel, 'Inactive');
+
+      // Cart: mark elements in, dedupe, finished when all
+      // bought, bought syncs both ways.
+      final listId = await repo.saveShopList(
+        const ShopList(name: 'Cart', scope: 'wishlist'),
+      );
+      await repo.addWishlistItemToShopList(listId: listId, item: byId(fullId));
+      await repo.addWishlistItemToShopList(listId: listId, item: byId(fullId));
+      await repo.addWishlistItemToShopList(
+        listId: listId,
+        item: byId(periodId),
+      );
+      expect(
+        () => repo.addWishlistItemToShopList(listId: listId, item: byId(subId)),
+        throwsStateError,
+      );
+      var list = (await repo.allShopLists(scope: 'wishlist')).single;
+      expect(list.items.length, 2);
+      expect(list.isFinished, isFalse);
+      // Creator lists stay apart.
+      expect(await repo.allShopLists(scope: 'creator'), isEmpty);
+
+      await repo.setShopListItemBought(
+        list.items.firstWhere((e) => e.serviceId == fullId),
+        true,
+      );
+      items = await repo.allServices(ServiceScope.wishlist);
+      expect(byId(fullId).effectiveBought, isTrue);
+      list = (await repo.allShopLists(scope: 'wishlist')).single;
+      expect(list.isFinished, isFalse);
+
+      // Marking bought on the element finishes the cart.
+      await repo.saveService(byId(periodId).copyWith(bought: true));
+      list = (await repo.allShopLists(scope: 'wishlist')).single;
+      expect(list.isFinished, isTrue);
+
+      // Closed list takes no new elements; reopening does.
+      await repo.saveShopList(list.copyWith(closed: true));
+      final otherId = await repo.saveService(
+        const StudioService(
+          scope: ServiceScope.wishlist,
+          name: 'Plushie',
+          productFormat: ProductFormat.product,
+        ),
+      );
+      items = await repo.allServices(ServiceScope.wishlist);
+      expect(
+        () =>
+            repo.addWishlistItemToShopList(listId: listId, item: byId(otherId)),
+        throwsStateError,
+      );
+      list = (await repo.allShopLists(scope: 'wishlist')).single;
+      await repo.saveShopList(list.copyWith(closed: false));
+      await repo.addWishlistItemToShopList(listId: listId, item: byId(otherId));
+      list = (await repo.allShopLists(scope: 'wishlist')).single;
+      expect(list.items.length, 3);
+      expect(list.isFinished, isFalse);
+
+      // Removing from the list keeps the Wishlist element.
+      await repo.deleteShopListItem(
+        list.items.firstWhere((e) => e.serviceId == otherId).id!,
+      );
+      list = (await repo.allShopLists(scope: 'wishlist')).single;
+      expect(list.items.length, 2);
+      expect(list.isFinished, isTrue);
+      items = await repo.allServices(ServiceScope.wishlist);
+      expect(byId(otherId).name, 'Plushie');
+    },
+  );
 }

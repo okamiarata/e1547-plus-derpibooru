@@ -45,6 +45,10 @@ class CommentClient {
 
   bool get _isAnthroArt => isAnthroArtHost(identity.host);
 
+  bool get _isInkbunny => isInkbunnyHost(identity.host);
+
+  bool get _isRule34 => isRule34Host(identity.host);
+
   bool get _isFursuitDb => isFursuitDbHost(identity.host);
 
   bool get _isTailspace => isTailspaceHost(identity.host);
@@ -85,6 +89,16 @@ class CommentClient {
     if (_isAnthroArt) {
       throw UnsupportedError(
         'Comments are not available in the app for anthro.art.',
+      );
+    }
+    if (_isInkbunny) {
+      throw UnsupportedError(
+        'Comments are not available in the app for Inkbunny.',
+      );
+    }
+    if (_isRule34) {
+      throw UnsupportedError(
+        'Comments are not available in the app for Rule34.',
       );
     }
     if (_isFursuitDb) {

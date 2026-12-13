@@ -1,0 +1,163 @@
+import 'dart:io';
+
+import 'package:e1547/account/account.dart';
+import 'package:e1547/app/data/link.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../../_support/harness.dart';
+
+/// Rule34 (r34-react) tests (§210). Synthetic dapi shapes;
+/// nothing touches the live site or any real key.
+void main() {
+  setUpAll(initializeTestApp);
+
+  test('preset is NSFW by default and General', () {
+    final SourcePreset preset = sourcePresets.singleWhere(
+      (preset) => preset.name == 'Rule34 (r34-react)',
+    );
+    expect(preset.host, 'https://rule34.xxx');
+    expect(preset.isRule34, isTrue);
+    expect(isNsfwClassifiedSourceHost(preset.host), isTrue);
+    expect(sourceCategoryForHost(preset.host), SourceCategory.general);
+    expect(isRule34Host('https://api.rule34.xxx'), isTrue);
+    expect(isRule34Host('https://rule34.xxx.evil.example'), isFalse);
+  });
+
+  test('credential line parses user_id and api_key', () {
+    final parsed = parseRule34Credentials('&api_key=abc123&user_id=42');
+    expect(parsed.userId, '42');
+    expect(parsed.apiKey, 'abc123');
+    expect(parseRule34Credentials('barekey').apiKey, 'barekey');
+  });
+
+  test('§211 credentials parse from Account options page', () {
+    const String page =
+        '<textarea>&amp;api_key=abc123XYZ&amp;user_id=42</textarea>';
+    final parsed = parseRule34CredentialsFromPage(
+      page,
+      pageUrl: rule34AccountOptionsUrl,
+    );
+    expect(parsed?.userId, '42');
+    expect(parsed?.apiKey, 'abc123XYZ');
+    expect(
+      rule34CaptureSessionReady(
+        pageHtml: page,
+        pageUrl: rule34AccountOptionsUrl,
+      ),
+      isTrue,
+    );
+    // Signed in alone / empty key / Google page: not ready.
+    expect(
+      rule34CaptureSessionReady(
+        pageHtml: '<a>Logout</a>',
+        pageUrl: rule34BaseUrl,
+      ),
+      isFalse,
+    );
+    expect(
+      parseRule34CredentialsFromPage(
+        '<textarea>&amp;api_key=&amp;user_id=42</textarea>',
+        pageUrl: rule34AccountOptionsUrl,
+      ),
+      isNull,
+    );
+    expect(
+      parseRule34CredentialsFromPage(
+        page,
+        pageUrl: 'https://accounts.google.com/signin',
+      ),
+      isNull,
+    );
+  });
+
+  test('§211 cookies harvest only from rule34.xxx, never Google', () {
+    expect(
+      captureUrlsForHost(
+        'https://rule34.xxx',
+        currentUrl: 'https://accounts.google.com/signin',
+      ),
+      ['https://www.rule34.xxx', 'https://rule34.xxx'],
+    );
+    final List<Cookie> scoped = scopeCaptureHarvest([
+      (
+        origin: 'https://accounts.google.com',
+        cookies: [Cookie('SID', 'google')],
+      ),
+      (origin: 'https://rule34.xxx', cookies: [Cookie('user_id', '42')]),
+    ]);
+    expect(scoped.map((c) => c.name), ['user_id']);
+  });
+
+  test('links parse post, search and favorites', () {
+    expect(
+      parseRule34Link(
+        'https://rule34.xxx/index.php?page=post&s=view&id=123',
+      )?.postId,
+      123,
+    );
+    expect(
+      parseRule34Link(
+        'https://rule34.xxx/index.php?page=post&s=list&tags=red_panda',
+      )?.searchTags,
+      'red_panda',
+    );
+    expect(
+      parseRule34Link(
+        'https://rule34.xxx/index.php?page=favorites&s=view&id=42',
+      )?.searchTags,
+      'fav:42',
+    );
+    const E621LinkParser parser = E621LinkParser();
+    final Link? link = parser.parse(
+      'https://rule34.xxx/index.php?page=post&s=view&id=123',
+    );
+    expect(link?.type, LinkType.post);
+    expect(link?.host, 'https://rule34.xxx');
+  });
+
+  Map<String, dynamic> postJson({
+    String rating = 'explicit',
+    String tags = 'red_panda solo',
+  }) => {
+    'id': 123,
+    'owner': 'some_artist',
+    'creator_id': 42,
+    'file_url': 'https://us.rule34.xxx/images/1/abc.mp4',
+    'sample_url': 'https://us.rule34.xxx/samples/1/sample_abc.jpg',
+    'preview_url': 'https://us.rule34.xxx/thumbnails/1/thumbnail_abc.jpg',
+    'width': 1920,
+    'height': 1080,
+    'tags': tags,
+    'rating': rating,
+    'score': 10,
+    'source': 'https://example.com/original',
+    'parent_id': 0,
+    'has_children': 'false',
+    'comment_count': 2,
+    'change': 1767225600,
+  };
+
+  test('parser maps dapi post', () {
+    final Post post = rule34PostFromJson(postJson());
+    expect(post.id, 123);
+    expect(post.ext, 'mp4');
+    expect(post.rating, Rating.e);
+    expect(post.uploaderName, 'some_artist');
+    expect(post.tags['general'], contains('red_panda'));
+    expect(post.sources.first, contains('s=view&id=123'));
+  });
+
+  test('hard prohibition: questionable/explicit minor blocked, safe kept', () {
+    final Post blocked = rule34PostFromJson(
+      postJson(rating: 'questionable', tags: 'loli solo'),
+    );
+    expect(postIsProhibited(host: 'https://rule34.xxx', post: blocked), isTrue);
+    final Post safe = rule34PostFromJson(
+      postJson(rating: 'safe', tags: 'child solo'),
+    );
+    expect(postIsProhibited(host: 'https://rule34.xxx', post: safe), isFalse);
+  });
+}

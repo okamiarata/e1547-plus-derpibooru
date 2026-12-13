@@ -2436,3 +2436,41 @@ Future<String> customHostHtmlGet(
   _customHostQueue = run.then<void>((_) {}, onError: (Object _) {});
   return run;
 }
+
+/// §195: read one Custom Host post from its link as a guest
+/// (no identity attached — the link's source may differ from
+/// the active one), through the same detail parsers Gallery
+/// uses. Null when the link is not a Custom Host post or the
+/// page carries no readable media; a website session is never
+/// borrowed here, so session-only posts fail honestly and the
+/// caller keeps the link itself.
+Future<Post?> fetchCustomHostPostByLink(Dio dio, String link) async {
+  final CustomHostLink? parsed = parseCustomHostLink(link);
+  if (parsed == null || parsed.kind != 'post') return null;
+  final CustomHostSource source = parsed.source;
+  final String url = parsed.url;
+  Post? post;
+  if (source.id == CustomHostSourceId.ychCommishes) {
+    final RegExpMatch? code = RegExp(
+      r'/auction/show/([^/]+)/',
+    ).firstMatch(Uri.tryParse(url)?.path ?? '');
+    if (code != null) {
+      try {
+        final String body = await customHostHtmlGet(
+          dio,
+          source,
+          '${source.baseUrl}/auction/show/${code.group(1)}/.json'
+          '?time=${DateTime.now().millisecondsSinceEpoch}',
+        );
+        post = ychCommishesDetailFromPayload(source, body, url: url);
+      } on Object {
+        post = null;
+      }
+    }
+  }
+  if (post == null) {
+    final String html = await customHostHtmlGet(dio, source, url);
+    post = customHostPostFromDetailHtml(source, html, url: url);
+  }
+  return post;
+}

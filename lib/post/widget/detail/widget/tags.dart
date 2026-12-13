@@ -150,6 +150,10 @@ class _TagDisplayState extends State<TagDisplay> {
                 ? tag
                 : isFurPic
                 ? furPicTagSearchTag(entry.key, tag)
+                : isEhentaiFamilyHost(host)
+                ? entry.key == TagCategory.artist.name
+                      ? 'artist:$tag'
+                      : tag
                 : isCustomHost
                 ? customHostTagSearchTag(entry.key, tag)
                 : null,

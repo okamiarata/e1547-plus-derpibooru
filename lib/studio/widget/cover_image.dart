@@ -404,6 +404,7 @@ class CoverImageField extends StatelessWidget {
     required this.cover,
     required this.onChanged,
     this.enabled = true,
+    this.label = 'Cover image',
   });
 
   final NoteImage? cover;
@@ -411,6 +412,9 @@ class CoverImageField extends StatelessWidget {
   final ValueChanged<NoteImage?> onChanged;
 
   final bool enabled;
+
+  /// Field heading; tasks/events call it the hover image.
+  final String label;
 
   @override
   Widget build(BuildContext context) {
@@ -423,10 +427,7 @@ class CoverImageField extends StatelessWidget {
             const Icon(Icons.image),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                'Cover image',
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
+              child: Text(label, style: Theme.of(context).textTheme.titleSmall),
             ),
             if (cover != null)
               TextButton(
@@ -446,10 +447,10 @@ class CoverImageField extends StatelessWidget {
             ),
           )
         else
-          const Card(
+          Card(
             child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('No cover image yet.'),
+              padding: const EdgeInsets.all(16),
+              child: Text('No ${label.toLowerCase()} yet.'),
             ),
           ),
         const SizedBox(height: 8),
@@ -461,7 +462,9 @@ class CoverImageField extends StatelessWidget {
                 }
               : null,
           icon: const Icon(Icons.upload_file),
-          label: Text(cover == null ? 'Pick a cover image' : 'Change cover'),
+          label: Text(
+            cover == null ? 'Pick a ${label.toLowerCase()}' : 'Change $label',
+          ),
         ),
       ],
     );

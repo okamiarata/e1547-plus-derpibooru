@@ -77,24 +77,26 @@ class TagListActions extends StatelessWidget {
               final bool denied = traits.denylist.any(blockForms.contains);
 
               Future<void> applyFollowMutation(FollowType type) async {
+                final bool removing =
+                    hasFollow &&
+                    (follow.type == type ||
+                        (follow.type == FollowType.notify &&
+                            type == FollowType.update));
                 if (hasFollow) {
-                  if (follow.type == type) {
-                    await client.follows.delete(follow.id);
-                  } else if (follow.type == FollowType.notify &&
-                      type == FollowType.update) {
+                  if (removing) {
                     await client.follows.delete(follow.id);
                   } else {
                     await client.follows.update(id: follow.id, type: type);
                   }
                 } else {
                   await client.follows.create(tags: tag, type: type);
-                  if (denied) {
-                    client.traits.value = traits.copyWith(
-                      denylist: traits.denylist
-                          .whereNot(blockForms.contains)
-                          .toList(),
-                    );
-                  }
+                }
+                if (denied && !removing) {
+                  client.traits.value = traits.copyWith(
+                    denylist: traits.denylist
+                        .whereNot(blockForms.contains)
+                        .toList(),
+                  );
                 }
                 query.invalidate();
               }
@@ -105,7 +107,14 @@ class TagListActions extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     CrossFade(
-                      showChild: !denied,
+                      // Profile mode always shows Subscribe/Save:
+                      // a creator both followed and denylisted
+                      // (e.g. blocked from the tag prompt while
+                      // subscribed) otherwise lost every button
+                      // on their profile (FurAffinity, Okami
+                      // 2026-12-12). Subscribing clears the
+                      // denylist entry below.
+                      showChild: profileMode || !denied,
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -249,7 +258,12 @@ class TagListActions extends StatelessWidget {
                       ),
                     ),
                     CrossFade(
-                      showChild: !hasFollow,
+                      // Profile mode always shows Block/Unblock
+                      // too (blocking deletes the follow in
+                      // the tap handler below); hiding it while
+                      // subscribed left FurAffinity profiles
+                      // with no block button (Okami 2026-12-12).
+                      showChild: profileMode || !hasFollow,
                       child: ActionButton(
                         icon: CrossFade(
                           showChild: denied,

@@ -87,6 +87,7 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     Identity? savedIdentity;
     try {
       if (isAnthroArtHost(host) ||
+          isInkbunnyHost(host) ||
           isFursuitDbHost(host) ||
           isFurPicHost(host)) {
         // Guest-only sources: no username, no API key, and no
@@ -199,6 +200,27 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
           headers: headers,
         );
         headers = _blueskyHeaders;
+      } else if (isRule34Host(host)) {
+        // Own api_key + user_id (§210/§211): pasted whole, or
+        // saved by the website sign-in (Google on
+        // rule34.xxx). Empty fields keep whatever the
+        // capture already stored — saving the form must not
+        // erase the session/key the manual check just saved.
+        headers.remove(HttpHeaders.authorizationHeader);
+        if (apikey != null &&
+            apikey.trim().isNotEmpty &&
+            apikey != OmittedPasswordTextInputFormatter.passwordOmitted) {
+          final ({String? userId, String apiKey}) parsed =
+              parseRule34Credentials(apikey);
+          if (parsed.apiKey.isNotEmpty) {
+            headers[rule34ApiKeyHeader] = parsed.apiKey;
+          }
+          username = parsed.userId ?? username;
+        }
+        username = username?.trim();
+        if (username != null && username.isEmpty) {
+          username = identity?.username;
+        }
       } else if (username != null && apikey != null) {
         if (isPhilomenaHost(host)) {
           // Philomena has no password login for its API: the "API key"

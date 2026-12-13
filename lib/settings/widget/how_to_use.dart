@@ -167,8 +167,8 @@ const List<HowToUseSection> howToUseSections = [
   ),
   HowToUseSection(
     icon: Icons.image,
-    titleEn: 'Viewer',
-    titleEs: 'Viewer',
+    titleEn: 'Gallery',
+    titleEs: 'Gallery',
     bulletsEn: [
       'Browse the active source: Home, Hot, Search, '
           'Favorites, Timeline, New Submissions, Subscriptions, '
@@ -243,8 +243,8 @@ const List<HowToUseSection> howToUseSections = [
   ),
   HowToUseSection(
     icon: Icons.pets,
-    titleEn: 'Characters',
-    titleEs: 'Characters',
+    titleEn: 'Fiction',
+    titleEs: 'Fiction',
     bulletsEn: [
       'Your character gallery, by type: Fursona / Ponysona, '
           'Original Characters, Roleplay Characters and Media '
@@ -255,7 +255,7 @@ const List<HowToUseSection> howToUseSections = [
       'Characters can be written by hand or imported from a '
           'profile or fanfic source; imported stories keep '
           'their chapters, tags and cast.',
-      'Timeline in this mode is the Characters/Stories '
+      'Timeline in this mode is the Fiction '
           'change log: what you created, edited or deleted.',
     ],
     bulletsEs: [
@@ -271,7 +271,7 @@ const List<HowToUseSection> howToUseSections = [
           'historias importadas guardan capítulos, tags y '
           'reparto.',
       'Timeline en este modo es el registro de cambios de '
-          'Characters/Stories: lo que creaste, editaste o '
+          'Fiction: lo que creaste, editaste o '
           'borraste.',
     ],
   ),
@@ -288,7 +288,7 @@ const List<HowToUseSection> howToUseSections = [
       'Feed Favorites, Feed Watch Later, Feed History and '
           'Feed Saved keep what you marked, read or downloaded '
           'for offline.',
-      'The status dot on a feed source works like in Viewer: '
+      'The status dot on a feed source works like in Gallery: '
           'green loaded, red failed, amber not loaded yet.',
     ],
     bulletsEs: [
@@ -302,7 +302,7 @@ const List<HowToUseSection> howToUseSections = [
           'Feed Saved guardan lo que marcaste, leíste o '
           'descargaste para offline.',
       'El puntito de estado de una fuente de feeds funciona '
-          'como en Viewer: verde cargó, rojo falló, ámbar aún '
+          'como en Gallery: verde cargó, rojo falló, ámbar aún '
           'no carga.',
     ],
   ),
@@ -387,35 +387,44 @@ const List<HowToUseSection> howToUseSections = [
     titleEn: 'Dev Tools',
     titleEs: 'Dev Tools',
     bulletsEn: [
-      'Settings > Dev Tools imports your own sources per '
-          'mode, through the routes that already exist: '
-          'Viewer and Creator add accounts and custom hosts, '
-          'Feeds adds a feed including a custom feed URL, and '
-          'Characters opens the fanfic and character-profile '
+      'Settings > Dev Tools explains how a Custom Host is '
+          'adapted to the app and what it requires, per mode: '
+          'check a host or link to see whether an adapter '
+          'already exists, make pages importable by link, '
+          'publish and test a custom feed, experiment with '
+          'the feed and HTML testers, and copy the adapter '
+          'spec template.',
+      'Below the guide, the import shortcuts stay: Gallery '
+          'and Creator add accounts and custom hosts, Feeds '
+          'adds a feed including a custom feed URL, and '
+          'Fiction opens the fanfic and character-profile '
           'sources.',
       'The "Enable custom hosts" switch itself stays in '
           'Sources; Dev Tools only points to it, it is not '
           'duplicated there.',
-      'Dev Tools is for adding sources, not for changing '
-          'how the app reads a site: if a Custom Host is '
-          'limited or broken, that is the compatibility limit '
-          'explained above, not a Dev Tools setting.',
+      'A host with no adapter yet cannot be read by adding '
+          'it alone: someone first has to implement the '
+          'adapter following those requirements.',
     ],
     bulletsEs: [
-      'Settings > Dev Tools importa tus propias fuentes por '
-          'modo, por las rutas que ya existen: Viewer y '
-          'Creator añaden cuentas y custom hosts, Feeds añade '
-          'una feed incluida una URL de feed propia, y '
-          'Characters abre las fuentes de fanfics y perfiles '
-          'de personaje.',
+      'Settings > Dev Tools explica cómo se adapta un Custom '
+          'Host a la app y qué requerimientos necesita, por '
+          'modo: revisa un host o link para ver si ya existe '
+          'un adaptador, haz páginas importables por link, '
+          'publica y prueba una feed propia, experimenta con '
+          'los probadores de feed y HTML, y copia la '
+          'plantilla de especificación.',
+      'Debajo de la guía quedan los atajos de importación: '
+          'Gallery y Creator añaden cuentas y custom hosts, '
+          'Feeds añade una feed incluida una URL de feed '
+          'propia, y Fiction abre las fuentes de fanfics y '
+          'perfiles de personaje.',
       'El interruptor "Enable custom hosts" se queda en '
           'Sources; Dev Tools solo lo menciona, no está '
           'duplicado ahí.',
-      'Dev Tools es para añadir fuentes, no para cambiar '
-          'cómo la app lee un sitio: si un Custom Host es '
-          'limitado o se rompió, es el límite de '
-          'compatibilidad explicado arriba, no un ajuste de '
-          'Dev Tools.',
+      'Un host sin adaptador todavía no se lee añadiéndolo '
+          'solo: primero alguien tiene que implementar el '
+          'adaptador siguiendo esos requerimientos.',
     ],
   ),
 ];
@@ -425,9 +434,9 @@ const List<HowToUseSection> howToUseSections = [
 /// content so a renamed mode cannot drift from its guide.
 DrawerMode? howToUseModeFor(HowToUseSection section) =>
     switch (section.titleEn) {
-      'Viewer' => DrawerMode.viewer,
+      'Gallery' => DrawerMode.viewer,
       'Creator' => DrawerMode.creator,
-      'Characters' => DrawerMode.characters,
+      'Fiction' => DrawerMode.characters,
       'Feeds' => DrawerMode.feeds,
       _ => null,
     };

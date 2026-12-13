@@ -1,27 +1,774 @@
+// Guide bullets are long prose split across lines.
+// ignore_for_file: no_adjacent_strings_in_list
+
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-/// Task 14: Dev Tools in Settings — import your own sources
-/// per mode, through the routes that already exist for each
-/// mode (no new import machinery, no duplicated switches):
+/// §180: Dev Tools explains how a Custom Host is adapted to
+/// the app and what it requires, per mode. It is a guide plus
+/// two real tools, not just shortcuts:
 ///
-/// - Viewer: [IdentitiesPage], where accounts and custom
-///   hosts are added. The "Enable custom hosts" switch stays
-///   in Sources, where it already lives; it is not repeated
-///   here.
-/// - Feeds: the manage-feeds page, whose Add a feed dialog
-///   already takes custom feed URLs.
-/// - Characters: the Characters sources page (fanfic and
-///   character-profile sources).
-/// - Creator: [IdentitiesPage] again, because published
-///   works resolve through the same accounts/sessions.
+/// - a host/link checker that reports, from the same registry
+///   the app reads with, whether a host already has an
+///   adapter, its sign-in method, category and whether a
+///   pasted link parses as post/user/search — or honestly
+///   says no adapter exists yet and adding the host alone
+///   will not read the site;
+/// - a copyable adapter spec template with every field an
+///   implementation needs to gather first;
+/// - the requirements per mode (Gallery/Feeds/Fiction/
+///   Creator) and the shared rules every Custom Host obeys.
 ///
-/// Strings follow [Settings.interfaceLanguage] (en/es); the
-/// rest of the app is not translated yet and this section
-/// does not claim otherwise.
-class DevToolsSettings extends StatelessWidget {
+/// The existing import shortcuts stay below the guide. The
+/// "Enable custom hosts" switch stays in Sources; it is not
+/// repeated here. Strings follow
+/// [Settings.interfaceLanguage] (en/es); the rest of the app
+/// is not translated yet and this section does not claim
+/// otherwise.
+
+/// What the checker found for [input] (a host or a pasted
+/// link), one line per fact, in the chosen language. Pure so
+/// it can be tested without pumping the page.
+List<String> devToolsHostReport(String input, {required bool es}) {
+  String t(String en, String esText) => es ? esText : en;
+  final String text = input.trim();
+  if (text.isEmpty) {
+    return [
+      t(
+        'Type a host (example.com) or paste a link from the site.',
+        'Escribe un host (ejemplo.com) o pega un link del sitio.',
+      ),
+    ];
+  }
+  final Uri? uri = Uri.tryParse(text);
+  final String host = bareCustomHostName(text);
+  final List<String> lines = [
+    t('Host: $host', 'Host: $host'),
+    t(
+      'Category in source lists: ${sourceCategoryForHost(host).label}',
+      'Categoría en las listas de fuentes: '
+          '${sourceCategoryForHost(host).label}',
+    ),
+  ];
+  if (uri != null && uri.scheme == 'http') {
+    lines.add(
+      t(
+        'This link is http. Custom Hosts require https: sessions '
+            'are never captured or sent over cleartext.',
+        'Este link es http. Los Custom Hosts requieren https: '
+            'las sesiones nunca se capturan ni se envían en claro.',
+      ),
+    );
+  }
+  final CustomHostSource? source = customHostGallerySourceForHost(host);
+  final String? signIn = customHostSignInMethod(host);
+  if (source != null) {
+    lines.addAll([
+      t(
+        'Adapter: ${source.name} already has one. Enable custom '
+            'hosts in Sources and add the exact host or a link '
+            'on it; it is not a preset or a recommendation.',
+        'Adaptador: ${source.name} ya tiene uno. Activa los '
+            'custom hosts en Sources y añade el host exacto o un '
+            'link suyo; no es un preset ni una recomendación.',
+      ),
+      t(
+        'Sign-in: ${source.signInMethod}. Default rating when a '
+            'card shows none: rating:${source.defaultRating}.',
+        'Inicio de sesión: ${source.signInMethod}. Rating por '
+            'defecto si una tarjeta no muestra ninguno: '
+            'rating:${source.defaultRating}.',
+      ),
+    ]);
+  } else if (signIn != null) {
+    lines.addAll([
+      t(
+        'Adapter: ${customHostDisplayName(host)} already has a '
+            'dedicated one. Enable custom hosts in Sources and '
+            'add the exact host or a link on it.',
+        'Adaptador: ${customHostDisplayName(host)} ya tiene uno '
+            'dedicado. Activa los custom hosts en Sources y añade '
+            'el host exacto o un link suyo.',
+      ),
+      t('Sign-in: $signIn.', 'Inicio de sesión: $signIn.'),
+    ]);
+  } else {
+    lines.add(
+      t(
+        'Adapter: none yet. Adding this host alone will not read '
+            'the site: someone first has to implement an adapter '
+            '(registry entry, URL patterns, listing/detail '
+            'parsing, session detection) following the '
+            'requirements below.',
+        'Adaptador: todavía no hay. Añadir este host solo no '
+            'leerá el sitio: primero alguien tiene que implementar '
+            'un adaptador (registro, patrones de URL, parseo de '
+            'listado/detalle, detección de sesión) siguiendo los '
+            'requerimientos de abajo.',
+      ),
+    );
+  }
+  if (uri != null && uri.host.isNotEmpty && uri.pathSegments.isNotEmpty) {
+    final CustomHostLink? link = parseCustomHostLink(text);
+    lines.add(
+      link == null
+          ? t(
+              'Link: not recognized as a post, profile or search '
+                  'link. An adapter needs a URL pattern for each '
+                  'kind it opens.',
+              'Link: no se reconoce como link de post, perfil o '
+                  'búsqueda. Un adaptador necesita un patrón de URL '
+                  'para cada tipo que abre.',
+            )
+          : t(
+              'Link: recognized as ${link.kind}'
+                  '${link.username == null ? '' : ' (${link.username})'}'
+                  ' on ${link.source.name}. Import by link can '
+                  'offer: open the post, import to Stories, '
+                  'Characters or Materials, or add to a feed, '
+                  'depending on the kind.',
+              'Link: reconocido como ${link.kind}'
+                  '${link.username == null ? '' : ' (${link.username})'}'
+                  ' en ${link.source.name}. Importar por link '
+                  'puede ofrecer: abrir el post, importar a '
+                  'Stories, Characters o Materials, o añadir a '
+                  'una feed, según el tipo.',
+            ),
+    );
+  }
+  lines.add(
+    t(
+      'Custom feed: if the site publishes RSS/Atom/RDF/JSON '
+          'Feed, paste that feed URL in the feed tester below '
+          'and in Feeds > Add a feed > Add a custom feed. No '
+          'adapter code is needed for a public feed.',
+      'Feed propia: si el sitio publica RSS/Atom/RDF/JSON '
+          'Feed, pega esa URL de feed en el probador de feeds '
+          'de abajo y en Feeds > Add a feed > Add a custom '
+          'feed. Una feed pública no necesita código de '
+          'adaptador.',
+    ),
+  );
+  return lines;
+}
+
+/// What the feed tester found in a fetched feed: title, item
+/// count and the first items with the fields the app reads.
+/// Pure so it can be tested without the network.
+List<String> devToolsFeedReport(FeedParseResult result, {required bool es}) {
+  String t(String en, String esText) => es ? esText : en;
+  final List<String> lines = [
+    t(
+      'Feed title: ${result.title ?? '(none)'} — '
+          '${result.items.length} items',
+      'Título de la feed: ${result.title ?? '(sin título)'} — '
+          '${result.items.length} items',
+    ),
+  ];
+  for (final FeedItem item in result.items.take(5)) {
+    lines.add(
+      '${item.kind.label}: ${item.title}\n'
+      '${item.link}'
+      '${item.published == null ? '' : '\n${item.published!.toIso8601String()}'}'
+      '${item.tags.isEmpty ? '' : '\nTags: ${item.tags.join(', ')}'}'
+      '\n${t('Cover', 'Portada')}: '
+      '${item.imageUrl ?? t('none', 'ninguna')}'
+      '${item.mediaUrl == null ? '' : '\nMedia: ${item.mediaUrl}'}',
+    );
+  }
+  if (result.items.isEmpty) {
+    lines.add(
+      t(
+        'The feed parsed but carries no items. Check the item '
+            'elements (RSS item, Atom entry, JSON items) and '
+            'that each has a title and a link.',
+        'La feed se leyó pero no trae items. Revisa los '
+            'elementos de item (item RSS, entry Atom, items '
+            'JSON) y que cada uno tenga título y link.',
+      ),
+    );
+  }
+  return lines;
+}
+
+/// What the HTML tester found by running the real Custom
+/// Host parsers over pasted listing/detail HTML for [source].
+/// Experimenting here never saves anything and never sends
+/// the HTML anywhere.
+List<String> devToolsHtmlReport(
+  CustomHostSource source,
+  String html, {
+  required String pageUrl,
+  required bool es,
+}) {
+  String t(String en, String esText) => es ? esText : en;
+  if (html.trim().isEmpty) {
+    return [
+      t(
+        'Paste the listing or detail HTML of a page first '
+            '(cookies and tokens removed).',
+        'Pega primero el HTML de listado o detalle de una '
+            'página (sin cookies ni tokens).',
+      ),
+    ];
+  }
+  final List<Post> cards = customHostListPageFromHtml(
+    source,
+    html,
+    pageUrl: pageUrl,
+  );
+  final Post? detail = customHostPostFromDetailHtml(source, html, url: pageUrl);
+  final List<String> lines = [
+    t(
+      'Listing parser: ${cards.length} cards',
+      'Parser de listado: ${cards.length} tarjetas',
+    ),
+    for (final Post card in cards.take(5))
+      '${card.sources.firstOrNull ?? ''}\n'
+          '${t('Artist', 'Artista')}: ${card.uploaderName ?? '(none)'} · '
+          'rating:${card.rating.name} · '
+          '${t('tags', 'tags')}: ${card.allTags.length} · '
+          '${t('thumbnail', 'thumbnail')}: '
+          '${card.preview ?? card.sample ?? t('none', 'ninguno')}',
+    if (detail != null)
+      t(
+        'Detail parser: media ${detail.file ?? detail.sample ?? 'none'}, '
+            'artist ${detail.uploaderName ?? '(none)'}, '
+            'rating:${detail.rating.name}, '
+            '${detail.allTags.length} tags, description '
+            '${detail.description.length} chars',
+        'Parser de detalle: media '
+            '${detail.file ?? detail.sample ?? 'ninguna'}, '
+            'artista ${detail.uploaderName ?? '(ninguno)'}, '
+            'rating:${detail.rating.name}, '
+            '${detail.allTags.length} tags, descripción de '
+            '${detail.description.length} caracteres',
+      ),
+    if (cards.isEmpty && detail == null)
+      t(
+        'Nothing parsed. The page probably renders its cards '
+            'with JavaScript, walls guests, or uses markup the '
+            'adapter does not know yet: that is the work an '
+            'adapter implementation has to do.',
+        'No se leyó nada. La página probablemente renderiza '
+            'sus tarjetas con JavaScript, bloquea guests, o usa '
+            'markup que el adaptador aún no conoce: ese es el '
+            'trabajo que una implementación debe hacer.',
+      ),
+  ];
+  return lines;
+}
+
+/// The adapter spec template Dev Tools copies, so whoever
+/// implements a Custom Host gathers the same fields first.
+String devToolsAdapterTemplate({required bool es}) => es
+    ? 'Custom Host — especificación del adaptador\n'
+          'Nombre:\n'
+          'Host exacto (sin www):\n'
+          'URL base https:\n'
+          'Modo(s): Gallery / Feeds / Fiction / Creator\n'
+          'Categoría: Furry / Brony / Commissions-Shop / '
+          'Characters / General\n'
+          'Términos del sitio: ¿permite lectura automatizada, '
+          'API oficial o scraping? ¿robots.txt?\n'
+          'Inicio de sesión: guest / website session / API key / '
+          'OAuth / app password\n'
+          'Cómo se prueba la sesión (cookie o token + marcador de '
+          'página firmada):\n'
+          'URL de browse/home:\n'
+          'URL de búsqueda (parámetros reales):\n'
+          'URL de perfil/artista:\n'
+          'URL de detalle de post:\n'
+          'Paginación (page=N, cursor, next link, scroll):\n'
+          'Tarjeta de listado: link, thumbnail, título, artista, '
+          'tags, rating, fecha\n'
+          'Detalle: media completa, descripción, tags, artista '
+          'seleccionable, rating, fecha, pools/series\n'
+          'Rating: cómo se mapea a s/q/e y qué pasa sin señal\n'
+          'NSFW apagado: qué se oculta sin tocar la cuenta\n'
+          'Escrituras (like/follow): solo formulario servido por '
+          'el sitio, nunca endpoint adivinado\n'
+          'Importar por link: patrones de URL de post, perfil, '
+          'búsqueda, historia y feed; URL canónica estable; '
+          'og:title/og:image/og:description en el detalle\n'
+          'Feed propia: URL RSS/Atom/RDF/JSON Feed, '
+          'autodescubrimiento link rel=alternate, campos por '
+          'item (título, link, fecha, autor, tags, cuerpo, '
+          'enclosure/media, portada)\n'
+          'Fixtures de prueba: HTML/JSON de listado, detalle y '
+          'perfil, sin cookies ni tokens\n'
+    : 'Custom Host — adapter spec\n'
+          'Name:\n'
+          'Exact host (no www):\n'
+          'Base https URL:\n'
+          'Mode(s): Gallery / Feeds / Fiction / Creator\n'
+          'Category: Furry / Brony / Commissions-Shop / '
+          'Characters / General\n'
+          'Site terms: does it allow automated reading, an '
+          'official API or scraping? robots.txt?\n'
+          'Sign-in: guest / website session / API key / OAuth / '
+          'app password\n'
+          'How the session is proven (cookie or token + signed-in '
+          'page marker):\n'
+          'Browse/home URL:\n'
+          'Search URL (real parameters):\n'
+          'Profile/artist URL:\n'
+          'Post detail URL:\n'
+          'Pagination (page=N, cursor, next link, scroll):\n'
+          'Listing card: link, thumbnail, title, artist, tags, '
+          'rating, date\n'
+          'Detail: full media, description, tags, selectable '
+          'artist, rating, date, pools/series\n'
+          'Rating: how it maps to s/q/e and what happens with no '
+          'signal\n'
+          'NSFW off: what hides without touching the account\n'
+          'Writes (like/follow): only a form the site itself '
+          'serves, never a guessed endpoint\n'
+          'Import by link: post, profile, search, story and '
+          'feed URL patterns; stable canonical URL; '
+          'og:title/og:image/og:description on the detail\n'
+          'Custom feed: RSS/Atom/RDF/JSON Feed URL, '
+          'link rel=alternate autodiscovery, per-item fields '
+          '(title, link, date, author, tags, body, '
+          'enclosure/media, cover)\n'
+          'Test fixtures: listing, detail and profile HTML/JSON, '
+          'with no cookies or tokens\n';
+
+class _GuideSection {
+  const _GuideSection({
+    required this.icon,
+    required this.titleEn,
+    required this.titleEs,
+    required this.bulletsEn,
+    required this.bulletsEs,
+  });
+
+  final IconData icon;
+  final String titleEn;
+  final String titleEs;
+  final List<String> bulletsEn;
+  final List<String> bulletsEs;
+}
+
+const List<_GuideSection> _guideSections = [
+  _GuideSection(
+    icon: Icons.rule_outlined,
+    titleEn: 'Requirements every Custom Host obeys',
+    titleEs: 'Requerimientos de todo Custom Host',
+    bulletsEn: [
+      'A Custom Host is never a preset or a recommendation: '
+          'the adapter only activates after the user enables '
+          'custom hosts in Sources and types or pastes the '
+          'exact host or a link on it.',
+      'Check the site terms first. If automated reading is '
+          'forbidden or needs approval/an official API, the '
+          'source stays out or read-only guest until that '
+          'exists; compatibility is the user decision and '
+          'responsibility.',
+      'https only. The app never asks for or stores the '
+          'password: a website session is captured in the '
+          'browser view and saved only when the user taps the '
+          'lit check/Confirm, never automatically.',
+      'Cookies and tokens only ever go to that host (and its '
+          'www variant), never to another site or a third '
+          'party, and never appear in errors or logs.',
+      'Reads are user-initiated, sequential and paced. '
+          'Purchases, bids, messages, orders and payments are '
+          'never automated.',
+      'No invented endpoints: browse, search, pagination and '
+          'writes use routes the site itself serves. The /api/ '
+          'routes of a site are not used for compatibility '
+          '(Tailspace is the one exception its owner approved).',
+      'Filtering is local: NSFW/AI hiding and blacklists live '
+          'in the app and never change the account or its '
+          'settings on the site.',
+      'Every adapter ships with tests over saved listing, '
+          'detail and profile fixtures with cookies and tokens '
+          'removed, so a site redesign fails a test instead of '
+          'failing silently.',
+    ],
+    bulletsEs: [
+      'Un Custom Host nunca es un preset ni una recomendación: '
+          'el adaptador solo se activa cuando el usuario activa '
+          'los custom hosts en Sources y escribe o pega el host '
+          'exacto o un link suyo.',
+      'Revisa primero los términos del sitio. Si la lectura '
+          'automatizada está prohibida o necesita aprobación/API '
+          'oficial, la fuente queda fuera o guest de solo '
+          'lectura hasta que eso exista; la compatibilidad es '
+          'decisión y responsabilidad del usuario.',
+      'Solo https. La app nunca pide ni guarda la contraseña: '
+          'una website session se captura en la vista del '
+          'navegador y se guarda solo cuando el usuario toca la '
+          'palomita/Confirm encendida, nunca sola.',
+      'Cookies y tokens solo van a ese host (y su variante '
+          'www), nunca a otro sitio ni a un tercero, y nunca '
+          'aparecen en errores ni logs.',
+      'Las lecturas son iniciadas por el usuario, secuenciales '
+          'y con pausa. Compras, pujas, mensajes, órdenes y '
+          'pagos nunca se automatizan.',
+      'Sin endpoints inventados: browse, búsqueda, paginación '
+          'y escrituras usan rutas que el propio sitio sirve. '
+          'Las rutas /api/ de un sitio no se usan por '
+          'compatibilidad (Tailspace es la única excepción '
+          'aprobada por su dueño).',
+      'El filtrado es local: ocultar NSFW/IA y las blacklists '
+          'viven en la app y nunca cambian la cuenta ni sus '
+          'ajustes en el sitio.',
+      'Cada adaptador lleva tests sobre fixtures guardados de '
+          'listado, detalle y perfil sin cookies ni tokens, para '
+          'que un rediseño del sitio falle un test y no en '
+          'silencio.',
+    ],
+  ),
+  _GuideSection(
+    icon: Icons.photo_library_outlined,
+    titleEn: 'Gallery adapter',
+    titleEs: 'Adaptador Gallery',
+    bulletsEn: [
+      'Registry entry: id, name, exact host, base https URL, '
+          'sign-in method, whether a website session unlocks '
+          'real content, and the default rating when a card '
+          'shows none (s only where the site forbids adult '
+          'content, otherwise q).',
+      'URL patterns for browse/home, search, artist profile '
+          'and post detail, plus a link parser so a shared '
+          'post/profile/search link opens in the app instead '
+          'of the browser.',
+      'Listing cards must yield link, real thumbnail, title, '
+          'artist, tags, rating and date where the site shows '
+          'them; chrome (logos, badges, buttons) is never '
+          'media.',
+      'Detail must yield the full media, description, tags, '
+          'rating and a selectable artist that shows their '
+          'uploads; pools/series map to pools where the site '
+          'has them.',
+      'Search translates the tag box honestly: user:/artist: '
+          'for uploads, rating:s|q|e where the tier exists, '
+          'plain words through a real site route or a local '
+          'filter — never a pretend endpoint.',
+      'Pagination follows the site (page, cursor or next '
+          'link) and ends honestly; an empty result is an '
+          'empty state, not an endless spinner.',
+      'Session proof: a candidate session cookie or storage '
+          'token plus a signed-in page marker lights the save '
+          'check; guest cookies alone never do.',
+    ],
+    bulletsEs: [
+      'Registro: id, nombre, host exacto, URL base https, '
+          'método de inicio de sesión, si una website session '
+          'desbloquea contenido real, y el rating por defecto '
+          'si una tarjeta no muestra ninguno (s solo donde el '
+          'sitio prohíbe contenido adulto, si no q).',
+      'Patrones de URL para browse/home, búsqueda, perfil de '
+          'artista y detalle de post, más un parser de links '
+          'para que un link compartido de post/perfil/búsqueda '
+          'abra en la app y no en el navegador.',
+      'Las tarjetas de listado deben dar link, thumbnail real, '
+          'título, artista, tags, rating y fecha donde el sitio '
+          'los muestre; el chrome (logos, badges, botones) '
+          'nunca es media.',
+      'El detalle debe dar la media completa, descripción, '
+          'tags, rating y un artista seleccionable que muestre '
+          'sus uploads; pools/series se mapean a pools donde '
+          'el sitio los tenga.',
+      'La búsqueda traduce la caja de tags con honestidad: '
+          'user:/artist: para uploads, rating:s|q|e donde el '
+          'nivel exista, palabras por una ruta real del sitio o '
+          'filtro local — nunca un endpoint fingido.',
+      'La paginación sigue al sitio (página, cursor o link '
+          'next) y termina con honestidad; un resultado vacío '
+          'es un estado vacío, no un spinner infinito.',
+      'Prueba de sesión: una cookie de sesión candidata o '
+          'token de storage más un marcador de página firmada '
+          'enciende la palomita de guardar; las cookies guest '
+          'solas nunca.',
+    ],
+  ),
+  _GuideSection(
+    icon: Icons.link_outlined,
+    titleEn: 'Make your pages importable by link',
+    titleEs: 'Haz tus páginas importables por link',
+    bulletsEn: [
+      'Import by link works when the app can tell what a '
+          'shared URL is. Give each kind its own stable URL '
+          'pattern: post/detail, artist profile, search, '
+          'story/chapter and feed. The checker above reports '
+          'whether a pasted link already parses, and as what.',
+      'Keep one canonical https URL per post/profile (no '
+          'session ids, tracking parameters or shorteners in '
+          'the shared link), and serve link rel=canonical '
+          'pointing at it when aliases exist.',
+      'Serve OpenGraph on detail and profile pages: '
+          'og:title, og:image (the real cover, not the site '
+          'logo) and og:description, plus twitter:title/ '
+          'twitter:image if you use them. The detail parser '
+          'reads them when the markup carries no better '
+          'signal.',
+      'Server-render the meaningful content (title, media, '
+          'artist, tags, rating, date) in the HTML itself. '
+          'Content that only appears after JavaScript, a '
+          'login wall or a bot challenge cannot be imported '
+          'reliably.',
+      'Link the artist from every post and the posts from '
+          'the artist profile with ordinary anchors, so the '
+          'artist stays selectable and shows their uploads.',
+      'Declare the rating where a human sees it (badge, tag '
+          'or category). Without a signal the app must guess '
+          'a default instead of inventing a Safe tier.',
+      'A new site still needs its link patterns registered '
+          'in the adapter; adapting the pages this way is '
+          'what makes that registration small and reliable. '
+          'An unrecognized link shows the invalid-link notice '
+          'with a button to How to use?.',
+    ],
+    bulletsEs: [
+      'Importar por link funciona cuando la app puede saber '
+          'qué es una URL compartida. Dale a cada tipo su '
+          'patrón de URL estable: post/detalle, perfil de '
+          'artista, búsqueda, historia/capítulo y feed. El '
+          'revisor de arriba dice si un link pegado ya se '
+          'reconoce, y como qué.',
+      'Mantén una URL https canónica por post/perfil (sin '
+          'ids de sesión, parámetros de tracking ni '
+          'acortadores en el link compartido), y sirve link '
+          'rel=canonical apuntando a ella si hay alias.',
+      'Sirve OpenGraph en detalle y perfil: og:title, '
+          'og:image (la portada real, no el logo del sitio) y '
+          'og:description, más twitter:title/twitter:image si '
+          'los usas. El parser de detalle los lee cuando el '
+          'markup no trae mejor señal.',
+      'Renderiza en el servidor el contenido importante '
+          '(título, media, artista, tags, rating, fecha) en '
+          'el propio HTML. El contenido que solo aparece tras '
+          'JavaScript, un muro de login o un reto anti-bot no '
+          'se puede importar con fiabilidad.',
+      'Enlaza al artista desde cada post y los posts desde '
+          'el perfil con anchors normales, para que el artista '
+          'sea seleccionable y muestre sus uploads.',
+      'Declara el rating donde lo ve un humano (badge, tag o '
+          'categoría). Sin señal, la app debe adivinar un '
+          'defecto en vez de inventar un nivel Safe.',
+      'Un sitio nuevo igual necesita registrar sus patrones '
+          'de link en el adaptador; adaptar las páginas así '
+          'hace ese registro chico y fiable. Un link no '
+          'reconocido muestra el aviso de enlace no válido con '
+          'botón a How to use?.',
+    ],
+  ),
+  _GuideSection(
+    icon: Icons.rss_feed,
+    titleEn: 'Feeds source',
+    titleEs: 'Fuente Feeds',
+    bulletsEn: [
+      'The site must serve a real feed: RSS 2.0, Atom, RDF '
+          '(RSS 1.0) or JSON Feed at a stable https URL. That '
+          'URL is all a custom feed needs; no adapter code.',
+      'Each item should carry title, link, date, author, '
+          'tags/categories and a summary or full body '
+          '(content:encoded / Atom content); media rides as '
+          'enclosure or media:content with its MIME type.',
+      'A feed that only excerpts still works: the reader '
+          'opens the article link. A page with no feed cannot '
+          'be a Feeds source until the site (or a bridge the '
+          'user runs) publishes one.',
+      'Signed feeds are not custom feeds: content behind a '
+          'login needs a dedicated source with its own session '
+          'handling, like the built-in ones.',
+      'To add yours: publish the feed, test its URL in the '
+          'feed tester below (title, items, covers and media '
+          'exactly as the app reads them), then Feeds > Add a '
+          'feed > Add a custom feed and paste the same URL.',
+      'Technical shape: RSS 2.0 is rss/channel/item with '
+          'title, link, description or content:encoded, '
+          'pubDate, category and enclosure; Atom is '
+          'feed/entry with title, link rel=alternate, summary '
+          'or content, published/updated and category term; '
+          'JSON Feed is an items array with title, url, '
+          'content_html/content_text, date_published, tags '
+          'and attachments.',
+      'Dates must parse: RFC 822 for RSS pubDate, ISO 8601 '
+          'for Atom/JSON. Covers come from media:thumbnail, '
+          'an image enclosure or the first real image in the '
+          'body; repeated site chrome is dropped as cover.',
+      'Advertise the feed on your pages with link '
+          'rel=alternate type=application/rss+xml (or '
+          'atom+xml) so people and tools can find it, and '
+          'keep the feed URL stable and public https.',
+    ],
+    bulletsEs: [
+      'El sitio debe servir una feed real: RSS 2.0, Atom, RDF '
+          '(RSS 1.0) o JSON Feed en una URL https estable. Esa '
+          'URL es todo lo que una feed propia necesita; sin '
+          'código de adaptador.',
+      'Cada item debería traer título, link, fecha, autor, '
+          'tags/categorías y resumen o cuerpo completo '
+          '(content:encoded / contenido Atom); la media va '
+          'como enclosure o media:content con su tipo MIME.',
+      'Una feed de solo extractos igual funciona: el lector '
+          'abre el link del artículo. Una página sin feed no '
+          'puede ser fuente Feeds hasta que el sitio (o un '
+          'puente que corra el usuario) publique una.',
+      'Las feeds firmadas no son feeds propias: el contenido '
+          'tras un login necesita una fuente dedicada con su '
+          'propio manejo de sesión, como las integradas.',
+      'Para añadir la tuya: publica la feed, prueba su URL '
+          'en el probador de feeds de abajo (título, items, '
+          'portadas y media tal como los lee la app), y luego '
+          'Feeds > Add a feed > Add a custom feed pegando la '
+          'misma URL.',
+      'Forma técnica: RSS 2.0 es rss/channel/item con '
+          'title, link, description o content:encoded, '
+          'pubDate, category y enclosure; Atom es feed/entry '
+          'con title, link rel=alternate, summary o content, '
+          'published/updated y category term; JSON Feed es un '
+          'array items con title, url, '
+          'content_html/content_text, date_published, tags y '
+          'attachments.',
+      'Las fechas deben parsear: RFC 822 para pubDate RSS, '
+          'ISO 8601 para Atom/JSON. Las portadas salen de '
+          'media:thumbnail, un enclosure de imagen o la '
+          'primera imagen real del cuerpo; el chrome repetido '
+          'del sitio se descarta como portada.',
+      'Anuncia la feed en tus páginas con link '
+          'rel=alternate type=application/rss+xml (o '
+          'atom+xml) para que la gente y las herramientas la '
+          'encuentren, y mantén la URL de la feed estable y '
+          'https pública.',
+    ],
+  ),
+  _GuideSection(
+    icon: Icons.science_outlined,
+    titleEn: 'Experiment with the app',
+    titleEs: 'Experimentar con la app',
+    bulletsEn: [
+      'Host/link checker (above): paste any host or link and '
+          'see the adapter, sign-in method, category and link '
+          'kind the app itself resolves. Nothing is saved.',
+      'Feed tester (below): fetch a feed URL through the '
+          'same client Feeds uses and inspect title, items, '
+          'dates, tags, covers and media before subscribing.',
+      'HTML tester (below): paste listing/detail HTML '
+          '(cookies and tokens removed) and run the real '
+          'Custom Host parsers for a known source over it. '
+          'The HTML never leaves the device.',
+      'Copy the adapter spec template and fill it in while '
+          'experimenting; it is the checklist an implementation '
+          'needs, including link patterns and feed fields.',
+      'Experimenting never subscribes, saves a session or '
+          'writes to a site. Adding for real stays in Sources '
+          'and Add a feed, with the manual save check.',
+    ],
+    bulletsEs: [
+      'Revisor de host/link (arriba): pega cualquier host o '
+          'link y ve el adaptador, método de sesión, categoría '
+          'y tipo de link que la propia app resuelve. Nada se '
+          'guarda.',
+      'Probador de feeds (abajo): trae una URL de feed con '
+          'el mismo cliente que usa Feeds e inspecciona '
+          'título, items, fechas, tags, portadas y media antes '
+          'de suscribirte.',
+      'Probador HTML (abajo): pega HTML de listado/detalle '
+          '(sin cookies ni tokens) y corre los parsers Custom '
+          'Host reales de una fuente conocida sobre él. El '
+          'HTML nunca sale del dispositivo.',
+      'Copia la plantilla de especificación y llénala '
+          'mientras experimentas; es la checklist que una '
+          'implementación necesita, incluidos patrones de '
+          'link y campos de feed.',
+      'Experimentar nunca suscribe, guarda una sesión ni '
+          'escribe en un sitio. Añadir de verdad sigue en '
+          'Sources y Add a feed, con la palomita manual de '
+          'guardar.',
+    ],
+  ),
+  _GuideSection(
+    icon: Icons.person_outline,
+    titleEn: 'Fiction source',
+    titleEs: 'Fuente Fiction',
+    bulletsEn: [
+      'A character-profile source needs a search route and a '
+          'profile page that yields name, avatar/profile '
+          'image, description and the profile sections '
+          '(fields, images, links) without header/footer '
+          'chrome.',
+      'A story source needs search by title/author/tag, a '
+          'chapter list and chapter text that imports clean '
+          '(no raw markup); EPUB imports content, PDF only '
+          'attaches.',
+      'Importing must respect the NSFW mark: characters from '
+          'an adult source import marked NSFW, and with NSFW '
+          'off the import asks before proceeding.',
+      'Sessions follow the same rule as Gallery: website '
+          'session captured manually, saved only on the lit '
+          'check, cookies scoped to that host.',
+    ],
+    bulletsEs: [
+      'Una fuente de perfiles necesita ruta de búsqueda y una '
+          'página de perfil que dé nombre, avatar/imagen de '
+          'perfil, descripción y las secciones del perfil '
+          '(campos, imágenes, links) sin chrome de '
+          'header/footer.',
+      'Una fuente de historias necesita búsqueda por '
+          'título/autor/tag, lista de capítulos y texto de '
+          'capítulo que importe limpio (sin markup crudo); '
+          'EPUB importa contenido, PDF solo se adjunta.',
+      'Importar respeta la marca NSFW: los characters de una '
+          'fuente adulta importan marcados NSFW, y con NSFW '
+          'apagado la importación pregunta antes de seguir.',
+      'Las sesiones siguen la misma regla que Gallery: website '
+          'session capturada a mano, guardada solo con la '
+          'palomita encendida, cookies solo para ese host.',
+    ],
+  ),
+  _GuideSection(
+    icon: Icons.brush_outlined,
+    titleEn: 'Creator source',
+    titleEs: 'Fuente Creator',
+    bulletsEn: [
+      'Creator reuses the Gallery accounts and sessions: a '
+          'published work resolves through the same identity, '
+          'so a Creator source first needs its Gallery adapter '
+          'or a manual/link entry.',
+      'Commission platforms without a Gallery adapter stay '
+          'manual/link in Creator Requests: the request, bid, '
+          'message, payment and delivery happen on the site, '
+          'never automated.',
+      'A shop or listing source needs price, currency, '
+          'provider/shop name and the listing link to fill '
+          'Materials/Wishlist; buying and marking bought stay '
+          'manual and outside the app.',
+      'An official API with OAuth only ever covers the '
+          'user own account/campaign, and its secret never '
+          'ships inside the app.',
+    ],
+    bulletsEs: [
+      'Creator reutiliza las cuentas y sesiones de Gallery: '
+          'una obra publicada se resuelve con la misma '
+          'identidad, así que una fuente Creator primero '
+          'necesita su adaptador Gallery o una entrada '
+          'manual/link.',
+      'Las plataformas de comisiones sin adaptador Gallery '
+          'quedan manual/link en Creator Requests: la request, '
+          'puja, mensaje, pago y entrega pasan en el sitio, '
+          'nunca automatizados.',
+      'Una fuente de tienda o listing necesita precio, '
+          'moneda, proveedor/tienda y el link del listing para '
+          'llenar Materials/Wishlist; comprar y marcar '
+          'comprado quedan manuales y fuera de la app.',
+      'Una API oficial con OAuth solo cubre la cuenta/ '
+          'campaña propia del usuario, y su secreto nunca va '
+          'dentro de la app.',
+    ],
+  ),
+];
+
+class DevToolsSettings extends StatefulWidget {
   const DevToolsSettings({
     super.key,
     required this.settings,
@@ -34,42 +781,273 @@ class DevToolsSettings extends StatelessWidget {
   final Settings settings;
 
   /// Test seams: production passes nothing and the existing
-  /// routes above are used.
+  /// routes are used.
   final VoidCallback? onImportViewerSource;
   final VoidCallback? onImportFeedsSource;
   final VoidCallback? onImportCharactersSource;
   final VoidCallback? onImportCreatorSource;
 
   @override
+  State<DevToolsSettings> createState() => _DevToolsSettingsState();
+}
+
+class _DevToolsSettingsState extends State<DevToolsSettings> {
+  final TextEditingController _hostController = TextEditingController();
+  final TextEditingController _feedController = TextEditingController();
+  final TextEditingController _htmlController = TextEditingController();
+  final TextEditingController _htmlUrlController = TextEditingController();
+  List<String> _report = const [];
+  List<String> _feedReport = const [];
+  List<String> _htmlReport = const [];
+  bool _feedBusy = false;
+  CustomHostSource _htmlSource = customHostGallerySources.first;
+
+  @override
+  void dispose() {
+    _hostController.dispose();
+    _feedController.dispose();
+    _htmlController.dispose();
+    _htmlUrlController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _testFeed(bool es) async {
+    final String url = _feedController.text.trim();
+    if (url.isEmpty || _feedBusy) return;
+    setState(() => _feedBusy = true);
+    try {
+      final FeedParseResult result = await FeedClient().fetchFeed(url);
+      if (mounted) {
+        setState(() => _feedReport = devToolsFeedReport(result, es: es));
+      }
+    } on Object catch (error) {
+      if (mounted) setState(() => _feedReport = [error.toString()]);
+    } finally {
+      if (mounted) setState(() => _feedBusy = false);
+    }
+  }
+
+  Widget _reportLines(List<String> lines) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final String line in lines)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: SelectableText(line),
+          ),
+      ],
+    ),
+  );
+
+  @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<String>(
-      valueListenable: settings.interfaceLanguage,
+      valueListenable: widget.settings.interfaceLanguage,
       builder: (context, language, child) {
-        final bool es = settings.normalizedInterfaceLanguage == 'es';
+        final bool es = widget.settings.normalizedInterfaceLanguage == 'es';
         String t(String en, String esText) => es ? esText : en;
         return Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  t(
-                    'Import your own sources for each mode. '
-                        'Custom hosts are enabled with the '
-                        '"Enable custom hosts" switch in Sources.',
-                    'Importa tus propias fuentes para cada modo. '
-                        'Los custom hosts se activan con el '
-                        'interruptor "Enable custom hosts" en Sources.',
-                  ),
+              child: Text(
+                t(
+                  'How a Custom Host is adapted to the app and '
+                      'what it requires, per mode. Custom hosts '
+                      'are enabled with the "Enable custom hosts" '
+                      'switch in Sources.',
+                  'Cómo se adapta un Custom Host a la app y qué '
+                      'requerimientos necesita, por modo. Los '
+                      'custom hosts se activan con el interruptor '
+                      '"Enable custom hosts" en Sources.',
                 ),
               ),
             ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _hostController,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'Check a host or link',
+                          'Revisar un host o link',
+                        ),
+                        hintText: 'example.com',
+                      ),
+                      onSubmitted: (value) => setState(() {
+                        _report = devToolsHostReport(value, es: es);
+                      }),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () => setState(() {
+                      _report = devToolsHostReport(
+                        _hostController.text,
+                        es: es,
+                      );
+                    }),
+                    child: Text(t('Check', 'Revisar')),
+                  ),
+                ],
+              ),
+            ),
+            if (_report.isNotEmpty) _reportLines(_report),
+            for (final _GuideSection section in _guideSections)
+              ExpansionTile(
+                leading: Icon(section.icon),
+                title: Text(es ? section.titleEs : section.titleEn),
+                children: [
+                  for (final String bullet
+                      in es ? section.bulletsEs : section.bulletsEn)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.check, size: 18),
+                      title: Text(bullet),
+                    ),
+                ],
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _feedController,
+                      keyboardType: TextInputType.url,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'Test a feed URL',
+                          'Probar una URL de feed',
+                        ),
+                        hintText: 'https://example.com/feed.xml',
+                      ),
+                      onSubmitted: (_) => _testFeed(es),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _feedBusy ? null : () => _testFeed(es),
+                    child: Text(
+                      _feedBusy
+                          ? t('Testing…', 'Probando…')
+                          : t('Test feed', 'Probar feed'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_feedReport.isNotEmpty) _reportLines(_feedReport),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DropdownButtonFormField<CustomHostSource>(
+                    initialValue: _htmlSource,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'HTML tester source',
+                        'Fuente del probador HTML',
+                      ),
+                    ),
+                    items: [
+                      for (final CustomHostSource source
+                          in customHostGallerySources)
+                        DropdownMenuItem(
+                          value: source,
+                          child: Text(source.name),
+                        ),
+                    ],
+                    onChanged: (value) => setState(() {
+                      if (value != null) _htmlSource = value;
+                    }),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _htmlUrlController,
+                    keyboardType: TextInputType.url,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Page URL of the HTML',
+                        'URL de la página del HTML',
+                      ),
+                      hintText: _htmlSource.baseUrl,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _htmlController,
+                    minLines: 3,
+                    maxLines: 8,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Paste listing/detail HTML (no cookies or '
+                            'tokens)',
+                        'Pega HTML de listado/detalle (sin cookies '
+                            'ni tokens)',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  FilledButton(
+                    onPressed: () => setState(() {
+                      _htmlReport = devToolsHtmlReport(
+                        _htmlSource,
+                        _htmlController.text,
+                        pageUrl: _htmlUrlController.text.trim().isEmpty
+                            ? _htmlSource.baseUrl
+                            : _htmlUrlController.text.trim(),
+                        es: es,
+                      );
+                    }),
+                    child: Text(t('Test HTML', 'Probar HTML')),
+                  ),
+                ],
+              ),
+            ),
+            if (_htmlReport.isNotEmpty) _reportLines(_htmlReport),
+            ListTile(
+              leading: const Icon(Icons.content_copy_outlined),
+              title: Text(
+                t(
+                  'Copy adapter spec template',
+                  'Copiar plantilla de especificación',
+                ),
+              ),
+              subtitle: Text(
+                t(
+                  'Every field to gather before implementing a '
+                      'Custom Host',
+                  'Todos los campos a reunir antes de implementar '
+                      'un Custom Host',
+                ),
+              ),
+              onTap: () async {
+                await Clipboard.setData(
+                  ClipboardData(text: devToolsAdapterTemplate(es: es)),
+                );
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(t('Template copied', 'Plantilla copiada')),
+                    ),
+                  );
+                }
+              },
+            ),
+            const Divider(),
             ListTile(
               leading: const Icon(Icons.photo_library_outlined),
               title: Text(
-                t('Import source — Viewer', 'Importar fuente — Viewer'),
+                t('Import source — Gallery', 'Importar fuente — Gallery'),
               ),
               subtitle: Text(
                 t(
@@ -79,7 +1057,7 @@ class DevToolsSettings extends StatelessWidget {
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap:
-                  onImportViewerSource ??
+                  widget.onImportViewerSource ??
                   () => Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (context) => const IdentitiesPage(),
@@ -99,7 +1077,7 @@ class DevToolsSettings extends StatelessWidget {
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap:
-                  onImportFeedsSource ??
+                  widget.onImportFeedsSource ??
                   () => Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (context) => const FeedsPage() /* manage */,
@@ -109,7 +1087,7 @@ class DevToolsSettings extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.person_outline),
               title: Text(
-                t('Import source — Characters', 'Importar fuente — Characters'),
+                t('Import source — Fiction', 'Importar fuente — Fiction'),
               ),
               subtitle: Text(
                 t(
@@ -119,7 +1097,7 @@ class DevToolsSettings extends StatelessWidget {
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap:
-                  onImportCharactersSource ??
+                  widget.onImportCharactersSource ??
                   () => showCharactersSourcesSheet(context),
             ),
             ListTile(
@@ -135,7 +1113,7 @@ class DevToolsSettings extends StatelessWidget {
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap:
-                  onImportCreatorSource ??
+                  widget.onImportCreatorSource ??
                   () => Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (context) => const IdentitiesPage(),

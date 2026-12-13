@@ -103,6 +103,33 @@ class _RemindsPageState extends State<RemindsPage> {
                       trailing: Checkbox(
                         value: task.done,
                         onChanged: (v) async {
+                          // §217: linked tasks finish only when
+                          // the work is Published.
+                          if (!task.isEvent && task.linkedWorkId != null) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'This task follows its linked '
+                                  'request/project: it is finished '
+                                  'only when that work is Published',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          // §203: unchecked activities block
+                          // finishing.
+                          if ((v ?? false) && !task.canFinish) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Check every activity before '
+                                  'marking this task finished',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
                           await _repo(context).setTaskDone(task, v ?? false);
                           if ((v ?? false) && task.id != null) {
                             final plugin = await NotificationHandler.of(

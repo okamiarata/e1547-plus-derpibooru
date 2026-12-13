@@ -51,9 +51,9 @@ enum DrawerMode {
 
   /// The tooltip / label for the mode switcher.
   String get label => switch (this) {
-    DrawerMode.viewer => 'Viewer',
+    DrawerMode.viewer => 'Gallery',
     DrawerMode.creator => 'Creator',
-    DrawerMode.characters => 'Characters',
+    DrawerMode.characters => 'Fiction',
     DrawerMode.feeds => 'Feeds',
   };
 }

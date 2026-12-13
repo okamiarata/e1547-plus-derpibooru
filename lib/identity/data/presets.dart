@@ -61,6 +61,15 @@ class SourcePreset {
   /// no API key; guests only receive Everyone+Teen posts).
   bool get isAnthroArt => isAnthroArtHost(host);
 
+  /// Whether the site is Inkbunny (official API, guest-only
+  /// and read-only: a real session would need the account
+  /// password, which the app never asks for).
+  bool get isInkbunny => isInkbunnyHost(host);
+
+  /// Rule34 (r34-react): tag search over rule34.xxx with
+  /// the user's own api_key/user_id, read-only.
+  bool get isRule34 => isRule34Host(host);
+
   /// Whether the site is db.fursuit.me (read-only, guest-only:
   /// fursuit database browse/search/detail HTML — no account,
   /// no sign-in, no API key; everything is safe).
@@ -78,6 +87,10 @@ class SourcePreset {
   /// YCH.art, Commissions.gg, YCH.Commishes, Commiss.io, VGen,
   /// FurForge, FurTrack). Deliberately no preset entries below.
   bool get isCustomHostGallery => isCustomHostGalleryHost(host);
+
+  /// E-Hentai / ExHentai compatibility for a manually added
+  /// Custom Host (§213). Deliberately no preset entries.
+  bool get isEhentai => isEhentaiFamilyHost(host);
 
   /// Whether the site is WildDream Art (HTML art
   /// index/search/galleries/favorites/details, all-ages;
@@ -160,6 +173,14 @@ const List<SourcePreset> sourcePresets = [
   // server-side for guests, and there is no sign-in. See
   // ANTHRO_ART.md.
   SourcePreset(name: 'anthro.art', host: 'https://anthro.art'),
+  // Inkbunny official API as guest (§209): search/detail/
+  // artist/pool reads, local NSFW filtering, no account
+  // password, API key, cookies, favorites or votes.
+  SourcePreset(name: 'Inkbunny', host: 'https://inkbunny.net'),
+  // Rule34 as r34-react (§210): tag-based browsing of
+  // rule34.xxx; official API needs the user's own
+  // api_key + user_id, read-only, NSFW by default.
+  SourcePreset(name: 'Rule34 (r34-react)', host: 'https://rule34.xxx'),
   // Fursuit Database temporarily discarded 2026-12-07 (HTTP
   // 403 on device): no preset/recommendation, existing
   // identities and data are kept.
@@ -254,6 +275,8 @@ const Map<String, String> customHostSignInMethods = {
   'vgen.co': 'Website session (optional)',
   'furforge.com': 'Website session (optional)',
   'furtrack.com': 'Website session (optional)',
+  'e-hentai.org': 'Website session (optional)',
+  'exhentai.org': 'Website session (required)',
 };
 
 String? customHostSignInMethod(String input) {
@@ -349,7 +372,12 @@ SourceCategory sourceCategoryForHost(String host) =>
 /// the exclusively-NSFW sources, F-List entirely and Pixiv
 /// R-18; the user can switch it either way.
 bool isNsfwClassifiedSourceHost(String host) =>
-    isPixivR18Host(host) || _bareHost(host) == 'f-list.net';
+    isPixivR18Host(host) ||
+    _bareHost(host) == 'f-list.net' ||
+    _bareHost(host) == 'rule34.xxx' ||
+    // Almost everything is adult except Non-H (§212/§213):
+    // NSFW by default, hidden while NSFW is off.
+    isEhentaiFamilyHost(host);
 
 /// Effective NSFW checkbox for a source: the user's explicit
 /// override when set, otherwise the source default.

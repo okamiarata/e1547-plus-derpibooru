@@ -321,8 +321,13 @@ void main() {
 
       // Unknown names resolve to nothing, never a guess.
       expect(await client.page(query: {'tags': 'user:NobodyHere'}), isEmpty);
-      // Subscribed tags cannot be searched on this source.
-      expect(await client.byTags(tags: ['leafia']), isEmpty);
+      // A plain subscribed tag cannot be searched on this
+      // source (§224): honest error, never a fake empty list;
+      // artist subscriptions (`user:`) work through byTags.
+      await expectLater(
+        () => client.byTags(tags: ['leafia']),
+        throwsA(isA<FurPicException>()),
+      );
     });
 
     test('HTTP errors and write-path refusal', () async {

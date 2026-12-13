@@ -25,6 +25,18 @@ class TaskNotificationService {
   /// ids (small ints) and the follow group summary hash.
   static int notificationIdForTask(int taskId) => 700000000 + taskId;
 
+  /// Android fixes a channel's sound at creation, so a custom
+  /// sound needs its own channel or it is silently ignored
+  /// (§186). Deterministic FNV-1a suffix, stable across runs.
+  static String channelIdForSound(String soundPath) {
+    if (soundPath.isEmpty) return channelId;
+    int hash = 0x811c9dc5;
+    for (final int unit in soundPath.codeUnits) {
+      hash = ((hash ^ unit) * 0x01000193) & 0xffffffff;
+    }
+    return '${channelId}_${hash.toRadixString(16)}';
+  }
+
   NotificationDetails _details({
     required NotificationStyle style,
     String soundPath = '',
@@ -35,7 +47,7 @@ class TaskNotificationService {
     final bool hasImage = large && imagePath.isNotEmpty;
     return NotificationDetails(
       android: AndroidNotificationDetails(
-        channelId,
+        channelIdForSound(soundPath),
         channelName,
         channelDescription: 'Reminders for tasks and events you marked',
         importance: Importance.high,
@@ -86,13 +98,21 @@ class TaskNotificationService {
     }
     final DateTime at = task.remindAt!;
     final String body = [
-      if (task.isEvent) 'Event' else 'Task',
+      if (task.isEvent)
+        task.eventTypeLabel.isEmpty ? 'Event' : 'Event · ${task.eventTypeLabel}'
+      else
+        'Task',
       if (task.location.isNotEmpty) task.location,
+      if (task.attendees.isNotEmpty)
+        'With ${task.attendees.map((a) => a.name).join(', ')}',
       if (task.notes.isNotEmpty) task.notes,
     ].join(' • ');
     final NotificationDetails details = _details(
       style: style,
-      soundPath: soundPath,
+      // Per-item custom audio wins over the global sound.
+      soundPath: task.notificationSoundPath.isNotEmpty
+          ? task.notificationSoundPath
+          : soundPath,
       imagePath: imagePath,
       body: body,
     );

@@ -34,12 +34,39 @@ class PublishedWorkKind {
   );
   static const PublishedWorkKind ych = PublishedWorkKind._('ych', 'YCH');
 
+  // §190 (Okami 2026-12-12): more Creator sections.
+  static const PublishedWorkKind musicVideo = PublishedWorkKind._(
+    'musicVideo',
+    'Music / Video',
+  );
+  static const PublishedWorkKind writing = PublishedWorkKind._(
+    'writing',
+    'Writing',
+  );
+  static const PublishedWorkKind crafting = PublishedWorkKind._(
+    'crafting',
+    'Crafting',
+  );
+  static const PublishedWorkKind photography = PublishedWorkKind._(
+    'photography',
+    'Photography',
+  );
+  static const PublishedWorkKind mixedMediaOthers = PublishedWorkKind._(
+    'mixedMediaOthers',
+    'Mixed Media / Others',
+  );
+
   static const List<PublishedWorkKind> values = [
     commission,
     artwork,
     artTrade,
     fanArt,
     ych,
+    musicVideo,
+    writing,
+    crafting,
+    photography,
+    mixedMediaOthers,
   ];
 
   final String name;

@@ -168,6 +168,24 @@ void main() {
     expect(find.text('Send to Contacts'), findsOneWidget);
   });
 
+  displayTest(
+    'a profile always shows Subscribe and Block buttons with real size',
+    (tester) async {
+      // FurAffinity profile (Okami 2026-12-12): no subscription
+      // or block button was visible. Both must render with a
+      // non-zero size on the profile itself, not only in the
+      // overflow menu.
+      await show(tester);
+      expect(find.text('Subscribe'), findsOneWidget);
+      expect(find.text('Block'), findsOneWidget);
+      for (final String label in ['Subscribe', 'Block']) {
+        final size = tester.getSize(find.text(label));
+        expect(size.height, greaterThan(0), reason: label);
+        expect(size.width, greaterThan(0), reason: label);
+      }
+    },
+  );
+
   displayTest('a profile shows when its user keeps favorites private', (
     tester,
   ) async {

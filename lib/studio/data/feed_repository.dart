@@ -613,6 +613,96 @@ class NewSubmissionsSource {
     return snapshot();
   }
 
+  /// §227 Gallery Favourites: every liked post of every
+  /// Gallery source, merged newest first in the same grid as
+  /// New Submissions. Each identity with a username is asked
+  /// for its own favourites through the source's normal
+  /// `fav:<username>` search (the same query the per-source
+  /// Favorites page opens); anonymous identities have no
+  /// favourites to ask for and are skipped. A source that
+  /// cannot serve favourites contributes its error card, the
+  /// others still show; partial results paint as they land.
+  Future<NewSubmissionsLoad> fetchFavouritesPage(
+    int page, {
+    void Function(NewSubmissionsLoad load)? onPartial,
+    Duration sourceTimeout = const Duration(seconds: 25),
+  }) async {
+    final List<Identity> accounts = (await identities.all())
+        .where(
+          (identity) =>
+              identity.username != null && identity.username!.isNotEmpty,
+        )
+        .toList();
+    if (accounts.isEmpty) return const NewSubmissionsLoad(posts: []);
+    final List<SourcedPost> posts = [];
+    final Map<String, String> errors = {};
+    NewSubmissionsLoad snapshot() {
+      final Set<String> seen = {};
+      final List<SourcedPost> merged =
+          [
+            for (final SourcedPost item in posts)
+              if (seen.add('${item.identity.host}:${item.post.id}')) item,
+          ]..sort((a, b) {
+            final int byDate = b.post.createdAt.compareTo(a.post.createdAt);
+            if (byDate != 0) return byDate;
+            final int byId = b.post.id.compareTo(a.post.id);
+            if (byId != 0) return byId;
+            return a.identity.host.compareTo(b.identity.host);
+          });
+      return NewSubmissionsLoad(
+        posts: merged,
+        errors: Map<String, String>.of(errors),
+      );
+    }
+
+    await Future.wait(
+      accounts.map((identity) async {
+        try {
+          final List<Post> fetched = await _favouritesFetcher(
+            identity: identity,
+            page: page,
+          ).timeout(sourceTimeout);
+          for (final Post post in fetched) {
+            posts.add((post: post, identity: identity));
+          }
+        } on TimeoutException {
+          errors[linkToDisplay(identity.host)] =
+              'Took too long to answer. Check your connection '
+              'and try again.';
+        } on Object catch (error) {
+          errors[linkToDisplay(identity.host)] = error.toString();
+        }
+        onPartial?.call(snapshot());
+      }),
+    );
+    return snapshot();
+  }
+
+  /// Whether any Gallery identity has a username whose
+  /// favourites §227 can ask for.
+  Future<bool> hasFavouriteAccounts() async => (await identities.all()).any(
+    (identity) => identity.username != null && identity.username!.isNotEmpty,
+  );
+
+  Future<List<Post>> _favouritesFetcher({
+    required Identity identity,
+    required int page,
+  }) {
+    // The test seam answers favourites too, with the fav query
+    // as its single tag; production searches it directly
+    // (byTags drops fav: as a filter metatag, §224).
+    if (fetcher != null) {
+      return fetcher!(
+        identity: identity,
+        tags: ['fav:${identity.username}'],
+        page: page,
+      );
+    }
+    return _postClientFor(
+      identity,
+    ).page(page: page, query: {'tags': 'fav:${identity.username}'});
+  }
+
   /// Whether any subscribed tag has its toggle ON: the main
   /// feed's load asks first, so the virtual tag feed stays out
   /// of the stream entirely when nothing is toggled on.

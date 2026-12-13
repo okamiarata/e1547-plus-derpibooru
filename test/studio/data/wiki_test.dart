@@ -48,6 +48,7 @@ void main() {
         'equestripedia',
         'therian-fandom',
         'bronies-fandom',
+        'fanlore',
       ]);
       final Map<String, WikiSite> byId = {
         for (final WikiSite site in wikiSites) site.id: site,
@@ -64,6 +65,15 @@ void main() {
       expect(byId['therian-fandom']!.name, 'Therian Wiki (Fandom)');
       expect(byId['therian-fandom']!.supportsExtracts, isFalse);
       expect(byId['bronies-fandom']!.supportsExtracts, isFalse);
+      // §214 Fanlore: MediaWiki under /w, no TextExtracts.
+      expect(byId['fanlore']!.name, 'Fanlore');
+      expect(byId['fanlore']!.apiUrl, 'https://fanlore.org/w/api.php');
+      expect(byId['fanlore']!.articleUrl, 'https://fanlore.org/wiki/');
+      expect(byId['fanlore']!.supportsExtracts, isFalse);
+      expect(
+        byId['fanlore']!.articleLink('Main Page'),
+        'https://fanlore.org/wiki/Main_Page',
+      );
     });
 
     test('articleLink builds the article URL from a title', () {

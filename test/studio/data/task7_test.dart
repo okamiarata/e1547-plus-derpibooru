@@ -23,6 +23,17 @@ void main() {
         'The Dealers Den',
         'Behance',
         'Unvale',
+        // §204 additions.
+        'Etsy',
+        'Instagram',
+        'Gumroad',
+        'ArtStation',
+        'Artconomy',
+        'Itaku',
+        'BOOTH',
+        'Tailspace',
+        'DeviantArt',
+        'Pixiv',
         'Pixiv Requests',
         'Derpibooru Commission Directory',
         'FurAffinity /commissions',
@@ -38,7 +49,7 @@ void main() {
         expect(isValidExternalWorkUrl(platform.url), isTrue);
       }
       // Gallery candidates stay Custom Hosts only, exactly the
-      // eight already supported that way.
+      // eight already supported that way plus Tailspace (§204).
       expect(
         commissionPlatforms
             .where((p) => p.galleryCustomHost)
@@ -52,8 +63,39 @@ void main() {
           'Commissions.gg',
           'FurForge',
           'FurYCH',
+          'Tailspace',
         ],
       );
+      // §204: BOOTH, Tailspace, DeviantArt and Pixiv are
+      // existing sources; the other additions are platforms.
+      for (final String id in ['booth', 'tailspace', 'deviantart', 'pixiv']) {
+        expect(
+          commissionPlatformById(id)!.group,
+          CommissionPlatformGroup.existing,
+          reason: id,
+        );
+      }
+      for (final String id in [
+        'etsy',
+        'instagram',
+        'gumroad',
+        'artstation',
+        'artconomy',
+        'itaku',
+      ]) {
+        expect(
+          commissionPlatformById(id)!.group,
+          CommissionPlatformGroup.platforms,
+          reason: id,
+        );
+        expect(
+          commissionPlatformById(id)!.note,
+          contains('not a Gallery source'),
+          reason: id,
+        );
+      }
+      expect(commissionPlatformLabel('etsy'), 'Etsy');
+      expect(commissionPlatformLabel('booth'), 'BOOTH');
       // No preset/recommendation was added for any of them, and
       // the manual-only platforms are not Gallery presets either.
       const List<String> noPresetHosts = [
@@ -71,6 +113,14 @@ void main() {
         'thedealersden.com',
         'behance.net',
         'unvale.io',
+        // §204 manual-only additions are not Gallery presets.
+        'etsy.com',
+        'instagram.com',
+        'gumroad.com',
+        'artstation.com',
+        'artconomy.com',
+        'itaku.ee',
+        'tailspace.com',
       ];
       for (final String host in noPresetHosts) {
         expect(
@@ -97,7 +147,7 @@ void main() {
   test('§176 work platform/link round-trips on schema v40', () async {
     final AppDatabase db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
-    expect(db.schemaVersion, 40);
+    expect(db.schemaVersion, 49);
     final StudioRepository repo = StudioRepository(database: db);
     final int id = await repo.insertWork(
       StudioWork(

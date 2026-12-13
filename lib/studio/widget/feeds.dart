@@ -4824,6 +4824,23 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
       );
       return;
     }
+    // A Pinterest board/profile link becomes its public RSS
+    // feed (§206); other Pinterest links (pin, search, board
+    // section) have no verified RSS and answer honestly.
+    final String? pinterestUrl = pinterestFeedUrl(url);
+    if (pinterestUrl != null) {
+      await _subscribe(pinterestUrl, _category, nsfw: _nsfw);
+      return;
+    }
+    if (isPinterestLink(url)) {
+      setState(
+        () => _error =
+            'Paste a public Pinterest board or profile link, '
+            'e.g. https://www.pinterest.com/user/board/ — pins, '
+            'search pages and board sections have no RSS feed.',
+      );
+      return;
+    }
     // A reddit.com subreddit link becomes its native Atom feed.
     final String? redditUrl = redditFeedUrl(url);
     if (redditUrl != null) {
@@ -5877,6 +5894,7 @@ IconData _resolverIcon(FeedResolverKind kind) => switch (kind) {
   FeedResolverKind.spotify => Icons.podcasts_outlined,
   FeedResolverKind.soundCloud => Icons.audiotrack,
   FeedResolverKind.reddit => Icons.forum_outlined,
+  FeedResolverKind.pinterest => Icons.push_pin_outlined,
 };
 
 /// Topic header in the add-feed Recommended list, in the

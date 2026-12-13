@@ -106,6 +106,8 @@ UploadTargetGuard uploadTargetGuard(Identity identity) {
       isTwitterHost(host) ||
       isYerfHost(host) ||
       isAnthroArtHost(host) ||
+      isInkbunnyHost(host) ||
+      isRule34Host(host) ||
       isFursuitDbHost(host) ||
       isWildDreamHost(host) ||
       isReadOnlyCustomHostGalleryHost(host) ||

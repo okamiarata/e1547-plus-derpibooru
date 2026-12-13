@@ -235,6 +235,7 @@ abstract final class AttachmentOwner {
   static const String character = 'character';
   static const String resource = 'resource';
   static const String story = 'story';
+  static const String task = 'task';
 }
 
 @immutable

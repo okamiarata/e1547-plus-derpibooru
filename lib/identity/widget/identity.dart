@@ -40,7 +40,7 @@ class IdentityPage extends StatelessWidget {
           (activateOnCreate ? context.read<IdentityClient>().identity : null);
       if (target != null &&
           philomenaWebViewSupported &&
-          target.username != null) {
+          (target.username != null || isRule34Host(target.host))) {
         if (isPhilomenaHost(target.host)) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
@@ -97,6 +97,19 @@ class IdentityPage extends StatelessWidget {
               builder: (context) => philomenaDesktopWebView
                   ? WildDreamDesktopSessionCapturePage(identity: target)
                   : wildDreamWebSessionCapturePage(context, target),
+            ),
+          );
+          return;
+        }
+        if (isRule34Host(target.host) &&
+            !(target.headers?[rule34ApiKeyHeader]?.isNotEmpty ?? false)) {
+          // §211: no manual key pasted — offer the website
+          // sign-in (Google works on rule34.xxx) right away.
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (context) => philomenaDesktopWebView
+                  ? Rule34DesktopSessionCapturePage(identity: target)
+                  : rule34WebSessionCapturePage(context, target),
             ),
           );
           return;
@@ -202,6 +215,11 @@ class IdentityPage extends StatelessWidget {
                     child: CustomHostWebSessionSection(
                       identity: editedIdentity,
                     ),
+                  ),
+                if (editedIdentity != null && isRule34Host(editedIdentity.host))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Rule34WebSessionSection(identity: editedIdentity),
                   ),
                 if (editedIdentity != null &&
                     isWildDreamHost(editedIdentity.host))

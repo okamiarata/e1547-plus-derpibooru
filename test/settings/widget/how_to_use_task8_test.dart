@@ -207,14 +207,14 @@ void main() {
       final RouterDrawerController controller = _controller();
       await tester.pumpWidget(_app(settings, controller));
       await tester.pumpAndSettle();
-      expect(find.text('Home of Viewer'), findsOneWidget);
+      expect(find.text('Home of Gallery'), findsOneWidget);
       // Root Home: menu only, no back arrow.
       expect(find.byIcon(Icons.menu), findsOneWidget);
       expect(find.byIcon(Icons.arrow_back), findsNothing);
 
       // Go somewhere, then switch mode from the drawer there.
       Navigator.of(
-        tester.element(find.text('Home of Viewer')),
+        tester.element(find.text('Home of Gallery')),
       ).pushNamed('/section');
       await tester.pumpAndSettle();
       expect(find.text('where I was'), findsOneWidget);
@@ -225,7 +225,7 @@ void main() {
       await tester.tap(find.byIcon(Icons.menu));
       await tester.pumpAndSettle();
       // Task 5/13 intact: current mode name above the icons.
-      expect(find.text('Viewer'), findsOneWidget);
+      expect(find.text('Gallery'), findsOneWidget);
       await tester.tap(find.byTooltip('Feeds'));
       await tester.pumpAndSettle();
 
@@ -248,7 +248,7 @@ void main() {
       await tester.pumpWidget(_app(settings, controller));
       await tester.pumpAndSettle();
 
-      for (final String tooltip in ['Creator', 'Characters', 'Feeds']) {
+      for (final String tooltip in ['Creator', 'Fiction', 'Feeds']) {
         await tester.tap(find.byIcon(Icons.menu));
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip(tooltip));
@@ -275,12 +275,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.menu));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Characters'), findsNothing);
+      expect(find.byTooltip('Fiction'), findsNothing);
       expect(find.byTooltip('Feeds'), findsOneWidget);
       // Order respected: Feeds before Viewer.
       expect(
         tester.getCenter(find.byTooltip('Feeds')).dx <
-            tester.getCenter(find.byTooltip('Viewer')).dx,
+            tester.getCenter(find.byTooltip('Gallery')).dx,
         isTrue,
       );
       await tester.tap(find.byTooltip('Creator'));

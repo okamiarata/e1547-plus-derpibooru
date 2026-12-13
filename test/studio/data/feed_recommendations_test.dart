@@ -145,6 +145,7 @@ void main() {
         FeedResolverKind.tumblr,
         FeedResolverKind.spotify,
         FeedResolverKind.soundCloud,
+        FeedResolverKind.pinterest,
       ]);
     });
 
@@ -163,6 +164,23 @@ void main() {
           );
       expect(soundCloud.description, contains('playable audio'));
       expect(soundCloud.category, FeedCategory.music);
+    });
+
+    test('the Pinterest card states its limits, no preset (§206)', () {
+      final FeedResolverRecommendation pinterest = feedResolverRecommendations
+          .singleWhere(
+            (resolver) => resolver.kind == FeedResolverKind.pinterest,
+          );
+      expect(pinterest.name, 'Pinterest board / profile');
+      expect(pinterest.description, contains('public Pinterest board'));
+      expect(pinterest.note, contains('Public boards only'));
+      expect(pinterest.note, contains('does not document'));
+      expect(pinterest.note, contains('may'));
+      // No preset board: the user supplies the link.
+      expect(
+        recommendedFeeds.map((r) => r.url),
+        isNot(anyElement(contains('pinterest'))),
+      );
     });
 
     test('the YouTube card subscribes as Videos', () {
@@ -291,6 +309,56 @@ void main() {
       // Only shows: an artist or album URL is not a feed.
       expect(spotifyFeedUrl('https://open.spotify.com/artist/abc'), isNull);
       expect(spotifyFeedUrl(''), isNull);
+    });
+    test('pinterestFeedUrl converts board/profile links to .rss (§206)', () {
+      expect(
+        pinterestFeedUrl('https://www.pinterest.com/okami/furry-art/'),
+        'https://www.pinterest.com/okami/furry-art.rss',
+      );
+      expect(
+        pinterestFeedUrl(
+          'https://www.pinterest.com.mx/okami/furry-art/?utm_source=x#y',
+        ),
+        'https://www.pinterest.com/okami/furry-art.rss',
+      );
+      expect(
+        pinterestFeedUrl('https://www.pinterest.com/okami/'),
+        'https://www.pinterest.com/okami/feed.rss',
+      );
+      expect(
+        pinterestFeedUrl('https://www.pinterest.com/okami/furry-art.rss'),
+        'https://www.pinterest.com/okami/furry-art.rss',
+      );
+      expect(
+        pinterestFeedUrl('https://www.pinterest.com/okami/feed.rss'),
+        'https://www.pinterest.com/okami/feed.rss',
+      );
+      expect(
+        pinterestFeedUrl('pinterest.com/okami/furry-art'),
+        'https://www.pinterest.com/okami/furry-art.rss',
+      );
+      expect(
+        pinterestFeedUrl('okami/furry-art'),
+        'https://www.pinterest.com/okami/furry-art.rss',
+      );
+      expect(
+        pinterestFeedUrl('@okami'),
+        'https://www.pinterest.com/okami/feed.rss',
+      );
+      // No verified RSS: pins, search, sections, other hosts.
+      expect(pinterestFeedUrl('https://www.pinterest.com/pin/123/'), isNull);
+      expect(
+        pinterestFeedUrl('https://www.pinterest.com/search/pins/?q=furry'),
+        isNull,
+      );
+      expect(
+        pinterestFeedUrl('https://www.pinterest.com/okami/board/section/'),
+        isNull,
+      );
+      expect(pinterestFeedUrl('https://example.com/okami/board/'), isNull);
+      expect(pinterestFeedUrl(''), isNull);
+      expect(isPinterestLink('https://www.pinterest.com/pin/123/'), isTrue);
+      expect(isPinterestLink('https://example.com/'), isFalse);
     });
   });
 }

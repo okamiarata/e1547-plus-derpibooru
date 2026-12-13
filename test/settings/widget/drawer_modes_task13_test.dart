@@ -173,9 +173,9 @@ void main() {
         'disabledDrawerModes': ['characters'],
         'drawerMode': 'feeds',
       });
-      expect(find.byTooltip('Characters'), findsNothing);
+      expect(find.byTooltip('Fiction'), findsNothing);
       final double feedsX = tester.getCenter(find.byTooltip('Feeds')).dx;
-      final double viewerX = tester.getCenter(find.byTooltip('Viewer')).dx;
+      final double viewerX = tester.getCenter(find.byTooltip('Gallery')).dx;
       final double creatorX = tester.getCenter(find.byTooltip('Creator')).dx;
       expect(feedsX < viewerX && viewerX < creatorX, isTrue);
       final Text name = tester.widget(find.text('Feeds'));
@@ -197,7 +197,7 @@ void main() {
       await tester.pump();
       expect(settings.drawerMode.value, DrawerMode.viewer);
       expect(find.byTooltip('Creator'), findsNothing);
-      expect(find.text('Viewer'), findsOneWidget);
+      expect(find.text('Gallery'), findsOneWidget);
     });
   });
 
@@ -252,12 +252,12 @@ void main() {
       expect(settings.drawerMode.value, DrawerMode.viewer);
       expect(find.text('Hidden from the drawer'), findsOneWidget);
 
-      await tester.tap(switchIn('Characters'));
+      await tester.tap(switchIn('Fiction'));
       await tester.pump();
       await tester.tap(switchIn('Feeds'));
       await tester.pump();
       expect(settings.enabledDrawerModes, [DrawerMode.viewer]);
-      final Switch viewer = tester.widget(switchIn('Viewer'));
+      final Switch viewer = tester.widget(switchIn('Gallery'));
       expect(viewer.value, isTrue);
       expect(viewer.onChanged, isNull);
       expect(find.text('At least one mode must stay enabled'), findsOneWidget);
@@ -272,7 +272,7 @@ void main() {
       await tester.pump();
       expect(settings.orderedDrawerModes.first, DrawerMode.feeds);
       final double feedsY = tester.getCenter(find.text('Feeds')).dy;
-      final double viewerY = tester.getCenter(find.text('Viewer')).dy;
+      final double viewerY = tester.getCenter(find.text('Gallery')).dy;
       expect(feedsY < viewerY, isTrue);
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       expect(prefs.getStringList('drawerModeOrder')?.first, 'feeds');

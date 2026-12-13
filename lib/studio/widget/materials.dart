@@ -187,6 +187,15 @@ class _MaterialsPageState extends State<MaterialsPage> {
               ).push(MaterialPageRoute(builder: (_) => const ShopListsPage())),
             ),
             IconButton(
+              icon: const Icon(Icons.receipt_long_outlined),
+              tooltip: 'Purchase history',
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const PurchaseHistoryPage(scope: 'materials'),
+                ),
+              ),
+            ),
+            IconButton(
               icon: const Icon(Icons.category),
               tooltip: 'Manage categories',
               onPressed: _manageCategories,
@@ -430,6 +439,31 @@ class _MaterialsPageState extends State<MaterialsPage> {
                         itemId: '${material.id}',
                       );
                     }
+                  case 'history':
+                    // §202: record the purchase, then rank it
+                    // and add a note in the history.
+                    await _repository.recordPurchase(
+                      PurchaseHistoryEntry(
+                        scope: 'materials',
+                        kind: material.category.isEmpty
+                            ? 'Material'
+                            : material.category,
+                        sourceKind: 'material',
+                        sourceId: material.id,
+                        name: material.name,
+                        provider: material.provider,
+                        price: material.price,
+                        currency: material.currency.code,
+                      ),
+                    );
+                    if (mounted) {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              const PurchaseHistoryPage(scope: 'materials'),
+                        ),
+                      );
+                    }
                   case 'offers':
                     if (material.id != null)
                       Navigator.of(context).push(
@@ -467,6 +501,10 @@ class _MaterialsPageState extends State<MaterialsPage> {
                 PopupMenuItem(
                   value: 'offers',
                   child: Text('Providers / offers'),
+                ),
+                const PopupMenuItem(
+                  value: 'history',
+                  child: Text('Rate purchase'),
                 ),
                 PopupMenuItem(value: 'edit', child: Text('Edit')),
                 PopupMenuItem(value: 'delete', child: Text('Delete')),

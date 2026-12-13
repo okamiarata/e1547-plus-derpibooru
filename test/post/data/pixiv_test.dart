@@ -3627,6 +3627,44 @@ void main() {
         pixivFamilyServiceSessionCookieNames('pixiv'),
         isNot(contains('FANBOXSESSID')),
       );
+      // §182 (phone 2026-12-12): user search worked, post
+      // search did not. Dio rejected/empty on listTagged
+      // falls back to the signed hidden WebView.
+      websiteDocumentReader = ({required host, required url}) async =>
+          url == 'https://www.fanbox.cc/'
+          ? '<meta content="{&quot;isLoggedIn&quot;:true}">'
+          : '<pre>{"body":{"items":[{"id":"77","title":"WV post",'
+                '"creatorId":"wv","feeRequired":0,'
+                '"publishedDatetime":"2026-12-12T00:00:00+09:00",'
+                '"tags":["furry"],"user":{"name":"WV"}}]}}</pre>';
+      final Dio postRejected = Dio()
+        ..httpClientAdapter = _FakeAdapter([
+          (
+            (o) => o.uri.path == '/post.listTagged',
+            (o) => _json({'error': 'unauthorized'}, status: 401),
+          ),
+        ]);
+      final wvPosts = await searchFanboxPosts(
+        'furry',
+        dio: postRejected,
+        headers: headers,
+      );
+      expect(wvPosts.single.title, 'WV post');
+      final Dio postEmpty = Dio()
+        ..httpClientAdapter = _FakeAdapter([
+          (
+            (o) => o.uri.path == '/post.listTagged',
+            (o) => _json({
+              'body': {'items': <Object?>[], 'count': 0},
+            }),
+          ),
+        ]);
+      final wvPosts2 = await searchFanboxPosts(
+        'furry',
+        dio: postEmpty,
+        headers: headers,
+      );
+      expect(wvPosts2.single.title, 'WV post');
     });
 
     test('fanbox HAR: home/search/profile/post/like', () async {

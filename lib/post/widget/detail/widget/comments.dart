@@ -44,6 +44,8 @@ class CommentDisplay extends StatelessWidget {
     // db.fursuit.me has no comments at all.
     final client = context.watch<Client>();
     if (isAnthroArtHost(client.identity.host) ||
+        isInkbunnyHost(client.identity.host) ||
+        isRule34Host(client.identity.host) ||
         isFursuitDbHost(client.identity.host) ||
         isReadOnlyCustomHostGalleryHost(client.identity.host) ||
         isWildDreamHost(client.identity.host) ||
@@ -100,6 +102,8 @@ class SliverPostCommentSection extends StatelessWidget {
     if (isThreadCommentsHost(client.identity.host) ||
         isPixivHost(client.identity.host) ||
         isAnthroArtHost(client.identity.host) ||
+        isInkbunnyHost(client.identity.host) ||
+        isRule34Host(client.identity.host) ||
         isFursuitDbHost(client.identity.host) ||
         isReadOnlyCustomHostGalleryHost(client.identity.host) ||
         isWildDreamHost(client.identity.host) ||

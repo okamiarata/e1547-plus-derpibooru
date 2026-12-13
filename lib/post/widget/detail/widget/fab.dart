@@ -5,11 +5,13 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/custom_category.dart';
 import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/studio/data/manual_published.dart';
+import 'package:e1547/studio/data/playlist.dart';
 import 'package:e1547/studio/data/published.dart';
 import 'package:e1547/studio/data/reference.dart';
 import 'package:e1547/studio/data/studio_repository.dart';
 import 'package:e1547/studio/widget/creator_comics.dart';
 import 'package:e1547/studio/widget/custom_category.dart';
+import 'package:e1547/studio/widget/playlist.dart';
 import 'package:e1547/studio/widget/section_folders.dart';
 import 'package:e1547/studio/widget/task5.dart';
 import 'package:flutter/material.dart';
@@ -138,6 +140,11 @@ class PostDetailQuickSave extends StatelessWidget {
         PublishedWorkKind.commission,
         PublishedWorkKind.artwork,
         PublishedWorkKind.fanArt,
+        PublishedWorkKind.musicVideo,
+        PublishedWorkKind.writing,
+        PublishedWorkKind.crafting,
+        PublishedWorkKind.photography,
+        PublishedWorkKind.mixedMediaOthers,
         for (final CustomCategoryDefinition definition
             in storedCustomCategories(context, creator: true))
           PublishedWorkKind.custom(definition),
@@ -214,6 +221,34 @@ class PostDetailQuickSave extends StatelessWidget {
         title: 'Add to Wishlist/Services',
         icon: Icons.favorite_border,
       ),
+      if (post.type == PostType.audio || post.type == PostType.video)
+        _menuItem(
+          value: () async {
+            final bool added = await showAddToPlaylist(
+              context,
+              item: PlaylistItem(
+                title: title,
+                mediaKind: post.type == PostType.video
+                    ? PlaylistMediaKind.video
+                    : PlaylistMediaKind.audio,
+                sourceKind: PlaylistSourceKind.gallery,
+                artist:
+                    (post.tags['artist'] ?? const <String>[]).firstOrNull ?? '',
+                sourceHost: host,
+                sourcePostId: post.id,
+                url: url,
+                filePath: post.file ?? '',
+                thumbnailUrl: post.preview ?? post.sample ?? '',
+                nsfw: post.rating != Rating.s,
+              ),
+            );
+            if (added && context.mounted) {
+              _snack(context, 'Added to Playlist');
+            }
+          },
+          title: 'Add to Playlist',
+          icon: Icons.queue_music,
+        ),
       _menuItem(
         value: () => _copyUrl(context, url),
         title: 'Copy link',
@@ -270,6 +305,11 @@ class PostDetailQuickSave extends StatelessWidget {
     PublishedWorkKind.artTrade => Icons.swap_horiz,
     PublishedWorkKind.fanArt => Icons.favorite,
     PublishedWorkKind.ych => Icons.auto_awesome,
+    PublishedWorkKind.musicVideo => Icons.library_music,
+    PublishedWorkKind.writing => Icons.menu_book,
+    PublishedWorkKind.crafting => Icons.handyman,
+    PublishedWorkKind.photography => Icons.photo_camera,
+    PublishedWorkKind.mixedMediaOthers => Icons.category,
     _ => customCategoryIconData(kind.custom?.iconName),
   };
 

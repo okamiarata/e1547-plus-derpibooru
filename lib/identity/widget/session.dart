@@ -822,6 +822,9 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
         isFListHost(identity.host)) {
       return CustomHostDesktopSessionCapturePage(identity: identity);
     }
+    if (isRule34Host(identity.host)) {
+      return Rule34DesktopSessionCapturePage(identity: identity);
+    }
   }
   if (isFurAffinityHost(identity.host)) {
     return furAffinityWebSessionCapturePage(context, identity);
@@ -850,6 +853,9 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
   }
   if (isSoFurryHost(identity.host)) {
     return soFurryWebSessionCapturePage(context, identity);
+  }
+  if (isRule34Host(identity.host)) {
+    return rule34WebSessionCapturePage(context, identity);
   }
   return const CookieCapturePage();
 }
@@ -1173,16 +1179,31 @@ CookieCapturePage customHostWebSessionCapturePage(
   final CustomHostSource source = customHostGallerySourceForHost(
     identity.host,
   )!;
+  final bool ehentai = isEhentaiFamilyHost(identity.host);
   return CookieCapturePage(
     title: Text('Sign in on ${source.name}'),
-    initialUrl: '${source.baseUrl}/',
+    initialUrl: ehentai ? ehentaiLoginUrl : '${source.baseUrl}/',
     captureAllCookies: true,
     useDefaultUserAgent: true,
     sessionCookieNames: const {},
     expectedUsername: identity.username,
     targetIdentity: identity,
+    navigationShortcuts: ehentai
+        ? [
+            (label: 'Sign in', url: ehentaiLoginUrl),
+            (label: 'Home', url: '${source.baseUrl}/'),
+          ]
+        : const [],
     instructions: Text(
-      source.id == CustomHostSourceId.furTrack
+      ehentai
+          ? 'Sign in on the E-Hentai forum itself (no '
+                'password is entered in the app), then tap '
+                'Home above. ExHentai also needs an account '
+                'approved for ExHentai access. When the '
+                'check button lights up, tap it to save the '
+                'session; cookies stay on this host only. '
+                'Nothing saves itself.'
+          : source.id == CustomHostSourceId.furTrack
           ? 'Tap the profile icon at the top right of '
                 'FurTrack and choose Log In. When the check '
                 'button lights up, tap it to save the session. '
@@ -1378,6 +1399,141 @@ class CustomHostWebSessionSection extends StatelessWidget {
                   child: const Text('Disconnect website session'),
                 ),
               ],
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Rule34 website session capture (§211): sign in on
+/// rule34.xxx itself — Google sign-in included, no password
+/// in the app — then open Account options; the check stays
+/// opaque until that page shows the API Access Credentials
+/// line, and only the manual tap saves user_id + api_key +
+/// rule34.xxx's own cookies (never Google's).
+CookieCapturePage rule34WebSessionCapturePage(
+  BuildContext context,
+  Identity identity,
+) {
+  return CookieCapturePage(
+    title: const Text('Sign in on Rule34'),
+    initialUrl: rule34LoginUrl,
+    captureAllCookies: true,
+    useDefaultUserAgent: true,
+    sessionCookieNames: const {},
+    targetIdentity: identity,
+    navigationShortcuts: const [
+      (label: 'Sign in', url: rule34LoginUrl),
+      (label: 'Account options', url: rule34AccountOptionsUrl),
+    ],
+    instructions: Text(
+      'Sign in on rule34.xxx itself — Google sign-in works '
+      'there, and no password is entered in the app. Then '
+      'tap Account options above: when the API Access '
+      'Credentials line is visible, the check button lights '
+      'up and tapping it saves your user_id, api_key and '
+      'the rule34.xxx session cookies. Nothing is saved '
+      'automatically.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
+/// Website session for a Rule34 identity, shown on its Edit
+/// account page (§211). Connected means the api_key + user_id
+/// are stored (from the website sign-in above or pasted
+/// manually in the form); disconnecting clears the stored
+/// key and rule34.xxx cookies.
+class Rule34WebSessionSection extends StatelessWidget {
+  const Rule34WebSessionSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  Future<void> disconnect(BuildContext context, Identity shown) async {
+    final IdentityClient client = context.read<IdentityClient>();
+    final Map<String, String> headers = Map.of(shown.headers ?? {});
+    headers.remove(HttpHeaders.cookieHeader);
+    headers.remove(rule34ApiKeyHeader);
+    await client.replace(shown.copyWith(headers: headers));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _StoredIdentityBuilder(
+      identity: identity,
+      builder: (context, shown, refresh) {
+        final bool connected =
+            shown.username != null &&
+            (shown.headers?[rule34ApiKeyHeader]?.isNotEmpty ?? false);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 24),
+            Text(
+              'Website session',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Rule34 allows Google sign-in on rule34.xxx '
+              'itself: sign in there (no password in the app), '
+              'open Account options, and the app saves your '
+              'user_id, api_key and the rule34.xxx session '
+              'cookies when you tap the lit check. Cookies '
+              'only ever travel to rule34.xxx.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  connected ? Icons.check_circle : Icons.warning_amber,
+                  size: 18,
+                  color: connected
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    connected
+                        ? 'Rule34 credentials saved (user_id '
+                              '${shown.username})'
+                        : 'No Rule34 credentials saved yet',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => philomenaDesktopWebView
+                        ? Rule34DesktopSessionCapturePage(identity: shown)
+                        : rule34WebSessionCapturePage(context, shown),
+                  ),
+                );
+                await refresh();
+              },
+              child: Text(
+                connected
+                    ? 'Reconnect website session'
+                    : 'Sign in on rule34.xxx (Google works)',
+              ),
+            ),
+            if (connected) ...[
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: () async {
+                  await disconnect(context, shown);
+                  await refresh();
+                },
+                child: const Text('Disconnect and remove credentials'),
+              ),
             ],
           ],
         );

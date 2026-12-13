@@ -113,6 +113,8 @@ String fanficSourceLabel(String? source) => switch (source) {
   furAffinitySource => furAffinitySourceLabel,
   wildDreamSource => wildDreamSourceLabel,
   wattpadSource => wattpadSourceLabel,
+  fanFictionNetSource => fanFictionNetSourceLabel,
+  ao3Source => ao3SourceLabel,
   mlpFictionsSource => mlpFictionsSourceLabel,
   fListSource => fListSourceLabel,
   pixivSource => pixivSourceLabel,
@@ -462,6 +464,9 @@ String fanficSearchQueryForSource(String source, String query) {
 /// results with a minor character and no sexual context
 /// stay, exactly as on Pixiv/F-List.
 bool fanficResultIsProhibited(FanficSearchResult result) {
+  // AO3's "Underage" archive warning is by definition
+  // sexual content involving a minor, whatever the rating.
+  if (result.tags.contains('underage')) return true;
   final bool minor =
       result.tags.any(hasMinorSignal) ||
       hasMinorSignal(result.title, prose: true) ||
@@ -1283,6 +1288,557 @@ FanficStory wattpadStoryFromJson(Map<String, dynamic> json) {
   );
 }
 
+/// FanFiction.net is link-import only (Okami, 2026-12-13
+/// §215, m.fanfiction.net): no search integration and no
+/// session — public story pages read as guest, plain HTTP
+/// first and the hidden WebView reader when the site walls
+/// the plain read (it is Cloudflare-fronted).
+const String fanFictionNetSource = 'fanfiction-net';
+
+const String fanFictionNetSourceLabel = 'FanFiction.net';
+
+/// The FanFiction.net story id in [input]
+/// (`/s/<id>/<chapter>/<slug>` on www, m or bare host), or
+/// null.
+String? parseFanFictionNetStoryId(String input) {
+  final Uri? uri = Uri.tryParse(input.trim());
+  if (uri == null || !uri.hasScheme) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'fanfiction.net' &&
+      host != 'www.fanfiction.net' &&
+      host != 'm.fanfiction.net') {
+    return null;
+  }
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length >= 2 &&
+      segments[0] == 's' &&
+      RegExp(r'^\d+$').hasMatch(segments[1])) {
+    return segments[1];
+  }
+  return null;
+}
+
+String fanFictionNetStoryUrl(String id, [int chapter = 1]) =>
+    'https://www.fanfiction.net/s/$id/$chapter/';
+
+String fanFictionNetChapterUrl(String id, int chapter) =>
+    'https://m.fanfiction.net/s/$id/$chapter/';
+
+/// Chapter text blocks from one FanFiction.net chapter page
+/// (`#storytext` / `.storytext` / `#storycontent`). Empty
+/// for challenge/login pages — never page chrome as text.
+List<JournalBlock> fanFictionNetChapterBlocksFromHtml(String html) {
+  if (html.trim().isEmpty || htmlIsBotChallenge(html)) return const [];
+  final dom.Document document = html_parser.parse(html);
+  for (final String selector in const [
+    '#storytext',
+    '.storytext',
+    '#storycontent',
+  ]) {
+    final dom.Element? element = document.querySelector(selector);
+    if (element != null && element.text.trim().isNotEmpty) {
+      for (final dom.Element chrome in element.querySelectorAll(
+        'script, style, ins, .ad-container',
+      )) {
+        chrome.remove();
+      }
+      return fanficBlocksFromHtml(
+        element.outerHtml,
+        baseUrl: 'https://www.fanfiction.net',
+      );
+    }
+  }
+  return const [];
+}
+
+/// One FanFiction.net chapter page (mobile or desktop shape)
+/// → fanfic story: title/author/summary/rating/genre/
+/// characters/language/words/status from the profile header,
+/// chapter list from `#chap_select`, and this page's chapter
+/// text. The caller fills the other chapters sequentially.
+FanficStory fanFictionNetStoryFromHtml(
+  String html, {
+  required String id,
+  int chapter = 1,
+}) {
+  final dom.Document document = html_parser.parse(html);
+  String meta(String property) =>
+      document
+          .querySelector('meta[property="$property"]')
+          ?.attributes['content']
+          ?.trim() ??
+      '';
+  String clean(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  String title = clean(
+    document.querySelector('#profile_top b.xcontrast_txt')?.text ??
+        document.querySelector('#content b')?.text ??
+        '',
+  );
+  if (title.isEmpty) {
+    title = clean(meta('og:title'));
+    // "Title, a Fandom fanfic | FanFiction" / "Title Chapter
+    // 1: X, a Fandom fanfic | FanFiction".
+    title = title
+        .replaceAll(RegExp(r'\s*\|\s*FanFiction.*$', caseSensitive: false), '')
+        .replaceAll(RegExp(r',\s*an?\s+.*\s+fanfic$', caseSensitive: false), '')
+        .trim();
+  }
+  if (title.isEmpty) title = 'FanFiction.net story';
+
+  String author = '';
+  String? authorUrl;
+  for (final dom.Element anchor in document.querySelectorAll('a[href]')) {
+    final String href = anchor.attributes['href'] ?? '';
+    if (RegExp(r'^/u/\d+/').hasMatch(href)) {
+      author = clean(anchor.text);
+      authorUrl = 'https://www.fanfiction.net$href';
+      break;
+    }
+  }
+
+  final String bodyText = clean(document.body?.text ?? '');
+  String infoField(String label) =>
+      RegExp(
+        '$label:\\s*([^\\-]+?)(?:\\s+-\\s+|\\s*\$)',
+        caseSensitive: false,
+      ).firstMatch(bodyText)?.group(1)?.trim() ??
+      '';
+  final String ratingCode =
+      RegExp(
+        r'(?:Fiction\s+)?Rated:\s*(?:Fiction\s+)?(K\+|K|T|M|MA)\b',
+        caseSensitive: false,
+      ).firstMatch(bodyText)?.group(1)?.toUpperCase() ??
+      '';
+  final (String rating, int ratingValue) = switch (ratingCode) {
+    'M' || 'MA' => ('Mature', 2),
+    'T' => ('Teen', 1),
+    'K' || 'K+' => ('Everyone', 0),
+    _ => ('', 0),
+  };
+  final int words =
+      int.tryParse(infoField('Words').replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+  final bool complete = RegExp(
+    r'Status:\s*Complete',
+    caseSensitive: false,
+  ).hasMatch(bodyText);
+
+  // Summary: the profile header div, else og:description
+  // minus its trailing rating line.
+  String synopsis = '';
+  final dom.Element? profile = document.querySelector('#profile_top');
+  if (profile != null) {
+    for (final dom.Element div in profile.querySelectorAll('div')) {
+      final String text = clean(div.text);
+      if (text.length > synopsis.length &&
+          !text.toLowerCase().startsWith('rated')) {
+        synopsis = text;
+      }
+    }
+  }
+  if (synopsis.isEmpty) {
+    synopsis = clean(
+      meta('og:description'),
+    ).replaceAll(RegExp(r'\s*Rated:.*$', caseSensitive: false), '').trim();
+  }
+
+  // Tags: fandom (pre-story breadcrumb), genre, characters in
+  // [brackets], language — the site's own labels.
+  final List<String> labels = [];
+  final dom.Element? crumbs = document.querySelector('#pre_story_links');
+  if (crumbs != null) {
+    final List<dom.Element> anchors = crumbs.querySelectorAll('a');
+    if (anchors.isNotEmpty) labels.add(clean(anchors.last.text));
+  }
+  final String genre =
+      RegExp(
+        r'Rated:\s*(?:Fiction\s+)?(?:K\+|K|T|M|MA)\s*-\s*([^-]+?)\s*-\s*([^-]+?)\s*-',
+        caseSensitive: false,
+      ).firstMatch(bodyText)?.group(2)?.trim() ??
+      '';
+  labels.addAll(genre.split('/'));
+  for (final RegExpMatch match in RegExp(
+    r'\[([^\]]+)\]',
+  ).allMatches(bodyText)) {
+    labels.addAll((match.group(1) ?? '').split(','));
+  }
+  final String language =
+      RegExp(
+        r'Rated:\s*(?:Fiction\s+)?(?:K\+|K|T|M|MA)\s*-\s*([^-]+?)\s*-',
+        caseSensitive: false,
+      ).firstMatch(bodyText)?.group(1)?.trim() ??
+      '';
+  if (language.isNotEmpty && language.length <= 30) labels.add(language);
+
+  final String? coverUrl = profile?.querySelector('img')?.attributes['src'];
+
+  // Chapters from the navigation select; a one-chapter story
+  // has none and is just itself.
+  final List<FanficChapterMeta> chapters = [];
+  final dom.Element? select = document.querySelector(
+    '#chap_select, select#jump',
+  );
+  if (select != null) {
+    for (final dom.Element option in select.querySelectorAll('option')) {
+      final int? number = int.tryParse(option.attributes['value'] ?? '');
+      if (number == null || number <= 0) continue;
+      String chapterTitle = clean(
+        option.text,
+      ).replaceAll(RegExp(r'^\d+\.\s*'), '').trim();
+      if (chapterTitle.isEmpty) chapterTitle = 'Chapter $number';
+      chapters.add(
+        FanficChapterMeta(
+          externalId: '$id#$number',
+          title: chapterTitle,
+          link: fanFictionNetChapterUrl(id, number),
+        ),
+      );
+    }
+  }
+  if (chapters.isEmpty) {
+    chapters.add(
+      FanficChapterMeta(
+        externalId: '$id#1',
+        title: title,
+        link: fanFictionNetChapterUrl(id, 1),
+      ),
+    );
+  }
+  final List<JournalBlock> blocks = fanFictionNetChapterBlocksFromHtml(html);
+  final List<FanficChapterMeta> filled = [
+    for (int i = 0; i < chapters.length; i++)
+      i + 1 == chapter && blocks.isNotEmpty
+          ? chapters[i].copyWith(
+              words: _wordCountOfBlocks(blocks),
+              blocks: blocks,
+            )
+          : chapters[i],
+  ];
+
+  return FanficStory(
+    externalId: id,
+    title: title,
+    author: author,
+    authorUrl: authorUrl,
+    source: fanFictionNetSource,
+    sourceUrl: fanFictionNetStoryUrl(id),
+    rating: rating,
+    ratingValue: ratingValue,
+    status: complete ? 'Complete' : 'Incomplete',
+    synopsis: cleanImportedDescription(synopsis),
+    description: cleanImportedDescription(synopsis),
+    coverUrl: coverUrl == null || coverUrl.isEmpty
+        ? null
+        : coverUrl.startsWith('//')
+        ? 'https:$coverUrl'
+        : coverUrl.startsWith('/')
+        ? 'https://www.fanfiction.net$coverUrl'
+        : coverUrl,
+    wordCount: words,
+    tags: normalizeFanficTags(labels),
+    chapters: filled,
+  );
+}
+
+/// Archive of Our Own (Okami, 2026-12-13 §216): guest
+/// import by link plus fanfic search. AO3 has no public
+/// API; public works read as guest HTML (one
+/// `view_full_work` page carries every chapter), and the
+/// works search is the site's own `work_search[query]`.
+/// Locked (registered-users-only) works stay honest
+/// errors — no AO3 session is asked for or stored.
+const String ao3Source = 'ao3';
+
+const String ao3SourceLabel = 'Archive of Our Own';
+
+/// The AO3 work id in [input] (`/works/<id>` or
+/// `/works/<id>/chapters/<chapter id>`), or null.
+String? parseAo3WorkId(String input) {
+  final Uri? uri = Uri.tryParse(input.trim());
+  if (uri == null || !uri.hasScheme) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'archiveofourown.org' && host != 'www.archiveofourown.org') {
+    return null;
+  }
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length >= 2 &&
+      segments[0] == 'works' &&
+      RegExp(r'^\d+$').hasMatch(segments[1])) {
+    return segments[1];
+  }
+  return null;
+}
+
+String ao3WorkUrl(String id) => 'https://archiveofourown.org/works/$id';
+
+String ao3ChapterUrl(String id, String chapterId) =>
+    'https://archiveofourown.org/works/$id/chapters/$chapterId';
+
+/// AO3 rating label → (rating text, rating value). Mature
+/// and Explicit are NSFW; Not Rated stays unknown (0) and
+/// the import checkbox decides.
+(String, int) ao3Rating(String label) => switch (label.trim().toLowerCase()) {
+  'explicit' => ('Explicit', 2),
+  'mature' => ('Mature', 2),
+  'teen and up audiences' => ('Teen', 1),
+  'general audiences' => ('Everyone', 0),
+  _ => (label.trim(), 0),
+};
+
+String _ao3Clean(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+/// Tag labels from one AO3 meta/blurb tag list (`ul.tags`
+/// or a `dd.<kind>.tags`): every tag link's text, in order.
+List<String> _ao3TagLabels(dom.Element? scope) => [
+  if (scope != null)
+    for (final dom.Element anchor in scope.querySelectorAll('a.tag'))
+      _ao3Clean(anchor.text),
+];
+
+/// One AO3 work page (`view_full_work`) → fanfic story:
+/// title/author/rating/warnings/fandom/relationship/
+/// character/freeform/language tags, summary, words,
+/// Complete/Incomplete from the chapter count, and every
+/// chapter's text from `#chapters` in one read. The adult
+/// interstitial (no chapter text served) yields chapters
+/// as metadata + link, never invented text.
+FanficStory ao3StoryFromHtml(String html, {required String id}) {
+  final dom.Document document = html_parser.parse(html);
+  String title = _ao3Clean(
+    document.querySelector('h2.title.heading')?.text ?? '',
+  );
+  if (title.isEmpty) title = 'Archive of Our Own work';
+
+  String author = '';
+  String? authorUrl;
+  final dom.Element? byline = document.querySelector('h3.byline.heading');
+  final dom.Element? authorAnchor =
+      byline?.querySelector('a[rel="author"]') ??
+      byline?.querySelector('a[href^="/users/"]');
+  if (authorAnchor != null) {
+    author = _ao3Clean(authorAnchor.text);
+    final String href = authorAnchor.attributes['href'] ?? '';
+    if (href.isNotEmpty) {
+      authorUrl = href.startsWith('http')
+          ? href
+          : 'https://archiveofourown.org$href';
+    }
+  } else if (byline != null) {
+    author = _ao3Clean(byline.text);
+  }
+
+  final dom.Element? meta = document.querySelector('dl.work.meta.group');
+  String metaText(String kind) =>
+      _ao3Clean(meta?.querySelector('dd.$kind')?.text ?? '');
+  final (String rating, int ratingValue) = ao3Rating(metaText('rating'));
+  final List<String> labels = [
+    ..._ao3TagLabels(meta?.querySelector('dd.warning')),
+    ..._ao3TagLabels(meta?.querySelector('dd.category')),
+    ..._ao3TagLabels(meta?.querySelector('dd.fandom')),
+    ..._ao3TagLabels(meta?.querySelector('dd.relationship')),
+    ..._ao3TagLabels(meta?.querySelector('dd.character')),
+    ..._ao3TagLabels(meta?.querySelector('dd.freeform')),
+    if (metaText('language').isNotEmpty) metaText('language'),
+  ];
+
+  final String synopsis = _ao3Clean(
+    document.querySelector('div.summary.module blockquote')?.text ?? '',
+  );
+
+  int words = 0;
+  String chaptersStat = '';
+  final dom.Element? stats = meta?.querySelector('dl.stats');
+  if (stats != null) {
+    for (final dom.Element dt in stats.querySelectorAll('dt')) {
+      final String dd = _ao3Clean(dt.nextElementSibling?.text ?? '');
+      switch (_ao3Clean(dt.text).toLowerCase()) {
+        case 'words:':
+          words = int.tryParse(dd.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+        case 'chapters:':
+          chaptersStat = dd;
+      }
+    }
+  }
+  final RegExpMatch? count = RegExp(
+    r'^(\d+)\s*/\s*(\d+|\?)$',
+  ).firstMatch(chaptersStat);
+  final bool complete =
+      count != null &&
+      count.group(2) != '?' &&
+      count.group(1) == count.group(2);
+
+  // Chapters: multi-chapter works wrap each chapter in
+  // `div.chapter` with its own title link; a one-shot is a
+  // bare `.userstuff.module` under `#chapters`.
+  final List<FanficChapterMeta> chapters = [];
+  final dom.Element? chaptersRoot = document.querySelector('#chapters');
+  if (chaptersRoot != null) {
+    final List<dom.Element> wrappers = chaptersRoot.querySelectorAll(
+      'div.chapter',
+    );
+    if (wrappers.isEmpty) {
+      final dom.Element? body = chaptersRoot.querySelector('.userstuff.module');
+      if (body != null && body.text.trim().isNotEmpty) {
+        final List<JournalBlock> blocks = fanficBlocksFromHtml(
+          body.outerHtml,
+          baseUrl: 'https://archiveofourown.org',
+        );
+        chapters.add(
+          FanficChapterMeta(
+            externalId: id,
+            title: title,
+            words: _wordCountOfBlocks(blocks),
+            link: ao3WorkUrl(id),
+            blocks: blocks,
+          ),
+        );
+      }
+    } else {
+      for (int i = 0; i < wrappers.length; i++) {
+        final dom.Element wrapper = wrappers[i];
+        final dom.Element? titleAnchor = wrapper.querySelector(
+          'h3.title a[href*="/chapters/"]',
+        );
+        final String href = titleAnchor?.attributes['href'] ?? '';
+        final String chapterId =
+            RegExp(r'/chapters/(\d+)').firstMatch(href)?.group(1) ?? '${i + 1}';
+        String chapterTitle = _ao3Clean(titleAnchor?.text ?? '');
+        // "Chapter 2: The Title" / bare "Chapter 2".
+        chapterTitle = chapterTitle
+            .replaceAll(RegExp(r'^Chapter\s+\d+\s*:\s*'), '')
+            .trim();
+        if (chapterTitle.isEmpty) chapterTitle = 'Chapter ${i + 1}';
+        final dom.Element? body = wrapper.querySelector('.userstuff.module');
+        final List<JournalBlock> blocks =
+            body == null || body.text.trim().isEmpty
+            ? const []
+            : fanficBlocksFromHtml(
+                body.outerHtml,
+                baseUrl: 'https://archiveofourown.org',
+              );
+        chapters.add(
+          FanficChapterMeta(
+            externalId: '$id#$chapterId',
+            title: chapterTitle,
+            words: _wordCountOfBlocks(blocks),
+            link: ao3ChapterUrl(id, chapterId),
+            blocks: blocks,
+          ),
+        );
+      }
+    }
+  }
+  if (chapters.isEmpty) {
+    chapters.add(
+      FanficChapterMeta(externalId: id, title: title, link: ao3WorkUrl(id)),
+    );
+  }
+
+  return FanficStory(
+    externalId: id,
+    title: title,
+    author: author,
+    authorUrl: authorUrl,
+    source: ao3Source,
+    sourceUrl: ao3WorkUrl(id),
+    rating: rating,
+    ratingValue: ratingValue,
+    status: complete ? 'Complete' : 'Incomplete',
+    synopsis: cleanImportedDescription(synopsis),
+    description: cleanImportedDescription(synopsis),
+    wordCount: words,
+    tags: normalizeFanficTags(labels),
+    chapters: chapters,
+    contentNote: chapters.any((chapter) => chapter.hasText)
+        ? null
+        : 'Archive of Our Own did not serve chapter text '
+              '(adult interstitial or locked work); chapters '
+              'import as metadata + link. Update retries.',
+  );
+}
+
+/// True when [html] is an AO3 works-search page (results or
+/// an honest zero), never a challenge/shell page.
+bool ao3SearchPageLooksValid(String html) =>
+    html.contains('work blurb') ||
+    RegExp(r'\d[\d,]*\s+Works?\s+(?:in|found)').hasMatch(html) ||
+    html.contains('No works found');
+
+/// AO3 works-search blurbs → fanfic search results.
+/// Rating/warnings/fandom/relationship/character/freeform
+/// tags ride along, so the hard prohibited filter (§85)
+/// sees the Underage warning before anything paints.
+List<FanficSearchResult> ao3SearchResultsFromHtml(String html) {
+  final dom.Document document = html_parser.parse(html);
+  final List<FanficSearchResult> results = [];
+  for (final dom.Element blurb in document.querySelectorAll('li.work.blurb')) {
+    final String blurbId = blurb.id;
+    final String? id = RegExp(r'^work_(\d+)$').firstMatch(blurbId)?.group(1);
+    if (id == null) continue;
+    final dom.Element? heading = blurb.querySelector('h4.heading');
+    final dom.Element? titleAnchor = heading?.querySelector(
+      'a[href^="/works/"]',
+    );
+    final String title = _ao3Clean(titleAnchor?.text ?? '');
+    if (title.isEmpty) continue;
+    final dom.Element? authorAnchor = heading?.querySelector('a[rel="author"]');
+    final String ratingLabel =
+        blurb.querySelector('span.rating')?.attributes['title'] ?? '';
+    final (String rating, int ratingValue) = ao3Rating(ratingLabel);
+    final List<String> labels = [
+      if (ratingLabel.isNotEmpty) ratingLabel,
+      ..._ao3TagLabels(blurb.querySelector('ul.tags')),
+    ];
+    int words = 0;
+    String chaptersStat = '';
+    final dom.Element? stats = blurb.querySelector('dl.stats');
+    if (stats != null) {
+      words =
+          int.tryParse(
+            _ao3Clean(
+              stats.querySelector('dd.words')?.text ?? '',
+            ).replaceAll(RegExp(r'[^0-9]'), ''),
+          ) ??
+          0;
+      chaptersStat = _ao3Clean(stats.querySelector('dd.chapters')?.text ?? '');
+    }
+    final RegExpMatch? count = RegExp(
+      r'^(\d+)\s*/\s*(\d+|\?)$',
+    ).firstMatch(chaptersStat);
+    results.add(
+      FanficSearchResult(
+        source: ao3Source,
+        externalId: id,
+        url: ao3WorkUrl(id),
+        title: title,
+        author: _ao3Clean(authorAnchor?.text ?? ''),
+        rating: rating,
+        nsfw: ratingValue >= 2,
+        wordCount: words,
+        status:
+            count != null &&
+                count.group(2) != '?' &&
+                count.group(1) == count.group(2)
+            ? 'Complete'
+            : 'Incomplete',
+        synopsis: _ao3Clean(
+          blurb.querySelector('blockquote.summary')?.text ?? '',
+        ),
+        tags: normalizeFanficTags(labels),
+      ),
+    );
+  }
+  return results;
+}
+
+/// Whether an AO3 search page links a next page.
+bool ao3SearchHasNextPage(String html) =>
+    html_parser.parse(html).querySelector('ol.pagination li.next a') != null;
+
 /// The Pixiv novel id in [input] (`/novel/show.php?id=<id>`
 /// or `/novel/<id>`), or null.
 String? parsePixivNovelId(String input) {
@@ -1370,6 +1926,8 @@ bool isFanficImportInput(String input) =>
     parseFurAffinitySubmissionId(input) != null ||
     parseWildDreamArticleId(input) != null ||
     parseWattpadStoryId(input) != null ||
+    parseFanFictionNetStoryId(input) != null ||
+    parseAo3WorkId(input) != null ||
     parseMlpFictionsStoryUrl(input) != null ||
     parseFurrySearchEngineStoryId(input) != null ||
     parseFListThreadId(input) != null ||
@@ -2203,12 +2761,18 @@ class FanficClient {
     if (wildDreamId != null) return _fetchWildDream(wildDreamId);
     final String? wattpadId = parseWattpadStoryId(input);
     if (wattpadId != null) return _fetchWattpad(wattpadId);
+    final String? fanFictionNetId = parseFanFictionNetStoryId(input);
+    if (fanFictionNetId != null) {
+      return _fetchFanFictionNet(fanFictionNetId);
+    }
+    final String? ao3Id = parseAo3WorkId(input);
+    if (ao3Id != null) return _fetchAo3(ao3Id);
     final String? pixivNovelId = parsePixivNovelId(input);
     if (pixivNovelId != null) return _fetchPixivNovel(pixivNovelId);
     final int? id = parseFimfictionStoryId(input);
     if (id == null) {
       throw const FanficException(
-        'Paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, Pixiv novel, MLP '
+        'Paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, Pixiv novel, MLP '
         'Fictions, Furry Search Engine or F-List group thread URL.',
       );
     }
@@ -2233,6 +2797,8 @@ class FanficClient {
       furAffinitySource => _fetchFurAffinity(externalId.split('#').first),
       wildDreamSource => _fetchWildDream(externalId.split('#').first),
       wattpadSource => _fetchWattpad(externalId.split('#').first),
+      fanFictionNetSource => _fetchFanFictionNet(externalId.split('#').first),
+      ao3Source => _fetchAo3(externalId.split('#').first),
       fListSource => _fetchFListThread(externalId.split('#').first),
       pixivSource => _fetchPixivNovel(externalId.split('#').first),
       _ => fetchStory(externalId),
@@ -2441,6 +3007,114 @@ class FanficClient {
           : 'Wattpad did not serve chapter text (paywalled '
                 'or refused); chapters import as metadata + link.',
     );
+    return story;
+  }
+
+  /// FanFiction.net link import/update only (§215): chapter
+  /// 1 from the mobile site names the story and its chapter
+  /// list; the rest follow sequentially, one page at a time.
+  /// A chapter the site refuses (Cloudflare wall on both the
+  /// plain read and the WebView reader) stops the walk —
+  /// it and the ones after it import as metadata + link,
+  /// never as invented text, and Update can retry later.
+  Future<FanficStory> _fetchFanFictionNet(String id) async {
+    final String? firstHtml = await _fetchHtml(fanFictionNetChapterUrl(id, 1));
+    if (firstHtml == null) {
+      throw const FanficException(
+        'FanFiction.net did not answer (its bot check refused '
+        'both the plain read and the in-app browser). Try '
+        'again in a while; no FanFiction.net session is needed.',
+      );
+    }
+    FanficStory story = fanFictionNetStoryFromHtml(firstHtml, id: id);
+    // Hard rule (§85): a minor signal plus a sexual context
+    // (Mature rating or a sexual signal) never imports; safe
+    // stories with minor characters stay.
+    final bool minor =
+        story.tags.any(hasMinorSignal) ||
+        hasMinorSignal(story.title, prose: true) ||
+        hasMinorSignal(story.synopsis, prose: true);
+    final bool sexual =
+        story.ratingValue >= 2 ||
+        story.tags.any(hasSexualSignal) ||
+        hasSexualSignal(story.title) ||
+        hasSexualSignal(story.synopsis);
+    if (minor && sexual) {
+      throw const FanficException(
+        'That story is blocked by the hard prohibited-content '
+        'rule (sexual content involving minors).',
+      );
+    }
+    final List<FanficChapterMeta> chapters = [...story.chapters];
+    int missingFrom = 0;
+    for (int i = 0; i < chapters.length; i++) {
+      if (chapters[i].hasText) continue;
+      final String? html = await _fetchHtml(chapters[i].link);
+      final List<JournalBlock> blocks = html == null
+          ? const []
+          : fanFictionNetChapterBlocksFromHtml(html);
+      if (blocks.isEmpty) {
+        missingFrom = i + 1;
+        break;
+      }
+      chapters[i] = chapters[i].copyWith(
+        words: _wordCountOfBlocks(blocks),
+        blocks: blocks,
+      );
+    }
+    return story.copyWith(
+      chapters: chapters,
+      contentNote: missingFrom == 0
+          ? null
+          : 'FanFiction.net did not serve chapter $missingFrom'
+                '${missingFrom < chapters.length ? ' onward' : ''} '
+                '(bot check or removed); those chapters import '
+                'as metadata + link. Update retries them.',
+    );
+  }
+
+  /// AO3 work by id (§216): one guest `view_full_work`
+  /// read carries metadata and every chapter. The hard
+  /// prohibited rule runs before anything is stored; a
+  /// locked work (registered users only) is an honest
+  /// error, never a session prompt.
+  Future<FanficStory> _fetchAo3(String id) async {
+    final String? html = await _fetchHtml(
+      '${ao3WorkUrl(id)}?view_full_work=true&view_adult=true',
+    );
+    if (html == null) {
+      throw const FanficException(
+        'Archive of Our Own did not answer (bot check or '
+        'connection). Try again in a while; no AO3 session '
+        'is needed for public works.',
+      );
+    }
+    if (html.contains('This work is only available to registered users') ||
+        html.contains('Log in to view')) {
+      throw const FanficException(
+        'That Archive of Our Own work is locked to '
+        'registered users. FluffyHoof reads AO3 as guest '
+        'only, so it cannot import it.',
+      );
+    }
+    final FanficStory story = ao3StoryFromHtml(html, id: id);
+    final bool minor =
+        story.tags.contains('underage') ||
+        story.tags.any(hasMinorSignal) ||
+        hasMinorSignal(story.title, prose: true) ||
+        hasMinorSignal(story.synopsis, prose: true);
+    final bool sexual =
+        story.tags.contains('underage') ||
+        story.ratingValue >= 2 ||
+        story.tags.any(hasSexualSignal) ||
+        hasSexualSignal(story.title) ||
+        hasSexualSignal(story.synopsis);
+    if (minor && sexual) {
+      throw const FanficException(
+        'That work is blocked by the hard prohibited-content '
+        'rule (sexual content involving minors).',
+      );
+    }
     return story;
   }
 
@@ -3138,6 +3812,7 @@ class FanficClient {
       wildDreamSource,
       furrySearchEngineSource,
       mlpFictionsSource,
+      ao3Source,
     },
     int page = 1,
   }) async {
@@ -3190,6 +3865,7 @@ class FanficClient {
       () => _searchFurrySearchEngine(forSource(furrySearchEngineSource), page),
     );
     await run(mlpFictionsSource, () => _searchMlpFictions(text, page));
+    await run(ao3Source, () => _searchAo3(forSource(ao3Source), page));
     results.removeWhere(fanficResultIsProhibited);
     // FSE and SoFurry can return the same submission: keep
     // the SoFurry result (cover/rating) and drop the dupe.
@@ -3203,6 +3879,33 @@ class FanficClient {
           soFurryIds.contains(result.externalId),
     );
     return FanficSearchPage(results: results, errors: errors, hasMore: hasMore);
+  }
+
+  /// AO3 works search (§216): the site's own guest
+  /// `work_search[query]`, 20 blurbs per page, `page=N`
+  /// pagination. An unrecognised page is a legible error,
+  /// never an honest-looking empty.
+  Future<({List<FanficSearchResult> results, bool hasMore})> _searchAo3(
+    String query,
+    int page,
+  ) async {
+    final String url =
+        'https://archiveofourown.org/works/search'
+        '?work_search%5Bquery%5D=${Uri.encodeQueryComponent(query)}'
+        '&page=$page';
+    final String? html = await _fetchHtml(url);
+    if (html == null || !ao3SearchPageLooksValid(html)) {
+      throw const FanficException(
+        'Archive of Our Own search did not answer with '
+        'results (bot check may refuse the app transport). '
+        'Import by work link still works; no AO3 session '
+        'is needed for that.',
+      );
+    }
+    return (
+      results: ao3SearchResultsFromHtml(html),
+      hasMore: ao3SearchHasNextPage(html),
+    );
   }
 
   Future<({List<FanficSearchResult> results, bool hasMore})> _searchFimfiction(
@@ -4319,6 +5022,8 @@ CharacterStory storyFromFanfic(FanficStory fanfic, {CharacterStory? existing}) {
     furAffinitySource,
     wildDreamSource,
     wattpadSource,
+    fanFictionNetSource,
+    ao3Source,
     'epub',
     'pdf',
     'mlpfictions',

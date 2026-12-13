@@ -1,14 +1,15 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/settings/settings.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/character.dart';
 import 'package:e1547/studio/data/contact.dart';
+import 'package:e1547/studio/data/feed_parser.dart';
 import 'package:e1547/studio/widget/contact_avatar.dart';
 import 'package:e1547/studio/widget/image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notified_preferences/notified_preferences.dart';
-import 'package:provider/provider.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -58,7 +59,7 @@ void main() {
           ),
         ),
       );
-      for (final String mode in ['Viewer', 'Feeds', 'Characters', 'Creator']) {
+      for (final String mode in ['Gallery', 'Feeds', 'Fiction', 'Creator']) {
         expect(find.text('Import source — $mode'), findsOneWidget);
       }
       // The custom-host switch lives in Sources; Dev Tools
@@ -66,9 +67,96 @@ void main() {
       expect(find.byType(Switch), findsNothing);
       expect(find.textContaining('Enable custom hosts'), findsOneWidget);
 
+      await tester.ensureVisible(find.text('Import source — Feeds'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Import source — Feeds'));
-      await tester.tap(find.text('Import source — Characters'));
+      await tester.ensureVisible(find.text('Import source — Fiction'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Import source — Fiction'));
       expect(tapped, ['feeds', 'characters']);
+    });
+
+    test('host checker reports adapter, sign-in and link kind', () {
+      final List<String> known = devToolsHostReport(
+        'https://ych.art/auction/123',
+        es: false,
+      );
+      expect(known.join('\n'), contains('YCH.art already has one'));
+      expect(known.join('\n'), contains('Website session (optional)'));
+      expect(known.join('\n'), contains('recognized as post'));
+
+      final List<String> unknown = devToolsHostReport(
+        'http://example.com/post/1',
+        es: true,
+      );
+      expect(unknown.join('\n'), contains('todavía no hay'));
+      expect(unknown.join('\n'), contains('requieren https'));
+      expect(unknown.join('\n'), contains('no se reconoce'));
+    });
+
+    test('adapter template lists the fields to gather', () {
+      final String template = devToolsAdapterTemplate(es: false);
+      for (final String field in [
+        'Exact host',
+        'Site terms',
+        'Sign-in',
+        'Browse/home URL',
+        'Pagination',
+        'Test fixtures',
+      ]) {
+        expect(template, contains(field));
+      }
+    });
+
+    test('feed and HTML tester reports use the real parsers', () {
+      final FeedParseResult feed = parseFeed(
+        '<?xml version="1.0"?> <rss version="2.0"> <channel>'
+        ' <title>Example</title> <item> <title>Post</title>'
+        ' <link>https://example.com/post/1</link>'
+        ' <pubDate>Sat, 12 Dec 2026 12:00:00 +0000</pubDate>'
+        ' <category>furry</category></item></channel></rss>',
+        feedUrl: 'https://example.com/feed.xml',
+      );
+      final String feedReport = devToolsFeedReport(feed, es: false).join('\n');
+      expect(feedReport, contains('Example — 1 items'));
+      expect(feedReport, contains('Tags: furry'));
+
+      final CustomHostSource ych = customHostGallerySources.firstWhere(
+        (source) => source.host == 'ych.art',
+      );
+      final String htmlReport = devToolsHtmlReport(
+        ych,
+        '<html> <head> <meta property="og:title" content="Art">'
+        ' <meta property="og:image"  '
+        ' content="https://ych.art/art.jpg"></head><body>'
+        ' <a href="/auction/123"><img src="/thumb.jpg"></a>'
+        ' </body> </html>',
+        pageUrl: 'https://ych.art/auction/123',
+        es: false,
+      ).join('\n');
+      expect(htmlReport, contains('Listing parser: 1 cards'));
+      expect(htmlReport, contains('Detail parser:'));
+    });
+
+    testWidgets('guide sections expand with requirements', (tester) async {
+      final Settings settings = await settingsWith({});
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListView(children: [DevToolsSettings(settings: settings)]),
+          ),
+        ),
+      );
+      expect(find.text('Check a host or link'), findsOneWidget);
+      expect(find.text('Make your pages importable by link'), findsOneWidget);
+      expect(find.text('Experiment with the app'), findsOneWidget);
+      expect(find.text('Test a feed URL'), findsOneWidget);
+      expect(find.text('HTML tester source'), findsOneWidget);
+      expect(find.text('Copy adapter spec template'), findsOneWidget);
+      await tester.tap(find.text('Gallery adapter'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Registry entry'), findsOneWidget);
+      expect(find.textContaining('Session proof'), findsOneWidget);
     });
 
     testWidgets('Spanish strings follow the language setting', (tester) async {
@@ -80,8 +168,8 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Importar fuente — Viewer'), findsOneWidget);
-      expect(find.text('Import source — Viewer'), findsNothing);
+      expect(find.text('Importar fuente — Gallery'), findsOneWidget);
+      expect(find.text('Import source — Gallery'), findsNothing);
     });
   });
 

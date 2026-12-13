@@ -111,6 +111,9 @@ void main() {
     expect(find.text('More sources'), findsOneWidget);
     expect(find.text('YouTube channel'), findsOneWidget);
     expect(find.text('SoundCloud user'), findsOneWidget);
+    await tester.ensureVisible(find.text('Pinterest board / profile'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pinterest board / profile'), findsOneWidget);
     // No form sits at the bottom: the custom source is the
     // last card and only expands when chosen.
     expect(find.text('Add a custom feed'), findsOneWidget);
@@ -307,6 +310,41 @@ void main() {
     );
     expect((await repository.all()), isEmpty);
   });
+  testWidgets('Pinterest card converts a board link to its .rss (§206)', (
+    tester,
+  ) async {
+    await resetFeeds();
+    final FeedClient client = clientByUrl({
+      'https://www.pinterest.com/okami/furry-art.rss': loadXml(
+        'rss-flayrah.xml',
+      ),
+    });
+    await tester.pumpWidget(wrap(FeedsManagePage(client: client)));
+    await tester.pumpAndSettle();
+    await openAddDialog(tester);
+
+    await tester.ensureVisible(find.text('Pinterest board / profile'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pinterest board / profile'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Public boards only'), findsOneWidget);
+    final Finder input = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField &&
+          widget.decoration?.labelText == 'Board or profile link',
+    );
+    await tester.enterText(input, 'https://www.pinterest.com/okami/furry-art/');
+    await tester.ensureVisible(find.text('Add'));
+    await tester.tap(find.text('Add'));
+    await pumpUntil(
+      tester,
+      () async => (await repository.all()).any(
+        (feed) => feed.url == 'https://www.pinterest.com/okami/furry-art.rss',
+      ),
+    );
+    expect((await repository.all()).single.category, FeedCategory.general);
+  });
+
   testWidgets('custom feed expands at the end with URL, NSFW and category', (
     tester,
   ) async {

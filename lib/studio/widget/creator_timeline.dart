@@ -85,6 +85,29 @@ class _CreatorTimelinePageState extends State<CreatorTimelinePage> {
   }
 
   Future<void> _toggleTask(StudioTask task, bool done) async {
+    // §217: linked tasks finish only when the work is Published.
+    if (!task.isEvent && task.linkedWorkId != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'This task follows its linked request/project: it '
+            'is finished only when that work is Published',
+          ),
+        ),
+      );
+      return;
+    }
+    // §203: unchecked activities block finishing.
+    if (done && !task.canFinish) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Check every activity before marking this task finished',
+          ),
+        ),
+      );
+      return;
+    }
     await _repository.setTaskDone(task, done);
     _refresh();
   }
@@ -165,10 +188,7 @@ class _CreatorTimelinePageState extends State<CreatorTimelinePage> {
                   )
                 else
                   for (final StudioActivity entry in data.activity)
-                    StudioActivityTile(
-                      entry: entry,
-                      onTap: () => openStudioActivitySection(context, entry),
-                    ),
+                    StudioActivityTile(entry: entry),
               ],
             );
           },
@@ -339,10 +359,7 @@ class _CharactersTimelinePageState extends State<CharactersTimelinePage> {
                 ),
                 const SizedBox(height: 8),
                 for (final StudioActivity entry in entries)
-                  StudioActivityTile(
-                    entry: entry,
-                    onTap: () => openStudioActivitySection(context, entry),
-                  ),
+                  StudioActivityTile(entry: entry),
               ],
             );
           },

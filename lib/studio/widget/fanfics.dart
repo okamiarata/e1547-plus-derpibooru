@@ -149,7 +149,7 @@ class _FanficImportFormState extends State<FanficImportForm> {
           controller: _controller,
           decoration: const InputDecoration(
             labelText:
-                'Fanfic story URL (Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, MLP Fictions, FSE)',
+                'Fanfic story URL (Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions, FSE)',
             hintText: 'https://sofurry.com/s/…',
             border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.link),
@@ -500,7 +500,7 @@ class _FanficsTabState extends State<FanficsTab> {
       children: [
         const Text(
           'Search fanfics by title, author or tag, or paste a Fimfiction, '
-          'DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, MLP Fictions or Furry Search '
+          'DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions or Furry Search '
           'Engine link. Chapter text and tags '
           'import when the source serves them; DeviantArt and '
           'SoFurry reuse your saved Gallery session.',
@@ -853,6 +853,8 @@ String _sourceForUrl(String url) {
   if (host.contains('sofurry')) return soFurrySource;
   if (host.contains('furaffinity')) return furAffinitySource;
   if (host.contains('wattpad')) return wattpadSource;
+  if (host.contains('fanfiction.net')) return fanFictionNetSource;
+  if (host.contains('archiveofourown')) return ao3Source;
   if (host.contains('wilddream') || host.contains('zjuapa')) {
     return wildDreamSource;
   }
@@ -985,6 +987,7 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
           wildDreamSource,
           furrySearchEngineSource,
           mlpFictionsSource,
+          ao3Source,
         }
       : {_sourceFilter!};
 
@@ -1154,6 +1157,7 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
               wildDreamSource,
               furrySearchEngineSource,
               mlpFictionsSource,
+              ao3Source,
             ])
               (
                 value: source,

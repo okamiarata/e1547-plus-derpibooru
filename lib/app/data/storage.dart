@@ -830,6 +830,48 @@ CREATE INDEX IF NOT EXISTS studio_attachments_owner
   ON studio_attachments_table (owner_kind, owner_id);
 ''';
 
+/// §188–§189 (schema v43, Okami 2026-12-12): event attendees
+/// (attendees JSON on studio_tasks_table, guarded ALTER in
+/// _applyAttendeesPlaylist) and Playlist — folders that act
+/// as playlists plus their song/video items (Gallery posts,
+/// local files, imported links).
+const String playlistV43Sql = '''
+CREATE TABLE IF NOT EXISTS studio_playlists_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+  parent_id INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS studio_playlist_items_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, folder_id INTEGER,
+  title TEXT NOT NULL, media_kind TEXT NOT NULL DEFAULT 'audio',
+  source_kind TEXT NOT NULL DEFAULT 'gallery',
+  artist TEXT NOT NULL DEFAULT '', source_host TEXT NOT NULL DEFAULT '',
+  source_post_id INTEGER, url TEXT NOT NULL DEFAULT '',
+  file_path TEXT NOT NULL DEFAULT '',
+  thumbnail_url TEXT NOT NULL DEFAULT '',
+  nsfw INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS studio_playlist_items_folder
+  ON studio_playlist_items_table (folder_id);
+''';
+
+/// §202–§203 (schema v48, Okami 2026-12-12): purchase
+/// history (ranking + note) for Wishlist, Materials and
+/// Services, and task Activities (checklist JSON on
+/// studio_tasks_table, guarded ALTER in
+/// [_applyPurchaseHistoryActivities]).
+const String purchaseHistoryV48Sql = '''
+CREATE TABLE IF NOT EXISTS studio_purchase_history_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT '', source_kind TEXT NOT NULL DEFAULT '',
+  source_id INTEGER, name TEXT NOT NULL,
+  provider TEXT NOT NULL DEFAULT '', price REAL NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'MXN',
+  rating INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '',
+  purchased_at TEXT NOT NULL, created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS studio_purchase_history_scope
+  ON studio_purchase_history_table (scope, purchased_at);
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -848,7 +890,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 40;
+  int get schemaVersion => 49;
 
   Future<void> _applyTask11() async {
     await customStatement(task11V38Sql);
@@ -871,6 +913,217 @@ class AppDatabase extends $AppDatabase {
           'ALTER TABLE studio_tasks_table ADD COLUMN ${e.key} ${e.value}',
         );
       }
+    }
+  }
+
+  /// §185 (schema v41): event type on studio_tasks_table.
+  /// Guarded ALTERs, like task 11.
+  Future<void> _applyEventType() async {
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_tasks_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    final Set<String> names = {
+      for (final QueryRow r in columns) r.read<String>('name'),
+    };
+    const Map<String, String> additions = {
+      'event_type': "TEXT NOT NULL DEFAULT ''",
+      'event_type_custom': "TEXT NOT NULL DEFAULT ''",
+      'notification_sound_path': "TEXT NOT NULL DEFAULT ''",
+    };
+    for (final MapEntry<String, String> e in additions.entries) {
+      if (!names.contains(e.key)) {
+        await customStatement(
+          'ALTER TABLE studio_tasks_table ADD COLUMN ${e.key} ${e.value}',
+        );
+      }
+    }
+  }
+
+  /// §187 (schema v42): hover cover + linked app elements
+  /// on studio_tasks_table. Guarded ALTERs, like §185.
+  Future<void> _applyTaskCoverLinks() async {
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_tasks_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    final Set<String> names = {
+      for (final QueryRow r in columns) r.read<String>('name'),
+    };
+    const Map<String, String> additions = {
+      'cover': "TEXT NOT NULL DEFAULT ''",
+      'linked_items': "TEXT NOT NULL DEFAULT '[]'",
+    };
+    for (final MapEntry<String, String> e in additions.entries) {
+      if (!names.contains(e.key)) {
+        await customStatement(
+          'ALTER TABLE studio_tasks_table ADD COLUMN '
+          '${e.key} ${e.value}',
+        );
+      }
+    }
+  }
+
+  /// §195 (schema v44): Wishlist/Services product images and
+  /// service examples (NoteImage JSON lists). Guarded ALTERs.
+  Future<void> _applyServiceImages() async {
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_services_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    final Set<String> names = {
+      for (final QueryRow r in columns) r.read<String>('name'),
+    };
+    for (final String column in ['images', 'examples']) {
+      if (!names.contains(column)) {
+        await customStatement(
+          'ALTER TABLE studio_services_table ADD COLUMN $column '
+          "TEXT NOT NULL DEFAULT '[]'",
+        );
+      }
+    }
+  }
+
+  /// §196 (schema v45): service type + free-text Other on
+  /// studio_services_table. Guarded ALTERs.
+  Future<void> _applyServiceType() async {
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_services_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    final Set<String> names = {
+      for (final QueryRow r in columns) r.read<String>('name'),
+    };
+    for (final String column in ['service_type', 'custom_service_type']) {
+      if (!names.contains(column)) {
+        await customStatement(
+          'ALTER TABLE studio_services_table ADD COLUMN $column '
+          "TEXT NOT NULL DEFAULT ''",
+        );
+      }
+    }
+  }
+
+  /// §199 (schema v46): For Me / Gift + gift contact on
+  /// studio_services_table. Guarded ALTERs.
+  Future<void> _applyServiceGift() async {
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_services_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    final Set<String> names = {
+      for (final QueryRow r in columns) r.read<String>('name'),
+    };
+    const Map<String, String> additions = {
+      'gift': 'INTEGER NOT NULL DEFAULT 0',
+      'gift_contact_id': 'INTEGER',
+      'gift_contact_name': "TEXT NOT NULL DEFAULT ''",
+    };
+    for (final MapEntry<String, String> e in additions.entries) {
+      if (!names.contains(e.key)) {
+        await customStatement(
+          'ALTER TABLE studio_services_table ADD COLUMN '
+          '${e.key} ${e.value}',
+        );
+      }
+    }
+  }
+
+  /// §201 (schema v47): Wishlist bought marking + Shop List
+  /// cart (list scope/open-closed, cart entry → wishlist
+  /// element). Guarded ALTERs.
+  Future<void> _applyWishlistShopList() async {
+    Future<void> add(String table, Map<String, String> additions) async {
+      final List<QueryRow> columns = await customSelect(
+        'PRAGMA table_info($table)',
+      ).get();
+      if (columns.isEmpty) return;
+      final Set<String> names = {
+        for (final QueryRow r in columns) r.read<String>('name'),
+      };
+      for (final MapEntry<String, String> e in additions.entries) {
+        if (!names.contains(e.key)) {
+          await customStatement(
+            'ALTER TABLE $table ADD COLUMN ${e.key} ${e.value}',
+          );
+        }
+      }
+    }
+
+    await add('studio_services_table', {
+      'bought': 'INTEGER NOT NULL DEFAULT 0',
+    });
+    await add('studio_shop_lists_table', {
+      'scope': "TEXT NOT NULL DEFAULT 'creator'",
+      'closed': 'INTEGER NOT NULL DEFAULT 0',
+    });
+    await add('studio_shop_list_items_table', {'service_id': 'INTEGER'});
+  }
+
+  /// §202–§203 (schema v48): purchase history table +
+  /// task Activities column. Guarded.
+  Future<void> _applyPurchaseHistoryActivities() async {
+    await customStatement(purchaseHistoryV48Sql);
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_tasks_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    if (!columns.any((row) => row.read<String>('name') == 'activities')) {
+      await customStatement(
+        'ALTER TABLE studio_tasks_table ADD COLUMN activities '
+        "TEXT NOT NULL DEFAULT '[]'",
+      );
+    }
+  }
+
+  /// §218 (schema v49): Missions / Quests scope on
+  /// studio_tasks_table. Guarded ALTER, like §185.
+  Future<void> _applyMissionScope() async {
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_tasks_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    if (!columns.any((row) => row.read<String>('name') == 'scope')) {
+      await customStatement(
+        'ALTER TABLE studio_tasks_table ADD COLUMN scope '
+        "TEXT NOT NULL DEFAULT 'tasks'",
+      );
+    }
+  }
+
+  /// §188–§192 (schema v43): attendees, Playlist tables and
+  /// Wishlist product type columns.
+  Future<void> _applyAttendeesPlaylist() async {
+    await customStatement(playlistV43Sql);
+    final List<QueryRow> serviceColumns = await customSelect(
+      'PRAGMA table_info(studio_services_table)',
+    ).get();
+    if (serviceColumns.isNotEmpty) {
+      final Set<String> names = {
+        for (final QueryRow r in serviceColumns) r.read<String>('name'),
+      };
+      for (final String column in [
+        'product_format',
+        'service_format',
+        'custom_period',
+      ]) {
+        if (!names.contains(column)) {
+          await customStatement(
+            'ALTER TABLE studio_services_table ADD COLUMN $column '
+            "TEXT NOT NULL DEFAULT ''",
+          );
+        }
+      }
+    }
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_tasks_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    if (!columns.any((row) => row.read<String>('name') == 'attendees')) {
+      await customStatement(
+        'ALTER TABLE studio_tasks_table ADD COLUMN attendees '
+        "TEXT NOT NULL DEFAULT '[]'",
+      );
     }
   }
 
@@ -956,6 +1209,15 @@ class AppDatabase extends $AppDatabase {
         await _applyTask11();
         await _applyTask6();
         await _applyTask7();
+        await _applyEventType();
+        await _applyTaskCoverLinks();
+        await _applyAttendeesPlaylist();
+        await _applyServiceImages();
+        await _applyServiceType();
+        await _applyServiceGift();
+        await _applyWishlistShopList();
+        await _applyPurchaseHistoryActivities();
+        await _applyMissionScope();
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -1126,6 +1388,33 @@ CREATE TABLE IF NOT EXISTS feeds (
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
         }
+      }
+      if (from < 49) {
+        await _applyMissionScope();
+      }
+      if (from < 48) {
+        await _applyPurchaseHistoryActivities();
+      }
+      if (from < 47) {
+        await _applyWishlistShopList();
+      }
+      if (from < 46) {
+        await _applyServiceGift();
+      }
+      if (from < 45) {
+        await _applyServiceType();
+      }
+      if (from < 44) {
+        await _applyServiceImages();
+      }
+      if (from < 43) {
+        await _applyAttendeesPlaylist();
+      }
+      if (from < 42) {
+        await _applyTaskCoverLinks();
+      }
+      if (from < 41) {
+        await _applyEventType();
       }
       if (from < 39) {
         await _applyTask6();

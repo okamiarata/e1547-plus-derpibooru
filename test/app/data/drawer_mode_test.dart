@@ -103,9 +103,9 @@ void main() {
       // Viewer is the default mode: filled glyph, colored with the
       // theme primary on a tint of it — one active color for all
       // modes, not a color per mode.
-      expect(glyph(tester, 'Viewer'), Icons.image);
-      expect(foreground(tester, 'Viewer'), primary);
-      expect(background(tester, 'Viewer'), primary.withValues(alpha: 0.16));
+      expect(glyph(tester, 'Gallery'), Icons.image);
+      expect(foreground(tester, 'Gallery'), primary);
+      expect(background(tester, 'Gallery'), primary.withValues(alpha: 0.16));
     });
 
     testWidgets('inactive modes are outlined in onSurfaceVariant', (
@@ -115,7 +115,7 @@ void main() {
 
       for (final (String tooltip, IconData outlined) in [
         ('Creator', Icons.brush_outlined),
-        ('Characters', Icons.pets_outlined),
+        ('Fiction', Icons.pets_outlined),
         ('Feeds', Icons.rss_feed_outlined),
       ]) {
         expect(glyph(tester, tooltip), outlined);
@@ -135,8 +135,8 @@ void main() {
       expect(settings.drawerMode.value, DrawerMode.feeds);
       expect(glyph(tester, 'Feeds'), Icons.rss_feed);
       expect(foreground(tester, 'Feeds'), primary);
-      expect(glyph(tester, 'Viewer'), Icons.image_outlined);
-      expect(foreground(tester, 'Viewer'), onSurfaceVariant);
+      expect(glyph(tester, 'Gallery'), Icons.image_outlined);
+      expect(foreground(tester, 'Gallery'), onSurfaceVariant);
     });
   });
 }

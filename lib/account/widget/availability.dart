@@ -209,6 +209,10 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       scope.warn('Reddit did not answer the availability check');
     } on AnthroArtException catch (_) {
       scope.warn('anthro.art did not answer the availability check');
+    } on InkbunnyException catch (_) {
+      scope.warn('Inkbunny did not answer the availability check');
+    } on Rule34Exception catch (_) {
+      scope.warn('Rule34 did not answer the availability check');
     } on FursuitDbException catch (_) {
       scope.warn('db.fursuit.me did not answer the availability check');
     } on CustomHostException catch (_) {

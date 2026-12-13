@@ -1901,6 +1901,14 @@ class _AddWorkLinkDialogState extends State<_AddWorkLinkDialog> {
                               PublishedWorkKind.artwork => Icons.image,
                               PublishedWorkKind.fanArt => Icons.favorite,
                               PublishedWorkKind.ych => Icons.auto_awesome,
+                              PublishedWorkKind.musicVideo =>
+                                Icons.library_music,
+                              PublishedWorkKind.writing => Icons.menu_book,
+                              PublishedWorkKind.crafting => Icons.handyman,
+                              PublishedWorkKind.photography =>
+                                Icons.photo_camera,
+                              PublishedWorkKind.mixedMediaOthers =>
+                                Icons.category,
                               _ => customCategoryIconData(
                                 entry.kind.custom?.iconName,
                               ),

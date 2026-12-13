@@ -225,6 +225,9 @@ class E621LinkParser extends BranchLinkParser {
     const PixivLinkParser(),
     const RedditLinkParser(),
     const AnthroArtLinkParser(),
+    const InkbunnyLinkParser(),
+    const Rule34LinkParser(),
+    const EhentaiLinkParser(),
     const FursuitDbLinkParser(),
     const TailspaceLinkParser(),
     const FurPicLinkParser(),
@@ -457,6 +460,121 @@ class AnthroArtLinkParser extends LinkParser {
         type: LinkType.user,
         id: parsed.username,
         host: 'https://anthro.art',
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// Inkbunny links (`/s/<id>`, `/<username>`, pool/search/
+/// favorites): host-aware like anthro.art.
+class InkbunnyLinkParser extends LinkParser {
+  const InkbunnyLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final InkbunnyLink? parsed = parseInkbunnyLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'post' when parsed.postId != null => Link(
+        type: LinkType.post,
+        id: parsed.postId,
+        host: 'https://inkbunny.net',
+      ),
+      'user' when parsed.username != null => Link(
+        type: LinkType.user,
+        id: parsed.username,
+        host: 'https://inkbunny.net',
+      ),
+      'pool' when parsed.poolId != null => Link(
+        type: LinkType.pool,
+        id: parsed.poolId,
+        host: 'https://inkbunny.net',
+      ),
+      'search' => Link(
+        type: LinkType.post,
+        query: {'tags': parsed.searchText ?? ''},
+        host: 'https://inkbunny.net',
+      ),
+      'favorites' when parsed.favsUserId != null => Link(
+        type: LinkType.post,
+        query: {'tags': 'fav:${parsed.favsUserId}'},
+        host: 'https://inkbunny.net',
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// Rule34 links (`index.php?page=post&s=view&id=` / `s=list`).
+class Rule34LinkParser extends LinkParser {
+  const Rule34LinkParser();
+
+  @override
+  Link? parse(String link) {
+    final Rule34Link? parsed = parseRule34Link(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'post' when parsed.postId != null => Link(
+        type: LinkType.post,
+        id: parsed.postId,
+        host: 'https://rule34.xxx',
+      ),
+      'search' => Link(
+        type: LinkType.post,
+        query: {'tags': parsed.searchTags ?? ''},
+        host: 'https://rule34.xxx',
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// E-Hentai/ExHentai links (`/g/<gid>/<token>/`,
+/// `/s/<hash>/<gid>-<page>`, `/uploader/<name>`, search,
+/// popular, watched, favorites). Custom Host only.
+class EhentaiLinkParser extends LinkParser {
+  const EhentaiLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final EhentaiLink? parsed = parseEhentaiLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'gallery' when parsed.gid != null => Link(
+        type: LinkType.pool,
+        id: parsed.gid,
+        host: parsed.host,
+      ),
+      'page' when parsed.gid != null && parsed.page != null => Link(
+        type: LinkType.post,
+        id: ehentaiPagePostId(parsed.gid!, parsed.page!),
+        host: parsed.host,
+      ),
+      'user' when parsed.username != null => Link(
+        type: LinkType.user,
+        id: parsed.username,
+        host: parsed.host,
+      ),
+      'search' => Link(
+        type: LinkType.post,
+        query: {'tags': parsed.searchText ?? ''},
+        host: parsed.host,
+      ),
+      'popular' => Link(
+        type: LinkType.post,
+        query: const {'tags': 'popular:'},
+        host: parsed.host,
+      ),
+      'watched' => Link(
+        type: LinkType.post,
+        query: const {'tags': 'watched:'},
+        host: parsed.host,
+      ),
+      'favorites' => Link(
+        type: LinkType.post,
+        query: const {'tags': 'fav:'},
+        host: parsed.host,
       ),
       _ => null,
     };

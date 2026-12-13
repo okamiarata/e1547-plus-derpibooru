@@ -416,35 +416,40 @@ class UserInfo extends StatelessWidget {
             // uploader tag that lists their uploads.
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    TagListActions(
-                      tag: uploaderSearchTag(client.host, user.name),
-                      showComicsActions: false,
-                      profileMode: true,
+              // Wrap, not a horizontal scroll row: Subscribe,
+              // Save, Block and Send to Contacts must all be
+              // visible on the profile (FurAffinity showed
+              // none of them, Okami 2026-12-12), wrapping to
+              // the next line on narrow screens instead of
+              // scrolling out of sight.
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  TagListActions(
+                    tag: uploaderSearchTag(client.host, user.name),
+                    showComicsActions: false,
+                    profileMode: true,
+                  ),
+                  // Send this creator to Contacts with the
+                  // Artist category preselected (Okami
+                  // 2026-12-12), deduped by tag/profile.
+                  FilledButton.tonalIcon(
+                    onPressed: () => showSendCreatorToContacts(
+                      context,
+                      name: user.name,
+                      host: client.identity.host,
+                      profileUrl: isSoFurryHost(client.identity.host)
+                          ? soFurryUserUrl(user.name)
+                          : client.withHost(user.link),
+                      artistTag: uploaderSearchTag(client.host, user.name),
+                      avatarUrl: user.avatarUrl,
                     ),
-                    const SizedBox(width: 8),
-                    // Send this creator to Contacts with the
-                    // Artist category preselected (Okami
-                    // 2026-12-12), deduped by tag/profile.
-                    FilledButton.tonalIcon(
-                      onPressed: () => showSendCreatorToContacts(
-                        context,
-                        name: user.name,
-                        host: client.identity.host,
-                        profileUrl: isSoFurryHost(client.identity.host)
-                            ? soFurryUserUrl(user.name)
-                            : client.withHost(user.link),
-                        artistTag: uploaderSearchTag(client.host, user.name),
-                        avatarUrl: user.avatarUrl,
-                      ),
-                      icon: const Icon(Icons.person_add_alt),
-                      label: const Text('Send to Contacts'),
-                    ),
-                  ],
-                ),
+                    icon: const Icon(Icons.person_add_alt),
+                    label: const Text('Send to Contacts'),
+                  ),
+                ],
               ),
             ),
             if (user.about?.bio case final bio? when bio.isNotEmpty)

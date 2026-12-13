@@ -484,8 +484,8 @@ void main() {
 
     tearDown(() => sqlite.close());
 
-    test('schemaVersion is 30 and import stores every field', () async {
-      expect(sqlite.schemaVersion, 33);
+    test('schemaVersion is current and import stores every field', () async {
+      expect(sqlite.schemaVersion, 49);
       final FanficStory fanfic = parseFimfictionStoryJson(
         _payload(chapters: 2),
       );
@@ -763,6 +763,199 @@ void main() {
       expect(story.source, wattpadSource);
       expect(story.finished, isTrue);
       expect(story.chapters.single.externalId, '942191589');
+    });
+
+    test('FanFiction.net mobile link and page parse (§215)', () {
+      expect(
+        parseFanFictionNetStoryId(
+          'https://m.fanfiction.net/s/1234567/2/Some-Story',
+        ),
+        '1234567',
+      );
+      expect(
+        parseFanFictionNetStoryId('https://www.fanfiction.net/s/1234567/'),
+        '1234567',
+      );
+      expect(
+        parseFanFictionNetStoryId('https://fanfiction.net.evil.example/s/1/'),
+        isNull,
+      );
+      expect(
+        isFanficImportInput('https://m.fanfiction.net/s/1234567/1/'),
+        isTrue,
+      );
+      const String html =
+          '<html><head><title>Some Story, a Harry Potter fanfic '
+          '| FanFiction</title>'
+          '<meta property="og:description" '
+          'content="A summary here. Rated: Fiction M"></head><body>'
+          '<div id="pre_story_links"><a href="/book/">Books</a> '
+          '<a href="/book/Harry-Potter/">Harry Potter</a></div>'
+          '<div id="profile_top"><img src="//ff77.b-cdn.net/image/1/75/">'
+          '<b class="xcontrast_txt">Some Story</b> '
+          'By: <a href="/u/4242/SomeAuthor">SomeAuthor</a>'
+          '<div class="xcontrast_txt">A summary here.</div>'
+          '<span class="xcontrast_txt">Rated: Fiction M - English - '
+          'Romance/Drama - [Harry P., Hermione G.] - Chapters: 2 - '
+          'Words: 3,456 - Reviews: 7 - Published: 1/2/2020 - '
+          'Status: Complete - id: 1234567</span></div>'
+          '<select id="chap_select"><option value="1">1. Beginning</option>'
+          '<option value="2">2. The End</option></select>'
+          '<div id="storytext"><p>Chapter one text.</p>'
+          '<p>Second paragraph.</p></div>'
+          '</body></html>';
+      final FanficStory story = fanFictionNetStoryFromHtml(html, id: '1234567');
+      expect(story.source, fanFictionNetSource);
+      expect(fanficSourceLabel(story.source), 'FanFiction.net');
+      expect(story.title, 'Some Story');
+      expect(story.author, 'SomeAuthor');
+      expect(story.authorUrl, 'https://www.fanfiction.net/u/4242/SomeAuthor');
+      expect(story.rating, 'Mature');
+      expect(story.nsfw, isTrue);
+      expect(story.finished, isTrue);
+      expect(story.wordCount, 3456);
+      expect(story.synopsis, contains('A summary here.'));
+      expect(story.tags, containsAll(['harry_potter', 'romance', 'drama']));
+      expect(story.chapters.map((chapter) => chapter.title), [
+        'Beginning',
+        'The End',
+      ]);
+      expect(story.chapters.first.hasText, isTrue);
+      expect(
+        story.chapters.first.blocks.map((b) => b.text).join('\n'),
+        contains('Chapter one text.'),
+      );
+      expect(story.chapters.last.hasText, isFalse);
+      expect(fanFictionNetChapterBlocksFromHtml('Just a moment...'), isEmpty);
+    });
+
+    test('AO3 work link, page and search parse (§216)', () {
+      expect(
+        parseAo3WorkId('https://archiveofourown.org/works/12345678'),
+        '12345678',
+      );
+      expect(
+        parseAo3WorkId(
+          'https://archiveofourown.org/works/12345678/chapters/87654321',
+        ),
+        '12345678',
+      );
+      expect(
+        parseAo3WorkId('https://archiveofourown.org.evil.example/works/1'),
+        isNull,
+      );
+      expect(
+        isFanficImportInput('https://archiveofourown.org/works/12345678'),
+        isTrue,
+      );
+      const String html =
+          '<html><body>'
+          '<h2 class="title heading">Some Work</h2>'
+          '<h3 class="byline heading">'
+          '<a rel="author" href="/users/SomeAuthor/pseuds/SomeAuthor">'
+          'SomeAuthor</a></h3>'
+          '<dl class="work meta group">'
+          '<dd class="rating tags"><ul class="commas">'
+          '<li><a class="tag" href="/tags/Mature">Mature</a></li></ul></dd>'
+          '<dd class="warning tags"><ul class="commas">'
+          '<li><a class="tag">No Archive Warnings Apply</a></li></ul></dd>'
+          '<dd class="fandom tags"><ul class="commas">'
+          '<li><a class="tag">Harry Potter - J. K. Rowling</a></li></ul></dd>'
+          '<dd class="character tags"><ul class="commas">'
+          '<li><a class="tag">Harry Potter</a></li></ul></dd>'
+          '<dd class="freeform tags"><ul class="commas">'
+          '<li><a class="tag">Fluff</a></li></ul></dd>'
+          '<dd class="language">English</dd>'
+          '<dd class="stats"><dl class="stats">'
+          '<dt class="words">Words:</dt><dd class="words">3,456</dd>'
+          '<dt class="chapters">Chapters:</dt>'
+          '<dd class="chapters">2/2</dd></dl></dd></dl>'
+          '<div class="summary module"><h3>Summary:</h3>'
+          '<blockquote class="userstuff"><p>A summary here.</p>'
+          '</blockquote></div>'
+          '<div id="chapters">'
+          '<div class="chapter" id="chapter-1">'
+          '<h3 class="title"><a href="/works/12345678/chapters/111">'
+          'Chapter 1: Beginning</a></h3>'
+          '<div class="userstuff module" role="article">'
+          '<p>Chapter one text.</p></div></div>'
+          '<div class="chapter" id="chapter-2">'
+          '<h3 class="title"><a href="/works/12345678/chapters/222">'
+          'Chapter 2</a></h3>'
+          '<div class="userstuff module" role="article">'
+          '<p>Chapter two text.</p></div></div>'
+          '</div></body></html>';
+      final FanficStory story = ao3StoryFromHtml(html, id: '12345678');
+      expect(story.source, ao3Source);
+      expect(fanficSourceLabel(story.source), 'Archive of Our Own');
+      expect(story.title, 'Some Work');
+      expect(story.author, 'SomeAuthor');
+      expect(
+        story.authorUrl,
+        'https://archiveofourown.org/users/SomeAuthor/pseuds/SomeAuthor',
+      );
+      expect(story.rating, 'Mature');
+      expect(story.nsfw, isTrue);
+      expect(story.finished, isTrue);
+      expect(story.wordCount, 3456);
+      expect(story.synopsis, contains('A summary here.'));
+      expect(story.tags, containsAll(['fluff', 'harry_potter', 'english']));
+      expect(story.chapters.map((chapter) => chapter.title), [
+        'Beginning',
+        'Chapter 2',
+      ]);
+      expect(story.chapters.map((chapter) => chapter.externalId), [
+        '12345678#111',
+        '12345678#222',
+      ]);
+      expect(story.chapters.first.hasText, isTrue);
+      expect(
+        story.chapters.last.blocks.map((b) => b.text).join('\n'),
+        contains('Chapter two text.'),
+      );
+
+      const String searchHtml =
+          '<html><body><h3 class="heading">1 - 2 of 2 Works in '
+          'Harry Potter</h3><ol class="work index group">'
+          '<li id="work_12345678" class="work blurb group">'
+          '<div class="header module"><h4 class="heading">'
+          '<a href="/works/12345678">Some Work</a> by '
+          '<a rel="author" href="/users/SomeAuthor">SomeAuthor</a></h4>'
+          '<span class="rating-mature rating" title="Mature"></span></div>'
+          '<ul class="tags commas">'
+          '<li class="warnings"><a class="tag">Underage</a></li>'
+          '<li class="freeforms"><a class="tag">Fluff</a></li></ul>'
+          '<blockquote class="userstuff summary"><p>Summary.</p>'
+          '</blockquote>'
+          '<dl class="stats"><dd class="words">3,456</dd>'
+          '<dd class="chapters"><a href="/works/12345678/chapters/111">2</a>'
+          '/2</dd></dl></li>'
+          '<li id="work_999" class="work blurb group">'
+          '<h4 class="heading"><a href="/works/999">Safe Work</a> by '
+          '<a rel="author" href="/users/Other">Other</a></h4>'
+          '<span class="rating-general-audience rating" '
+          'title="General Audiences"></span>'
+          '<ul class="tags commas">'
+          '<li class="freeforms"><a class="tag">Fluff</a></li></ul>'
+          '<dl class="stats"><dd class="words">100</dd>'
+          '<dd class="chapters">1/1</dd></dl></li>'
+          '</ol></body></html>';
+      expect(ao3SearchPageLooksValid(searchHtml), isTrue);
+      expect(ao3SearchPageLooksValid('Just a moment...'), isFalse);
+      expect(ao3SearchHasNextPage(searchHtml), isFalse);
+      final List<FanficSearchResult> results = ao3SearchResultsFromHtml(
+        searchHtml,
+      );
+      expect(results, hasLength(2));
+      expect(results.first.source, ao3Source);
+      expect(results.first.url, 'https://archiveofourown.org/works/12345678');
+      expect(results.first.nsfw, isTrue);
+      expect(results.first.status, 'Complete');
+      // The Underage archive warning never surfaces (§85);
+      // the safe work stays.
+      expect(fanficResultIsProhibited(results.first), isTrue);
+      expect(fanficResultIsProhibited(results.last), isFalse);
+      expect(results.last.rating, 'Everyone');
     });
 
     test('Pixiv novel JSON imports series chapter text by page', () {

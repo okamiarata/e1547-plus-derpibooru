@@ -650,7 +650,7 @@ class _WikiTabState extends State<_WikiTab> {
           icon: Icons.menu_book,
           title: 'Search the wikis',
           body:
-              'WikiFur, MLP, Equestripedia, Therian, Bronies, '
+              'WikiFur, MLP, Equestripedia, Therian, Bronies, Fanlore, '
               'Wikipedia, the Gallery source wikis (e621 and '
               'Philomena tag descriptions), Urban Dictionary, '
               'getfursu.it creators and '
@@ -667,7 +667,7 @@ class _WikiTabState extends State<_WikiTab> {
             icon: Icons.menu_book,
             title: 'Search the wikis',
             body:
-                'WikiFur, MLP, Equestripedia, Therian, Bronies, '
+                'WikiFur, MLP, Equestripedia, Therian, Bronies, Fanlore, '
                 'Wikipedia, the Gallery source wikis (e621 and '
                 'Philomena tag descriptions), Urban Dictionary, '
                 'getfursu.it creators and '

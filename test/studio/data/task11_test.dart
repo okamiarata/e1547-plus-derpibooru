@@ -16,7 +16,7 @@ void main() {
   tearDown(() => db.close());
 
   test('§171 schema v38: task/event kind, notify, location persist', () async {
-    expect(db.schemaVersion, 40); // v38 tables, bumped by tasks 6/7 (§175/§176)
+    expect(db.schemaVersion, 49); // bumped by §202–§203
     final id = await repo.insertTask(
       StudioTask(
         title: 'Con',
@@ -34,6 +34,102 @@ void main() {
     // Legacy-shaped row (no kind) reads as a plain task.
     expect(StudioTask.fromRow({'title': 'x'}).kind, StudioTaskKind.task);
   });
+
+  test('§185 event type persists; other keeps custom; task clears', () async {
+    final id = await repo.insertTask(
+      StudioTask(
+        title: 'Bazaar day',
+        kind: StudioTaskKind.event,
+        eventType: StudioEventType.bazaar,
+      ),
+    );
+    expect((await repo.getTask(id))!.eventType, StudioEventType.bazaar);
+    expect((await repo.getTask(id))!.eventTypeLabel, 'Bazaar');
+    final other = await repo.insertTask(
+      StudioTask(
+        title: 'Custom',
+        kind: StudioTaskKind.event,
+        eventType: StudioEventType.other,
+        eventTypeCustom: 'Fursuit walk',
+      ),
+    );
+    expect((await repo.getTask(other))!.eventTypeLabel, 'Fursuit walk');
+    // A plain task never carries an event type.
+    final plain = await repo.insertTask(
+      StudioTask(title: 'Plain', eventType: StudioEventType.meet),
+    );
+    expect((await repo.getTask(plain))!.eventType, isNull);
+    // Legacy row without event_type reads as no type.
+    expect(StudioTask.fromRow({'title': 'x'}).eventType, isNull);
+  });
+
+  test('§186 per-item custom audio persists; channel per sound', () async {
+    final id = await repo.insertTask(
+      StudioTask(
+        title: 'Con',
+        kind: StudioTaskKind.event,
+        notify: true,
+        notificationSoundPath: '/storage/emulated/0/Music/chime.mp3',
+      ),
+    );
+    expect(
+      (await repo.getTask(id))!.notificationSoundPath,
+      '/storage/emulated/0/Music/chime.mp3',
+    );
+    expect(
+      TaskNotificationService.channelIdForSound(''),
+      TaskNotificationService.channelId,
+    );
+    final a = TaskNotificationService.channelIdForSound('/a/chime.mp3');
+    expect(a, TaskNotificationService.channelIdForSound('/a/chime.mp3'));
+    expect(a, isNot(TaskNotificationService.channelIdForSound('/b/chime.mp3')));
+    expect(a, startsWith('${TaskNotificationService.channelId}_'));
+  });
+
+  test(
+    '§187 hover cover + linked elements persist; legacy reads empty',
+    () async {
+      final id = await repo.insertTask(
+        StudioTask(
+          title: 'Expo day',
+          kind: StudioTaskKind.event,
+          cover: NoteImage.url('https://example.com/hover.png'),
+          linkedItems: const [
+            StudioTaskLink(kind: 'character', ref: '7', title: 'Okami'),
+            StudioTaskLink(
+              kind: 'link',
+              ref: 'https://example.com',
+              title: 'Site',
+            ),
+          ],
+        ),
+      );
+      final saved = await repo.getTask(id);
+      expect(saved!.cover, NoteImage.url('https://example.com/hover.png'));
+      expect(saved.linkedItems.length, 2);
+      expect(saved.linkedItems.first.label, 'Character');
+      // Clearing the cover really clears it.
+      await repo.updateTask(
+        StudioTask(id: id, title: 'Expo day', linkedItems: saved.linkedItems),
+      );
+      expect((await repo.getTask(id))!.cover, isNull);
+      expect((await repo.getTask(id))!.linkedItems.length, 2);
+      // Legacy row without cover/linked_items.
+      final legacy = StudioTask.fromRow({'title': 'x'});
+      expect(legacy.cover, isNull);
+      expect(legacy.linkedItems, isEmpty);
+      // Single-item calendar export (Add to calendar button).
+      final ics = exportIcs([
+        StudioTask(
+          title: 'Expo day',
+          kind: StudioTaskKind.event,
+          dueDate: DateTime.utc(2026, 12, 20, 15),
+        ),
+      ]);
+      expect(ics, contains('BEGIN:VEVENT'));
+      expect(parseIcs(ics).single.title, 'Expo day');
+    },
+  );
 
   test('§171 reminds this week by closeness, overdue first, no done', () {
     final now = DateTime(2026, 12, 12, 12);

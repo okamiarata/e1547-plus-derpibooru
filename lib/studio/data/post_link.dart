@@ -173,6 +173,23 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           host: parsed.host,
           kind: 'anthroart',
         );
+      case 'rule34':
+        return const PublicationLinkFailed(
+          'Rule34 posts need your own API key in the Rule34 '
+          '(r34-react) source; open the post there instead.',
+        );
+      case 'inkbunny':
+        final Post? post = await fetchInkbunnyPostByLink(client, link);
+        if (post == null) {
+          return const PublicationLinkFailed(
+            'That Inkbunny submission is unavailable.',
+          );
+        }
+        return PublicationLinkResolved(
+          post: post,
+          host: parsed.host,
+          kind: 'inkbunny',
+        );
       case 'fursuitdb':
         final Post? post = await fetchFursuitDbPostByLink(client, link);
         if (post == null) {
@@ -268,6 +285,19 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           host: parsed.host,
           kind: 'deviantart',
         );
+      case 'customhost':
+        final Post? post = await fetchCustomHostPostByLink(client, link);
+        if (post == null) {
+          return const PublicationLinkFailed(
+            'That post is unavailable as a guest. It may need '
+            'the website session in Gallery.',
+          );
+        }
+        return PublicationLinkResolved(
+          post: post,
+          host: parsed.host,
+          kind: 'customhost',
+        );
       case 'reddit':
         final Post? post = await fetchRedditPostByLink(client, link);
         if (post == null) {
@@ -302,6 +332,8 @@ Future<PublicationLinkResolution> resolvePublicationLink(
   } on WildDreamException catch (e) {
     return PublicationLinkFailed(e.message);
   } on SoFurryException catch (e) {
+    return PublicationLinkFailed(e.message);
+  } on CustomHostException catch (e) {
     return PublicationLinkFailed(e.message);
   } on Object catch (e) {
     return PublicationLinkFailed('Could not read that post: $e');
@@ -411,6 +443,7 @@ Future<String> templateImageUrlForPaste(
       'That is not an image link or a post link. Paste a direct '
       'image URL, or the link of a post on Derpibooru, e621, '
       'FurAffinity, Twitter, Bluesky, Pixiv, Reddit, anthro.art, '
+      'Inkbunny, '
       'db.fursuit.me or WildDream.',
     ),
   };

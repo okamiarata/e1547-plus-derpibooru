@@ -440,14 +440,28 @@ void main() {
   testWidgets('FANBOX sits below New Comics and opens its section', (
     tester,
   ) async {
-    // Drawer order (Okami 2026-12-11): FANBOX directly
-    // below New Comics in feeds mode.
+    // Drawer order: Gallery Favourites directly below New
+    // Comics (§227), then FANBOX, in feeds mode; Gallery
+    // New Comics directly below Gallery New Submissions
+    // (§228).
     final List<String?> paths = [
       for (final destination in rootDestintations) destination.path,
     ];
     expect(
-      paths.indexOf('/feeds/fanbox'),
+      paths.indexOf('/feeds/gallery-favourites'),
       paths.indexOf('/feeds/new-comics') + 1,
+    );
+    expect(
+      paths.indexOf('/feeds/comics-timeline'),
+      paths.indexOf('/feeds/gallery-favourites') + 1,
+    );
+    expect(
+      paths.indexOf('/feeds/fanbox'),
+      paths.indexOf('/feeds/comics-timeline') + 1,
+    );
+    expect(
+      paths.indexOf('/gallery/new-comics'),
+      paths.indexOf('/gallery/new-submissions') + 1,
     );
 
     env.settings.drawerMode.value = DrawerMode.feeds;

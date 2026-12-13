@@ -65,6 +65,12 @@ class PoolClient {
 
   bool get _isAnthroArt => isAnthroArtHost(identity.host);
 
+  bool get _isInkbunny => isInkbunnyHost(identity.host);
+
+  bool get _isRule34 => isRule34Host(identity.host);
+
+  bool get _isEhentai => isEhentaiFamilyHost(identity.host);
+
   bool get _isFursuitDb => isFursuitDbHost(identity.host);
 
   bool get _isTailspace => isTailspaceHost(identity.host);
@@ -125,6 +131,15 @@ class PoolClient {
     if (_isAnthroArt) {
       throw UnsupportedError('Pools are not available on anthro.art.');
     }
+    if (_isInkbunny) {
+      return _getInkbunnyPool(id: id, cancelToken: cancelToken);
+    }
+    if (_isRule34) {
+      throw UnsupportedError(
+        'Pools are not available on Rule34 in the app: '
+        'search by tags or parent:<id> instead.',
+      );
+    }
     if (_isFursuitDb) {
       throw UnsupportedError('Pools are not available on db.fursuit.me.');
     }
@@ -133,6 +148,9 @@ class PoolClient {
     }
     if (_isFurPic) {
       throw UnsupportedError('Pools are not available on FurPic.');
+    }
+    if (_isEhentai) {
+      return _getEhentaiPool(id: id, cancelToken: cancelToken);
     }
     if (_isCustomHost) {
       throw UnsupportedError(
@@ -201,11 +219,31 @@ class PoolClient {
     if (_isAnthroArt) {
       throw UnsupportedError('Pools are not available on anthro.art.');
     }
+    if (_isInkbunny) {
+      throw UnsupportedError(
+        'Inkbunny has no pool list in the guest API: open a '
+        'pool from a submission or search pool:<id> instead.',
+      );
+    }
+    if (_isRule34) {
+      throw UnsupportedError(
+        'Pools are not available on Rule34 in the app: '
+        'search by tags or parent:<id> instead.',
+      );
+    }
     if (_isFursuitDb) {
       throw UnsupportedError('Pools are not available on db.fursuit.me.');
     }
     if (_isTailspace) {
       throw UnsupportedError('Pools are not available on Tailspace.');
+    }
+    if (_isEhentai) {
+      return _pageEhentaiPools(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
     }
     if (_isFurPic) {
       throw UnsupportedError('Pools are not available on FurPic.');
@@ -265,6 +303,17 @@ class PoolClient {
     required List<int> ids,
     CancelToken? cancelToken,
   }) async {
+    if (_isEhentai) {
+      final List<Pool> pools = [];
+      for (final int id in ids) {
+        try {
+          pools.add(await get(id: id, cancelToken: cancelToken));
+        } on Object {
+          continue;
+        }
+      }
+      return pools;
+    }
     if (_isPhilomena) {
       // No bulk lookup: one tag search per id, skipping tags that no
       // longer resolve instead of failing the whole page.
@@ -405,6 +454,133 @@ class PoolClient {
   /// (`comic:*<name>*`). The `updated_at` and `created_at` orders
   /// come from the pools' images instead (see
   /// `philomenaTagImageDate`): tags carry no dates.
+
+  Pool _ehentaiPool(EhentaiGallery gallery) => Pool(
+    id: gallery.gid,
+    name: gallery.title.isEmpty
+        ? '${ehentaiDisplayName(identity.host)} gallery ${gallery.gid}'
+        : gallery.title,
+    createdAt: gallery.posted,
+    updatedAt: gallery.posted,
+    description: [
+      gallery.category,
+      if (gallery.uploader != null) 'by ${gallery.uploader}',
+      '${gallery.fileCount} pages',
+    ].join(' · '),
+    postIds: gallery.pagePostIds,
+    postCount: gallery.fileCount,
+    active: true,
+  );
+
+  Future<Pool> _getEhentaiPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final EhentaiGallery? gallery;
+    try {
+      gallery = await ehentaiGalleryById(
+        dio,
+        identity.host,
+        id,
+        cancelToken: cancelToken,
+      );
+    } on EhentaiException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+    if (gallery == null) {
+      throw UnsupportedError(
+        'That ${ehentaiDisplayName(identity.host)} gallery is '
+        'not loaded yet. Open it from a search or its link '
+        'first.',
+      );
+    }
+    return _ehentaiPool(gallery);
+  }
+
+  Future<List<Pool>> _pageEhentaiPools({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String? name = query?['search[name_matches]'];
+    final EhentaiSearchQuery search = ehentaiSearchQuery(
+      name == null || name.trim().isEmpty ? '' : name.trim(),
+    );
+    try {
+      final result = await ehentaiListingPage(
+        dio,
+        identity.host,
+        search,
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+      return result.galleries
+          .take(limit ?? result.galleries.length)
+          .map(_ehentaiPool)
+          .toList();
+    } on EhentaiException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<Pool> _getInkbunnyPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final InkbunnyGuestSession session = InkbunnyGuestSession(dio);
+    final InkbunnySearchQuery query = inkbunnySearchQuery('pool:$id');
+    final List<int> postIds = [];
+    String? rid;
+    int page = 1;
+    int pagesCount = 0;
+    String name = 'Inkbunny pool $id';
+    String description = '';
+    DateTime? createdAt;
+    DateTime? updatedAt;
+    while (page <= 20 && (pagesCount == 0 || page <= pagesCount)) {
+      final InkbunnySearchPage result;
+      try {
+        result = await inkbunnySearchPage(
+          session,
+          query,
+          page: page,
+          limit: 100,
+          rid: rid,
+          cancelToken: cancelToken,
+        );
+      } on InkbunnyException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+      rid = result.rid;
+      pagesCount = result.pagesCount;
+      if (result.posts.isEmpty) break;
+      for (final Post post in result.posts) {
+        if (postIsProhibited(host: identity.host, post: post)) continue;
+        if (!postIds.contains(post.id)) postIds.add(post.id);
+        createdAt ??= post.createdAt;
+        updatedAt = post.createdAt;
+      }
+      page++;
+    }
+    if (postIds.isEmpty) {
+      throw UnsupportedError(
+        'That Inkbunny pool is empty or unavailable to guests.',
+      );
+    }
+    final DateTime now = DateTime.now();
+    return Pool(
+      id: id,
+      name: name,
+      createdAt: createdAt ?? now,
+      updatedAt: updatedAt ?? now,
+      description: description,
+      postIds: postIds,
+      postCount: postIds.length,
+      active: true,
+    );
+  }
+
   Future<Pool> _getPhilomena({
     required int id,
     CancelToken? cancelToken,

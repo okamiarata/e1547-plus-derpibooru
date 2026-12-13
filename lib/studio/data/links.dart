@@ -7,6 +7,8 @@ import 'package:e1547/shared/data/danbooru.dart';
 import 'package:e1547/shared/data/deviantart.dart';
 import 'package:e1547/shared/data/furpic.dart';
 import 'package:e1547/shared/data/fursuitdb.dart';
+import 'package:e1547/shared/data/inkbunny.dart';
+import 'package:e1547/shared/data/rule34.dart';
 import 'package:e1547/shared/data/pixiv.dart';
 import 'package:e1547/shared/data/reddit.dart';
 import 'package:e1547/shared/data/sofurry.dart';
@@ -112,6 +114,22 @@ String uploaderSearchTag(String host, String username) =>
   final AnthroArtLink? anthroArt = parseAnthroArtLink(url);
   if (anthroArt != null && anthroArt.kind == 'post') {
     return (host: 'anthro.art', postId: anthroArt.postId, url: anthroArt.url);
+  }
+  final Rule34Link? rule34 = parseRule34Link(url);
+  if (rule34 != null && rule34.kind == 'post') {
+    return (
+      host: 'rule34.xxx',
+      postId: rule34.postId,
+      url: rule34PostUrl(rule34.postId!),
+    );
+  }
+  final InkbunnyLink? inkbunny = parseInkbunnyLink(url);
+  if (inkbunny != null && inkbunny.kind == 'post') {
+    return (
+      host: 'inkbunny.net',
+      postId: inkbunny.postId,
+      url: inkbunnyPostUrl(inkbunny.postId!),
+    );
   }
   final FursuitDbLink? fursuitDb = parseFursuitDbLink(url);
   if (fursuitDb != null && fursuitDb.kind == 'suit') {
@@ -300,6 +318,14 @@ String manualPublishedUrl({required String host, required int postId}) {
   }
   if (bare == 'anthro.art') {
     return anthroArtPostUrl(postId);
+  }
+  if (bare == 'rule34.xxx') {
+    return rule34PostUrl(postId);
+  }
+  if (bare == 'inkbunny.net') {
+    return inkbunnyPostUrl(
+      inkbunnyDecodePagePostId(postId)?.submissionId ?? postId,
+    );
   }
   if (bare == 'sofurry.com') {
     final SoFurryPostRef? ref = soFurryPostRefForId(postId);

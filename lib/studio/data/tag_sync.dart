@@ -124,6 +124,14 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
       anthroArt.postId != null) {
     return (host: 'anthro.art', kind: 'anthroart', id: anthroArt.postId!);
   }
+  final Rule34Link? rule34 = parseRule34Link(link);
+  if (rule34 != null && rule34.kind == 'post' && rule34.postId != null) {
+    return (host: 'rule34.xxx', kind: 'rule34', id: rule34.postId!);
+  }
+  final InkbunnyLink? inkbunny = parseInkbunnyLink(link);
+  if (inkbunny != null && inkbunny.kind == 'post' && inkbunny.postId != null) {
+    return (host: 'inkbunny.net', kind: 'inkbunny', id: inkbunny.postId!);
+  }
   final FursuitDbLink? fursuitDb = parseFursuitDbLink(link);
   if (fursuitDb != null &&
       fursuitDb.kind == 'suit' &&
@@ -183,6 +191,19 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
       host: 'deviantart.com',
       kind: 'deviantart',
       id: deviantArt.deviationId!,
+    );
+  }
+  // §195: Commissions / Shop Custom Host posts (Artist
+  // Alley, FurYCH, YCH.art, Commissions.gg, YCH.Commishes,
+  // Commiss.io, VGen, FurForge) are publications too, so
+  // their links resolve to the post image everywhere the
+  // shared resolver runs (covers, Wishlist images/examples).
+  final CustomHostLink? customHost = parseCustomHostLink(link);
+  if (customHost != null && customHost.kind == 'post') {
+    return (
+      host: customHost.source.host,
+      kind: 'customhost',
+      id: customHost.postId,
     );
   }
   final FurPicLink? furPic = parseFurPicLink(link);
@@ -367,6 +388,29 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
         throw const CharacterTagSyncException(
           'anthro.art does not expose per-post tags, so there '
           'are no tags to sync from that post.',
+        );
+      case 'rule34':
+        throw const CharacterTagSyncException(
+          'Rule34 tags need your own API key in the Rule34 '
+          'source; open the post there instead.',
+        );
+      case 'inkbunny':
+        final Post? post = await fetchInkbunnyPostByLink(dio, link);
+        if (post == null) {
+          throw const CharacterTagSyncException(
+            'That Inkbunny submission is unavailable.',
+          );
+        }
+        final List<String> tags = post.tags['general'] ?? const [];
+        if (tags.isEmpty) {
+          throw const CharacterTagSyncException(
+            'No tags found on that Inkbunny submission.',
+          );
+        }
+        return CharacterTagSyncResult(
+          tags: tags,
+          source: parsed.host,
+          link: link,
         );
       case 'fursuitdb':
         // Tags are built from the suit fields (species,

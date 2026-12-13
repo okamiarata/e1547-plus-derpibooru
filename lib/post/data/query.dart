@@ -121,6 +121,8 @@ extension PostQuerying on PostClient {
       // evidence 2026-12-07: 0/0, epoch, no tags).
       isPixivHost(identity.host) ||
       isAnthroArtHost(identity.host) ||
+      isInkbunnyHost(identity.host) ||
+      isRule34Host(identity.host) ||
       isFurPicHost(identity.host) ||
       isCustomHostGalleryHost(identity.host) ||
       isDeviantArtHost(identity.host) ||

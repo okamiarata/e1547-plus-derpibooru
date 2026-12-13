@@ -238,6 +238,33 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
+    path: '/gallery/new-comics',
+    name: 'New Comics',
+    icon: const Icon(Icons.auto_stories),
+    // §228: Gallery New Comics below Gallery New
+    // Submissions — only the selected source's subscribed
+    // pools/comics; the Feeds one aggregates every source.
+    builder: (context) => const NewComicsPage(activeSourceOnly: true),
+    unique: true,
+    group: _drawerFollowsGroup,
+    visible: _visibleInViewer,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/gallery/subscribed-timeline',
+    name: 'Subscribed Timeline',
+    icon: const Icon(Icons.view_column),
+    // §231: Gallery Subscribed Timeline below Gallery New
+    // Comics — two columns, subscribed posts and pools of
+    // the selected source only.
+    builder: (context) => const NewSubmissionsPage(
+      activeSourceOnly: true,
+      subscribedTimeline: true,
+    ),
+    unique: true,
+    group: _drawerFollowsGroup,
+    visible: _visibleInViewer,
+  ),
+  NamedRouterDrawerDestination(
     path: '/new-submissions',
     name: 'New Submissions',
     icon: const Icon(Icons.fiber_new),
@@ -268,6 +295,29 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'New Comics',
     icon: const Icon(Icons.auto_stories),
     builder: (context) => const NewComicsPage(),
+    unique: true,
+    group: _drawerFollowsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/gallery-favourites',
+    name: 'Gallery Favourites',
+    icon: const Icon(Icons.favorite),
+    // §227: below New Comics — every liked post of every
+    // Gallery source in one grid (same page as New
+    // Submissions, favourites scope).
+    builder: (context) => const NewSubmissionsPage(favourites: true),
+    unique: true,
+    group: _drawerFollowsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/comics-timeline',
+    name: 'Comics Timeline',
+    icon: const Icon(Icons.auto_stories),
+    // §230: Timeline stream of the subscribed pools/comics
+    // behind New Comics, in Feeds below Gallery Favourites.
+    builder: (context) => const ComicsTimelinePage(),
     unique: true,
     group: _drawerFollowsGroup,
     visible: _visibleInFeeds,
@@ -412,6 +462,51 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'YCH',
     icon: const Icon(Icons.auto_awesome),
     builder: (context) => const PublishedWorksPage(kind: PublishedWorkKind.ych),
+    group: _drawerCreatorGroup,
+    visible: _visibleInCreator,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/music-video',
+    name: 'Music / Video',
+    icon: const Icon(Icons.library_music),
+    builder: (context) =>
+        const PublishedWorksPage(kind: PublishedWorkKind.musicVideo),
+    group: _drawerCreatorGroup,
+    visible: _visibleInCreator,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/writing',
+    name: 'Writing',
+    icon: const Icon(Icons.menu_book),
+    builder: (context) =>
+        const PublishedWorksPage(kind: PublishedWorkKind.writing),
+    group: _drawerCreatorGroup,
+    visible: _visibleInCreator,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/crafting',
+    name: 'Crafting',
+    icon: const Icon(Icons.handyman),
+    builder: (context) =>
+        const PublishedWorksPage(kind: PublishedWorkKind.crafting),
+    group: _drawerCreatorGroup,
+    visible: _visibleInCreator,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/photography',
+    name: 'Photography',
+    icon: const Icon(Icons.photo_camera),
+    builder: (context) =>
+        const PublishedWorksPage(kind: PublishedWorkKind.photography),
+    group: _drawerCreatorGroup,
+    visible: _visibleInCreator,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/mixed-media-others',
+    name: 'Mixed Media / Others',
+    icon: const Icon(Icons.category),
+    builder: (context) =>
+        const PublishedWorksPage(kind: PublishedWorkKind.mixedMediaOthers),
     group: _drawerCreatorGroup,
     visible: _visibleInCreator,
   ),
@@ -585,6 +680,30 @@ final List<RouterDrawerDestination> rootDestintations = [
     // The page is agent E's LoreWikiPage
     // (lib/studio/widget/lore.dart).
     builder: (context) => const LoreWikiPage(),
+    group: _drawerCharactersGroup,
+    unique: true,
+    visible: _visibleInCharacters,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/missions-quests',
+    name: 'Missions / Quests',
+    icon: const Icon(Icons.explore_outlined),
+    // §218: Fiction's roleplay counterpart of Tasks / Events
+    // — mission tasks and quests (adventures), linking
+    // characters, Stories and Lore. Same shared page/editor.
+    builder: (context) =>
+        const StudioTasksPage(scope: StudioTaskScope.missions),
+    group: _drawerCharactersGroup,
+    unique: true,
+    visible: _visibleInCharacters,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/roll-a-dice',
+    name: 'Roll a Dice',
+    icon: const Icon(Icons.casino),
+    // §221: Fiction roleplay dice (APIVerve notation,
+    // rolled locally — that API needs the user's own key).
+    builder: (context) => const RollADicePage(),
     group: _drawerCharactersGroup,
     unique: true,
     visible: _visibleInCharacters,
@@ -812,6 +931,24 @@ final List<RouterDrawerDestination> rootDestintations = [
     builder: (context) => const DownloadsPage(),
     group: _drawerSettingsGroup,
   ),
+  NamedRouterDrawerDestination(
+    path: '/playlist',
+    name: 'Playlist',
+    icon: const Icon(Icons.queue_music),
+    // §189: general section in every mode — folders are
+    // playlists of songs/videos from Gallery, files or links.
+    builder: (context) => const PlaylistPage(),
+    group: _drawerSettingsGroup,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/reverse-image-search',
+    name: 'Reverse image search',
+    icon: const Icon(Icons.image_search),
+    // §207: FuzzySearch reverse image search (FurAffinity,
+    // Weasyl, e621, Twitter) with the user's own API key.
+    builder: (context) => const FuzzySearchPage(),
+    group: _drawerSettingsGroup,
+  ),
   RouterDrawerDestination(
     path: '/blacklist',
     builder: (context) => const DenyListPage(),
@@ -908,7 +1045,7 @@ bool _nonRecursive<T extends Widget>(BuildContext context) =>
 
 /// Root destinations plus user-created Feed/Creator categories.
 /// Custom feed categories sit after General; custom Creator
-/// categories sit after YCH, matching their built-in groups.
+/// categories sit after the built-in Creator sections, matching their built-in groups.
 List<RouterDrawerDestination> rootDestinationsWithCustomCategories({
   required List<CustomCategoryDefinition> feedCategories,
   required List<CustomCategoryDefinition> creatorCategories,
@@ -916,7 +1053,7 @@ List<RouterDrawerDestination> rootDestinationsWithCustomCategories({
   final List<RouterDrawerDestination> destinations = [];
   for (final RouterDrawerDestination destination in rootDestintations) {
     destinations.add(destination);
-    if (destination.path == '/ych') {
+    if (destination.path == '/mixed-media-others') {
       for (final CustomCategoryDefinition category in creatorCategories) {
         destinations.add(
           NamedRouterDrawerDestination(

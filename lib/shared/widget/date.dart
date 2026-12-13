@@ -22,12 +22,15 @@ class TimedText extends StatelessWidget {
       textBaseline: TextBaseline.ideographic,
       children: [
         Flexible(child: child),
-        Text(
-          ' • ${created.relativeTime(context)}'
-          '${updated != null && updated!.isAfter(created) ? ' (edited)' : ''}',
-          maxLines: 1,
-          style: TextStyle(fontSize: 12, color: dimTextColor(context)),
-        ),
+        // The epoch date is the unknown-date partial marker of
+        // several sources, never a real "56 years ago".
+        if (created.millisecondsSinceEpoch > 0)
+          Text(
+            ' • ${created.relativeTime(context)}'
+            '${updated != null && updated!.isAfter(created) ? ' (edited)' : ''}',
+            maxLines: 1,
+            style: TextStyle(fontSize: 12, color: dimTextColor(context)),
+          ),
       ],
     );
   }

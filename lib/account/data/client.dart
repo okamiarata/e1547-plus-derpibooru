@@ -658,6 +658,28 @@ class AccountClient with Disposable {
       anthroArtListPageFromHtml(html);
       return;
     }
+    if (isRule34Host(identity.host)) {
+      await rule34Search(
+        dio: dio,
+        userId: identity.username,
+        apiKey: identity.headers?[rule34ApiKeyHeader],
+        tags: '',
+        page: 1,
+        limit: 1,
+      );
+      return;
+    }
+    if (isInkbunnyHost(identity.host)) {
+      // Inkbunny is guest-only: one newest-submissions API
+      // page proves guest login + search answer.
+      await inkbunnySearchPage(
+        InkbunnyGuestSession(dio),
+        inkbunnySearchQuery(''),
+        page: 1,
+        limit: 1,
+      );
+      return;
+    }
     if (isFursuitDbHost(identity.host)) {
       // db.fursuit.me is guest-only: the browse list proves
       // the site answers and still serves its suit cards.
@@ -741,6 +763,24 @@ class AccountClient with Disposable {
       );
       if (furPicListPageFromJson(data).posts.isEmpty) {
         throw const FurPicException('FurPic answered with no pictures.');
+      }
+      return;
+    }
+    if (isEhentaiFamilyHost(identity.host)) {
+      // Guest E-Hentai listing proves it answers; ExHentai
+      // without an approved session answers sad panda and
+      // the probe fails honestly.
+      final result = await ehentaiListingPage(
+        dio,
+        identity.host,
+        ehentaiSearchQuery(''),
+        page: 1,
+      );
+      if (result.rawEmpty) {
+        throw EhentaiException(
+          '${ehentaiDisplayName(identity.host)} answered with '
+          'no galleries.',
+        );
       }
       return;
     }
@@ -910,6 +950,8 @@ class AccountClient with Disposable {
     if (isFListHost(identity.host)) return;
     if (isRedditHost(identity.host)) return;
     if (isAnthroArtHost(identity.host)) return;
+    if (isInkbunnyHost(identity.host)) return;
+    if (isRule34Host(identity.host)) return;
     if (isFursuitDbHost(identity.host)) return;
     if (isTailspaceHost(identity.host)) return;
     if (isFurPicHost(identity.host)) return;
@@ -949,6 +991,8 @@ class AccountClient with Disposable {
         isTwitterHost(identity.host) ||
         isRedditHost(identity.host) ||
         isAnthroArtHost(identity.host) ||
+        isInkbunnyHost(identity.host) ||
+        isRule34Host(identity.host) ||
         isFursuitDbHost(identity.host) ||
         isTailspaceHost(identity.host) ||
         isFurPicHost(identity.host) ||

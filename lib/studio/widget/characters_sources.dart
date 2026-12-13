@@ -183,6 +183,20 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
                 'refreshes chapters.',
           ),
           _sourceTile(
+            url: 'https://m.fanfiction.net',
+            title: 'FanFiction.net',
+            subtitle:
+                'Link import only (not in search), guest — '
+                'chapters read one by one; Update refreshes.',
+          ),
+          _sourceTile(
+            url: 'https://archiveofourown.org',
+            title: 'Archive of Our Own',
+            subtitle:
+                'Guest — import by work link and search '
+                'public works; locked works cannot import.',
+          ),
+          _sourceTile(
             url: 'https://fse.anthro.fr',
             title: 'Furry Search Engine',
             subtitle:

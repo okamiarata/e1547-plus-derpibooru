@@ -69,6 +69,8 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
       isPixivHost(host) ||
       isRedditHost(host) ||
       isAnthroArtHost(host) ||
+      isInkbunnyHost(host) ||
+      isRule34Host(host) ||
       isFursuitDbHost(host) ||
       isReadOnlyCustomHostGalleryHost(host) ||
       isWildDreamHost(host) ||

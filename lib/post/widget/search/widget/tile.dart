@@ -676,6 +676,11 @@ class PostFeedTile extends StatelessWidget {
           aspectRatio: max(post.safeAspectRatio, 0.9),
           child: PostImageTile(
             post: post,
+            // A FurAffinity list post only carries its @200
+            // thumb: at Timeline width that is blurry, so ask
+            // for the file size, which stands in the @600
+            // detail thumb (with the served sizes as fallback).
+            size: isFurAffinityPartialPost(post) ? PostImageSize.file : null,
             onTap: () => Navigator.of(context).push(
               DismissRoute<void>(
                 builder: (context) => ImageCacheSizeProvider(
@@ -712,7 +717,15 @@ class PostFeedTile extends StatelessWidget {
                       const SizedBox(width: 4),
                       Expanded(
                         child: TimedText(
-                          created: post.createdAt,
+                          // A FurAffinity list post's date is the
+                          // epoch partial marker; the real Posted
+                          // time is encoded in its thumbnail URL.
+                          created: post.createdAt.millisecondsSinceEpoch == 0
+                              ? furAffinityThumbnailDate(
+                                      post.sample ?? post.preview,
+                                    ) ??
+                                    post.createdAt
+                              : post.createdAt,
                           child: DefaultTextStyle(
                             style: Theme.of(context).textTheme.bodyMedium!
                                 .copyWith(

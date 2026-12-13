@@ -132,8 +132,16 @@ IdentityStatus identityStatus(Identity identity) {
         ? IdentityStatus.ok
         : IdentityStatus.warning;
   }
+  if (isRule34Host(identity.host)) {
+    // No guest API: complete only with user_id + own key.
+    return identity.username != null &&
+            (identity.headers?[rule34ApiKeyHeader]?.isNotEmpty ?? false)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
+  }
   if (isYerfHost(identity.host) ||
       isAnthroArtHost(identity.host) ||
+      isInkbunnyHost(identity.host) ||
       isFursuitDbHost(identity.host) ||
       isFurPicHost(identity.host) ||
       isBoothHost(identity.host)) {

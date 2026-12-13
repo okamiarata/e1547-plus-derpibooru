@@ -241,7 +241,7 @@ class _StoriesPageState extends State<StoriesPage> {
               leading: Icon(Icons.download),
               title: Text('Import a fanfic'),
               subtitle: Text(
-                'Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, MLP Fictions or FSE link',
+                'Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions or FSE link',
               ),
             ),
           ),

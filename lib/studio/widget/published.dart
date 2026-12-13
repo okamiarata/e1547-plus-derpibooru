@@ -45,6 +45,26 @@ class PublishedWorkFilter {
     'YCH',
     kind: PublishedWorkKind.ych,
   );
+  static const PublishedWorkFilter musicVideo = PublishedWorkFilter._(
+    'Music / Video',
+    kind: PublishedWorkKind.musicVideo,
+  );
+  static const PublishedWorkFilter writing = PublishedWorkFilter._(
+    'Writing',
+    kind: PublishedWorkKind.writing,
+  );
+  static const PublishedWorkFilter crafting = PublishedWorkFilter._(
+    'Crafting',
+    kind: PublishedWorkKind.crafting,
+  );
+  static const PublishedWorkFilter photography = PublishedWorkFilter._(
+    'Photography',
+    kind: PublishedWorkKind.photography,
+  );
+  static const PublishedWorkFilter mixedMediaOthers = PublishedWorkFilter._(
+    'Mixed Media / Others',
+    kind: PublishedWorkKind.mixedMediaOthers,
+  );
   static const PublishedWorkFilter uncategorized = PublishedWorkFilter._(
     'Uncategorized',
     isUncategorized: true,
@@ -57,6 +77,11 @@ class PublishedWorkFilter {
     artTrade,
     fanArt,
     ych,
+    musicVideo,
+    writing,
+    crafting,
+    photography,
+    mixedMediaOthers,
     uncategorized,
   ];
 
@@ -70,6 +95,11 @@ class PublishedWorkFilter {
     PublishedWorkKind.artTrade => artTrade,
     PublishedWorkKind.fanArt => fanArt,
     PublishedWorkKind.ych => ych,
+    PublishedWorkKind.musicVideo => musicVideo,
+    PublishedWorkKind.writing => writing,
+    PublishedWorkKind.crafting => crafting,
+    PublishedWorkKind.photography => photography,
+    PublishedWorkKind.mixedMediaOthers => mixedMediaOthers,
     _ => PublishedWorkFilter._(kind.label, kind: kind),
   };
 
@@ -281,6 +311,11 @@ IconData publishedWorkKindIcon(PublishedWorkKind? kind) => switch (kind) {
   PublishedWorkKind.artTrade => Icons.swap_horiz,
   PublishedWorkKind.fanArt => Icons.favorite,
   PublishedWorkKind.ych => Icons.auto_awesome,
+  PublishedWorkKind.musicVideo => Icons.library_music,
+  PublishedWorkKind.writing => Icons.menu_book,
+  PublishedWorkKind.crafting => Icons.handyman,
+  PublishedWorkKind.photography => Icons.photo_camera,
+  PublishedWorkKind.mixedMediaOthers => Icons.category,
   _ => customCategoryIconData(kind.custom?.iconName),
 };
 

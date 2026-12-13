@@ -355,4 +355,13 @@ class Settings extends NotifiedSettings {
   /// never strand the app in an unsupported locale.
   String get normalizedInterfaceLanguage =>
       interfaceLanguage.value == 'es' ? 'es' : 'en';
+
+  /// §207: the user's own FuzzySearch API key for reverse
+  /// image search ('' = none). The API has no guest search
+  /// and the app embeds no key; this stays on the device and
+  /// is sent only to api.fuzzysearch.net.
+  late final ValueNotifier<String> fuzzySearchApiKey = createSetting<String>(
+    key: 'fuzzySearchApiKey',
+    initialValue: '',
+  );
 }

@@ -15,6 +15,13 @@
 /// recommendation is added for them (verified in
 /// `lib/identity/data/presets.dart`). The rest are not Gallery
 /// sources at all.
+///
+/// §204 (Okami 2026-12-12): Etsy, BOOTH, Tailspace, Instagram,
+/// Gumroad, ArtStation, DeviantArt, Artconomy, Itaku and Pixiv
+/// join the catalog, still manual/link only. BOOTH, DeviantArt
+/// and Pixiv are already Gallery sources and Tailspace stays a
+/// Custom Host only, so those four sit in Existing sources;
+/// the rest are not Gallery sources.
 enum CommissionPlatformGroup {
   platforms('Commission platforms'),
   existing('Existing sources');
@@ -162,6 +169,93 @@ const List<CommissionPlatform> commissionPlatforms = [
     name: 'Unvale',
     url: 'https://unvale.io',
     note: 'Manual/link only; not a Gallery source.',
+  ),
+  CommissionPlatform(
+    id: 'etsy',
+    name: 'Etsy',
+    url: 'https://www.etsy.com',
+    note:
+        'Manual/link only; not a Gallery source. Orders, '
+        'messages and payments stay on Etsy.',
+  ),
+  CommissionPlatform(
+    id: 'instagram',
+    name: 'Instagram',
+    url: 'https://www.instagram.com',
+    note:
+        'Manual/link only; not a Gallery source. Messages and '
+        'any agreement stay on Instagram — track it here with '
+        'the profile or post link.',
+  ),
+  CommissionPlatform(
+    id: 'gumroad',
+    name: 'Gumroad',
+    url: 'https://gumroad.com',
+    note:
+        'Manual/link only; not a Gallery source. Purchases '
+        'and downloads stay on Gumroad.',
+  ),
+  CommissionPlatform(
+    id: 'artstation',
+    name: 'ArtStation',
+    url: 'https://www.artstation.com',
+    note:
+        'Manual/link only; not a Gallery source. Messages and '
+        'payments stay on ArtStation.',
+  ),
+  CommissionPlatform(
+    id: 'artconomy',
+    name: 'Artconomy',
+    url: 'https://artconomy.com',
+    note:
+        'Manual/link only; not a Gallery source. Requests, '
+        'messages and payments stay on Artconomy.',
+  ),
+  CommissionPlatform(
+    id: 'itaku',
+    name: 'Itaku',
+    url: 'https://itaku.ee',
+    note:
+        'Manual/link only; not a Gallery source. Messages and '
+        'any agreement stay on Itaku.',
+  ),
+  CommissionPlatform(
+    id: 'booth',
+    name: 'BOOTH',
+    url: 'https://booth.pm/en',
+    note:
+        'Already a Gallery source. Shop orders and payments '
+        'stay on BOOTH; track the item or shop here with its '
+        'link.',
+    group: CommissionPlatformGroup.existing,
+  ),
+  CommissionPlatform(
+    id: 'tailspace',
+    name: 'Tailspace',
+    url: 'https://tailspace.com',
+    note: _customHostNote,
+    group: CommissionPlatformGroup.existing,
+    galleryCustomHost: true,
+  ),
+  CommissionPlatform(
+    id: 'deviantart',
+    name: 'DeviantArt',
+    url: 'https://www.deviantart.com',
+    note:
+        'Already a Gallery source. Commission requests, '
+        'messages and payments stay on DeviantArt; track the '
+        'artist or listing here with its link.',
+    group: CommissionPlatformGroup.existing,
+  ),
+  CommissionPlatform(
+    id: 'pixiv',
+    name: 'Pixiv',
+    url: 'https://www.pixiv.net/en',
+    note:
+        'Already a Gallery source. Commission requests and '
+        'payments stay on Pixiv (see Pixiv Requests below); '
+        'track the artist or work here with its link.',
+    group: CommissionPlatformGroup.existing,
   ),
   CommissionPlatform(
     id: 'pixiv-requests',

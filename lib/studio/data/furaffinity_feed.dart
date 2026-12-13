@@ -95,30 +95,6 @@ int? furAffinitySubmissionIdFromLink(String link) {
 String furAffinityUpscaleThumbnail(String url) =>
     url.replaceFirst('@200-', '@600-');
 
-/// The submission date encoded in a FurAffinity thumbnail URL
-/// (`t.furaffinity.net/<id>@200-<unix>.jpg`), or null when the
-/// URL carries no plausible timestamp. The encoded value is the
-/// submission's Posted time (the detail page's `data-time`).
-DateTime? furAffinityThumbnailDate(String? url) {
-  if (url == null) return null;
-  final RegExpMatch? match = RegExp(
-    r't\.furaffinity\.net/\d+@\d+-(\d{9,10})(?:\.|$)',
-  ).firstMatch(url);
-  final int? seconds = int.tryParse(match?.group(1) ?? '');
-  if (seconds == null) return null;
-  final DateTime date = DateTime.fromMillisecondsSinceEpoch(
-    seconds * 1000,
-    isUtc: true,
-  );
-  // FurAffinity launched in 2005; anything outside a sane window
-  // is some other number in the URL, not a date.
-  if (date.year < 2005 ||
-      date.isAfter(DateTime.now().add(const Duration(days: 2)))) {
-    return null;
-  }
-  return date;
-}
-
 /// A FurAffinity list post as a feed item: the submission title,
 /// the submission page link, the `@600` thumbnail, the date
 /// encoded in that thumbnail (see [furAffinityThumbnailDate]),

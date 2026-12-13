@@ -31,6 +31,8 @@ List<String> artistUploadQueries({required String host, required Post post}) {
       isPixivHost(host) ||
       isRedditHost(host) ||
       isAnthroArtHost(host) ||
+      isInkbunnyHost(host) ||
+      isRule34Host(host) ||
       isFursuitDbHost(host) ||
       isTailspaceHost(host) ||
       isFurPicHost(host) ||

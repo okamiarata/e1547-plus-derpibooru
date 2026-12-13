@@ -25,6 +25,12 @@ class FlagClient {
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on anthro.art.');
     }
+    if (isInkbunnyHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on Inkbunny.');
+    }
+    if (isRule34Host(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on Rule34.');
+    }
     if (isReadOnlyCustomHostGalleryHost(dio.options.baseUrl)) {
       throw UnsupportedError(
         'Flags are not available on ${customHostDisplayName(dio.options.baseUrl)}.',
@@ -65,6 +71,12 @@ class FlagClient {
     }
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on anthro.art.');
+    }
+    if (isInkbunnyHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on Inkbunny.');
+    }
+    if (isRule34Host(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on Rule34.');
     }
     if (isReadOnlyCustomHostGalleryHost(dio.options.baseUrl)) {
       throw UnsupportedError(

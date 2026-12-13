@@ -30,6 +30,8 @@ class ArtistDisplay extends StatelessWidget {
         isBlueskyHost(host) ||
         isRedditHost(host) ||
         isAnthroArtHost(host) ||
+        isInkbunnyHost(host) ||
+        isRule34Host(host) ||
         isFursuitDbHost(host) ||
         isReadOnlyCustomHostGalleryHost(host) ||
         isWildDreamHost(host) ||
@@ -207,6 +209,8 @@ class ArtistName extends StatelessWidget {
         isPixivHost(host) ||
         isRedditHost(host) ||
         isAnthroArtHost(host) ||
+        isInkbunnyHost(host) ||
+        isRule34Host(host) ||
         isReadOnlyCustomHostGalleryHost(host) ||
         isWildDreamHost(host) ||
         isBoothHost(host) ||

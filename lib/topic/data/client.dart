@@ -27,6 +27,12 @@ class TopicClient {
     if (isAnthroArtHost(identity.host)) {
       throw UnsupportedError('Forums are not available on anthro.art.');
     }
+    if (isInkbunnyHost(identity.host)) {
+      throw UnsupportedError('Forums are not available on Inkbunny.');
+    }
+    if (isRule34Host(identity.host)) {
+      throw UnsupportedError('Forums are not available on Rule34.');
+    }
     if (isReadOnlyCustomHostGalleryHost(identity.host)) {
       throw UnsupportedError(
         'Forums are not available on ${customHostDisplayName(identity.host)}.',

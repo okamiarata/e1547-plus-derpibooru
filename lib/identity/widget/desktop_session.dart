@@ -18,6 +18,7 @@ typedef DesktopSessionSaver =
       required Map<String, String> cookies,
       String? userAgent,
       Map<String, String> webStorage,
+      String? pageHtml,
     });
 
 /// The desktop page that captures a website session — the desktop
@@ -275,6 +276,33 @@ class TailspaceDesktopSessionCapturePage extends DesktopSessionCapturePage {
       );
 }
 
+/// Desktop Rule34 capture (§211): sign in on rule34.xxx
+/// itself (Google sign-in included, no password in the app),
+/// open Account options in the window, and Confirm lights
+/// only when that page shows the API credentials line.
+class Rule34DesktopSessionCapturePage extends DesktopSessionCapturePage {
+  const Rule34DesktopSessionCapturePage({super.key, required super.identity})
+    : super(
+        signInUrl: rule34LoginUrl,
+        sessionCookieNames: const {},
+        instructions:
+            'Sign in on rule34.xxx in the browser window that '
+            'just opened — Google sign-in works there, and no '
+            'password is entered in the app. Then open '
+            'Account options in that window: when the API '
+            'Access Credentials line is visible, the Confirm '
+            'button lights up and tapping it saves your '
+            'user_id, api_key and the rule34.xxx session '
+            'cookies. Nothing is saved automatically.',
+        notSignedInMessage:
+            'No Rule34 credentials found yet — sign in on '
+            'rule34.xxx (Google works), open Account options '
+            'so the API Access Credentials line shows, then '
+            'tap Confirm.',
+        saveSession: saveRule34DesktopWebSession,
+      );
+}
+
 class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   Webview? _webview;
   Timer? _poll;
@@ -336,6 +364,9 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         pageHtml: html,
         pageUrl: _pageUrl,
       );
+    }
+    if (isRule34Host(widget.identity.host)) {
+      return rule34CaptureSessionReady(pageHtml: html, pageUrl: _pageUrl);
     }
     if (isWildDreamHost(widget.identity.host)) {
       return wildDreamCaptureSessionReady(
@@ -557,6 +588,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         cookies: _cookies,
         userAgent: _userAgent,
         webStorage: _usesWebStorageProof ? _webStorage : const {},
+        pageHtml: _pageHtml,
       );
     } on Object catch (e) {
       if (!mounted) return;
@@ -802,6 +834,7 @@ Future<bool> saveDesktopWebSession({
   required Set<String> sessionCookieNames,
   String? userAgent,
   Map<String, String> webStorage = const {},
+  String? pageHtml,
 }) async {
   // Re-read the stored row: the snapshot may predate other
   // edits, and a deleted identity saves nothing.
@@ -870,6 +903,7 @@ Future<bool> savePhilomenaDesktopWebSession({
   required Map<String, String> cookies,
   String? userAgent,
   Map<String, String> webStorage = const {},
+  String? pageHtml,
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
@@ -888,6 +922,7 @@ Future<bool> saveFurAffinityDesktopWebSession({
   required Map<String, String> cookies,
   String? userAgent,
   Map<String, String> webStorage = const {},
+  String? pageHtml,
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
@@ -905,6 +940,7 @@ Future<bool> savePixivDesktopWebSession({
   required Map<String, String> cookies,
   String? userAgent,
   Map<String, String> webStorage = const {},
+  String? pageHtml,
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
@@ -922,6 +958,7 @@ Future<bool> saveRedditDesktopWebSession({
   required Map<String, String> cookies,
   String? userAgent,
   Map<String, String> webStorage = const {},
+  String? pageHtml,
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
@@ -940,6 +977,7 @@ Future<bool> saveCustomHostDesktopWebSession({
   required Map<String, String> cookies,
   String? userAgent,
   Map<String, String> webStorage = const {},
+  String? pageHtml,
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
@@ -948,6 +986,33 @@ Future<bool> saveCustomHostDesktopWebSession({
   userAgent: userAgent,
   webStorage: webStorage,
 );
+
+/// Saves Rule34 credentials from the desktop capture (§211):
+/// parses the Account options page the window shows and
+/// stores user_id + api_key with only rule34.xxx's own
+/// cookies (the Google detour's cookies were never selected:
+/// [selectDesktopSessionCookies] keeps the identity host's).
+Future<bool> saveRule34DesktopWebSession({
+  required IdentityClient client,
+  required Identity identity,
+  required Map<String, String> cookies,
+  String? userAgent,
+  Map<String, String> webStorage = const {},
+  String? pageHtml,
+}) async {
+  final ({String userId, String apiKey})? credentials =
+      parseRule34CredentialsFromPage(pageHtml);
+  if (credentials == null) return false;
+  return saveRule34CredentialsToIdentity(
+    client: client,
+    target: identity,
+    credentials: credentials,
+    cookieHeader: cookies.isEmpty
+        ? null
+        : cookies.entries.map((e) => '${e.key}=${e.value}').join('; '),
+    userAgent: userAgent,
+  );
+}
 
 String _normalizedHost(String host) {
   String name = host.trim().toLowerCase();

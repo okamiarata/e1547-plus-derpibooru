@@ -148,6 +148,19 @@ class PostClient {
   /// `anthroart.dart`).
   bool get _isAnthroArt => isAnthroArtHost(identity.host);
 
+  /// Inkbunny official API, guest-only/read-only (§209): a
+  /// real session would need the account password, which the
+  /// app never asks for.
+  bool get _isInkbunny => isInkbunnyHost(identity.host);
+
+  /// Rule34 (r34-react, §210): official API with the user's
+  /// own api_key/user_id, read-only.
+  bool get _isRule34 => isRule34Host(identity.host);
+
+  /// E-Hentai/ExHentai Custom Host compatibility (§213):
+  /// manually added only, read-only, lazy page images.
+  bool get _isEhentai => isEhentaiFamilyHost(identity.host);
+
   /// Whether this client talks to db.fursuit.me instead of an
   /// e621/Danbooru host. The Fursuit Database has no API:
   /// browse/search/detail are HTML pages, read as guest (see
@@ -351,6 +364,17 @@ class PostClient {
   /// are deduped by id across the pages of one query. Cleared
   /// when the query restarts (page 1).
   final Map<String, Set<int>> _anthroArtSeenIds = {};
+
+  late final InkbunnyGuestSession _inkbunny = InkbunnyGuestSession(dio);
+  final Map<int, Post> _inkbunnyPosts = {};
+  final Map<String, Set<int>> _inkbunnySeenIds = {};
+  final Map<String, ({String? rid, int nextRawPage, int pagesCount})>
+  _inkbunnyWalks = {};
+
+  final Map<int, EhentaiGallery> _ehentaiGalleries = {};
+  final Map<int, Post> _ehentaiPosts = {};
+  final Map<String, Set<int>> _ehentaiSeenIds = {};
+  final Map<String, int> _ehentaiNextRawPage = {};
 
   final Map<int, Post> _tailspacePosts = tailspacePostCache;
 
@@ -590,6 +614,24 @@ class PostClient {
       throw UnsupportedError(
         '$action is not supported on anthro.art: the source is '
         'guest-only and read-only.',
+      );
+    }
+  }
+
+  void _throwIfInkbunny(String action) {
+    if (_isInkbunny) {
+      throw UnsupportedError(
+        '$action is not supported on Inkbunny: the source is '
+        'guest-only and read-only in the app.',
+      );
+    }
+  }
+
+  void _throwIfRule34(String action) {
+    if (_isRule34) {
+      throw UnsupportedError(
+        '$action is not supported on Rule34: the source is '
+        'read-only in the app.',
       );
     }
   }
@@ -1653,6 +1695,20 @@ class PostClient {
     if (_isAnthroArt) {
       return _getAnthroArt(id, cancelToken: cancelToken);
     }
+    if (_isInkbunny) {
+      final Post post = await _getInkbunny(id, cancelToken: cancelToken);
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
+    if (_isRule34) {
+      final Post post = await _getRule34(id, cancelToken: cancelToken);
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
     if (_isFursuitDb) {
       return _getFursuitDb(id, cancelToken: cancelToken);
     }
@@ -1661,6 +1717,13 @@ class PostClient {
     }
     if (_isFurPic) {
       return _getFurPic(id, cancelToken: cancelToken);
+    }
+    if (_isEhentai) {
+      final Post post = await _getEhentai(id, cancelToken: cancelToken);
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
     }
     if (_isCustomHostGallery) {
       return _getCustomHost(id, cancelToken: cancelToken);
@@ -1904,6 +1967,8 @@ class PostClient {
         _isPixiv ||
         _isReddit ||
         _isAnthroArt ||
+        _isInkbunny ||
+        _isRule34 ||
         _isFursuitDb ||
         _isTailspace ||
         _isFurPic ||
@@ -1982,6 +2047,22 @@ class PostClient {
         cancelToken: cancelToken,
       );
     }
+    if (_isInkbunny) {
+      return _searchInkbunny(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isRule34) {
+      return _searchRule34(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
     if (_isFursuitDb) {
       return _searchFursuitDb(
         page: page,
@@ -2000,6 +2081,14 @@ class PostClient {
     }
     if (_isFurPic) {
       return _searchFurPic(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isEhentai) {
+      return _searchEhentai(
         page: page,
         limit: limit,
         query: query,
@@ -2323,6 +2412,48 @@ class PostClient {
     if (_isBluesky) {
       return _blueskyByIds(ids, cancelToken: cancelToken);
     }
+    if (_isEhentai) {
+      // Pool/grid reads resolve page thumbs from gallery
+      // HTML only; the full image (quota) loads on open.
+      final List<Post> found = [];
+      final Map<int, List<int>> pagesByGallery = {};
+      for (final int id in ids) {
+        final Post? cached = _ehentaiPosts[id];
+        if (cached != null && !isEhentaiPartialPost(cached)) {
+          found.add(cached);
+          continue;
+        }
+        final ({int gid, int page})? child = ehentaiDecodePagePostId(id);
+        pagesByGallery
+            .putIfAbsent(child?.gid ?? id, () => [])
+            .add(child?.page ?? 1);
+      }
+      for (final MapEntry<int, List<int>> entry in pagesByGallery.entries) {
+        try {
+          final EhentaiGallery gallery = await _ehentaiGallery(
+            entry.key,
+            cancelToken: cancelToken,
+          );
+          final List<int> pages = entry.value..sort();
+          final List<Post> thumbs = await ehentaiPageThumbPosts(
+            dio,
+            gallery,
+            startPage: pages.first,
+            count: pages.last - pages.first + 1,
+            cancelToken: cancelToken,
+          );
+          for (final Post post in thumbs) {
+            _ehentaiPosts[post.id] = post;
+            if (ids.contains(post.id)) found.add(post);
+          }
+        } on Object catch (e) {
+          if (isNetworkError(e)) rethrow;
+          continue;
+        }
+      }
+      found.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
+      return found;
+    }
     if (_isDeviantArt ||
         _isYerf ||
         _isAnthroArt ||
@@ -2554,6 +2685,28 @@ class PostClient {
     return this.page(page: page, limit: limit, cancelToken: cancelToken);
   }
 
+  /// The subscribed-tags stream behind the viewer Timeline and
+  /// New Submissions: posts matching ANY subscribed tag/artist,
+  /// newest first.
+  ///
+  /// Okami 2026-12-13 §224: Timeline only worked on
+  /// e621/e926/blep and Bluesky. The cause: subscriptions are
+  /// stored as the source's own search query (`user:<artist>`,
+  /// `uploader:<artist>`, `artist:<artist>` or a plain tag),
+  /// but every branch here dropped colon queries and the
+  /// generic fallback joined plain tags with the Danbooru-only
+  /// `~tag` OR syntax — so Philomena, DeviantArt, Pixiv,
+  /// SoFurry, Tailspace, BOOTH, F-List, Yerf, anthro.art,
+  /// WildDream, Inkbunny, Rule34, E-Hentai and the Custom
+  /// Hosts searched nothing (or a syntax their search does not
+  /// speak). Now each subscription is searched as its own
+  /// query through the source's normal search translation and
+  /// the pages are merged, deduped and sorted newest first;
+  /// one failing subscription never kills the whole Timeline
+  /// (its error only surfaces when every subscription failed).
+  /// Danbooru-family hosts keep their native `~tag` OR search
+  /// for plain tags, Bluesky keeps its hashtag OR search, and
+  /// Reddit keeps reading plain tags as subreddits.
   Future<List<Post>> byTags({
     required List<String> tags,
     int? page,
@@ -2561,253 +2714,160 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     page ??= 1;
-    if (_isBluesky) {
-      // Subscribed tags are hashtags on Bluesky: one OR search
-      // over them (sign-in only; a guest gets the clear
-      // guest-search error and New Submissions shows it per
-      // source without hiding the others).
-      final List<String> hashtags = tags
-          .map((tag) => tag.trim().replaceAll(RegExp(r'[^A-Za-z0-9_]'), ''))
-          .where((tag) => tag.isNotEmpty)
-          .map((tag) => '~#$tag')
-          .toList();
-      if (hashtags.isEmpty) return [];
-      return this.page(
-        page: page,
-        query: {'tags': hashtags.join(' ')},
-        limit: limit,
-        cancelToken: cancelToken,
-      );
-    }
-    if (_isPixiv) {
-      // Pixiv search has no reliable OR operator in this adapter:
-      // joining subscribed tags would silently become an AND
-      // search. Fetch each tag's same page and merge newest-first,
-      // deduped by artwork id. The 40-tag cap mirrors the generic
-      // OR chunk below so a huge subscription list cannot fan out
-      // into unbounded ajax requests.
-      final List<String> subscribed = tags
-          .map((tag) => tag.trim())
-          .where((tag) => tag.isNotEmpty && !tag.contains(':'))
-          .take(40)
-          .toList();
-      if (subscribed.isEmpty) return [];
-      final List<List<Post>> pages = await Future.wait([
-        for (final String tag in subscribed)
-          this.page(
-            page: page,
-            query: {'tags': tag},
-            limit: limit,
-            cancelToken: cancelToken,
-          ),
-      ]);
-      final Set<int> seen = {};
-      final List<Post> merged = [
-        for (final List<Post> posts in pages)
-          for (final Post post in posts)
-            if (seen.add(post.id)) post,
-      ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return merged;
-    }
-    if (_isReddit) {
-      // Subscribed tags name subreddits (with or without r/).
-      final List<String> subreddits = tags
-          .map(
-            (tag) => normalizeRedditSubreddit(
-              tag.toLowerCase().startsWith('r_') ? tag.substring(2) : tag,
-            ),
-          )
-          .whereType<String>()
-          .take(40)
-          .toList();
-      if (subreddits.isEmpty) return [];
-      final List<List<Post>> pages = [];
-      for (final String subreddit in subreddits) {
-        pages.add(
-          await this.page(
-            page: page,
-            query: {'tags': 'r/$subreddit order:new'},
-            limit: limit,
-            cancelToken: cancelToken,
-          ),
-        );
-      }
-      final Set<int> seen = {};
-      return [
-        for (final List<Post> posts in pages)
-          for (final Post post in posts)
-            if (seen.add(post.id)) post,
-      ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    }
-    if (_isSoFurry) {
-      // No verified SoFurry search endpoint: subscribed tags
-      // cannot be searched, so New Submissions gets nothing
-      // from this source instead of a fake search.
-      return [];
-    }
-    if (_isAnthroArt) {
-      // Subscribed tags are searched one at a time (multi-tag
-      // behaviour on the site is unverified, so joining them
-      // could silently change the meaning) and merged newest
-      // first, deduped by post id. Sequential, like every
-      // anthro.art read. The 40-tag cap mirrors Pixiv's.
-      final List<String> subscribed = tags
-          .map((tag) => tag.trim())
-          .where((tag) => tag.isNotEmpty && !tag.contains(':'))
-          .take(40)
-          .toList();
-      if (subscribed.isEmpty) return [];
-      final Set<int> seen = {};
-      final List<Post> merged = [];
-      for (final String tag in subscribed) {
-        final List<Post> posts = await this.page(
-          page: page,
-          query: {'tags': tag},
-          limit: limit,
-          cancelToken: cancelToken,
-        );
-        for (final Post post in posts) {
-          if (seen.add(post.id)) merged.add(post);
-        }
-      }
-      merged.sort((a, b) => b.id.compareTo(a.id));
-      return merged;
-    }
-    if (_isFursuitDb) {
-      // Subscribed tags are read as species (the general tags
-      // of a suit are its species and special types; only the
-      // species filter can be searched). One species search
-      // per tag, sequential, merged newest first and deduped
-      // by suit id. The 40-tag cap mirrors anthro.art's.
-      final List<String> subscribed = tags
-          .map((tag) => tag.trim())
-          .where((tag) => tag.isNotEmpty && !tag.contains(':'))
-          .take(40)
-          .toList();
-      if (subscribed.isEmpty) return [];
-      final Set<int> seen = {};
-      final List<Post> merged = [];
-      for (final String tag in subscribed) {
-        final List<Post> posts = await this.page(
-          page: page,
-          query: {'tags': 'species:$tag'},
-          limit: limit,
-          cancelToken: cancelToken,
-        );
-        for (final Post post in posts) {
-          if (seen.add(post.id)) merged.add(post);
-        }
-      }
-      merged.sort((a, b) => b.id.compareTo(a.id));
-      return merged;
-    }
-    if (_isTailspace) {
-      // Subscribed tags are text searches (tag name-to-id lookup
-      // would need the disallowed /api/), sequential and merged
-      // newest first. The 40-tag cap mirrors anthro.art's.
-      final List<String> subscribed = tags
-          .map((tag) => tag.trim())
-          .where((tag) => tag.isNotEmpty && !tag.contains(':'))
-          .take(40)
-          .toList();
-      if (subscribed.isEmpty) return [];
-      final Set<int> seen = {};
-      final List<Post> merged = [];
-      for (final String tag in subscribed) {
-        final List<Post> posts = await this.page(
-          page: page,
-          query: {'tags': tag},
-          limit: limit,
-          cancelToken: cancelToken,
-        );
-        for (final Post post in posts) {
-          if (seen.add(post.id)) merged.add(post);
-        }
-      }
-      merged.sort((a, b) => b.id.compareTo(a.id));
-      return merged;
-    }
-    if (_isFurPic) {
-      // FurPic pictures have no text/tag search, so subscribed
-      // tags cannot be searched: New Submissions gets nothing
-      // from this source instead of a fake unfiltered list.
-      return [];
-    }
-    if (_isCustomHostGallery) {
-      // Subscribed tags are searched one at a time (FurTrack
-      // maps them to canonical /index/ routes; the commission
-      // hosts filter their one fetched page locally), merged
-      // and deduped. Sequential, like every Custom Host read.
-      final List<String> subscribed = tags
-          .map((tag) => tag.trim())
-          .where((tag) => tag.isNotEmpty && !tag.contains(':'))
-          .take(40)
-          .toList();
-      if (subscribed.isEmpty) return [];
-      final Set<int> seen = {};
-      final List<Post> merged = [];
-      for (final String tag in subscribed) {
-        final List<Post> posts = await this.page(
-          page: page,
-          query: {'tags': tag},
-          limit: limit,
-          cancelToken: cancelToken,
-        );
-        for (final Post post in posts) {
-          if (seen.add(post.id)) merged.add(post);
-        }
-      }
-      return merged;
-    }
-    if (_isWildDream) {
-      // Subscribed tags are keyword searches, one at a time
-      // (multi-tag behaviour on the site is unverified, and
-      // Chinese/multi-word tags must stay verbatim), merged
-      // newest first and deduped by artwork id. Sequential,
-      // like every WildDream read. The 40-tag cap mirrors
-      // anthro.art's.
-      final List<String> subscribed = tags
-          .map((tag) => tag.trim())
-          .where((tag) => tag.isNotEmpty && !tag.contains(':'))
-          .take(40)
-          .toList();
-      if (subscribed.isEmpty) return [];
-      final Set<int> seen = {};
-      final List<Post> merged = [];
-      for (final String tag in subscribed) {
-        final List<Post> posts = await this.page(
-          page: page,
-          query: {'tags': tag},
-          limit: limit,
-          cancelToken: cancelToken,
-        );
-        for (final Post post in posts) {
-          if (seen.add(post.id)) merged.add(post);
-        }
-      }
-      merged.sort((a, b) => b.id.compareTo(a.id));
-      return merged;
-    }
-    tags = tags.where((e) => !e.contains(' ') && !e.contains(':')).toList();
-    if (tags.isEmpty) return [];
-    int max = 40;
-    int pages = (tags.length / max).ceil();
-    int chunkSize = (tags.length / pages).ceil();
-
-    int tagPage = page % pages != 0 ? page % pages : pages;
-    int sitePage = (page / pages).ceil();
-
-    List<String> chunk = tags
-        .sublist((tagPage - 1) * chunkSize)
-        .take(chunkSize)
+    // Filter metatags are not subscriptions: searching
+    // `rating:e` alone as a word is wrong on sources whose
+    // search translation treats it as a filter.
+    const Set<String> metaPrefixes = {
+      'rating:',
+      'order:',
+      'sort:',
+      'type:',
+      'id:',
+      'parent:',
+      'pool:',
+      'fav:',
+      'score:',
+      'date:',
+      'width:',
+      'height:',
+      'filesize:',
+      'duration:',
+    };
+    final List<String> subscribed = tags
+        .map((tag) => tag.trim())
+        .where(
+          (tag) =>
+              tag.isNotEmpty &&
+              !tag.contains(' ') &&
+              !tag.contains('(') &&
+              !tag.contains(',') &&
+              !metaPrefixes.any(tag.toLowerCase().startsWith),
+        )
+        .take(40)
         .toList();
-    String filter = chunk.map((e) => '~$e').join(' ');
-    return this.page(
-      page: sitePage,
-      query: {'tags': filter},
+    if (subscribed.isEmpty) return [];
+
+    Future<List<Post>> searchOne(String query, {int? atPage}) => this.page(
+      page: atPage ?? page,
+      query: {'tags': query},
       limit: limit,
       cancelToken: cancelToken,
     );
+
+    // Merge one search per subscription, sequentially (several
+    // sources pace their reads and a fan-out would trip their
+    // rate limits), deduped, newest first. Epoch-dated list
+    // partials sort by id among themselves.
+    Future<List<Post>> merged(List<String> queries) async {
+      final Set<int> seen = {};
+      final List<Post> posts = [];
+      Object? firstError;
+      StackTrace? firstStack;
+      int failures = 0;
+      for (final String query in queries) {
+        try {
+          for (final Post post in await searchOne(query)) {
+            if (seen.add(post.id)) posts.add(post);
+          }
+        } on Object catch (error, stack) {
+          failures++;
+          if (firstError == null) {
+            firstError = error;
+            firstStack = stack;
+          }
+        }
+      }
+      if (posts.isEmpty && failures == queries.length && firstError != null) {
+        Error.throwWithStackTrace(firstError, firstStack ?? StackTrace.current);
+      }
+      posts.sort((a, b) {
+        final int byDate = b.createdAt.compareTo(a.createdAt);
+        return byDate != 0 ? byDate : b.id.compareTo(a.id);
+      });
+      return posts;
+    }
+
+    if (_isBluesky) {
+      // Plain subscribed tags are hashtags (one OR search);
+      // an artist subscription (`user:<handle>`) is searched
+      // as that author's feed and merged in.
+      final List<String> hashtags = subscribed
+          .where((tag) => !tag.contains(':'))
+          .map((tag) => tag.replaceAll(RegExp(r'[^A-Za-z0-9_]'), ''))
+          .where((tag) => tag.isNotEmpty)
+          .map((tag) => '~#$tag')
+          .toList();
+      final List<String> authors = subscribed
+          .where((tag) => tag.contains(':'))
+          .toList();
+      if (authors.isEmpty) {
+        if (hashtags.isEmpty) return [];
+        return searchOne(hashtags.join(' '));
+      }
+      return merged([if (hashtags.isNotEmpty) hashtags.join(' '), ...authors]);
+    }
+    if (_isReddit) {
+      // Plain subscribed tags name subreddits (with or without
+      // r/); `user:<name>` reads that user's submissions.
+      final List<String> queries = [
+        for (final String tag in subscribed)
+          if (tag.contains(':'))
+            tag
+          else if (normalizeRedditSubreddit(
+                tag.toLowerCase().startsWith('r_') ? tag.substring(2) : tag,
+              )
+              case final String subreddit)
+            'r/$subreddit order:new',
+      ];
+      if (queries.isEmpty) return [];
+      return merged(queries);
+    }
+    if (isDanbooruUploadHost(identity.host)) {
+      // Native OR search for plain tags (the chunking keeps a
+      // huge subscription list inside the tag limit); colon
+      // queries (`user:<name>`) are searched one at a time and
+      // merged in, since `~user:<name>` is not Danbooru syntax.
+      final List<String> plain = subscribed
+          .where((tag) => !tag.contains(':'))
+          .toList();
+      final List<String> colon = subscribed
+          .where((tag) => tag.contains(':'))
+          .toList();
+      if (colon.isEmpty) {
+        int max = 40;
+        int pages = (plain.length / max).ceil();
+        int chunkSize = (plain.length / pages).ceil();
+        int tagPage = page % pages != 0 ? page % pages : pages;
+        int sitePage = (page / pages).ceil();
+        List<String> chunk = plain
+            .sublist((tagPage - 1) * chunkSize)
+            .take(chunkSize)
+            .toList();
+        return searchOne(chunk.map((e) => '~$e').join(' '), atPage: sitePage);
+      }
+      return merged([
+        if (plain.isNotEmpty) plain.map((e) => '~$e').join(' '),
+        ...colon,
+      ]);
+    }
+    if (_isFursuitDb) {
+      // Plain subscribed tags are species (the only searchable
+      // general tag of a suit); colon queries pass through.
+      return merged([
+        for (final String tag in subscribed)
+          tag.contains(':') ? tag : 'species:$tag',
+      ]);
+    }
+    // Every other source: Philomena, DeviantArt, Pixiv, Yerf,
+    // anthro.art, Inkbunny, Rule34, E-Hentai/ExHentai,
+    // Tailspace, FurPic, the Custom Hosts, WildDream, SoFurry,
+    // F-List and BOOTH all speak their own search translation
+    // for a plain tag and for `user:`/`uploader:`/`artist:`
+    // queries, so one search per subscription is the shared
+    // route. FurPic plain tags honestly error there (no tag
+    // search) and are skipped by the merge; its artist
+    // subscriptions work.
+    return merged(subscribed);
   }
 
   Future<void> update({required int id, required Map<String, String?> data}) {
@@ -2820,6 +2880,8 @@ class PostClient {
     _throwIfPixiv('Editing posts');
     _throwIfReddit('Editing posts');
     _throwIfAnthroArt('Editing posts');
+    _throwIfInkbunny('Editing posts');
+    _throwIfRule34('Editing posts');
     _throwIfFursuitDb('Editing posts');
     _throwIfTailspace('Editing posts');
     _throwIfFurPic('Editing posts');
@@ -2845,6 +2907,8 @@ class PostClient {
     _throwIfPixiv('Voting');
     _throwIfReddit('Voting');
     _throwIfAnthroArt('Voting');
+    _throwIfInkbunny('Voting');
+    _throwIfRule34('Voting');
     _throwIfFursuitDb('Voting');
     _throwIfTailspace('Voting');
     _throwIfFurPic('Voting');
@@ -2958,6 +3022,8 @@ class PostClient {
     _throwIfYerf('Server-side favorites');
     _throwIfReddit('Server-side favorites');
     _throwIfAnthroArt('Server-side favorites');
+    _throwIfInkbunny('Server-side favorites');
+    _throwIfRule34('Server-side favorites');
     _throwIfFursuitDb('Server-side favorites');
     if (_isTailspace) {
       final String? username = identity.username;
@@ -3107,6 +3173,8 @@ class PostClient {
     _throwIfYerf('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
     _throwIfAnthroArt('Adding server-side favorites');
+    _throwIfInkbunny('Adding server-side favorites');
+    _throwIfRule34('Adding server-side favorites');
     _throwIfFursuitDb('Adding server-side favorites');
     _throwIfTailspace('Adding server-side favorites');
     _throwIfFurPic('Adding server-side favorites');
@@ -3142,6 +3210,8 @@ class PostClient {
     _throwIfYerf('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
     _throwIfAnthroArt('Removing server-side favorites');
+    _throwIfInkbunny('Removing server-side favorites');
+    _throwIfRule34('Removing server-side favorites');
     _throwIfFursuitDb('Removing server-side favorites');
     _throwIfTailspace('Removing server-side favorites');
     _throwIfFurPic('Removing server-side favorites');
@@ -6611,6 +6681,425 @@ class PostClient {
         )
         .where((post) => seen.add(post.id))
         .toList();
+  }
+
+  // ----------------------------------------------------------------
+  // Rule34 (r34-react, §210)
+  // ----------------------------------------------------------------
+
+  Future<List<Post>> _rule34Posts(
+    String tags, {
+    required int page,
+    required int limit,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      return await rule34Search(
+        dio: dio,
+        userId: identity.username,
+        apiKey: identity.headers?[rule34ApiKeyHeader],
+        tags: tags,
+        page: page,
+        limit: limit,
+        cancelToken: cancelToken,
+      );
+    } on Rule34Exception catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  Future<Post> _getRule34(int id, {CancelToken? cancelToken}) async {
+    final List<Post> posts = await _rule34Posts(
+      'id:$id',
+      page: 1,
+      limit: 1,
+      cancelToken: cancelToken,
+    );
+    if (posts.isEmpty) {
+      throw UnsupportedError('That Rule34 post is unavailable.');
+    }
+    return posts.first;
+  }
+
+  /// Tag search like r34-react: tags pass to the API
+  /// (`user:`, `fav:<id>`, `id:`, `parent:`, `-tag`,
+  /// `sort:score`); `type:`/`rating:`/`order:` chips filter
+  /// locally. Prohibited content is filtered before paint.
+  Future<List<Post>> _searchRule34({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    String? contentType;
+    String? rating;
+    final List<String> apiTags = [];
+    for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
+      if (raw.isEmpty) continue;
+      final String lower = raw.toLowerCase();
+      if (lower.startsWith('type:')) {
+        contentType = lower.substring(5);
+      } else if (lower.startsWith('rating:')) {
+        rating = lower.substring(7);
+      } else if (lower == 'order:score' || lower == 'order:favs') {
+        apiTags.add('sort:score');
+      } else if (lower.startsWith('order:')) {
+        continue;
+      } else {
+        apiTags.add(raw);
+      }
+    }
+    bool visible(Post post) {
+      if (postIsProhibited(host: identity.host, post: post)) return false;
+      if (rating != null &&
+          post.rating.name != rating &&
+          !(rating == 'explicit' && post.rating == Rating.e) &&
+          !(rating == 'questionable' && post.rating == Rating.q) &&
+          !(rating == 'safe' && post.rating == Rating.s)) {
+        return false;
+      }
+      return switch (contentType) {
+        'video' => const {'mp4', 'webm', 'mov', 'gif'}.contains(post.ext),
+        'image' => const {
+          'jpg',
+          'jpeg',
+          'png',
+          'webp',
+          'gif',
+        }.contains(post.ext),
+        'music' => const {'mp3', 'ogg', 'wav'}.contains(post.ext),
+        'reading' => post.ext == 'txt',
+        'web' => post.ext == 'swf',
+        _ => true,
+      };
+    }
+
+    final int pageNumber = page ?? 1;
+    final int perPage = (limit ?? 30).clamp(1, 100);
+    final List<Post> collected = [];
+    final Set<int> seen = {};
+    int rawPage = pageNumber;
+    for (int attempt = 0; attempt < 5; attempt++) {
+      final List<Post> posts = await _rule34Posts(
+        apiTags.join(' '),
+        page: rawPage,
+        limit: perPage,
+        cancelToken: cancelToken,
+      );
+      if (posts.isEmpty) break;
+      collected.addAll(
+        posts.where((post) => visible(post) && seen.add(post.id)),
+      );
+      if (collected.length >= perPage) break;
+      rawPage++;
+    }
+    return collected.take(perPage).toList();
+  }
+
+  // ----------------------------------------------------------------
+  // Inkbunny (§209)
+  // ----------------------------------------------------------------
+
+  Future<Post> _getInkbunny(int id, {CancelToken? cancelToken}) async {
+    final ({int submissionId, int page})? child = inkbunnyDecodePagePostId(id);
+    final List<Post> posts = await inkbunnySubmissionPosts(
+      _inkbunny,
+      child?.submissionId ?? id,
+      cancelToken: cancelToken,
+    );
+    for (final Post post in posts) {
+      _inkbunnyPosts[post.id] = post;
+    }
+    for (final Post post in posts) {
+      if (post.id == id) return post;
+    }
+    throw const InkbunnyException(
+      'That Inkbunny file/page is unavailable (the submission '
+      'has fewer files now).',
+    );
+  }
+
+  bool _inkbunnyPostVisible(Post post, InkbunnySearchQuery translated) {
+    if (postIsProhibited(host: identity.host, post: post)) return false;
+    if (translated.rating != null && post.rating.name != translated.rating) {
+      return false;
+    }
+    final Set<String> tags = post.allTags
+        .map((tag) => tag.replaceAll('_', ' ').toLowerCase())
+        .toSet();
+    if (translated.excludedTags.any(tags.contains)) return false;
+    if (translated.contentTypes.isNotEmpty &&
+        !translated.contentTypes.contains(post.contentType.name)) {
+      // A GIF is an image submission as well as a Video-chip
+      // animation, matching the shared content-type rule.
+      if (!(post.ext == 'gif' && translated.contentTypes.contains('image'))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Inkbunny search: empty is newest, words are keywords,
+  /// `user:` is the artist gallery, `id:`/`parent:` resolve
+  /// files, `pool:`/`fav:<id>` use the API filters. Pages use
+  /// the API result-set id (`rid`) so windows do not shift;
+  /// prohibited/rating/exclusion filtering is local and can
+  /// consume extra raw pages (bounded) to fill one app page.
+  Future<List<Post>> _searchInkbunny({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    final InkbunnySearchQuery translated;
+    try {
+      translated = inkbunnySearchQuery(tags);
+    } on InkbunnyException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+    final int pageNumber = page ?? 1;
+    final int perPage = (limit ?? 30).clamp(1, 100);
+    if (translated.kind == InkbunnyQueryKind.post) {
+      if (pageNumber > 1) return [];
+      final Post post = await _getInkbunny(
+        translated.postId!,
+        cancelToken: cancelToken,
+      );
+      return _inkbunnyPostVisible(post, translated) ? [post] : [];
+    }
+    if (translated.kind == InkbunnyQueryKind.children) {
+      final List<Post> posts = await inkbunnySubmissionPosts(
+        _inkbunny,
+        translated.postId!,
+        cancelToken: cancelToken,
+      );
+      for (final Post post in posts) {
+        _inkbunnyPosts[post.id] = post;
+      }
+      final List<Post> children = posts
+          .skip(1)
+          .where((post) => _inkbunnyPostVisible(post, translated))
+          .toList();
+      final int start = (pageNumber - 1) * perPage;
+      if (start >= children.length) return [];
+      return children.sublist(start).take(perPage).toList();
+    }
+    final String key = '$tags|$perPage';
+    final Set<int> seen = _inkbunnySeenIds.putIfAbsent(key, () => {});
+    if (pageNumber <= 1) {
+      seen.clear();
+      _inkbunnyWalks.remove(key);
+    }
+    ({String? rid, int nextRawPage, int pagesCount}) walk =
+        _inkbunnyWalks[key] ?? (rid: null, nextRawPage: 1, pagesCount: 0);
+    final List<Post> collected = [];
+    for (
+      int attempt = 0;
+      attempt < 5 && collected.length < perPage;
+      attempt++
+    ) {
+      if (walk.pagesCount > 0 && walk.nextRawPage > walk.pagesCount) break;
+      final InkbunnySearchPage result;
+      try {
+        result = await inkbunnySearchPage(
+          _inkbunny,
+          translated,
+          page: walk.nextRawPage,
+          limit: perPage,
+          rid: walk.rid,
+          cancelToken: cancelToken,
+        );
+      } on InkbunnyException catch (e) {
+        // An expired result set restarts the walk once instead
+        // of erroring mid-scroll.
+        if ((e.errorCode == 3 || e.errorCode == 4) && walk.rid != null) {
+          walk = (rid: null, nextRawPage: 1, pagesCount: 0);
+          continue;
+        }
+        throw UnsupportedError(e.message);
+      }
+      walk = (
+        rid: result.rid,
+        nextRawPage: walk.nextRawPage + 1,
+        pagesCount: result.pagesCount,
+      );
+      if (result.posts.isEmpty) break;
+      for (final Post post in result.posts) {
+        _inkbunnyPosts[post.id] = post;
+        if (_inkbunnyPostVisible(post, translated) && seen.add(post.id)) {
+          collected.add(post);
+        }
+      }
+    }
+    _inkbunnyWalks[key] = walk;
+    return collected.take(perPage).toList();
+  }
+
+  // ----------------------------------------------------------------
+  // E-Hentai / ExHentai (§213, Custom Host only)
+  // ----------------------------------------------------------------
+
+  Future<EhentaiGallery> _ehentaiGallery(
+    int gid, {
+    CancelToken? cancelToken,
+  }) async {
+    final EhentaiGallery? cached = _ehentaiGalleries[gid];
+    if (cached != null) return cached;
+    final EhentaiGallery? gallery;
+    try {
+      gallery = await ehentaiGalleryById(
+        dio,
+        identity.host,
+        gid,
+        cancelToken: cancelToken,
+      );
+    } on EhentaiException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+    if (gallery == null) {
+      throw UnsupportedError(
+        'That ${ehentaiDisplayName(identity.host)} gallery is '
+        'not loaded yet. Open it from a search or its link '
+        'first.',
+      );
+    }
+    _ehentaiGalleries[gid] = gallery;
+    return gallery;
+  }
+
+  /// One gallery page, full image fetched lazily for this
+  /// page only (image quota). Grid/pool reads use thumbs.
+  Future<Post> _getEhentai(int id, {CancelToken? cancelToken}) async {
+    final ({int gid, int page})? child = ehentaiDecodePagePostId(id);
+    final EhentaiGallery gallery = await _ehentaiGallery(
+      child?.gid ?? id,
+      cancelToken: cancelToken,
+    );
+    final Post post;
+    try {
+      post = await ehentaiPageFullPost(
+        dio,
+        gallery,
+        child?.page ?? 1,
+        cancelToken: cancelToken,
+      );
+    } on EhentaiException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+    _ehentaiPosts[post.id] = post;
+    return post;
+  }
+
+  bool _ehentaiVisible(EhentaiGallery gallery, EhentaiSearchQuery query) {
+    if (gallery.prohibited) return false;
+    final Post post = gallery.toPost();
+    if (query.rating != null && post.rating.name != query.rating) {
+      return false;
+    }
+    if (query.mediaType != null &&
+        query.mediaType != 'image' &&
+        query.mediaType != 'all') {
+      return false;
+    }
+    final Set<String> tags = post.allTags
+        .map((tag) => tag.replaceAll('_', ' ').toLowerCase())
+        .toSet();
+    return !query.excludedTags.any(tags.contains);
+  }
+
+  Future<List<Post>> _searchEhentai({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final EhentaiSearchQuery translated = ehentaiSearchQuery(
+      query?['tags'] ?? '',
+    );
+    final int pageNumber = page ?? 1;
+    final int perPage = (limit ?? 30).clamp(1, 100);
+    if (translated.kind == EhentaiQueryKind.gallery) {
+      if (pageNumber > 1) return [];
+      final EhentaiGallery gallery = await _ehentaiGallery(
+        translated.gid!,
+        cancelToken: cancelToken,
+      );
+      if (!_ehentaiVisible(gallery, translated)) return [];
+      final Post post = gallery.toPost();
+      _ehentaiPosts[post.id] = post;
+      return [post];
+    }
+    if (translated.kind == EhentaiQueryKind.children) {
+      final EhentaiGallery gallery = await _ehentaiGallery(
+        translated.gid!,
+        cancelToken: cancelToken,
+      );
+      if (!_ehentaiVisible(gallery, translated)) return [];
+      final int start = (pageNumber - 1) * perPage;
+      if (start + 2 > gallery.fileCount) return [];
+      final List<Post> posts;
+      try {
+        posts = await ehentaiPageThumbPosts(
+          dio,
+          gallery,
+          startPage: start + 2,
+          count: perPage,
+          cancelToken: cancelToken,
+        );
+      } on EhentaiException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+      for (final Post post in posts) {
+        _ehentaiPosts[post.id] = post;
+      }
+      return posts;
+    }
+    final String key = '${query?['tags'] ?? ''}|$perPage';
+    final Set<int> seen = _ehentaiSeenIds.putIfAbsent(key, () => {});
+    if (pageNumber <= 1) {
+      seen.clear();
+      _ehentaiNextRawPage.remove(key);
+    }
+    int rawPage = _ehentaiNextRawPage[key] ?? 1;
+    final List<Post> collected = [];
+    for (
+      int attempt = 0;
+      attempt < 4 && collected.length < perPage;
+      attempt++
+    ) {
+      final ({List<EhentaiGallery> galleries, bool rawEmpty}) result;
+      try {
+        result = await ehentaiListingPage(
+          dio,
+          identity.host,
+          translated,
+          page: rawPage,
+          cancelToken: cancelToken,
+        );
+      } on EhentaiException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+      rawPage++;
+      if (result.rawEmpty) break;
+      List<EhentaiGallery> galleries = result.galleries
+          .where((gallery) => _ehentaiVisible(gallery, translated))
+          .toList();
+      if (translated.order == 'score' || translated.order == 'rating') {
+        galleries.sort((a, b) => b.ratingValue.compareTo(a.ratingValue));
+      } else if (translated.order == 'date' || translated.order == 'newest') {
+        galleries.sort((a, b) => b.posted.compareTo(a.posted));
+      }
+      for (final EhentaiGallery gallery in galleries) {
+        _ehentaiGalleries[gallery.gid] = gallery;
+        final Post post = gallery.toPost();
+        _ehentaiPosts[post.id] = post;
+        if (seen.add(post.id)) collected.add(post);
+      }
+    }
+    _ehentaiNextRawPage[key] = rawPage;
+    return collected.take(perPage).toList();
   }
 
   // ----------------------------------------------------------------

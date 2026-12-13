@@ -1,0 +1,672 @@
+/// E-Hentai / ExHentai post adapter (§213), Custom Host
+/// compatibility only — no preset, no recommendation.
+///
+/// Search/listings parse the site HTML for gallery links,
+/// then enrich through the metadata API (`gdata`, 25 per
+/// request) so the hard prohibited-content rule sees tags
+/// and title before anything paints. A gallery is a pool:
+/// the cover post carries children, page thumbnails come
+/// from the gallery HTML, and the full image of a page is
+/// fetched only when that page is opened (each image view
+/// consumes the site's image quota; 509 is reported
+/// honestly). No prefetch, no GP/credits, no archives, no
+/// writes of any kind.
+library;
+
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/post/data/post.dart';
+import 'package:e1547/post/data/prohibited_content.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:html/dom.dart';
+import 'package:html/parser.dart' show parse;
+
+int _int(Object? value) =>
+    value is num ? value.round() : int.tryParse('${value ?? ''}') ?? 0;
+
+String? _string(Object? value) {
+  final String text = '${value ?? ''}'.trim();
+  return text.isEmpty || text == 'null' ? null : text;
+}
+
+/// Categories that are real people: excluded whole on
+/// ExHentai (age cannot be verified), per §212.
+const Set<String> ehentaiRealPeopleCategories = {'cosplay', 'asian porn'};
+
+Rating ehentaiRating(String? category) =>
+    (category ?? '').trim().toLowerCase() == 'non-h' ? Rating.s : Rating.e;
+
+String _tag(String raw) => raw
+    .trim()
+    .toLowerCase()
+    .replaceAll(RegExp(r'\s+'), '_')
+    .replaceAll(RegExp(r'[^a-z0-9_:\-()]'), '');
+
+/// One gallery's metadata, enriched before painting.
+class EhentaiGallery {
+  const EhentaiGallery({
+    required this.host,
+    required this.gid,
+    required this.token,
+    required this.title,
+    required this.category,
+    required this.thumb,
+    required this.uploader,
+    required this.posted,
+    required this.fileCount,
+    required this.ratingValue,
+    required this.tags,
+    required this.expunged,
+  });
+
+  final String host;
+  final int gid;
+  final String token;
+  final String title;
+  final String category;
+  final String? thumb;
+  final String? uploader;
+  final DateTime posted;
+  final int fileCount;
+  final double ratingValue;
+
+  /// Namespace -> raw tag names (namespace:1 shape; plain
+  /// tags land in `other`).
+  final Map<String, List<String>> tags;
+  final bool expunged;
+
+  String get url => ehentaiGalleryUrl(host, gid, token);
+
+  List<int> get pagePostIds => [
+    for (int page = 1; page <= fileCount; page++) ehentaiPagePostId(gid, page),
+  ];
+
+  Map<String, List<String>> get postTags {
+    final Map<String, List<String>> result = {};
+    void add(String key, String tag) {
+      if (tag.isEmpty) return;
+      result.putIfAbsent(key, () => []);
+      if (!result[key]!.contains(tag)) result[key]!.add(tag);
+    }
+
+    for (final MapEntry<String, List<String>> entry in tags.entries) {
+      for (final String raw in entry.value) {
+        final String name = _tag(raw);
+        if (name.isEmpty) continue;
+        // Namespaced form keeps search honest
+        // (artist:name), plain form keeps tag chips usable.
+        add('general', '${entry.key}:$name');
+        add(
+          entry.key == 'artist' || entry.key == 'group' ? 'artist' : 'general',
+          name,
+        );
+      }
+    }
+    add('general', _tag(category));
+    return result;
+  }
+
+  Post toPost({int page = 1, String? thumbUrl, String? fullUrl}) {
+    final List<int> children = [
+      for (int p = 2; p <= fileCount; p++) ehentaiPagePostId(gid, p),
+    ];
+    final String? preview = thumbUrl ?? thumb;
+    return Post(
+      id: ehentaiPagePostId(gid, page),
+      file: fullUrl ?? preview,
+      sample: fullUrl ?? preview,
+      preview: preview,
+      width: 400,
+      height: 560,
+      ext: 'jpg',
+      size: 0,
+      variants: null,
+      tags: postTags,
+      uploaderId: 0,
+      uploaderName: uploader,
+      createdAt: posted,
+      updatedAt: null,
+      score: (ratingValue * 100).round(),
+      vote: null,
+      isDeleted: expunged,
+      rating: ehentaiRating(category),
+      favCount: 0,
+      isFavorited: false,
+      commentCount: 0,
+      description: page <= 1 ? title : '$title — page $page/$fileCount',
+      sources: [url],
+      pools: [gid],
+      relationships: Relationships(
+        parentId: page > 1 ? gid : null,
+        hasChildren: page <= 1 && children.isNotEmpty,
+        hasActiveChildren: page <= 1 && children.isNotEmpty,
+        children: page <= 1 ? children : const [],
+      ),
+    );
+  }
+
+  /// Hard rule + ExHentai real-people exclusion, judged on
+  /// enriched metadata before cover/title paint.
+  bool get prohibited {
+    if (expunged) return true;
+    if (isExhentaiHost(host) &&
+        ehentaiRealPeopleCategories.contains(category.trim().toLowerCase())) {
+      return true;
+    }
+    return postIsProhibited(host: host, post: toPost());
+  }
+}
+
+EhentaiGallery? ehentaiGalleryFromMetadata(
+  String host,
+  Map<String, dynamic> json,
+) {
+  if (json['error'] != null) return null;
+  final int gid = _int(json['gid']);
+  final String? token = _string(json['token']);
+  if (gid <= 0 || token == null) return null;
+  registerEhentaiGallery(host, gid, token);
+  final Map<String, List<String>> tags = {};
+  final Object? rawTags = json['tags'];
+  if (rawTags is List) {
+    for (final Object? raw in rawTags) {
+      final String text = _string(raw) ?? '';
+      if (text.isEmpty) continue;
+      final int split = text.indexOf(':');
+      if (split > 0) {
+        tags
+            .putIfAbsent(
+              text.substring(0, split).trim().toLowerCase(),
+              () => [],
+            )
+            .add(text.substring(split + 1).trim());
+      } else {
+        tags.putIfAbsent('other', () => []).add(text);
+      }
+    }
+  }
+  final int posted = _int(json['posted']);
+  return EhentaiGallery(
+    host: ehentaiBaseUrl(host),
+    gid: gid,
+    token: token,
+    title: _string(json['title']) ?? _string(json['title_jpn']) ?? '',
+    category: _string(json['category']) ?? '',
+    thumb: _string(json['thumb']),
+    uploader: _string(json['uploader']),
+    posted: posted > 0
+        ? DateTime.fromMillisecondsSinceEpoch(posted * 1000)
+        : DateTime.fromMillisecondsSinceEpoch(0),
+    fileCount: _int(json['filecount']),
+    ratingValue: double.tryParse('${json['rating'] ?? ''}') ?? 0,
+    tags: tags,
+    expunged: json['expunged'] == true || json['expunged'] == 1,
+  );
+}
+
+/// Gallery links (gid+token) from a listing/search HTML
+/// page, in page order, deduplicated. Thumbs/titles in the
+/// HTML are deliberately not read: enrichment decides what
+/// may paint.
+List<({int gid, String token})> ehentaiListingRefs(String html) {
+  final List<({int gid, String token})> refs = [];
+  final Set<int> seen = {};
+  for (final RegExpMatch match in RegExp(
+    r'/g/(\d+)/([0-9a-f]{10})/',
+  ).allMatches(html)) {
+    final int gid = int.parse(match.group(1)!);
+    if (seen.add(gid)) refs.add((gid: gid, token: match.group(2)!));
+  }
+  return refs;
+}
+
+bool ehentaiIsSadPanda(String html) {
+  final String lower = html.toLowerCase();
+  return lower.contains('sad panda') || lower.trim().isEmpty;
+}
+
+bool ehentaiIsChallenge(String html) {
+  final String lower = html.toLowerCase();
+  return lower.contains('just a moment') ||
+      lower.contains('checking your browser') ||
+      lower.contains('verify you are human');
+}
+
+/// Page thumbnails + image-page links from one gallery
+/// HTML page (`?p=N`, ~40 pages): page number -> thumb and
+/// `/s/<hash>/<gid>-<page>` URL. Thumbnails do not consume
+/// the image quota; opening the image page does.
+Map<int, ({String? thumb, String pageUrl})> ehentaiGalleryPageLinks(
+  String host,
+  int gid,
+  String html,
+) {
+  final Document doc = parse(html);
+  final Map<int, ({String? thumb, String pageUrl})> result = {};
+  for (final Element anchor in doc.querySelectorAll('a[href]')) {
+    final String href = anchor.attributes['href'] ?? '';
+    final RegExpMatch? match = RegExp(
+      r'/s/([0-9a-f]+)/(\d+)-(\d+)',
+    ).firstMatch(href);
+    if (match == null || int.parse(match.group(2)!) != gid) continue;
+    final int page = int.parse(match.group(3)!);
+    if (result.containsKey(page)) continue;
+    final Element? img = anchor.querySelector('img');
+    String? thumb = img?.attributes['src'] ?? img?.attributes['data-src'];
+    if (thumb != null && thumb.startsWith('//')) thumb = 'https:$thumb';
+    result[page] = (
+      thumb: thumb,
+      pageUrl: href.startsWith('http') ? href : '${ehentaiBaseUrl(host)}$href',
+    );
+  }
+  return result;
+}
+
+/// Full image URL from an image page (`/s/...`): the
+/// `#img` element. Null when the quota page (509) or a
+/// wall answered instead.
+String? ehentaiImageUrlFromPage(String html) {
+  final Document doc = parse(html);
+  final Element? img =
+      doc.querySelector('#img') ??
+      doc.querySelector('img#img') ??
+      doc.querySelector('#i3 img');
+  String? src = img?.attributes['src'];
+  if (src == null || src.isEmpty) return null;
+  if (src.startsWith('//')) src = 'https:$src';
+  return src;
+}
+
+enum EhentaiQueryKind { listing, gallery, children }
+
+class EhentaiSearchQuery {
+  const EhentaiSearchQuery({
+    required this.kind,
+    this.path = '/',
+    this.searchText = '',
+    this.gid,
+    this.excludedTags = const {},
+    this.rating,
+    this.order,
+    this.mediaType,
+  });
+
+  final EhentaiQueryKind kind;
+
+  /// Listing path: `/`, `/popular`, `/watched`,
+  /// `/favorites.php`.
+  final String path;
+  final String searchText;
+  final int? gid;
+  final Set<String> excludedTags;
+  final String? rating;
+  final String? order;
+
+  /// Gallery content-type chip (`type:image`...), local.
+  final String? mediaType;
+}
+
+/// App query -> site search. Plain words and
+/// `namespace:tag` pass through as the site's own search
+/// syntax; `user:`/`uploader:` become the uploader filter,
+/// `artist:`/`group:`/etc. stay namespaced, `-tag` and
+/// `rating:`/`order:` filter locally (never the account),
+/// `fav:`/`watched:`/`popular:` pick the listing, and
+/// `id:`/`pool:`/`parent:` resolve one gallery.
+EhentaiSearchQuery ehentaiSearchQuery(String tags) {
+  final List<String> words = [];
+  final Set<String> excluded = {};
+  String path = '/';
+  String? rating;
+  String? order;
+  String? mediaType;
+  int? gid;
+  bool children = false;
+  for (final String token in _splitQuery(tags)) {
+    final String lower = token.toLowerCase();
+    if (lower.startsWith('-') && token.length > 1) {
+      excluded.add(_tag(token.substring(1).replaceAll('_', ' ')));
+      continue;
+    }
+    final int split = token.indexOf(':');
+    if (split <= 0) {
+      words.add(token.replaceAll('_', ' '));
+      continue;
+    }
+    final String key = lower.substring(0, split);
+    final String value = token.substring(split + 1);
+    switch (key) {
+      case 'id' || 'pool':
+        gid = int.tryParse(value);
+      case 'parent':
+        gid = int.tryParse(value);
+        children = true;
+      case 'fav' || 'favorites':
+        path = '/favorites.php';
+        if (value.isNotEmpty && value != 'me') {
+          words.add('fav:$value');
+        }
+      case 'watched':
+        path = '/watched';
+      case 'popular':
+        path = '/popular';
+      case 'user' || 'uploader':
+        words.add('uploader:${value.replaceAll('_', ' ')}');
+      case 'rating':
+        rating = value.toLowerCase();
+      case 'order' || 'sort':
+        order = value.toLowerCase();
+      case 'type':
+        // Galleries are image pools; other chips filter out
+        // locally in the client, never as a site word.
+        mediaType = value.toLowerCase();
+      default:
+        // artist:/group:/parody:/character:/language:/
+        // female:/male:/mixed:/other:/category: and any
+        // other namespace pass through verbatim.
+        words.add('$key:${value.replaceAll('_', ' ')}');
+    }
+  }
+  if (gid != null) {
+    return EhentaiSearchQuery(
+      kind: children ? EhentaiQueryKind.children : EhentaiQueryKind.gallery,
+      gid: gid,
+      excludedTags: excluded,
+      rating: rating,
+      order: order,
+      mediaType: mediaType,
+    );
+  }
+  return EhentaiSearchQuery(
+    kind: EhentaiQueryKind.listing,
+    path: path,
+    searchText: words.join(' ').trim(),
+    excludedTags: excluded,
+    rating: rating,
+    order: order,
+    mediaType: mediaType,
+  );
+}
+
+List<String> _splitQuery(String tags) {
+  final List<String> tokens = [];
+  final RegExp pattern = RegExp(r'"([^"]+)"|(\S+)');
+  for (final RegExpMatch match in pattern.allMatches(tags.trim())) {
+    final String token = (match.group(1) ?? match.group(2) ?? '').trim();
+    if (token.isNotEmpty) tokens.add(token);
+  }
+  return tokens;
+}
+
+Future<String> ehentaiHtmlGet(
+  Dio dio,
+  String url, {
+  Map<String, Object?>? queryParameters,
+  CancelToken? cancelToken,
+}) async {
+  final Response response;
+  try {
+    response = await dio.get(
+      url,
+      queryParameters: queryParameters,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: const {'Accept': 'text/html,application/xhtml+xml'},
+        validateStatus: (status) => status != null && status < 600,
+      ),
+      cancelToken: cancelToken,
+    );
+  } on DioException catch (e) {
+    throw EhentaiException(
+      'Could not reach ${ehentaiDisplayName(url)}. Check '
+      'your connection and try again.',
+      statusCode: e.response?.statusCode,
+    );
+  }
+  final String html = '${response.data ?? ''}';
+  final int status = response.statusCode ?? 0;
+  if (status == 509 ||
+      html.toLowerCase().contains('image limit') ||
+      html.contains('509 Bandwidth')) {
+    throw EhentaiException(
+      'Image limit reached (509) on ${ehentaiDisplayName(url)}: '
+      'the site quota for viewed images is used up. Wait for '
+      'it to reset; nothing was spent.',
+      statusCode: 509,
+    );
+  }
+  if (ehentaiIsChallenge(html)) {
+    throw EhentaiException(
+      '${ehentaiDisplayName(url)} answered with a bot check. '
+      'Reconnect the website session in Edit account and '
+      'try again.',
+      statusCode: status,
+    );
+  }
+  if (ehentaiIsSadPanda(html)) {
+    throw EhentaiException(
+      isExhentaiHost(url)
+          ? 'ExHentai needs an approved account session: sign '
+                'in on the website (Edit account) with an '
+                'account that has ExHentai access.'
+          : 'E-Hentai answered with an empty page (sad panda): '
+                'that gallery may be removed or restricted.',
+      statusCode: status,
+    );
+  }
+  if (status >= 400) {
+    throw EhentaiException(
+      '${ehentaiDisplayName(url)} answered HTTP $status.',
+      statusCode: status,
+    );
+  }
+  return html;
+}
+
+/// Metadata enrichment (`gdata`, namespace:1), 25 galleries
+/// per request, sequential. Cookies ride only to the
+/// identity's own host (Dio interceptor); the API host gets
+/// none.
+Future<List<EhentaiGallery>> ehentaiGalleries(
+  Dio dio,
+  String host,
+  List<({int gid, String token})> refs, {
+  CancelToken? cancelToken,
+}) async {
+  final List<EhentaiGallery> galleries = [];
+  for (int start = 0; start < refs.length; start += 25) {
+    final List<({int gid, String token})> chunk = refs.sublist(
+      start,
+      start + 25 > refs.length ? refs.length : start + 25,
+    );
+    final Response response;
+    try {
+      response = await dio.post(
+        'https://api.e-hentai.org/api.php',
+        data: jsonEncode({
+          'method': 'gdata',
+          'gidlist': [
+            for (final ref in chunk) [ref.gid, ref.token],
+          ],
+          'namespace': 1,
+        }),
+        options: Options(
+          responseType: ResponseType.json,
+          headers: const {'Content-Type': 'application/json'},
+          validateStatus: (status) => status != null && status < 600,
+        ),
+        cancelToken: cancelToken,
+      );
+    } on DioException catch (e) {
+      throw EhentaiException(
+        'E-Hentai metadata did not answer. Try again.',
+        statusCode: e.response?.statusCode,
+      );
+    }
+    Object? data = response.data;
+    if (data is String && data.trim().isNotEmpty) {
+      try {
+        data = jsonDecode(data);
+      } on Object {
+        data = null;
+      }
+    }
+    final Object? metadata = data is Map ? data['gmetadata'] : null;
+    if (metadata is! List) {
+      throw const EhentaiException(
+        'E-Hentai metadata did not answer. Try again.',
+      );
+    }
+    for (final Object? row in metadata) {
+      if (row is! Map) continue;
+      final EhentaiGallery? gallery = ehentaiGalleryFromMetadata(
+        host,
+        Map<String, dynamic>.from(row),
+      );
+      if (gallery != null) galleries.add(gallery);
+    }
+  }
+  // Keep listing order.
+  final Map<int, int> order = {
+    for (int i = 0; i < refs.length; i++) refs[i].gid: i,
+  };
+  galleries.sort((a, b) => (order[a.gid] ?? 0).compareTo(order[b.gid] ?? 0));
+  return galleries;
+}
+
+/// One listing page enriched and hard-filtered. Returns the
+/// galleries that may paint plus whether the raw page had
+/// any gallery at all (pagination honesty).
+Future<({List<EhentaiGallery> galleries, bool rawEmpty})> ehentaiListingPage(
+  Dio dio,
+  String host,
+  EhentaiSearchQuery query, {
+  required int page,
+  CancelToken? cancelToken,
+}) async {
+  final String base = ehentaiBaseUrl(host);
+  final String html = await ehentaiHtmlGet(
+    dio,
+    '$base${query.path}',
+    queryParameters: {
+      if (page > 1) 'page': page - 1,
+      if (query.searchText.isNotEmpty) 'f_search': query.searchText,
+      if (query.searchText.isNotEmpty) 'f_apply': 'Apply Filter',
+    },
+    cancelToken: cancelToken,
+  );
+  final List<({int gid, String token})> refs = ehentaiListingRefs(html);
+  for (final ref in refs) {
+    registerEhentaiGallery(host, ref.gid, ref.token);
+  }
+  if (refs.isEmpty) {
+    return (galleries: const <EhentaiGallery>[], rawEmpty: true);
+  }
+  final List<EhentaiGallery> galleries = await ehentaiGalleries(
+    dio,
+    host,
+    refs,
+    cancelToken: cancelToken,
+  );
+  return (
+    galleries: galleries.where((gallery) => !gallery.prohibited).toList(),
+    rawEmpty: false,
+  );
+}
+
+/// Gallery metadata by gid, from the registry token. Null
+/// when the token is unknown this run (open it from search
+/// or a link first) or the gallery is prohibited.
+Future<EhentaiGallery?> ehentaiGalleryById(
+  Dio dio,
+  String host,
+  int gid, {
+  CancelToken? cancelToken,
+}) async {
+  final EhentaiGalleryRef? ref = ehentaiGalleryRef(host, gid);
+  if (ref == null) return null;
+  final List<EhentaiGallery> galleries = await ehentaiGalleries(dio, host, [
+    (gid: gid, token: ref.token),
+  ], cancelToken: cancelToken);
+  if (galleries.isEmpty || galleries.first.prohibited) return null;
+  return galleries.first;
+}
+
+/// Thumb posts for a window of gallery pages, from gallery
+/// HTML pages only (no image quota). Sequential, one HTML
+/// page per ~40 thumbs, only for the requested window.
+Future<List<Post>> ehentaiPageThumbPosts(
+  Dio dio,
+  EhentaiGallery gallery, {
+  required int startPage,
+  required int count,
+  CancelToken? cancelToken,
+}) async {
+  final List<Post> posts = [];
+  int page = startPage;
+  final int end = startPage + count - 1;
+  while (page <= end && page <= gallery.fileCount) {
+    final int htmlPage = (page - 1) ~/ 40;
+    final String html = await ehentaiHtmlGet(
+      dio,
+      gallery.url,
+      queryParameters: {if (htmlPage > 0) 'p': htmlPage},
+      cancelToken: cancelToken,
+    );
+    final Map<int, ({String? thumb, String pageUrl})> links =
+        ehentaiGalleryPageLinks(gallery.host, gallery.gid, html);
+    if (links.isEmpty) break;
+    final List<int> pages = links.keys.toList()..sort();
+    for (final int p in pages) {
+      if (p < page || p > end) continue;
+      posts.add(gallery.toPost(page: p, thumbUrl: links[p]!.thumb));
+    }
+    page = pages.last + 1;
+  }
+  return posts;
+}
+
+/// Full image for one gallery page: gallery HTML to find
+/// the image-page link, then that page's `#img`. This is
+/// the quota-consuming read, done only for the opened page.
+Future<Post> ehentaiPageFullPost(
+  Dio dio,
+  EhentaiGallery gallery,
+  int page, {
+  CancelToken? cancelToken,
+}) async {
+  final int htmlPage = (page - 1) ~/ 40;
+  final String html = await ehentaiHtmlGet(
+    dio,
+    gallery.url,
+    queryParameters: {if (htmlPage > 0) 'p': htmlPage},
+    cancelToken: cancelToken,
+  );
+  final Map<int, ({String? thumb, String pageUrl})> links =
+      ehentaiGalleryPageLinks(gallery.host, gallery.gid, html);
+  final ({String? thumb, String pageUrl})? link = links[page];
+  if (link == null) {
+    throw const EhentaiException(
+      'That gallery page is unavailable (the gallery may '
+      'have fewer pages now).',
+    );
+  }
+  final String imageHtml = await ehentaiHtmlGet(
+    dio,
+    link.pageUrl,
+    cancelToken: cancelToken,
+  );
+  final String? full = ehentaiImageUrlFromPage(imageHtml);
+  if (full == null) {
+    throw const EhentaiException(
+      'That gallery page did not serve an image (quota or '
+      'restriction). Nothing was spent.',
+    );
+  }
+  return gallery.toPost(page: page, thumbUrl: link.thumb, fullUrl: full);
+}
+
+bool isEhentaiPartialPost(Post post) =>
+    post.sources.any((source) => parseEhentaiLink(source) != null) &&
+    (post.file == null || post.file == post.preview);

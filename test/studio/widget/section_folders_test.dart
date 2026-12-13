@@ -639,6 +639,60 @@ void main() {
     await SectionFoldersStore.remove(folder.id);
   });
 
+  testWidgets('§200 wishlist folders organize wishlist items', (tester) async {
+    final StudioRepository repository = StudioRepository(database: env.sqlite);
+    final int itemId = await repository.saveService(
+      const StudioService(
+        scope: ServiceScope.wishlist,
+        name: 'Folder plushie',
+        provider: 'Shop',
+        price: 100,
+        productFormat: ProductFormat.merch,
+        serviceFormat: ServiceFormat.physical,
+      ),
+    );
+    const SectionFolder folder = SectionFolder(
+      id: 'wishlist-folder',
+      section: 'wishlist',
+      title: 'Gifts',
+    );
+    await SectionFoldersStore.add(folder);
+    addTearDown(() async {
+      await SectionFoldersStore.remove(folder.id);
+      await repository.deleteService(itemId);
+    });
+    await SectionFoldersStore.assignItem(
+      section: 'wishlist',
+      itemId: '$itemId',
+      folderId: folder.id,
+      moveExisting: true,
+    );
+
+    // The Wishlist page itself carries the shared strip and
+    // the per-item organize menu.
+    await tester.pumpWidget(wrap(const WishlistPage()));
+    await env.settle(tester, animating: true);
+    expect(find.text('Folders'), findsOneWidget);
+    expect(find.textContaining('Gifts'), findsWidgets);
+    expect(find.text('Folder plushie'), findsOneWidget);
+    expect(find.byTooltip('Organize item'), findsOneWidget);
+    expect(find.byTooltip('Wishlist folders'), findsOneWidget);
+
+    // Inside the folder the same item resolves and shows.
+    await tester.pumpWidget(
+      wrap(
+        const SectionFoldersPage(
+          section: 'wishlist',
+          label: 'Gifts',
+          parentId: 'wishlist-folder',
+        ),
+      ),
+    );
+    await env.settle(tester, animating: true);
+    expect(find.textContaining('Folder plushie'), findsOneWidget);
+    expect(find.textContaining('Merch'), findsWidgets);
+  });
+
   test('assignItem moves an item between folder and root', () async {
     const SectionFolder first = SectionFolder(
       id: 'notes-first',

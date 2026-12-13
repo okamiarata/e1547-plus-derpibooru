@@ -72,6 +72,18 @@ class TagClient {
         'tag word instead.',
       );
     }
+    if (isInkbunnyHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag lists are not available on Inkbunny: search by '
+        'keyword instead.',
+      );
+    }
+    if (isRule34Host(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag lists are not available on Rule34: search by '
+        'tag instead.',
+      );
+    }
     if (isWildDreamHost(dio.options.baseUrl)) {
       throw UnsupportedError(
         'Tag lists are not available on WildDream: search by '
@@ -149,6 +161,12 @@ class TagClient {
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag previews are not available on anthro.art.');
     }
+    if (isInkbunnyHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag previews are not available on Inkbunny.');
+    }
+    if (isRule34Host(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag previews are not available on Rule34.');
+    }
     if (isWildDreamHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag previews are not available on WildDream.');
     }
@@ -212,6 +230,14 @@ class TagClient {
       // No hashtag autocomplete endpoint: search is free text.
       return [];
     }
+    if (isInkbunnyHost(dio.options.baseUrl)) {
+      return _autocompleteInkbunny(search: search, cancelToken: cancelToken);
+    }
+    if (isRule34Host(dio.options.baseUrl)) {
+      // No credentials reach TagClient, and the API needs
+      // them: no suggestions rather than a failing call.
+      return [];
+    }
     if (isPixivHost(dio.options.baseUrl) ||
         isRedditHost(dio.options.baseUrl) ||
         isAnthroArtHost(dio.options.baseUrl) ||
@@ -250,6 +276,48 @@ class TagClient {
           'search[order]': 'count',
         }.toQuery(),
       );
+    }
+  }
+
+  Future<List<Tag>> _autocompleteInkbunny({
+    required String search,
+    CancelToken? cancelToken,
+  }) async {
+    if (search.length < 3 || search.contains(':')) return [];
+    try {
+      final Response response = await dio.get(
+        '$inkbunnyBaseUrl/api_search_autosuggest.php',
+        queryParameters: {
+          'keyword': search.replaceAll('_', ' '),
+          // General + Nudity + Mild Violence only: suggestions
+          // never need the Sexual/Strong Violence mask, and
+          // search itself filters locally by NSFW setting.
+          'ratingsmask': '11100',
+        },
+        cancelToken: cancelToken,
+      );
+      final Object? data = response.data;
+      final List<dynamic> rows = data is List
+          ? data
+          : data is Map && data['keywords'] is List
+          ? data['keywords'] as List
+          : const [];
+      return [
+        for (final Object? row in rows)
+          if (row is Map)
+            Tag(
+              id: int.tryParse('${row['id'] ?? row['keyword_id'] ?? 0}') ?? 0,
+              name:
+                  '${row['singleword'] ?? row['value'] ?? row['keyword_name'] ?? ''}'
+                      .trim()
+                      .toLowerCase()
+                      .replaceAll(RegExp(r'\s+'), '_'),
+              count: int.tryParse('${row['submissions_count'] ?? 0}') ?? 0,
+              category: 0,
+            ),
+      ].where((tag) => tag.name.isNotEmpty).take(3).toList();
+    } on Object {
+      return [];
     }
   }
 
@@ -309,6 +377,12 @@ class TagClient {
     }
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on anthro.art.');
+    }
+    if (isInkbunnyHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag aliases are not available on Inkbunny.');
+    }
+    if (isRule34Host(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag aliases are not available on Rule34.');
     }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on db.fursuit.me.');

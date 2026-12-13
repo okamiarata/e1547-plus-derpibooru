@@ -124,6 +124,10 @@ class _AccountFormState extends State<AccountForm> {
                 soFurryMode == _SoFurryAuthMode.oauth)) {
           return true;
         }
+        // Rule34 (§211): fields are optional — leaving them
+        // empty adds the source and opens the website
+        // sign-in (Google works on rule34.xxx) right after.
+        if (isRule34Host(hostController.text)) return true;
         if (isFurAffinityHost(hostController.text) ||
             isPixivHost(hostController.text) ||
             isBoothHost(hostController.text) ||
@@ -192,7 +196,8 @@ class _AccountFormState extends State<AccountForm> {
   /// (website session / OAuth).
   void _onHostChanged() {
     if (!isEditing &&
-        isFurAffinityHost(hostController.text) &&
+        (isFurAffinityHost(hostController.text) ||
+            isRule34Host(hostController.text)) &&
         withAuth != true) {
       setState(() => withAuth = true);
     }
@@ -200,6 +205,7 @@ class _AccountFormState extends State<AccountForm> {
         (isTwitterHost(hostController.text) ||
             isYerfHost(hostController.text) ||
             isAnthroArtHost(hostController.text) ||
+            isInkbunnyHost(hostController.text) ||
             isFursuitDbHost(hostController.text) ||
             isFurPicHost(hostController.text)) &&
         withAuth != false) {
@@ -461,6 +467,12 @@ class _AccountFormState extends State<AccountForm> {
                 if (isAnthroArtHost(hostController.text)) {
                   return const _AnthroArtAddInfoCard();
                 }
+                if (isInkbunnyHost(hostController.text)) {
+                  return const _InkbunnyAddInfoCard();
+                }
+                if (isRule34Host(hostController.text)) {
+                  return const _Rule34AddInfoCard();
+                }
                 if (isFursuitDbHost(hostController.text)) {
                   return const _FursuitDbAddInfoCard();
                 }
@@ -555,13 +567,16 @@ class _AccountFormState extends State<AccountForm> {
                 : _AuthModeSelector(
                     withAuth: withAuth,
                     // FurAffinity is login-only: no guest mode.
-                    showGuest: !isFurAffinityHost(hostController.text),
+                    showGuest:
+                        !isFurAffinityHost(hostController.text) &&
+                        !isRule34Host(hostController.text),
                     // Twitter and yerf are guest-only: no sign-in.
                     // DeviantArt sign-in is OAuth.
                     showSignIn:
                         !isTwitterHost(hostController.text) &&
                         !isYerfHost(hostController.text) &&
                         !isAnthroArtHost(hostController.text) &&
+                        !isInkbunnyHost(hostController.text) &&
                         !isFursuitDbHost(hostController.text) &&
                         !isFurPicHost(hostController.text),
                     onChanged: (value) => setState(() {
@@ -623,6 +638,8 @@ class _AccountFormState extends State<AccountForm> {
                                 ? 'BOOTH username'
                                 : isFanboxHost(hostController.text)
                                 ? 'FANBOX username'
+                                : isRule34Host(hostController.text)
+                                ? 'user_id (optional)'
                                 : 'Username',
                             helperText: isSoFurryHost(hostController.text)
                                 ? 'Your SoFurry handle (sofurry.com/u/<handle>).'
@@ -653,7 +670,14 @@ class _AccountFormState extends State<AccountForm> {
                                       'The website session is connected '
                                       'after adding; no password or '
                                       'API key is entered here.'
+                                : isRule34Host(hostController.text)
+                                ? 'Leave empty to sign in on '
+                                      'rule34.xxx (Google works) '
+                                      'right after adding; your '
+                                      'user_id is saved from '
+                                      'Account options.'
                                 : null,
+                            optional: isRule34Host(hostController.text),
                           );
                         },
                       ),
@@ -683,6 +707,7 @@ class _AccountFormState extends State<AccountForm> {
                             philomena: isPhilomenaHost(hostController.text),
                             bluesky: isBlueskyHost(hostController.text),
                             soFurry: isSoFurryHost(hostController.text),
+                            rule34: isRule34Host(hostController.text),
                           );
                         },
                       ),
@@ -1337,6 +1362,56 @@ class _AnthroArtAddInfoCard extends StatelessWidget {
           'browse and search Everyone+Teen posts, with no '
           'account, API key, favorites or votes. Adult posts '
           'are hidden from guests by the site itself.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+    );
+  }
+}
+
+class _InkbunnyAddInfoCard extends StatelessWidget {
+  const _InkbunnyAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          'Inkbunny is guest-only and read-only in the app: '
+          'browse, keyword search, artists and pools through '
+          'the official API, with no account password, API '
+          'key, cookies, favorites or votes. NSFW filtering '
+          'is local; nothing is changed on any account.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+    );
+  }
+}
+
+class _Rule34AddInfoCard extends StatelessWidget {
+  const _Rule34AddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          'Rule34 (r34-react) is read-only tag search over '
+          'rule34.xxx. Sign in on rule34.xxx itself right '
+          'after adding — Google sign-in works there, and no '
+          'password is entered in the app — then open '
+          'Account options and tap the lit check to save '
+          'your user_id, api_key and the rule34.xxx session '
+          'cookies. Or paste the whole '
+          '&api_key=...&user_id=... line into the API key '
+          'field instead. Use exactly one key per account. '
+          'The key stays on this device and is sent only to '
+          'api.rule34.xxx; cookies only to rule34.xxx.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),

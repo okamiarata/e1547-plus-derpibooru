@@ -1058,18 +1058,51 @@ Future<List<FeedItem>> searchFanboxPosts(
   Dio? dio,
   Map<String, String>? headers,
 }) async {
-  // §156: guest post search, no family-gate queue.
+  // §156: no family-gate queue. §182 (phone 2026-12-12):
+  // user search worked while post search did not, and
+  // Follows still failed after reconnecting — the saved
+  // cookie is not recognized by Dio on the signed surfaces,
+  // so post search falls back to the signed hidden WebView
+  // (the §123 Follows/New pattern) when Dio is rejected or
+  // serves no items, instead of showing nothing.
   final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
   final Dio client = dio ?? Dio();
   final String q = query.trim();
+
+  Future<Object?> getWithWebViewFallback(
+    String path,
+    Map<String, Object?> query,
+  ) async {
+    final String webPath =
+        '$path?${query.entries.map((e) => '${e.key}=${Uri.encodeQueryComponent('${e.value}')}').join('&')}';
+    try {
+      final Object? payload = await _fanboxGet(
+        client,
+        path,
+        query: query,
+        cookie: cookie,
+        headers: headers,
+      );
+      final Object? body = payload is Map ? payload['body'] : null;
+      final bool empty =
+          body == null ||
+          (body is List && body.isEmpty) ||
+          (body is Map &&
+              ((body['items'] as List?)?.isEmpty ?? true) &&
+              ((body['posts'] as List?)?.isEmpty ?? true));
+      if (!empty) return payload;
+      return await _fanboxWebViewJson(webPath) ?? payload;
+    } on FanboxException {
+      final Object? webPayload = await _fanboxWebViewJson(webPath);
+      if (webPayload == null) rethrow;
+      return webPayload;
+    }
+  }
+
   Future<List<FeedItem>> tagged(String tag) async {
-    final Object? payload = await _fanboxGet(
-      client,
-      '/post.listTagged',
-      query: {'tag': tag},
-      cookie: cookie,
-      headers: headers,
-    );
+    final Object? payload = await getWithWebViewFallback('/post.listTagged', {
+      'tag': tag,
+    });
     return fanboxFeedItemsFromJson(payload, creatorId: '')
         .map(
           (item) => item.copyWith(
@@ -1082,13 +1115,9 @@ Future<List<FeedItem>> searchFanboxPosts(
 
   List<FeedItem> items = await tagged(q);
   if (items.isEmpty) {
-    final Object? payload = await _fanboxGet(
-      client,
-      '/tag.search',
-      query: {'q': q},
-      cookie: cookie,
-      headers: headers,
-    );
+    final Object? payload = await getWithWebViewFallback('/tag.search', {
+      'q': q,
+    });
     final Object? body = payload is Map ? payload['body'] : null;
     final List<String> tags = [
       for (final Object? e in (body as List?) ?? const [])

@@ -18,6 +18,11 @@ String publishedFolderSection(PublishedWorkKind kind) => switch (kind) {
   PublishedWorkKind.artTrade => 'art-trades',
   PublishedWorkKind.fanArt => 'fan-arts',
   PublishedWorkKind.ych => 'ych',
+  PublishedWorkKind.musicVideo => 'music-video',
+  PublishedWorkKind.writing => 'writing',
+  PublishedWorkKind.crafting => 'crafting',
+  PublishedWorkKind.photography => 'photography',
+  PublishedWorkKind.mixedMediaOthers => 'mixed-media-others',
   _ => 'creator-category:${kind.name}',
 };
 
@@ -948,11 +953,17 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
       'finished' ||
       'unfinished' => await _workItems(),
       'custom-templates' => await _templateItems(),
+      'wishlist' => await _wishlistItems(),
       'commissions' ||
       'artworks' ||
       'art-trades' ||
       'fan-arts' ||
-      'ych' => await _publishedItems(),
+      'ych' ||
+      'music-video' ||
+      'writing' ||
+      'crafting' ||
+      'photography' ||
+      'mixed-media-others' => await _publishedItems(),
       'comics-creator' => await _comicItems('creator'),
       'comics-fiction' => await _comicItems('fiction'),
       _ when widget.section.startsWith('creator-category:') =>
@@ -1133,6 +1144,46 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
               }
               if (!context.mounted) return;
               await showMaterialEditDialog(context, material: material);
+            },
+          ),
+    };
+  }
+
+  /// §200: Wishlist items in folders — the same item, never
+  /// a copy; opening it goes to its link or its edit form.
+  Future<Map<String, _SectionFolderItem>> _wishlistItems() async {
+    final List<StudioService> items = await _studioRepository.allServices(
+      ServiceScope.wishlist,
+    );
+    return {
+      for (final StudioService item in items)
+        if (item.id != null)
+          '${item.id}': _SectionFolderItem(
+            id: '${item.id}',
+            title: item.name,
+            subtitle: [
+              if (item.productTypeLabel.isNotEmpty) item.productTypeLabel,
+              if (item.provider.isNotEmpty) item.provider,
+              if (item.giftLabel.isNotEmpty) item.giftLabel,
+              if (item.nsfw) 'NSFW',
+              formatCurrencyAmount(item.price, item.currency),
+              item.wishlistStatusLabel,
+            ].join(' · '),
+            icon: Icons.favorite_border,
+            cover: item.effectiveImages.isEmpty
+                ? null
+                : CoverImage(
+                    image: item.effectiveImages.first,
+                    interactive: false,
+                  ),
+            open: (context) async {
+              if (item.nsfw && !await passNsfwGate(context)) return;
+              if (!context.mounted) return;
+              if (item.link.isEmpty) {
+                await showWishlistItemEdit(context, item);
+              } else {
+                await openInlineLink(context, item.link);
+              }
             },
           ),
     };
@@ -1373,6 +1424,11 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
       'art-trades' => PublishedWorkKind.artTrade,
       'fan-arts' => PublishedWorkKind.fanArt,
       'ych' => PublishedWorkKind.ych,
+      'music-video' => PublishedWorkKind.musicVideo,
+      'writing' => PublishedWorkKind.writing,
+      'crafting' => PublishedWorkKind.crafting,
+      'photography' => PublishedWorkKind.photography,
+      'mixed-media-others' => PublishedWorkKind.mixedMediaOthers,
       _ =>
         PublishedWorkKind.fromName(
               widget.section.substring('creator-category:'.length),

@@ -15,8 +15,11 @@ Widget _page(
   Widget body, {
   VoidCallback? add,
   String? addTip,
+  List<Widget> actions = const [],
 }) => Scaffold(
-  appBar: TransparentAppBar(child: DefaultAppBar(title: Text(title))),
+  appBar: TransparentAppBar(
+    child: DefaultAppBar(title: Text(title), actions: actions),
+  ),
   drawer: const RouterDrawer(),
   floatingActionButton: add == null
       ? null
@@ -67,13 +70,15 @@ Future<Map<String, String>?> _form(
             for (final f in fields)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: TextField(
-                  controller: controllers[f.$1],
-                  decoration: InputDecoration(
-                    labelText: f.$2,
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
+                child: f.$1 == 'currency'
+                    ? CurrencyField(controller: controllers[f.$1]!)
+                    : TextField(
+                        controller: controllers[f.$1],
+                        decoration: InputDecoration(
+                          labelText: f.$2,
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
               ),
           ],
         ),
@@ -99,21 +104,121 @@ Future<Map<String, String>?> _form(
 double _num(String? v) => double.tryParse((v ?? '').replaceAll(',', '.')) ?? 0;
 int _int(String? v, int fallback) => int.tryParse(v ?? '') ?? fallback;
 
+/// Currency picker (§193, Okami 2026-12-12): the common
+/// currencies in a dropdown — US dollar, euro, British
+/// pound, Mexican peso, Chinese yuan and Japanese yen —
+/// plus Other, which is the only manual entry. The chosen
+/// code is written into [controller].
+class CurrencyField extends StatefulWidget {
+  const CurrencyField({super.key, required this.controller});
+
+  final TextEditingController controller;
+
+  static const List<(String, String)> common = [
+    ('USD', r'US dollar ($)'),
+    ('EUR', 'Euro (€)'),
+    ('GBP', 'British pound (£)'),
+    ('MXN', r'Mexican peso ($)'),
+    ('CNY', 'Chinese yuan (¥)'),
+    ('JPY', 'Japanese yen (¥)'),
+  ];
+
+  @override
+  State<CurrencyField> createState() => _CurrencyFieldState();
+}
+
+class _CurrencyFieldState extends State<CurrencyField> {
+  late String _selected = _initialSelection();
+  late final TextEditingController _manual = TextEditingController(
+    text: _selected == 'OTHER' ? widget.controller.text.trim() : '',
+  );
+
+  String _initialSelection() {
+    final String code = widget.controller.text.trim().toUpperCase();
+    return CurrencyField.common.any((c) => c.$1 == code) ? code : 'OTHER';
+  }
+
+  @override
+  void dispose() {
+    _manual.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: _selected,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: 'Currency',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            for (final (String, String) currency in CurrencyField.common)
+              DropdownMenuItem(
+                value: currency.$1,
+                child: Text('${currency.$1} — ${currency.$2}'),
+              ),
+            const DropdownMenuItem(value: 'OTHER', child: Text('Other')),
+          ],
+          onChanged: (value) {
+            if (value == null) return;
+            setState(() => _selected = value);
+            widget.controller.text = value == 'OTHER'
+                ? _manual.text.trim()
+                : value;
+          },
+        ),
+        if (_selected == 'OTHER') ...[
+          const SizedBox(height: 12),
+          TextField(
+            controller: _manual,
+            textCapitalization: TextCapitalization.characters,
+            decoration: const InputDecoration(
+              labelText: 'Currency code (manual)',
+              border: OutlineInputBorder(),
+            ),
+            onChanged: (value) => widget.controller.text = value.trim(),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 /// Shop Lists: checklist lists (manual or auto-created from a
 /// Request/Project). Finished only when every item is bought
 /// AND paid. Purchase itself stays outside the app.
+///
+/// §201: in Wishlist ([scope] 'wishlist') a Shop List is the
+/// shopping cart: Wishlist elements are marked into it,
+/// every element marked bought makes it Finished, lists can
+/// be opened/closed to decide whether more elements may be
+/// added, and an element can be removed from the list when
+/// it is not going to be bought after all (the Wishlist
+/// element itself stays).
 class ShopListsPage extends StatefulWidget {
-  const ShopListsPage({super.key});
+  const ShopListsPage({super.key, this.scope = 'creator'});
+  final String scope;
+  bool get isWishlist => scope == 'wishlist';
   @override
   State<ShopListsPage> createState() => _ShopListsPageState();
 }
 
 class _ShopListsPageState extends State<ShopListsPage> {
   late Future<List<ShopList>> _future;
+  bool get _wishlist => widget.isWishlist;
+
+  /// §202: Services Creator Shop Lists (scope 'services').
+  bool get _services => widget.scope == 'services';
   @override
   void initState() {
     super.initState();
-    _future = _repo(context).allShopLists();
+    _future = _repo(context).allShopLists(scope: widget.scope);
     StudioRepository.version.addListener(_refresh);
   }
 
@@ -126,7 +231,7 @@ class _ShopListsPageState extends State<ShopListsPage> {
   void _refresh() {
     if (mounted) {
       setState(() {
-        _future = _repo(context).allShopLists();
+        _future = _repo(context).allShopLists(scope: widget.scope);
       });
     }
   }
@@ -134,140 +239,220 @@ class _ShopListsPageState extends State<ShopListsPage> {
   Future<void> _addList() async {
     final v = await _form(context, 'New Shop List', [('name', 'Name', '')]);
     if (v == null || v['name']!.isEmpty || !mounted) return;
-    await _repo(context).saveShopList(ShopList(name: v['name']!));
+    await _repo(
+      context,
+    ).saveShopList(ShopList(name: v['name']!, scope: widget.scope));
   }
 
   Future<void> _addItem(ShopList list) async {
-    final materials = await _repo(context).allMaterials();
-    if (!mounted) return;
+    if (list.closed) return;
+    if (_wishlist) return _addWishlistItems(list);
+    if (_services) return _addServiceItems(list);
     final v = await _form(context, 'Add item', [
-      ('name', 'Name (or exact material name)', ''),
+      ('name', 'Name', ''),
       ('provider', 'Provider / shop', ''),
       ('price', 'Price', ''),
       ('currency', 'Currency code', 'MXN'),
       ('quantity', 'Quantity', '1'),
       ('link', 'Link', ''),
     ]);
-    if (v == null || v['name']!.isEmpty || !mounted) return;
-    final material = materials
-        .where((m) => m.name.toLowerCase() == v['name']!.toLowerCase())
-        .firstOrNull;
-    MaterialOffer? offer;
-    if (material?.id != null) {
-      final offers = await _repo(context).materialOffers(material!.id!);
-      if (offers.isNotEmpty) offer = offers.first;
+    if (v == null || v['name']!.isEmpty || !mounted || list.id == null) {
+      return;
     }
-    if (!mounted) return;
     await _repo(context).saveShopListItem(
       ShopListItem(
         listId: list.id!,
-        materialId: material?.id,
-        offerId: offer?.id,
         name: v['name']!,
-        provider: v['provider']!.isNotEmpty
-            ? v['provider']!
-            : (offer?.provider ?? material?.provider ?? ''),
-        price: _num(v['price']) != 0
-            ? _num(v['price'])
-            : (offer?.price ?? material?.price ?? 0),
-        currency: v['currency']!.isEmpty
-            ? (offer?.currency ?? material?.currency.code ?? 'MXN')
-            : v['currency']!.toUpperCase(),
+        provider: v['provider']!,
+        price: _num(v['price']),
+        currency: v['currency']!.isEmpty ? 'MXN' : v['currency']!.toUpperCase(),
         quantity: _int(v['quantity'], 1),
-        link: v['link']!.isNotEmpty
-            ? v['link']!
-            : (offer?.link ?? material?.link ?? ''),
+        link: v['link']!,
       ),
     );
   }
 
+  /// §201: mark Wishlist elements into the cart — buyable
+  /// ones only (subscriptions are active/inactive, never
+  /// bought), not already in this list.
+  Future<void> _addWishlistItems(ShopList list) async {
+    if (list.id == null || list.closed) return;
+    final StudioRepository repo = _repo(context);
+    final bool hide = _hideNsfw(context);
+    final List<StudioService> all = await repo.allServices(
+      ServiceScope.wishlist,
+    );
+    if (!mounted) return;
+    final Set<int?> inList = {for (final e in list.items) e.serviceId};
+    final List<StudioService> candidates = all
+        .where(
+          (s) =>
+              s.canMarkBought && !inList.contains(s.id) && (!hide || !s.nsfw),
+        )
+        .toList();
+    final List<StudioService>? picked = await showDialog<List<StudioService>>(
+      context: context,
+      builder: (context) => _WishlistCartPickerDialog(items: candidates),
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    for (final StudioService item in picked) {
+      await repo.addWishlistItemToShopList(listId: list.id!, item: item);
+    }
+  }
+
+  /// §202: mark Creator services/subscriptions into a
+  /// Services Shop List.
+  Future<void> _addServiceItems(ShopList list) async {
+    if (list.id == null || list.closed) return;
+    final StudioRepository repo = _repo(context);
+    final bool hide = _hideNsfw(context);
+    final List<StudioService> all = await repo.allServices(
+      ServiceScope.service,
+    );
+    if (!mounted) return;
+    final Set<int?> inList = {for (final e in list.items) e.serviceId};
+    final List<StudioService> candidates = all
+        .where((s) => !inList.contains(s.id) && (!hide || !s.nsfw))
+        .toList();
+    final List<StudioService>? picked = await showDialog<List<StudioService>>(
+      context: context,
+      builder: (context) => _WishlistCartPickerDialog(
+        items: candidates,
+        title: 'Add from Services',
+        emptyText: 'No services left to add.',
+      ),
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    for (final StudioService item in picked) {
+      await repo.addServiceToShopList(listId: list.id!, item: item);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => _page(
-    context,
-    'Shop Lists',
-    FutureBuilder<List<ShopList>>(
-      future: _future,
-      builder: (context, snap) {
-        if (!snap.hasData)
-          return const Center(child: HexagonalLoadingIndicator());
-        final lists = snap.data!;
-        if (lists.isEmpty)
-          return _empty(
-            Icons.shopping_cart_outlined,
-            'No Shop Lists yet',
-            'Create a checklist, or one is created from a Request/Project with materials.',
-          );
-        return ListView(
-          padding: defaultActionListPadding,
-          children: [
-            for (final list in lists)
-              Card(
+  Widget build(BuildContext context) {
+    return _page(
+      context,
+      _wishlist ? 'Shop list' : 'Shop Lists',
+      FutureBuilder<List<ShopList>>(
+        future: _future,
+        builder: (context, snap) {
+          if (!snap.hasData) {
+            return const Center(child: HexagonalLoadingIndicator());
+          }
+          final lists = snap.data!;
+          if (lists.isEmpty) {
+            return _empty(
+              Icons.shopping_cart_outlined,
+              'No shop lists yet',
+              _wishlist
+                  ? 'Mark Wishlist elements into a Shop list, '
+                        'like a shopping cart. Finished when every '
+                        'element is marked bought.'
+                  : _services
+                  ? 'Checklist lists for services and '
+                        'subscriptions. Finished only when '
+                        'bought and paid.'
+                  : 'Checklist lists for materials and products. '
+                        'Finished only when bought and paid.',
+            );
+          }
+          return ListView.builder(
+            padding: defaultActionListPadding,
+            itemCount: lists.length,
+            itemBuilder: (context, i) {
+              final list = lists[i];
+              return Card(
                 child: ExpansionTile(
                   leading: Icon(
                     list.isFinished
                         ? Icons.check_circle
+                        : list.closed
+                        ? Icons.lock_outline
                         : Icons.shopping_cart_outlined,
                   ),
                   title: Text(list.name),
                   subtitle: Text(
                     [
-                      list.isFinished
-                          ? 'Finished'
-                          : '${list.items.where((e) => e.bought && e.paid).length}/${list.items.length} bought and paid',
-                      ...list.totalsByCurrency.entries.map(
-                        (e) => formatCurrencyAmount(e.value, e.key),
-                      ),
+                      if (list.isFinished) 'Finished',
+                      list.closed ? 'Closed' : 'Open',
+                      '${list.items.length} items',
+                      for (final e in list.totalsByCurrency.entries)
+                        formatCurrencyAmount(e.value, e.key),
                     ].join(' • '),
                   ),
-                  trailing: PopupMenuButton<String>(
-                    onSelected: (a) async {
-                      if (a == 'add') await _addItem(list);
-                      if (a == 'delete' && list.id != null)
-                        await _repo(context).deleteShopList(list.id!);
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'add', child: Text('Add item')),
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Text('Delete list'),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: Icon(
+                          list.closed
+                              ? Icons.lock_open_outlined
+                              : Icons.lock_outline,
+                        ),
+                        tooltip: list.closed
+                            ? 'Open list (allow adding)'
+                            : 'Close list (no more items)',
+                        onPressed: list.id == null
+                            ? null
+                            : () => _repo(context).saveShopList(
+                                list.copyWith(closed: !list.closed),
+                              ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline),
+                        tooltip: 'Delete list',
+                        onPressed: list.id == null
+                            ? null
+                            : () => _repo(context).deleteShopList(list.id!),
                       ),
                     ],
                   ),
                   children: [
                     for (final item in list.items)
                       ListTile(
-                        leading: Checkbox(
-                          value: item.bought,
-                          onChanged: (v) => _repo(
-                            context,
-                          ).saveShopListItem(item.copyWith(bought: v ?? false)),
-                        ),
                         title: Text(item.name),
                         subtitle: Text(
                           [
                             if (item.provider.isNotEmpty) item.provider,
-                            '×${item.quantity}',
-                            formatCurrencyAmount(
-                              item.price * item.quantity,
-                              item.currency,
-                            ),
+                            formatCurrencyAmount(item.price, item.currency),
+                            if (item.quantity > 1) '× ${item.quantity}',
+                            if (item.bought) 'Bought',
                           ].join(' • '),
                         ),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Text('Paid'),
-                            Checkbox(
-                              value: item.paid,
-                              onChanged: (v) => _repo(context).saveShopListItem(
-                                item.copyWith(paid: v ?? false),
-                              ),
+                            FilterChip(
+                              label: const Text('Bought'),
+                              selected: item.bought,
+                              onSelected: (value) => _wishlist
+                                  ? _repo(
+                                      context,
+                                    ).setShopListItemBought(item, value)
+                                  : _repo(context).saveShopListItem(
+                                      item.copyWith(bought: value),
+                                    ),
                             ),
+                            if (!_wishlist) ...[
+                              const SizedBox(width: 6),
+                              FilterChip(
+                                label: const Text('Paid'),
+                                selected: item.paid,
+                                onSelected: (value) => _repo(
+                                  context,
+                                ).saveShopListItem(item.copyWith(paid: value)),
+                              ),
+                            ],
                             IconButton(
                               icon: const Icon(Icons.delete_outline),
-                              tooltip: 'Delete item',
-                              onPressed: () =>
-                                  _repo(context).deleteShopListItem(item.id!),
+                              tooltip: _wishlist
+                                  ? 'Remove from list'
+                                  : 'Delete item',
+                              onPressed: item.id == null
+                                  ? null
+                                  : () => _repo(
+                                      context,
+                                    ).deleteShopListItem(item.id!),
                             ),
                           ],
                         ),
@@ -275,22 +460,254 @@ class _ShopListsPageState extends State<ShopListsPage> {
                             ? null
                             : () => openInlineLink(context, item.link),
                       ),
-                    if (list.items.isEmpty)
-                      const ListTile(title: Text('No items yet')),
+                    if (list.closed)
+                      const ListTile(
+                        leading: Icon(Icons.lock_outline),
+                        title: Text('List closed — open it to add more items'),
+                      )
+                    else
+                      ListTile(
+                        leading: const Icon(Icons.add),
+                        title: Text(
+                          _wishlist
+                              ? 'Add from Wishlist'
+                              : _services
+                              ? 'Add from Services'
+                              : 'Add item',
+                        ),
+                        onTap: () => _addItem(list),
+                      ),
                   ],
                 ),
+              );
+            },
+          );
+        },
+      ),
+      add: _addList,
+      addTip: 'New Shop List',
+    );
+  }
+}
+
+/// §201: choose the Wishlist elements to mark into a Shop
+/// list cart.
+class _WishlistCartPickerDialog extends StatefulWidget {
+  const _WishlistCartPickerDialog({
+    required this.items,
+    this.title = 'Add from Wishlist',
+    this.emptyText =
+        'No buyable Wishlist elements left to add. '
+        'Subscriptions cannot be marked bought.',
+  });
+  final List<StudioService> items;
+  final String title;
+  final String emptyText;
+  @override
+  State<_WishlistCartPickerDialog> createState() =>
+      _WishlistCartPickerDialogState();
+}
+
+class _WishlistCartPickerDialogState extends State<_WishlistCartPickerDialog> {
+  final Set<int> _picked = {};
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 420,
+        child: widget.items.isEmpty
+            ? Text(widget.emptyText)
+            : ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final StudioService s in widget.items)
+                    CheckboxListTile(
+                      value: s.id != null && _picked.contains(s.id),
+                      title: Text(s.name),
+                      subtitle: Text(
+                        [
+                          if (s.productTypeLabel.isNotEmpty) s.productTypeLabel,
+                          if (s.provider.isNotEmpty) s.provider,
+                          formatCurrencyAmount(s.price, s.currency),
+                          s.wishlistStatusLabel,
+                        ].join(' • '),
+                      ),
+                      onChanged: s.id == null
+                          ? null
+                          : (value) => setState(() {
+                              if (value ?? false) {
+                                _picked.add(s.id!);
+                              } else {
+                                _picked.remove(s.id);
+                              }
+                            }),
+                    ),
+                ],
               ),
-          ],
-        );
-      },
-    ),
-    add: _addList,
-    addTip: 'New Shop List',
-  );
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _picked.isEmpty
+              ? null
+              : () => Navigator.pop(context, [
+                  for (final StudioService s in widget.items)
+                    if (_picked.contains(s.id)) s,
+                ]),
+          child: const Text('Add to Shop list'),
+        ),
+      ],
+    );
+  }
+}
+
+/// §202 purchase history (Okami 2026-12-12): bought
+/// products, services and subscriptions of one section
+/// ([scope] 'wishlist' / 'materials' / 'services'), each
+/// rankable with stars and a note. Entries land here when
+/// marked bought / bought+paid / active subscription, or
+/// from the Rate purchase action.
+class PurchaseHistoryPage extends StatefulWidget {
+  const PurchaseHistoryPage({super.key, required this.scope, this.title});
+  final String scope;
+  final String? title;
+  @override
+  State<PurchaseHistoryPage> createState() => _PurchaseHistoryPageState();
+}
+
+class _PurchaseHistoryPageState extends State<PurchaseHistoryPage> {
+  late Future<List<PurchaseHistoryEntry>> _future;
+  @override
+  void initState() {
+    super.initState();
+    _future = _repo(context).allPurchaseHistory(widget.scope);
+    StudioRepository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    StudioRepository.version.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) {
+      setState(() {
+        _future = _repo(context).allPurchaseHistory(widget.scope);
+      });
+    }
+  }
+
+  Future<void> _editNote(PurchaseHistoryEntry e) async {
+    final v = await _form(context, 'Purchase note', [('note', 'Note', e.note)]);
+    if (v == null || !mounted) return;
+    await _repo(context).savePurchaseHistory(e.copyWith(note: v['note']));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _page(
+      context,
+      widget.title ?? 'Purchase history',
+      FutureBuilder<List<PurchaseHistoryEntry>>(
+        future: _future,
+        builder: (context, snap) {
+          if (!snap.hasData) {
+            return const Center(child: HexagonalLoadingIndicator());
+          }
+          final List<PurchaseHistoryEntry> items = snap.data!;
+          if (items.isEmpty) {
+            return _empty(
+              Icons.receipt_long_outlined,
+              'No purchases yet',
+              'Bought products, services and subscriptions '
+                  'land here so you can rank them and add a note.',
+            );
+          }
+          return ListView.builder(
+            padding: defaultActionListPadding,
+            itemCount: items.length,
+            itemBuilder: (context, i) {
+              final PurchaseHistoryEntry e = items[i];
+              return Card(
+                child: ListTile(
+                  title: Text(e.name),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        [
+                          if (e.kind.isNotEmpty) e.kind,
+                          if (e.provider.isNotEmpty) e.provider,
+                          formatCurrencyAmount(e.price, e.currency),
+                          if (e.purchasedAt != null)
+                            DateFormatting.named(e.purchasedAt!),
+                        ].join(' • '),
+                      ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (int star = 1; star <= 5; star++)
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(
+                                star <= e.effectiveRating
+                                    ? Icons.star
+                                    : Icons.star_border,
+                              ),
+                              tooltip: 'Rank $star',
+                              onPressed: () =>
+                                  _repo(context).savePurchaseHistory(
+                                    e.copyWith(
+                                      rating: star == e.effectiveRating
+                                          ? 0
+                                          : star,
+                                    ),
+                                  ),
+                            ),
+                          Text(
+                            e.effectiveRating == 0
+                                ? 'Unrated'
+                                : '${e.effectiveRating}/5',
+                          ),
+                        ],
+                      ),
+                      if (e.note.isNotEmpty) Text(e.note),
+                    ],
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.note_add_outlined),
+                        tooltip: 'Add note',
+                        onPressed: () => _editNote(e),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline),
+                        tooltip: 'Delete from history',
+                        onPressed: e.id == null
+                            ? null
+                            : () => _repo(context).deletePurchaseHistory(e.id!),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
 }
 
 /// Offers for one material: several providers/prices, cheapest
-/// first; choosing one feeds Shop Lists and the calculator.
+/// first (the data layer orders by price).
 class MaterialOffersPage extends StatefulWidget {
   const MaterialOffersPage({super.key, required this.material});
   final StudioMaterial material;
@@ -303,7 +720,7 @@ class _MaterialOffersPageState extends State<MaterialOffersPage> {
   @override
   void initState() {
     super.initState();
-    _future = _repo(context).materialOffers(widget.material.id!);
+    _future = _repo(context).materialOffers(widget.material.id ?? 0);
     StudioRepository.version.addListener(_refresh);
   }
 
@@ -316,7 +733,7 @@ class _MaterialOffersPageState extends State<MaterialOffersPage> {
   void _refresh() {
     if (mounted) {
       setState(() {
-        _future = _repo(context).materialOffers(widget.material.id!);
+        _future = _repo(context).materialOffers(widget.material.id ?? 0);
       });
     }
   }
@@ -325,14 +742,14 @@ class _MaterialOffersPageState extends State<MaterialOffersPage> {
     final v = await _form(context, 'Add provider offer', [
       ('provider', 'Provider / shop', ''),
       ('price', 'Price', ''),
-      ('currency', 'Currency code', widget.material.currency.code),
+      ('currency', 'Currency code', 'MXN'),
       ('link', 'Link', ''),
       ('image', 'Image URL', ''),
     ]);
     if (v == null || v['provider']!.isEmpty || !mounted) return;
     await _repo(context).saveMaterialOffer(
       MaterialOffer(
-        materialId: widget.material.id!,
+        materialId: widget.material.id ?? 0,
         provider: v['provider']!,
         price: _num(v['price']),
         currency: v['currency']!.isEmpty ? 'MXN' : v['currency']!.toUpperCase(),
@@ -351,15 +768,17 @@ class _MaterialOffersPageState extends State<MaterialOffersPage> {
       FutureBuilder<List<MaterialOffer>>(
         future: _future,
         builder: (context, snap) {
-          if (!snap.hasData)
+          if (!snap.hasData) {
             return const Center(child: HexagonalLoadingIndicator());
+          }
           final offers = snap.data!.where((o) => !hide || !o.nsfw).toList();
-          if (offers.isEmpty)
+          if (offers.isEmpty) {
             return _empty(
               Icons.storefront_outlined,
               'No provider offers yet',
               'Add shops and prices for this material. More shops can be imported later.',
             );
+          }
           return GridView.builder(
             padding: defaultActionListPadding,
             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
@@ -425,6 +844,1217 @@ class _MaterialOffersPageState extends State<MaterialOffersPage> {
 /// between Journal and Contacts) share this page: same fields,
 /// different scope. Active/cancelled always changeable;
 /// installments only advance while active.
+
+/// What the product type chooser picked (§191/§193/§196/
+/// §198): the type; for Producto, Merch and Servicio its
+/// physical/digital/Mixed Media format (`serviceFormat`);
+/// and for a service its type from that format's list, and
+/// the free text when type is Other.
+typedef ProductTypeChoice = ({
+  ProductFormat format,
+  ServiceFormat? serviceFormat,
+  ServiceType? serviceType,
+  String customServiceType,
+});
+
+/// Icon per §196 service type, shared by the chooser and
+/// the form dropdown.
+IconData serviceTypeIcon(ServiceType type) => switch (type) {
+  ServiceType.traditionalCommission => Icons.brush_outlined,
+  ServiceType.customFursuit => Icons.pets_outlined,
+  ServiceType.customPlushie => Icons.toys_outlined,
+  ServiceType.food => Icons.restaurant_outlined,
+  ServiceType.physicalMusic ||
+  ServiceType.digitalMusic => Icons.music_note_outlined,
+  ServiceType.customCosplay => Icons.checkroom_outlined,
+  ServiceType.customPropArmor => Icons.shield_outlined,
+  ServiceType.sculptureFigure => Icons.emoji_people_outlined,
+  ServiceType.jewelryAccessory => Icons.diamond_outlined,
+  ServiceType.photographySession => Icons.photo_camera_outlined,
+  ServiceType.tattooBodyArt => Icons.draw_outlined,
+  ServiceType.repairRestoration => Icons.build_outlined,
+  ServiceType.inPersonLessons => Icons.school_outlined,
+  ServiceType.eventPerformance => Icons.celebration_outlined,
+  ServiceType.digitalCommission => Icons.palette_outlined,
+  ServiceType.customVrModel => Icons.view_in_ar_outlined,
+  ServiceType.customAvatar => Icons.face_outlined,
+  ServiceType.application => Icons.apps_outlined,
+  ServiceType.videoGame => Icons.sports_esports_outlined,
+  ServiceType.video => Icons.movie_outlined,
+  ServiceType.customMod => Icons.extension_outlined,
+  ServiceType.customWriting => Icons.edit_note_outlined,
+  ServiceType.fanfic => Icons.menu_book_outlined,
+  ServiceType.animation => Icons.animation_outlined,
+  ServiceType.characterDesign => Icons.person_search_outlined,
+  ServiceType.streamAssets => Icons.live_tv_outlined,
+  ServiceType.graphicDesign => Icons.design_services_outlined,
+  ServiceType.webDesign => Icons.web_outlined,
+  ServiceType.model3d => Icons.threed_rotation_outlined,
+  ServiceType.voiceAudio => Icons.mic_outlined,
+  ServiceType.editingTranslation => Icons.translate_outlined,
+  ServiceType.other => Icons.more_horiz,
+};
+
+/// Wishlist product type chooser (§191/§193/§196/§197/
+/// §198): Producto (general), Merch (only artist or
+/// franchise merchandise), Servicio or Suscripción;
+/// Producto, Merch and a service then pick physical,
+/// digital or Mixed Media, and a service then the kind of
+/// service from that format's list (both lists for Mixed
+/// Media), Other last with free text. Shown before the
+/// creator/provider form, never after it.
+Future<ProductTypeChoice?> showProductTypeChooser(
+  BuildContext context, {
+  ProductFormat? initial,
+  ServiceFormat? initialService,
+  ServiceType? initialType,
+  String initialCustomType = '',
+}) async {
+  final ProductFormat? format = await showDialog<ProductFormat>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('Product type'),
+      children: [
+        for (final (ProductFormat, IconData, String) option in const [
+          (
+            ProductFormat.product,
+            Icons.inventory_2_outlined,
+            'General, cualquier producto',
+          ),
+          (
+            ProductFormat.merch,
+            Icons.storefront_outlined,
+            'Solo mercancía de artistas o franquicias',
+          ),
+          (ProductFormat.service, Icons.handshake_outlined, 'Un servicio'),
+          (
+            ProductFormat.subscription,
+            Icons.subscriptions_outlined,
+            'Una suscripción, pago por periodo',
+          ),
+        ])
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, option.$1),
+            child: ListTile(
+              leading: Icon(option.$2),
+              title: Text(option.$1.label),
+              subtitle: Text(option.$3),
+              trailing: initial == option.$1 ? const Icon(Icons.check) : null,
+            ),
+          ),
+      ],
+    ),
+  );
+  if (format == null || !context.mounted) return null;
+  if (format == ProductFormat.subscription) {
+    return (
+      format: format,
+      serviceFormat: null,
+      serviceType: null,
+      customServiceType: '',
+    );
+  }
+  // §198: Producto and Merch pick a format too, not only
+  // a service.
+  final ServiceFormat? serviceFormat = await showDialog<ServiceFormat>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: Text(
+        format == ProductFormat.service ? 'Service format' : 'Format',
+      ),
+      children: [
+        for (final (ServiceFormat, IconData) option in const [
+          (ServiceFormat.physical, Icons.inventory_2_outlined),
+          (ServiceFormat.digital, Icons.cloud_download_outlined),
+          (ServiceFormat.mixedMedia, Icons.category_outlined),
+        ])
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, option.$1),
+            child: ListTile(
+              leading: Icon(option.$2),
+              title: Text(option.$1.label),
+              trailing: initialService == option.$1
+                  ? const Icon(Icons.check)
+                  : null,
+            ),
+          ),
+      ],
+    ),
+  );
+  if (serviceFormat == null || !context.mounted) return null;
+  if (format != ProductFormat.service) {
+    return (
+      format: format,
+      serviceFormat: serviceFormat,
+      serviceType: null,
+      customServiceType: '',
+    );
+  }
+  final ServiceType? serviceType = await showDialog<ServiceType>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('Service type'),
+      children: [
+        for (final ServiceType type in ServiceType.forFormat(serviceFormat))
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, type),
+            child: ListTile(
+              leading: Icon(serviceTypeIcon(type)),
+              title: Text(type.labelFor(serviceFormat)),
+              trailing: initialType == type ? const Icon(Icons.check) : null,
+            ),
+          ),
+      ],
+    ),
+  );
+  if (serviceType == null || !context.mounted) return null;
+  String customServiceType = '';
+  if (serviceType == ServiceType.other) {
+    final String? custom = await showDialog<String>(
+      context: context,
+      builder: (context) => _OtherServiceTypeDialog(initial: initialCustomType),
+    );
+    if (custom == null) return null;
+    customServiceType = custom;
+  }
+  return (
+    format: format,
+    serviceFormat: serviceFormat,
+    serviceType: serviceType,
+    customServiceType: customServiceType,
+  );
+}
+
+/// §196 free-text service type for Other. Owns its
+/// controller so it is disposed with the dialog, not while
+/// the exit animation is still building the field.
+class _OtherServiceTypeDialog extends StatefulWidget {
+  const _OtherServiceTypeDialog({required this.initial});
+  final String initial;
+  @override
+  State<_OtherServiceTypeDialog> createState() =>
+      _OtherServiceTypeDialogState();
+}
+
+class _OtherServiceTypeDialogState extends State<_OtherServiceTypeDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial,
+  );
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Other service type'),
+    content: TextField(
+      controller: _controller,
+      autofocus: true,
+      decoration: const InputDecoration(
+        labelText: 'Service type',
+        border: OutlineInputBorder(),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _controller.text.trim()),
+        child: const Text('Save'),
+      ),
+    ],
+  );
+}
+
+/// §194: import a product from its link, above the manual
+/// form, with an "or" divider between them. Importing only
+/// prefills the form below (name, Shop / Artist / Provider,
+/// price, currency, link, image, notes) through
+/// [onImported]; nothing is saved until Save is tapped, and
+/// a page that declares nothing leaves the manual form as
+/// the way in.
+class ImportProductLinkSection extends StatefulWidget {
+  const ImportProductLinkSection({
+    super.key,
+    required this.onImported,
+    this.fetcher,
+  });
+
+  final ValueChanged<ImportedProduct> onImported;
+
+  /// Test seam: production fetches the public product page.
+  final Future<ImportedProduct> Function(String link)? fetcher;
+
+  @override
+  State<ImportProductLinkSection> createState() =>
+      _ImportProductLinkSectionState();
+}
+
+class _ImportProductLinkSectionState extends State<ImportProductLinkSection> {
+  final TextEditingController _link = TextEditingController();
+  bool _importing = false;
+  bool _imported = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _link.dispose();
+    super.dispose();
+  }
+
+  Future<void> _import() async {
+    if (_importing) return;
+    setState(() {
+      _importing = true;
+      _imported = false;
+      _error = null;
+    });
+    try {
+      final ImportedProduct product =
+          await (widget.fetcher ?? fetchImportedProduct)(_link.text);
+      if (!mounted) return;
+      widget.onImported(product);
+      setState(() => _imported = true);
+    } on ProductImportException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } on Object {
+      if (mounted) {
+        setState(
+          () => _error =
+              'Could not import that link. Fill the form below by hand.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'Import product from link',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Paste the product link and its name, price and '
+          'image fill the form below.',
+        ),
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _link,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'Product link',
+                  border: OutlineInputBorder(),
+                ),
+                onSubmitted: (_) => _import(),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.tonalIcon(
+              onPressed: _importing ? null : _import,
+              icon: _importing
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.link),
+              label: const Text('Import'),
+            ),
+          ],
+        ),
+        if (_error != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            _error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
+        if (_imported) ...[
+          const SizedBox(height: 8),
+          const Text('Imported — check the form below and Save.'),
+        ],
+        const SizedBox(height: 16),
+        const Row(
+          children: [
+            Expanded(child: Divider()),
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12),
+              child: Text('or'),
+            ),
+            Expanded(child: Divider()),
+          ],
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
+  }
+}
+
+/// §195: one tile of a Wishlist/Services image or example.
+/// Files, direct image URLs and post links render through
+/// [CoverImage] (post links resolve to the post image,
+/// including Commissions / Shop Gallery sources); a plain
+/// link example shows its host and opens in the app.
+class ServiceImageTile extends StatelessWidget {
+  const ServiceImageTile({super.key, required this.image, this.onRemove});
+
+  final NoteImage image;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget child = image.kind == 'link'
+        ? InkWell(
+            onTap: () => openInlineLink(context, image.value),
+            child: ColoredBox(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.link, size: 32),
+                    const SizedBox(height: 4),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Text(
+                        Uri.tryParse(image.value)?.host ?? image.value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          )
+        : CoverImage(image: image);
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      margin: EdgeInsets.zero,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          child,
+          if (onRemove != null)
+            Positioned(
+              top: 0,
+              right: 0,
+              child: IconButton(
+                icon: const Icon(Icons.close),
+                tooltip: 'Remove',
+                onPressed: onRemove,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// §195: grid of product images / service examples with an
+/// add button. Images add by file, image link or post link
+/// ([showCoverImageDialog]); examples also take a plain
+/// link. Duplicates are not added twice.
+class ServiceImagesField extends StatelessWidget {
+  const ServiceImagesField({
+    super.key,
+    required this.label,
+    required this.images,
+    required this.onChanged,
+    this.examples = false,
+  });
+
+  final String label;
+  final List<NoteImage> images;
+  final ValueChanged<List<NoteImage>> onChanged;
+
+  /// Service examples: also offer post link / plain link.
+  final bool examples;
+
+  Future<void> _add(BuildContext context) async {
+    NoteImage? picked;
+    if (!examples) {
+      picked = await showCoverImageDialog(context);
+    } else {
+      final String? choice = await showDialog<String>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Add example'),
+          children: [
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, 'image'),
+              child: const ListTile(
+                leading: Icon(Icons.image_outlined),
+                title: Text('Image (file or link)'),
+              ),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, 'post'),
+              child: const ListTile(
+                leading: Icon(Icons.photo_library_outlined),
+                title: Text('Post link'),
+                subtitle: Text('Including Commissions / Shop Gallery sources'),
+              ),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, 'link'),
+              child: const ListTile(
+                leading: Icon(Icons.link),
+                title: Text('Link'),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (choice == null || !context.mounted) return;
+      if (choice == 'image') {
+        picked = await showCoverImageDialog(context);
+      } else {
+        final String? link = await showDialog<String>(
+          context: context,
+          builder: (context) => _ExampleLinkDialog(post: choice == 'post'),
+        );
+        if (link != null && link.trim().isNotEmpty) {
+          picked = NoteImage(
+            kind: choice == 'post' ? 'post' : 'link',
+            value: link.trim(),
+          );
+        }
+      }
+    }
+    if (picked == null || images.contains(picked)) return;
+    onChanged([...images, picked]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(examples ? Icons.collections_outlined : Icons.image),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(label, style: Theme.of(context).textTheme.titleSmall),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (images.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                examples
+                    ? 'No examples yet. Add images, posts or links.'
+                    : 'No images yet. Add by file or link, including '
+                          'Commissions / Shop Gallery post links.',
+              ),
+            ),
+          )
+        else
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 140,
+              mainAxisExtent: 120,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+            ),
+            itemCount: images.length,
+            itemBuilder: (context, i) => ServiceImageTile(
+              image: images[i],
+              onRemove: () => onChanged([...images]..removeAt(i)),
+            ),
+          ),
+        const SizedBox(height: 8),
+        FilledButton.tonalIcon(
+          onPressed: () => _add(context),
+          icon: const Icon(Icons.add_photo_alternate_outlined),
+          label: Text(examples ? 'Add example' : 'Add image'),
+        ),
+        const SizedBox(height: 12),
+      ],
+    );
+  }
+}
+
+class _ExampleLinkDialog extends StatefulWidget {
+  const _ExampleLinkDialog({required this.post});
+
+  final bool post;
+
+  @override
+  State<_ExampleLinkDialog> createState() => _ExampleLinkDialogState();
+}
+
+class _ExampleLinkDialogState extends State<_ExampleLinkDialog> {
+  final TextEditingController _link = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _link.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.post ? 'Post link' : 'Link'),
+      content: TextField(
+        controller: _link,
+        keyboardType: TextInputType.url,
+        decoration: InputDecoration(
+          labelText: widget.post ? 'Post link *' : 'Link *',
+          hintText: widget.post
+              ? 'Post link, including Commissions / Shop sources'
+              : null,
+          border: const OutlineInputBorder(),
+          errorText: _error,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final String value = _link.text.trim();
+            final Uri? uri = Uri.tryParse(value);
+            if (value.isEmpty ||
+                uri == null ||
+                (uri.scheme != 'http' && uri.scheme != 'https') ||
+                uri.host.isEmpty) {
+              setState(() => _error = 'Paste a valid http(s) link.');
+              return;
+            }
+            Navigator.pop(context, value);
+          },
+          child: const Text('Add'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Add/edit form for Wishlist/Services (§191–§195): after
+/// the product type, importing the product from its link
+/// sits above an "or" divider and the manual form below
+/// it — Shop / Artist / Provider, currency dropdown, and
+/// payment type (Full payment, or by period:
+/// biweekly/monthly/bimonthly/yearly/other, with how many
+/// periods). A subscription pays by period by default and
+/// never asks how many periods.
+class _ServiceEditDialog extends StatefulWidget {
+  const _ServiceEditDialog({
+    required this.title,
+    required this.scope,
+    this.service,
+    this.productType,
+  });
+
+  final String title;
+  final ServiceScope scope;
+  final StudioService? service;
+  final ProductTypeChoice? productType;
+
+  @override
+  State<_ServiceEditDialog> createState() => _ServiceEditDialogState();
+}
+
+class _ServiceEditDialogState extends State<_ServiceEditDialog> {
+  late final TextEditingController _name = TextEditingController(
+    text: widget.service?.name ?? '',
+  );
+  late final TextEditingController _provider = TextEditingController(
+    text: widget.service?.provider ?? '',
+  );
+  late final TextEditingController _price = TextEditingController(
+    text: widget.service == null ? '' : '${widget.service!.price}',
+  );
+  late final TextEditingController _currency = TextEditingController(
+    text: widget.service?.currency ?? 'MXN',
+  );
+  late final TextEditingController _periods = TextEditingController(
+    text: '${widget.service?.installmentsTotal ?? 1}',
+  );
+  late final TextEditingController _customPeriod = TextEditingController(
+    text: widget.service?.customPeriod ?? '',
+  );
+  late final TextEditingController _link = TextEditingController(
+    text: widget.service?.link ?? '',
+  );
+  // §195: product images and (for a service) examples.
+  late List<NoteImage> _images = [...?widget.service?.effectiveImages];
+  late List<NoteImage> _examples = [...?widget.service?.effectiveExamples];
+  late final TextEditingController _notes = TextEditingController(
+    text: widget.service?.notes ?? '',
+  );
+  // §196: service format + type, editable here too (the
+  // chooser picked them first for Wishlist; plain Services
+  // entries pick them in this form).
+  late ServiceFormat? _serviceFormat =
+      widget.productType?.serviceFormat ?? widget.service?.serviceFormat;
+  late ServiceType? _serviceType =
+      widget.productType?.serviceType ?? widget.service?.serviceType;
+  late final TextEditingController _customServiceType = TextEditingController(
+    text:
+        widget.productType?.customServiceType ??
+        widget.service?.customServiceType ??
+        '',
+  );
+
+  bool get _isService =>
+      (widget.productType?.format ?? widget.service?.productFormat) ==
+          ProductFormat.service ||
+      (widget.productType == null &&
+          widget.service?.productFormat == null &&
+          widget.scope == ServiceScope.service);
+
+  /// §198: Producto/Merch/Servicio show the format field.
+  bool get _hasFormat =>
+      _isService ||
+      (widget.productType?.format ?? widget.service?.productFormat) ==
+          ProductFormat.product ||
+      (widget.productType?.format ?? widget.service?.productFormat) ==
+          ProductFormat.merch;
+
+  /// §199: NSFW toggle in the form (was stored but not
+  /// editable here) and For Me / Gift.
+  late bool _nsfw = widget.service?.nsfw ?? false;
+  late bool _isGift = widget.service?.effectiveIsGift ?? false;
+  late int? _giftContactId = widget.service?.giftContactId;
+  late String _giftContactName = widget.service?.giftContactName ?? '';
+
+  bool get _isSubscription =>
+      (widget.productType?.format ?? widget.service?.productFormat) ==
+      ProductFormat.subscription;
+
+  /// §199: Producto/Merch/Servicio (not a subscription).
+  bool get _hasGiftOption => _hasFormat;
+
+  // §193: a new subscription (or one just re-typed as a
+  // subscription) pays by period by default; editing an
+  // existing subscription keeps its chosen payment type.
+  late bool _fullPayment =
+      _isSubscription &&
+          widget.service?.productFormat != ProductFormat.subscription
+      ? false
+      : widget.service?.isFullPayment ?? true;
+  late ServicePeriod _period =
+      (widget.service?.period == ServicePeriod.none ||
+          widget.service?.period == ServicePeriod.lifetime)
+      ? ServicePeriod.monthly
+      : widget.service?.period ?? ServicePeriod.monthly;
+
+  /// Bumped when an import sets the currency, so the
+  /// dropdown re-reads the controller (§194).
+  int _currencyEpoch = 0;
+
+  /// §194: an imported product prefills the manual form;
+  /// fields the page did not declare keep what was typed.
+  void _applyImported(ImportedProduct product) {
+    setState(() {
+      if (product.name.isNotEmpty) _name.text = product.name;
+      if (product.provider.isNotEmpty) _provider.text = product.provider;
+      if (product.price != null) {
+        final double price = product.price!;
+        _price.text = price == price.roundToDouble()
+            ? '${price.round()}'
+            : price.toStringAsFixed(2);
+      }
+      if (product.currency.isNotEmpty) {
+        _currency.text = product.currency;
+        _currencyEpoch++;
+      }
+      if (product.link.isNotEmpty) _link.text = product.link;
+      if (product.imageUrl.isNotEmpty) {
+        final NoteImage image = NoteImage.url(product.imageUrl);
+        if (!_images.contains(image)) _images = [image, ..._images];
+      }
+      if (product.notes.isNotEmpty) _notes.text = product.notes;
+    });
+  }
+
+  @override
+  void dispose() {
+    for (final TextEditingController c in [
+      _name,
+      _provider,
+      _price,
+      _currency,
+      _periods,
+      _customPeriod,
+      _link,
+      _notes,
+      _customServiceType,
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Widget _field(
+    TextEditingController controller,
+    String label, {
+    TextInputType? keyboardType,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextField(
+      controller: controller,
+      keyboardType: keyboardType,
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
+      ),
+    ),
+  );
+
+  void _save() {
+    final StudioService? s = widget.service;
+    Navigator.pop(
+      context,
+      StudioService(
+        id: s?.id,
+        scope: widget.scope,
+        name: _name.text.trim(),
+        provider: _provider.text.trim(),
+        price: _num(_price.text),
+        currency: _currency.text.trim().isEmpty
+            ? 'MXN'
+            : _currency.text.trim().toUpperCase(),
+        period: _fullPayment ? ServicePeriod.none : _period,
+        customPeriod: !_fullPayment && _period == ServicePeriod.other
+            ? _customPeriod.text.trim()
+            : '',
+        active: s?.active ?? true,
+        bought: s?.bought ?? false,
+        // §193: no number of periods for a subscription.
+        installmentsTotal: _isSubscription
+            ? 0
+            : _fullPayment
+            ? 1
+            : _int(_periods.text, 1).clamp(1, 1 << 30),
+        installmentsPaid: s?.installmentsPaid ?? 0,
+        link: _link.text.trim(),
+        imageUrl:
+            _images
+                .where((image) => image.kind == 'url')
+                .map((image) => image.value)
+                .firstOrNull ??
+            '',
+        images: _images,
+        examples: _isService ? _examples : const [],
+        notes: _notes.text.trim(),
+        nsfw: _nsfw,
+        isGift: _hasGiftOption && _isGift,
+        giftContactId: _hasGiftOption && _isGift ? _giftContactId : null,
+        giftContactName: _hasGiftOption && _isGift ? _giftContactName : '',
+        sourceHost: s?.sourceHost ?? '',
+        sourcePostId: s?.sourcePostId,
+        productFormat: widget.productType?.format ?? s?.productFormat,
+        serviceFormat: _hasFormat ? _serviceFormat : null,
+        serviceType: _isService ? _serviceType : null,
+        customServiceType: _isService && _serviceType == ServiceType.other
+            ? _customServiceType.text.trim()
+            : '',
+      ),
+    );
+  }
+
+  /// §199: choose who the gift is for — an existing contact
+  /// or a new one (shared editor), like attendees (§188).
+  Future<void> _pickGiftContact() async {
+    final ContactRepository contacts = ContactRepository(
+      database: context.read<AppStorage>().sqlite,
+    );
+    final List<Contact> all = await contacts.all();
+    if (!mounted) return;
+    final Object? picked = await showDialog<Object>(
+      context: context,
+      builder: (context) => _GiftContactPickerDialog(contacts: all),
+    );
+    if (!mounted || picked == null) return;
+    Contact? contact = picked is Contact ? picked : null;
+    if (picked == 'new') {
+      final Set<int> before = {
+        for (final Contact c in all)
+          if (c.id != null) c.id!,
+      };
+      final bool? saved = await showContactEditDialog(context, contacts);
+      if (!mounted || saved != true) return;
+      final List<Contact> after = await contacts.all();
+      contact = after
+          .where((c) => c.id != null && !before.contains(c.id))
+          .lastOrNull;
+      if (contact == null) return;
+    }
+    final Contact chosen = contact!;
+    if (chosen.id == null) return;
+    setState(() {
+      _giftContactId = chosen.id;
+      _giftContactName = chosen.name;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // §194: after the product type, import from a
+            // link above, "or", then the manual form.
+            if (widget.productType != null)
+              ImportProductLinkSection(onImported: _applyImported),
+            if (_hasFormat) ...[
+              DropdownButtonFormField<ServiceFormat>(
+                initialValue: _serviceFormat,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: _isService ? 'Service format' : 'Format',
+                  border: const OutlineInputBorder(),
+                ),
+                items: [
+                  for (final ServiceFormat format in ServiceFormat.values)
+                    DropdownMenuItem(value: format, child: Text(format.label)),
+                ],
+                onChanged: (value) => setState(() {
+                  _serviceFormat = value;
+                  // A type from the other list no longer fits.
+                  if (_serviceType != null && !_serviceType!.appliesTo(value)) {
+                    _serviceType = null;
+                  }
+                }),
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (_isService) ...[
+              DropdownButtonFormField<ServiceType>(
+                key: ValueKey('service-type-$_serviceFormat'),
+                initialValue: _serviceType,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: 'Service type',
+                  hintText: _serviceFormat == null
+                      ? 'Pick a service format first'
+                      : null,
+                  border: const OutlineInputBorder(),
+                ),
+                items: [
+                  for (final ServiceType type
+                      in _serviceFormat == null
+                          ? const <ServiceType>[]
+                          : ServiceType.forFormat(_serviceFormat))
+                    DropdownMenuItem(
+                      value: type,
+                      child: Row(
+                        children: [
+                          Icon(serviceTypeIcon(type), size: 20),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              type.labelFor(_serviceFormat),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                onChanged: (value) => setState(() => _serviceType = value),
+              ),
+              const SizedBox(height: 12),
+              if (_serviceType == ServiceType.other)
+                _field(_customServiceType, 'Other service type'),
+            ],
+            _field(_name, 'Name'),
+            _field(_provider, 'Shop / Artist / Provider'),
+            _field(
+              _price,
+              'Price',
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: CurrencyField(
+                key: ValueKey('currency-$_currencyEpoch'),
+                controller: _currency,
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('NSFW'),
+              subtitle: const Text('Hide while NSFW is off'),
+              value: _nsfw,
+              onChanged: (value) => setState(() => _nsfw = value),
+            ),
+            if (_hasGiftOption) ...[
+              const Text(
+                'For who?',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(
+                    value: false,
+                    label: Text('For Me'),
+                    icon: Icon(Icons.person_outline),
+                  ),
+                  ButtonSegment(
+                    value: true,
+                    label: Text('Gift'),
+                    icon: Icon(Icons.card_giftcard_outlined),
+                  ),
+                ],
+                selected: {_isGift},
+                onSelectionChanged: (selected) =>
+                    setState(() => _isGift = selected.single),
+              ),
+              if (_isGift) ...[
+                const SizedBox(height: 8),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.contacts_outlined),
+                  title: Text(
+                    _giftContactName.trim().isEmpty
+                        ? 'Choose a contact'
+                        : _giftContactName,
+                  ),
+                  subtitle: const Text('Who is this gift for?'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _pickGiftContact,
+                ),
+              ],
+              const SizedBox(height: 12),
+            ],
+            const Text(
+              'Payment type',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(
+                  value: true,
+                  label: Text('Full payment'),
+                  icon: Icon(Icons.payments_outlined),
+                ),
+                ButtonSegment(
+                  value: false,
+                  label: Text('By period'),
+                  icon: Icon(Icons.autorenew),
+                ),
+              ],
+              selected: {_fullPayment},
+              onSelectionChanged: (selected) =>
+                  setState(() => _fullPayment = selected.single),
+            ),
+            if (!_fullPayment) ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<ServicePeriod>(
+                initialValue: _period,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Period',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final ServicePeriod period in const [
+                    ServicePeriod.biweekly,
+                    ServicePeriod.monthly,
+                    ServicePeriod.bimonthly,
+                    ServicePeriod.yearly,
+                    ServicePeriod.other,
+                  ])
+                    DropdownMenuItem(value: period, child: Text(period.label)),
+                ],
+                onChanged: (value) =>
+                    setState(() => _period = value ?? _period),
+              ),
+              if (_period == ServicePeriod.other) ...[
+                const SizedBox(height: 12),
+                _field(_customPeriod, 'Other period (e.g. every 3 months)'),
+              ],
+              if (!_isSubscription) ...[
+                const SizedBox(height: 12),
+                _field(
+                  _periods,
+                  'Number of periods',
+                  keyboardType: TextInputType.number,
+                ),
+              ],
+            ],
+            _field(_link, 'Link', keyboardType: TextInputType.url),
+            ServiceImagesField(
+              label: 'Images',
+              images: _images,
+              onChanged: (images) => setState(() => _images = images),
+            ),
+            if (_isService)
+              ServiceImagesField(
+                label: 'Examples',
+                examples: true,
+                images: _examples,
+                onChanged: (examples) => setState(() => _examples = examples),
+              ),
+            _field(_notes, 'Notes'),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save')),
+      ],
+    );
+  }
+}
+
+/// §199 gift contact picker: existing contacts,
+/// searchable, plus creating a new one. Pops a [Contact]
+/// or 'new' (same shape as the attendee picker, §188).
+class _GiftContactPickerDialog extends StatefulWidget {
+  const _GiftContactPickerDialog({required this.contacts});
+
+  final List<Contact> contacts;
+
+  @override
+  State<_GiftContactPickerDialog> createState() =>
+      _GiftContactPickerDialogState();
+}
+
+class _GiftContactPickerDialogState extends State<_GiftContactPickerDialog> {
+  final TextEditingController _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String query = _search.text.trim().toLowerCase();
+    final List<Contact> shown = widget.contacts
+        .where(
+          (c) =>
+              c.id != null &&
+              (query.isEmpty || c.name.toLowerCase().contains(query)),
+        )
+        .toList();
+    return AlertDialog(
+      title: const Text('Gift for'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _search,
+              decoration: const InputDecoration(
+                labelText: 'Search contacts',
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.search),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 8),
+            Flexible(
+              child: shown.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('No contacts match. Create a new one below.'),
+                    )
+                  : ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: shown.length,
+                      itemBuilder: (context, index) {
+                        final Contact contact = shown[index];
+                        return ListTile(
+                          leading: ContactAvatar(contact: contact),
+                          title: Text(contact.name),
+                          subtitle: Text(contact.category.label),
+                          onTap: () =>
+                              Navigator.of(context).pop<Object>(contact),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton.tonalIcon(
+          onPressed: () => Navigator.of(context).pop<Object>('new'),
+          icon: const Icon(Icons.person_add_outlined),
+          label: const Text('Create new contact'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Opens the Wishlist edit flow for one item (§200): the
+/// folder page tile opens the item itself through the same
+/// product-type chooser + form as the Wishlist page.
+Future<void> showWishlistItemEdit(
+  BuildContext context,
+  StudioService service,
+) async {
+  final ProductTypeChoice? productType = await showProductTypeChooser(
+    context,
+    initial: service.productFormat,
+    initialService: service.serviceFormat,
+    initialType: service.serviceType,
+    initialCustomType: service.customServiceType,
+  );
+  if (productType == null || !context.mounted) return;
+  final StudioService? edited = await showDialog<StudioService>(
+    context: context,
+    builder: (context) => _ServiceEditDialog(
+      title: 'Edit',
+      service: service,
+      scope: ServiceScope.wishlist,
+      productType: productType,
+    ),
+  );
+  if (edited == null || edited.name.isEmpty || !context.mounted) return;
+  await _repo(context).saveService(edited);
+}
+
 class ServicesPage extends StatefulWidget {
   const ServicesPage({super.key, this.scope = ServiceScope.service});
   final ServiceScope scope;
@@ -465,47 +2095,108 @@ class _ServicesPageState extends State<ServicesPage> {
   }
 
   Future<void> _edit([StudioService? s]) async {
-    final v = await _form(
-      context,
-      s == null ? (_wishlist ? 'Add to Wishlist' : 'Add service') : 'Edit',
-      [
-        ('name', 'Name', s?.name ?? ''),
-        ('provider', 'Provider', s?.provider ?? ''),
-        ('price', 'Price', s == null ? '' : '${s.price}'),
-        ('currency', 'Currency code', s?.currency ?? 'MXN'),
-        (
-          'period',
-          'Period: none/monthly/yearly/lifetime',
-          s?.period.name ?? 'none',
-        ),
-        ('installments', 'Installments total', '${s?.installmentsTotal ?? 1}'),
-        ('link', 'Link', s?.link ?? ''),
-        ('image', 'Image URL', s?.imageUrl ?? ''),
-        ('notes', 'Notes', s?.notes ?? ''),
-      ],
-    );
-    if (v == null || v['name']!.isEmpty || !mounted) return;
-    await _repo(context).saveService(
-      StudioService(
-        id: s?.id,
+    // §191: Wishlist chooses the product type first, before
+    // the creator/provider form appears.
+    ProductTypeChoice? productType;
+    if (_wishlist) {
+      productType = await showProductTypeChooser(
+        context,
+        initial: s?.productFormat,
+        initialService: s?.serviceFormat,
+        initialType: s?.serviceType,
+        initialCustomType: s?.customServiceType ?? '',
+      );
+      if (productType == null || !mounted) return;
+    }
+    final StudioService? edited = await showDialog<StudioService>(
+      context: context,
+      builder: (context) => _ServiceEditDialog(
+        title: s == null
+            ? (_wishlist ? 'Add to Wishlist' : 'Add service')
+            : 'Edit',
+        service: s,
         scope: widget.scope,
-        name: v['name']!,
-        provider: v['provider']!,
-        price: _num(v['price']),
-        currency: v['currency']!.isEmpty ? 'MXN' : v['currency']!.toUpperCase(),
-        period: ServicePeriod.values.firstWhere(
-          (e) => e.name == v['period']!.toLowerCase(),
-          orElse: () => ServicePeriod.none,
-        ),
-        active: s?.active ?? true,
-        installmentsTotal: _int(v['installments'], 1),
-        installmentsPaid: s?.installmentsPaid ?? 0,
-        link: v['link']!,
-        imageUrl: v['image']!,
-        notes: v['notes']!,
-        nsfw: s?.nsfw ?? false,
-        sourceHost: s?.sourceHost ?? '',
-        sourcePostId: s?.sourcePostId,
+        productType: productType,
+      ),
+    );
+    if (edited == null || edited.name.isEmpty || !mounted) return;
+    await _repo(context).saveService(edited);
+  }
+
+  /// §201/§202: mark this element into an open Shop list
+  /// cart (or a new one) — Wishlist cart, or Services
+  /// Creator lists for a service/subscription.
+  Future<void> _addToShopList(StudioService s) async {
+    final StudioRepository repo = _repo(context);
+    final String listScope = _wishlist ? 'wishlist' : 'services';
+    final List<ShopList> lists = await repo.allShopLists(scope: listScope);
+    if (!mounted) return;
+    final Object? picked = await showDialog<Object>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Add to Shop list'),
+        children: [
+          for (final ShopList list in lists)
+            SimpleDialogOption(
+              onPressed: list.closed
+                  ? null
+                  : () => Navigator.pop(context, list),
+              child: Text(list.closed ? '${list.name} (closed)' : list.name),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, 'new'),
+            child: const Text('New Shop list…'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || picked == null) return;
+    int? listId;
+    if (picked is ShopList) {
+      listId = picked.id;
+    } else {
+      final v = await _form(context, 'New Shop List', [('name', 'Name', '')]);
+      if (v == null || v['name']!.isEmpty || !mounted) return;
+      listId = await repo.saveShopList(
+        ShopList(name: v['name']!, scope: listScope),
+      );
+    }
+    if (listId == null || !mounted) return;
+    if (_wishlist) {
+      await repo.addWishlistItemToShopList(listId: listId, item: s);
+    } else {
+      await repo.addServiceToShopList(listId: listId, item: s);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Added to Shop list')));
+  }
+
+  /// §202: record this purchase and open the history to
+  /// rank it and add a note.
+  Future<void> _ratePurchase(StudioService s) async {
+    await _repo(context).recordPurchase(
+      PurchaseHistoryEntry(
+        scope: _wishlist ? 'wishlist' : 'services',
+        kind: s.productTypeLabel.isNotEmpty
+            ? s.productTypeLabel
+            : s.isSubscriptionType
+            ? 'Suscripción'
+            : 'Service',
+        sourceKind: 'service',
+        sourceId: s.id,
+        name: s.name,
+        provider: s.provider,
+        price: s.price,
+        currency: s.currency,
+      ),
+    );
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) =>
+            PurchaseHistoryPage(scope: _wishlist ? 'wishlist' : 'services'),
       ),
     );
   }
@@ -518,27 +2209,99 @@ class _ServicesPageState extends State<ServicesPage> {
       _wishlist ? 'Wishlist' : 'Services / Subscriptions',
       Column(
         children: [
+          // §200: Wishlist folders, the shared section pattern
+          // (visible strip, Select items, New folder).
+          if (_wishlist)
+            const SectionFoldersStrip(section: 'wishlist', label: 'Wishlist'),
+          // §201/§202: Shop list cart (Wishlist and
+          // Services Creator) + purchase history with
+          // ranking and notes.
+          Padding(
+            padding: defaultActionListPadding,
+            child: Column(
+              children: [
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.shopping_cart_outlined),
+                    title: const Text('Shop list'),
+                    subtitle: Text(
+                      _wishlist
+                          ? 'Mark Wishlist elements into a cart; '
+                                'Finished when all are bought'
+                          : 'Mark services into a list; Finished '
+                                'when bought and paid',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ShopListsPage(
+                          scope: _wishlist ? 'wishlist' : 'services',
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.receipt_long_outlined),
+                    title: const Text('Purchase history'),
+                    subtitle: const Text(
+                      'Rank bought products, services and '
+                      'subscriptions, and add a note',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => PurchaseHistoryPage(
+                          scope: _wishlist ? 'wishlist' : 'services',
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
           Padding(
             padding: defaultActionListPadding,
             child: CategorySegmentedButton<String>(
-              segments: const [
-                (value: 'all', label: 'All', icon: Icons.select_all),
-                (
-                  value: 'active',
-                  label: 'Active',
-                  icon: Icons.check_circle_outline,
-                ),
-                (
-                  value: 'cancelled',
-                  label: 'Cancelled',
-                  icon: Icons.cancel_outlined,
-                ),
-                (
-                  value: 'subscriptions',
-                  label: 'Subscriptions',
-                  icon: Icons.autorenew,
-                ),
-              ],
+              segments: _wishlist
+                  ? const [
+                      (value: 'all', label: 'All', icon: Icons.select_all),
+                      (
+                        value: 'bought',
+                        label: 'Bought',
+                        icon: Icons.shopping_bag_outlined,
+                      ),
+                      (
+                        value: 'not-bought',
+                        label: 'Not bought',
+                        icon: Icons.shopping_bag,
+                      ),
+                      (
+                        value: 'subscriptions',
+                        label: 'Subscriptions',
+                        icon: Icons.autorenew,
+                      ),
+                    ]
+                  : const [
+                      (value: 'all', label: 'All', icon: Icons.select_all),
+                      (
+                        value: 'active',
+                        label: 'Active',
+                        icon: Icons.check_circle_outline,
+                      ),
+                      (
+                        value: 'cancelled',
+                        label: 'Cancelled',
+                        icon: Icons.cancel_outlined,
+                      ),
+                      (
+                        value: 'subscriptions',
+                        label: 'Subscriptions',
+                        icon: Icons.autorenew,
+                      ),
+                    ],
               selected: _filter,
               onChanged: (v) => setState(() => _filter = v),
             ),
@@ -556,7 +2319,13 @@ class _ServicesPageState extends State<ServicesPage> {
                           switch (_filter) {
                             'active' => s.active,
                             'cancelled' => !s.active,
-                            'subscriptions' => s.isSubscription,
+                            'bought' => s.effectiveBought,
+                            'not-bought' =>
+                              s.canMarkBought && !s.effectiveBought,
+                            'subscriptions' =>
+                              _wishlist
+                                  ? s.isSubscriptionType
+                                  : s.isSubscription,
                             _ => true,
                           },
                     )
@@ -592,20 +2361,16 @@ class _ServicesPageState extends State<ServicesPage> {
                               onTap: s.link.isEmpty
                                   ? () => _edit(s)
                                   : () => openInlineLink(context, s.link),
-                              child: s.imageUrl.isEmpty
+                              child: s.effectiveImages.isEmpty
                                   ? Icon(
                                       _wishlist
                                           ? Icons.favorite_border
                                           : Icons.subscriptions,
                                       size: 48,
                                     )
-                                  : CachedNetworkImage(
-                                      imageUrl: s.imageUrl,
-                                      fit: BoxFit.cover,
-                                      errorWidget: (_, _, _) => const Icon(
-                                        Icons.broken_image_outlined,
-                                        size: 48,
-                                      ),
+                                  : CoverImage(
+                                      image: s.effectiveImages.first,
+                                      interactive: false,
                                     ),
                             ),
                           ),
@@ -617,22 +2382,37 @@ class _ServicesPageState extends State<ServicesPage> {
                             ),
                             subtitle: Text(
                               [
+                                if (s.productTypeLabel.isNotEmpty)
+                                  s.productTypeLabel,
                                 if (s.provider.isNotEmpty) s.provider,
+                                if (s.giftLabel.isNotEmpty) s.giftLabel,
+                                if (s.nsfw) 'NSFW',
                                 formatCurrencyAmount(s.price, s.currency),
-                                if (s.period != ServicePeriod.none)
-                                  s.period.name,
-                                s.active ? 'Active' : 'Cancelled',
+                                s.isFullPayment
+                                    ? 'Full payment'
+                                    : '${s.periodLabel}'
+                                          '${s.installmentsTotal > 1 ? ' × ${s.installmentsTotal}' : ''}',
+                                _wishlist
+                                    ? s.wishlistStatusLabel
+                                    : s.active
+                                    ? 'Active'
+                                    : 'Cancelled',
+                                if (s.effectiveImages.length > 1)
+                                  '${s.effectiveImages.length} images',
+                                if (s.effectiveExamples.isNotEmpty)
+                                  '${s.effectiveExamples.length} examples',
                                 if (s.installmentsTotal > 1)
-                                  '${s.installmentsPaid}/${s.installmentsTotal} installments',
+                                  '${s.installmentsPaid}/${s.installmentsTotal} periods paid',
                               ].join(' • '),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
+                          Wrap(
+                            alignment: WrapAlignment.end,
                             children: [
                               if (s.active &&
+                                  !s.isSubscriptionType &&
                                   s.installmentsPaid < s.installmentsTotal)
                                 IconButton(
                                   icon: const Icon(Icons.payments_outlined),
@@ -643,22 +2423,77 @@ class _ServicesPageState extends State<ServicesPage> {
                                     ),
                                   ),
                                 ),
-                              IconButton(
-                                icon: Icon(
-                                  s.active
-                                      ? Icons.pause_circle_outline
-                                      : Icons.play_circle_outline,
+                              // §201: a subscription is only
+                              // active/inactive; any other
+                              // Wishlist element (full payment
+                              // or a specific number of
+                              // periods) is marked bought.
+                              if (_wishlist && s.canMarkBought)
+                                IconButton(
+                                  icon: Icon(
+                                    s.effectiveBought
+                                        ? Icons.shopping_bag
+                                        : Icons.shopping_bag_outlined,
+                                  ),
+                                  tooltip: s.effectiveBought
+                                      ? 'Mark not bought'
+                                      : 'Mark bought',
+                                  onPressed: () => _repo(context).saveService(
+                                    s.copyWith(bought: !s.effectiveBought),
+                                  ),
+                                )
+                              else
+                                IconButton(
+                                  icon: Icon(
+                                    s.active
+                                        ? Icons.pause_circle_outline
+                                        : Icons.play_circle_outline,
+                                  ),
+                                  tooltip: _wishlist
+                                      ? s.active
+                                            ? 'Deactivate'
+                                            : 'Activate'
+                                      : s.active
+                                      ? 'Cancel'
+                                      : 'Reactivate',
+                                  onPressed: () => _repo(
+                                    context,
+                                  ).saveService(s.copyWith(active: !s.active)),
                                 ),
-                                tooltip: s.active ? 'Cancel' : 'Reactivate',
-                                onPressed: () => _repo(
-                                  context,
-                                ).saveService(s.copyWith(active: !s.active)),
-                              ),
+                              if (!_wishlist || s.canMarkBought)
+                                IconButton(
+                                  icon: const Icon(
+                                    Icons.add_shopping_cart_outlined,
+                                  ),
+                                  tooltip: 'Add to Shop list',
+                                  onPressed: () => _addToShopList(s),
+                                ),
+                              if (!_wishlist ||
+                                  s.effectiveBought ||
+                                  (s.isSubscriptionType && s.active))
+                                IconButton(
+                                  icon: const Icon(Icons.star_border),
+                                  tooltip: 'Rate purchase',
+                                  onPressed: () => _ratePurchase(s),
+                                ),
                               IconButton(
                                 icon: const Icon(Icons.edit_outlined),
                                 tooltip: 'Edit',
                                 onPressed: () => _edit(s),
                               ),
+                              if (_wishlist && s.id != null)
+                                SectionFolderItemMenuButton(
+                                  section: 'wishlist',
+                                  label: 'Wishlist',
+                                  itemId: '${s.id}',
+                                  onOpen: (context) async {
+                                    if (s.link.isEmpty) {
+                                      await _edit(s);
+                                    } else {
+                                      await openInlineLink(context, s.link);
+                                    }
+                                  },
+                                ),
                               IconButton(
                                 icon: const Icon(Icons.delete_outline),
                                 tooltip: 'Delete',
@@ -679,6 +2514,10 @@ class _ServicesPageState extends State<ServicesPage> {
       ),
       add: () => _edit(),
       addTip: _wishlist ? 'Add to Wishlist' : 'Add service',
+      actions: [
+        if (_wishlist)
+          const SectionFoldersButton(section: 'wishlist', label: 'Wishlist'),
+      ],
     );
   }
 }
@@ -1167,6 +3006,11 @@ Future<void> showAddToWishlistServices(
       ) ??
       {};
   if (chosen.isEmpty || !context.mounted) return;
+  ProductTypeChoice? productType;
+  if (chosen.contains(ServiceScope.wishlist)) {
+    productType = await showProductTypeChooser(context);
+    if (productType == null || !context.mounted) return;
+  }
   for (final scope in chosen)
     await _repo(context).saveService(
       StudioService(
@@ -1177,9 +3021,37 @@ Future<void> showAddToWishlistServices(
         currency: currency,
         link: link,
         imageUrl: imageUrl,
+        images: imageUrl.trim().isEmpty
+            ? const []
+            : [NoteImage.url(imageUrl.trim())],
         nsfw: nsfw,
         sourceHost: sourceHost,
         sourcePostId: sourcePostId,
+        productFormat: scope == ServiceScope.wishlist
+            ? productType?.format
+            : null,
+        // §196: the chosen service format/type also describe
+        // the Services copy of the same service. A Producto/
+        // Merch format (§198) stays on the Wishlist copy.
+        serviceFormat:
+            scope == ServiceScope.wishlist ||
+                productType?.format == ProductFormat.service
+            ? productType?.serviceFormat
+            : null,
+        serviceType: productType?.serviceType,
+        customServiceType: productType?.customServiceType ?? '',
+        // §193: a subscription pays by period by default,
+        // with no number of periods.
+        period:
+            scope == ServiceScope.wishlist &&
+                productType?.format == ProductFormat.subscription
+            ? ServicePeriod.monthly
+            : ServicePeriod.none,
+        installmentsTotal:
+            scope == ServiceScope.wishlist &&
+                productType?.format == ProductFormat.subscription
+            ? 0
+            : 1,
       ),
     );
   if (context.mounted)

@@ -32,10 +32,20 @@ typedef _DueItem = ({
 /// Character tasks and the download-jobs queue (`TasksPage`)
 /// stay reachable from this page's app-bar menu.
 class StudioTasksPage extends StatefulWidget {
-  const StudioTasksPage({super.key, this.autoAdd = false});
+  const StudioTasksPage({
+    super.key,
+    this.autoAdd = false,
+    this.scope = StudioTaskScope.tasks,
+  });
 
   /// Open the add-task editor on arrival (Creator Home).
   final bool autoAdd;
+
+  /// §218: Tasks / Events, or Fiction Missions / Quests
+  /// (roleplay mission tasks + quests as adventures).
+  final StudioTaskScope scope;
+
+  bool get isMissions => scope == StudioTaskScope.missions;
 
   @override
   State<StudioTasksPage> createState() => _StudioTasksPageState();
@@ -46,9 +56,13 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
     database: context.read<AppStorage>().sqlite,
   );
 
-  late Future<List<StudioTask>> _tasksFuture = _repository.allTasks();
+  late Future<List<StudioTask>> _tasksFuture = _repository.allTasks(
+    scope: widget.scope,
+  );
 
-  late Future<List<StudioWork>> _worksFuture = _repository.allWorks();
+  late Future<List<StudioWork>> _worksFuture = widget.isMissions
+      ? Future.value(const <StudioWork>[])
+      : _repository.allWorks();
 
   DateTime _focusedMonth = DateTime(DateTime.now().year, DateTime.now().month);
 
@@ -77,8 +91,10 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
   void _refresh() {
     if (!mounted) return;
     setState(() {
-      _tasksFuture = _repository.allTasks();
-      _worksFuture = _repository.allWorks();
+      _tasksFuture = _repository.allTasks(scope: widget.scope);
+      _worksFuture = widget.isMissions
+          ? Future.value(const <StudioWork>[])
+          : _repository.allWorks();
     });
   }
 
@@ -103,7 +119,11 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
       if (task.dueOn(day)) {
         items.add((
           title: task.title,
-          subtitle: task.notes.isNotEmpty ? task.notes : 'To-do',
+          subtitle: task.notes.isNotEmpty
+              ? task.notes
+              : widget.isMissions
+              ? (task.isQuest ? 'Quest' : 'Mission')
+              : 'To-do',
           done: task.done,
           work: null,
           task: task,
@@ -119,8 +139,11 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
   Future<void> _openEditor([StudioTask? task, DateTime? dueDate]) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) =>
-            StudioTaskEditorPage(task: task, dueDate: dueDate),
+        builder: (context) => StudioTaskEditorPage(
+          task: task,
+          dueDate: dueDate,
+          scope: widget.scope,
+        ),
       ),
     );
     _refresh();
@@ -134,6 +157,32 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
   }
 
   Future<void> _toggleTask(StudioTask task, bool done) async {
+    // §217: linked to a request/project, the task finishes
+    // only when that work is Published — not by hand.
+    if (!task.isEvent && task.linkedWorkId != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'This task follows its linked request/project: it '
+            'is finished only when that work is Published',
+          ),
+        ),
+      );
+      return;
+    }
+    // §203: unchecked activities block finishing.
+    if (done && !task.canFinish) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.isMissions
+                ? 'Check every activity before marking this mission finished'
+                : 'Check every activity before marking this task finished',
+          ),
+        ),
+      );
+      return;
+    }
     await _repository.setTaskDone(task, done);
     if (done && task.id != null && mounted) {
       final plugin = await NotificationHandler.of(context).notifications;
@@ -151,7 +200,9 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
     if (path == null || !mounted) return;
     try {
       final List<StudioTask> parsed = parseIcs(await File(path).readAsString());
-      final int added = await _repository.importCalendarTasks(parsed);
+      final int added = await _repository.importCalendarTasks([
+        for (final StudioTask t in parsed) t.copyWith(scope: widget.scope),
+      ]);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -185,7 +236,9 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: const Text('Tasks / Events'),
+          title: Text(
+            widget.isMissions ? 'Missions / Quests' : 'Tasks / Events',
+          ),
           actions: [
             PopupMenuButton<String>(
               tooltip: 'More',
@@ -194,12 +247,16 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                   case 'import-ics':
                     await _importIcs();
                   case 'export-ics':
-                    final List<StudioTask> tasks = await _repository.allTasks();
+                    final List<StudioTask> tasks = await _repository.allTasks(
+                      scope: widget.scope,
+                    );
                     if (mounted) {
                       await Share.asFile(
                         context,
                         exportIcs(tasks),
-                        'fluffyhoof-tasks-events.ics',
+                        widget.isMissions
+                            ? 'fluffyhoof-missions-quests.ics'
+                            : 'fluffyhoof-tasks-events.ics',
                       );
                     }
                   case 'character-tasks':
@@ -220,35 +277,37 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                     }
                 }
               },
-              itemBuilder: (context) => const [
-                PopupMenuItem(
+              itemBuilder: (context) => [
+                const PopupMenuItem(
                   value: 'import-ics',
                   child: ListTile(
                     leading: Icon(Icons.file_upload),
                     title: Text('Import calendar (.ics)'),
                   ),
                 ),
-                PopupMenuItem(
+                const PopupMenuItem(
                   value: 'export-ics',
                   child: ListTile(
                     leading: Icon(Icons.file_download),
                     title: Text('Export calendar (.ics)'),
                   ),
                 ),
-                PopupMenuItem(
-                  value: 'character-tasks',
-                  child: ListTile(
-                    leading: Icon(Icons.pets),
-                    title: Text('Character tasks'),
+                if (!widget.isMissions)
+                  const PopupMenuItem(
+                    value: 'character-tasks',
+                    child: ListTile(
+                      leading: Icon(Icons.pets),
+                      title: Text('Character tasks'),
+                    ),
                   ),
-                ),
-                PopupMenuItem(
-                  value: 'download-jobs',
-                  child: ListTile(
-                    leading: Icon(Icons.download),
-                    title: Text('Download jobs'),
+                if (!widget.isMissions)
+                  const PopupMenuItem(
+                    value: 'download-jobs',
+                    child: ListTile(
+                      leading: Icon(Icons.download),
+                      title: Text('Download jobs'),
+                    ),
                   ),
-                ),
               ],
             ),
           ],
@@ -258,7 +317,7 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
       drawer: const RouterDrawer(),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openEditor(null, _selectedDay),
-        tooltip: 'Add task / event',
+        tooltip: widget.isMissions ? 'Add mission / quest' : 'Add task / event',
         child: const Icon(Icons.add),
       ),
       body: LimitedWidthLayout.builder(
@@ -285,9 +344,9 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                 );
                 // Art events are reference data, not due items: they
                 // get their own section under the day's dues.
-                final List<ArtEvent> selectedDayEvents = artEventsOn(
-                  _selectedDay,
-                );
+                final List<ArtEvent> selectedDayEvents = widget.isMissions
+                    ? const []
+                    : artEventsOn(_selectedDay);
                 return ListView(
                   padding: LimitedWidthLayout.of(
                     context,
@@ -368,13 +427,19 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                     const SizedBox(height: 16),
                     const Divider(),
                     Text(
-                      'All tasks & events',
+                      widget.isMissions
+                          ? 'All missions & quests'
+                          : 'All tasks & events',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 8),
                     if (tasks.isEmpty)
-                      const Text(
-                        'No tasks or events yet — add one with the + button.',
+                      Text(
+                        widget.isMissions
+                            ? 'No missions or quests yet — add one '
+                                  'with the + button.'
+                            : 'No tasks or events yet — add one '
+                                  'with the + button.',
                       )
                     else
                       for (final StudioTask task in tasks) _taskTile(task),
@@ -551,40 +616,236 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
 
   Widget _taskTile(StudioTask task) {
     return Card(
-      child: ListTile(
-        leading: Checkbox(
-          value: task.done,
-          onChanged: (value) => _toggleTask(task, value ?? false),
-        ),
-        title: Text(
-          task.title,
-          style: task.done
-              ? const TextStyle(decoration: TextDecoration.lineThrough)
-              : null,
-        ),
-        subtitle: Text(
-          [
-            if (task.dueDate != null)
-              'Due ${DateFormatting.named(task.dueDate!)}',
-            if (task.reminderAt != null)
-              'Reminder ${DateFormatting.named(task.reminderAt!)}',
-            if (task.isEvent) 'Event',
-            if (task.location.isNotEmpty) task.location,
-            if (task.notify) 'Notify me',
-            if (task.notes.isNotEmpty) task.notes,
-          ].join(' • '),
-        ),
-        onTap: () => _openEditor(task),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (task.cover != null)
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: CoverImage(image: task.cover!, interactive: false),
+            ),
+          ListTile(
+            leading: Checkbox(
+              value: task.done,
+              onChanged: (value) => _toggleTask(task, value ?? false),
+            ),
+            title: Text(
+              task.title,
+              style: task.done
+                  ? const TextStyle(decoration: TextDecoration.lineThrough)
+                  : null,
+            ),
+            subtitle: Text(
+              [
+                if (task.dueDate != null)
+                  'Due ${DateFormatting.named(task.dueDate!)}',
+                if (task.reminderAt != null)
+                  'Reminder ${DateFormatting.named(task.reminderAt!)}',
+                if (task.isEvent)
+                  task.eventTypeLabel.isEmpty
+                      ? (widget.isMissions ? 'Quest' : 'Event')
+                      : '${widget.isMissions ? 'Quest' : 'Event'} · '
+                            '${task.eventTypeLabel}',
+                if (!task.isEvent && widget.isMissions) 'Mission',
+                if (task.location.isNotEmpty) task.location,
+                if (task.notify) 'Notify me',
+                if (task.attendees.isNotEmpty)
+                  '${task.attendees.length} attendee'
+                      '${task.attendees.length == 1 ? '' : 's'}',
+                if (task.activities.isNotEmpty)
+                  'Activities ${task.activitiesDone}'
+                      '/${task.activities.length}',
+                if (task.linkedItems.isNotEmpty)
+                  '${task.linkedItems.length} linked',
+                if (task.notes.isNotEmpty) task.notes,
+              ].join(' • '),
+            ),
+            onTap: () => _openEditor(task),
+          ),
+        ],
       ),
+    );
+  }
+}
+
+/// Searchable picker for linking an app element to a
+/// task/event (§187), plus a pasted-link row.
+class _TaskLinkPickerDialog extends StatefulWidget {
+  const _TaskLinkPickerDialog({required this.options, required this.iconFor});
+
+  final List<StudioTaskLink> options;
+  final IconData Function(String kind) iconFor;
+
+  @override
+  State<_TaskLinkPickerDialog> createState() => _TaskLinkPickerDialogState();
+}
+
+class _TaskLinkPickerDialogState extends State<_TaskLinkPickerDialog> {
+  final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _linkController = TextEditingController();
+
+  /// §219: what a pasted link is linked as.
+  String _pasteKind = 'link';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _linkController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String query = _searchController.text.trim().toLowerCase();
+    final List<StudioTaskLink> shown = widget.options
+        .where(
+          (o) =>
+              query.isEmpty ||
+              o.title.toLowerCase().contains(query) ||
+              o.label.toLowerCase().contains(query),
+        )
+        .toList();
+    return AlertDialog(
+      title: const Text('Link element'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _searchController,
+              decoration: const InputDecoration(
+                labelText: 'Search elements',
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.search),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 8),
+            Flexible(
+              child: shown.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('No elements match.'),
+                    )
+                  : ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: shown.length,
+                      itemBuilder: (context, index) {
+                        final StudioTaskLink option = shown[index];
+                        return ListTile(
+                          leading: Icon(widget.iconFor(option.kind)),
+                          title: Text(
+                            option.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(option.label),
+                          onTap: () => Navigator.of(context).pop(option),
+                        );
+                      },
+                    ),
+            ),
+            const Divider(),
+            // §219: a pasted link can be a post, image, video,
+            // music or wiki, like the Journal blocks; a local
+            // file links as image/file by extension.
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final (String kind, String label) in const [
+                  ('link', 'Link'),
+                  ('post', 'Post'),
+                  ('image', 'Image'),
+                  ('video', 'Video'),
+                  ('music', 'Music'),
+                  ('wiki', 'Wiki'),
+                ])
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: _pasteKind == kind,
+                    onSelected: (_) => setState(() => _pasteKind = kind),
+                  ),
+                ActionChip(
+                  avatar: const Icon(Icons.attach_file, size: 18),
+                  label: const Text('File / image'),
+                  onPressed: () async {
+                    final FilePickerResult? result = await FilePicker.platform
+                        .pickFiles();
+                    final String? path = result?.files.single.path;
+                    if (path == null || !context.mounted) return;
+                    final String name = path.split('/').last;
+                    final bool image = RegExp(
+                      r'\.(png|jpe?g|gif|webp|bmp|avif)$',
+                      caseSensitive: false,
+                    ).hasMatch(name);
+                    Navigator.of(context).pop(
+                      StudioTaskLink(
+                        kind: image ? 'image' : 'file',
+                        ref: 'file:$path',
+                        title: name,
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _linkController,
+                    decoration: const InputDecoration(
+                      labelText: 'Or paste a link',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.url,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () {
+                    final String url = _linkController.text.trim();
+                    if (url.isEmpty) return;
+                    Navigator.of(context).pop(
+                      StudioTaskLink(kind: _pasteKind, ref: url, title: url),
+                    );
+                  },
+                  child: const Text('Link'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
     );
   }
 }
 
 /// Adds a new to-do task or edits an existing one.
 class StudioTaskEditorPage extends StatefulWidget {
-  const StudioTaskEditorPage({super.key, this.task, this.dueDate});
+  const StudioTaskEditorPage({
+    super.key,
+    this.task,
+    this.dueDate,
+    this.scope = StudioTaskScope.tasks,
+  });
 
   final StudioTask? task;
+
+  /// §218: missions scope relabels task/event as
+  /// mission/quest and links characters/Stories/Lore.
+  final StudioTaskScope scope;
+
+  bool get isMissions => scope == StudioTaskScope.missions;
 
   /// Pre-fills the due date (adding from a calendar day).
   final DateTime? dueDate;
@@ -617,7 +878,90 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
 
   late StudioTaskKind _kind = widget.task?.kind ?? StudioTaskKind.task;
 
+  late StudioEventType? _eventType = widget.task?.eventType;
+
+  late StudioQuestType? _questType = widget.task?.questType;
+
+  bool get _isMissions => widget.isMissions;
+
+  String get _kindLabel => _isMissions
+      ? (_kind == StudioTaskKind.event ? 'quest' : 'mission')
+      : (_kind == StudioTaskKind.event ? 'event' : 'task');
+
+  late final TextEditingController _eventTypeCustomController =
+      TextEditingController(text: widget.task?.eventTypeCustom ?? '');
+
   late bool _notify = widget.task?.notify ?? false;
+
+  late String _notificationSoundPath = widget.task?.notificationSoundPath ?? '';
+
+  late NoteImage? _cover = widget.task?.cover;
+
+  late List<StudioTaskLink> _linkedItems = [...?widget.task?.linkedItems];
+
+  late List<StudioTaskAttendee> _attendees = [...?widget.task?.attendees];
+
+  /// §203 checkable activities (tasks only).
+  late List<StudioTaskActivity> _activities = [...?widget.task?.activities];
+
+  final TextEditingController _activityController = TextEditingController();
+
+  bool get _canFinish => _activities.every((a) => a.done);
+
+  /// §217: works, to resolve the linked request/project's
+  /// phase for the auto-created activities.
+  List<StudioWork> _works = [];
+
+  int? get _linkedWorkId {
+    if (_workId != null) return _workId;
+    for (final StudioTaskLink link in _linkedItems) {
+      if (link.kind == 'work') return int.tryParse(link.ref);
+    }
+    return null;
+  }
+
+  StudioWork? get _linkedWork {
+    final int? id = _linkedWorkId;
+    if (id == null) return null;
+    for (final StudioWork work in _works) {
+      if (work.id == id) return work;
+    }
+    return null;
+  }
+
+  /// §217: linked to a request/project, activities are its
+  /// phases and their check-in is locked.
+  bool get _phaseLocked =>
+      !_isMissions && _kind == StudioTaskKind.task && _linkedWorkId != null;
+
+  void _applyPhaseActivities() {
+    final StudioWork? work = _linkedWork;
+    if (work != null) {
+      _activities = phaseActivitiesFor(work.status);
+      _done = work.status == StudioWorkStatus.published;
+    } else if (_linkedWorkId == null) {
+      // Unlinked: phase activities become manual again.
+      _activities = [
+        for (final StudioTaskActivity a in _activities) a.copyWith(phase: ''),
+      ];
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _worksFuture.then((works) {
+      if (!mounted) return;
+      setState(() {
+        _works = works;
+        _applyPhaseActivities();
+      });
+    });
+  }
+
+  /// Row id once saved (attaching a file to a new task saves
+  /// it first, so the shared Attach File section has an owner).
+  late int? _savedId = widget.task?.id;
 
   late final TextEditingController _locationController = TextEditingController(
     text: widget.task?.location ?? '',
@@ -632,6 +976,8 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
     _titleController.dispose();
     _notesController.dispose();
     _locationController.dispose();
+    _eventTypeCustomController.dispose();
+    _activityController.dispose();
     super.dispose();
   }
 
@@ -672,37 +1018,63 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
     );
   }
 
-  Future<void> _save() async {
+  /// The form as a task (not saved yet). Built directly (not
+  /// copyWith) so clearing the due date, reminder or cover
+  /// really clears it — copyWith cannot set null.
+  StudioTask _currentTask(String title) => StudioTask(
+    id: _savedId,
+    title: title,
+    notes: _notesController.text.trim(),
+    dueDate: _dueDate,
+    reminderAt: _reminderAt,
+    done: _done && _canFinish,
+    workId: _isMissions ? null : _workId,
+    kind: _kind,
+    scope: widget.scope,
+    notify: _notify,
+    location: _locationController.text.trim(),
+    eventType: _kind == StudioTaskKind.event && !_isMissions
+        ? _eventType
+        : null,
+    rawTypeName: _kind == StudioTaskKind.event
+        ? (_isMissions ? (_questType?.name ?? '') : (_eventType?.name ?? ''))
+        : '',
+    eventTypeCustom:
+        _kind == StudioTaskKind.event &&
+            (_isMissions
+                ? _questType == StudioQuestType.other
+                : _eventType == StudioEventType.other)
+        ? _eventTypeCustomController.text.trim()
+        : '',
+    notificationSoundPath: _notificationSoundPath,
+    cover: _cover,
+    linkedItems: _linkedItems,
+    attendees: _kind == StudioTaskKind.event && !_isMissions
+        ? _attendees
+        : const [],
+    activities: _kind == StudioTaskKind.task ? _activities : const [],
+    externalUid: widget.task?.externalUid ?? '',
+    createdAt: widget.task?.createdAt,
+    updatedAt: widget.task?.updatedAt,
+  );
+
+  /// Saves and returns the row id, or null on error.
+  /// [pop] false keeps the editor open (attach-file first save).
+  Future<int?> _save({bool pop = true}) async {
     final String title = _titleController.text.trim();
     if (title.isEmpty) {
       setState(() => _formError = 'Give it a title.');
-      return;
+      return null;
     }
     setState(() {
       _saving = true;
       _formError = null;
     });
     try {
-      // Built directly (not copyWith) so clearing the due date or
-      // the reminder really clears it — copyWith cannot set a
-      // nullable field to null.
-      final StudioTask task = StudioTask(
-        id: widget.task?.id,
-        title: title,
-        notes: _notesController.text.trim(),
-        dueDate: _dueDate,
-        reminderAt: _reminderAt,
-        done: _done,
-        workId: _workId,
-        kind: _kind,
-        notify: _notify,
-        location: _locationController.text.trim(),
-        externalUid: widget.task?.externalUid ?? '',
-        createdAt: widget.task?.createdAt,
-        updatedAt: widget.task?.updatedAt,
-      );
+      final StudioTask task = _currentTask(title);
       final int id = task.id ?? await _repository.insertTask(task);
       if (task.id != null) await _repository.updateTask(task);
+      _savedId = id;
       // Opt-in scheduling: global switch + this item's Notify me.
       if (mounted) {
         final Settings settings = context.read<Settings>();
@@ -736,22 +1108,407 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
           }
         }
       }
-      if (mounted) Navigator.of(context).pop(true);
+      if (!mounted) return id;
+      if (pop) {
+        Navigator.of(context).pop(true);
+      } else {
+        setState(() => _saving = false);
+      }
+      return id;
     } on Object catch (e) {
-      if (!mounted) return;
+      if (!mounted) return null;
       setState(() {
         _saving = false;
-        _formError = 'Could not save the task: $e';
+        _formError = 'Could not save the $_kindLabel: $e';
+      });
+      return null;
+    }
+  }
+
+  /// §203: add one checkable activity to the task.
+  void _addActivity() {
+    final String title = _activityController.text.trim();
+    if (title.isEmpty) return;
+    setState(() {
+      _activities = [..._activities, StudioTaskActivity(title: title)];
+      _activityController.clear();
+    });
+  }
+
+  /// Add to calendar (§187): shares this one task/event as an
+  /// .ics file the calendar app can import. Needs a date.
+  Future<void> _addToCalendar() async {
+    final String title = _titleController.text.trim();
+    if (title.isEmpty) {
+      setState(() => _formError = 'Give it a title.');
+      return;
+    }
+    if (_dueDate == null && _reminderAt == null) {
+      setState(
+        () => _formError =
+            'Pick a due date or a reminder first, then add it '
+            'to the calendar.',
+      );
+      return;
+    }
+    setState(() => _formError = null);
+    await Share.asFile(
+      context,
+      exportIcs([_currentTask(title)]),
+      'fluffyhoof-$_kindLabel.ics',
+    );
+  }
+
+  IconData _linkIcon(String kind) => switch (kind) {
+    'work' => Icons.work_outline,
+    'character' => Icons.pets,
+    'note' => Icons.note_outlined,
+    'material' => Icons.inventory_2_outlined,
+    'reference' => Icons.photo_library_outlined,
+    'story' => Icons.menu_book_outlined,
+    'lore' => Icons.auto_stories_outlined,
+    'contact' => Icons.person_outline,
+    'comic' => Icons.auto_stories_outlined,
+    'folder' => Icons.folder_outlined,
+    'template' => Icons.description_outlined,
+    'manual' => Icons.palette_outlined,
+    'post' => Icons.photo_outlined,
+    'image' => Icons.image_outlined,
+    'video' => Icons.videocam_outlined,
+    'music' => Icons.music_note_outlined,
+    'wiki' => Icons.menu_book_outlined,
+    'file' => Icons.attach_file,
+    'service' => Icons.subscriptions_outlined,
+    'wishlist' => Icons.favorite_border,
+    'shopList' => Icons.shopping_cart_outlined,
+    'playlist' => Icons.queue_music,
+    'resource' => Icons.inventory_2_outlined,
+    'useful' => Icons.bookmark_add_outlined,
+    'download' => Icons.download_outlined,
+    'task' => Icons.task_alt,
+    'mission' => Icons.explore_outlined,
+    _ => Icons.link,
+  };
+
+  Future<void> _openLink(StudioTaskLink link) async {
+    final int? id = int.tryParse(link.ref);
+    Widget? page;
+    switch (link.kind) {
+      case 'work':
+        if (id != null) page = WorkDetailPage(workId: id);
+      case 'character':
+        if (id != null) page = CharacterDetailPage(characterId: id);
+      case 'contact':
+        if (id != null) page = ContactDetailPage(contactId: id);
+      case 'lore':
+        if (id != null) page = LoreEntryDetailPage(entryId: id);
+      case 'story':
+        if (id != null) page = StoryDetailPage(storyId: id);
+      case 'note':
+        final StudioNote? note = id == null
+            ? null
+            : await _repository.getNote(id);
+        if (note != null) page = NoteEditorPage(note: note);
+      case 'reference':
+        final StudioReference? reference = id == null
+            ? null
+            : await _repository.getReference(id);
+        if (reference != null) {
+          page = ReferenceViewerPage(reference: reference);
+        }
+      case 'material':
+        final StudioMaterial? material = id == null
+            ? null
+            : await _repository.getMaterial(id);
+        if (material != null) page = MaterialOffersPage(material: material);
+      case 'comic':
+        final String comicId = link.ref.split(':').skip(1).join(':');
+        final CreatorComic? comic = (await CreatorComicsStore.all())
+            .where((c) => c.id == comicId)
+            .firstOrNull;
+        if (comic != null) page = CreatorComicReaderPage(comic: comic);
+      case 'folder':
+        final String folderId = link.ref.split(':').skip(1).join(':');
+        final SectionFolder? folder = await SectionFoldersStore.byId(folderId);
+        if (folder != null) {
+          page = SectionFoldersPage(
+            section: folder.section,
+            label: folder.title,
+            parentId: folder.id,
+          );
+        }
+      case 'template':
+        if (id != null && await _repository.getTemplate(id) != null) {
+          page = const CustomRequestsPage();
+        }
+      case 'manual':
+        final ManualPublishedWork? manual = id == null
+            ? null
+            : await _repository.getManualPublished(id);
+        if (manual != null) {
+          page = ManualWorkViewerPage(entry: manual, repository: _repository);
+        }
+      case 'service':
+        page = const ServicesPage();
+      case 'wishlist':
+        page = const WishlistPage();
+      case 'shopList':
+        page = const ShopListsPage();
+      case 'playlist':
+        page = const PlaylistPage();
+      case 'download':
+        page = const DownloadsPage();
+      case 'resource':
+        final StudioResource? resource = (await Task6Repository(
+          database: context.read<AppStorage>().sqlite,
+        ).allResources()).where((r) => r.id == id).firstOrNull;
+        if (resource != null) page = ResourceDetailPage(resource: resource);
+      case 'useful':
+        await openInlineLink(context, link.ref);
+        return;
+      case 'task':
+      case 'mission':
+        final StudioTask? linked = id == null
+            ? null
+            : await _repository.getTask(id);
+        if (linked != null) {
+          page = StudioTaskEditorPage(task: linked, scope: linked.scope);
+        }
+      case 'post':
+      case 'wiki':
+        await openInlineLink(context, link.ref);
+        return;
+      case 'image':
+        if (link.ref.startsWith('file:')) {
+          await openMediaViewer(
+            context,
+            file: File(link.ref.substring(5)),
+            title: link.title,
+          );
+        } else {
+          await openMediaViewer(context, imageUrl: link.ref, title: link.title);
+        }
+        return;
+      case 'video':
+        await openMediaViewer(context, videoUrl: link.ref, title: link.title);
+        return;
+      case 'music':
+        await openMediaViewer(context, audioUrl: link.ref, title: link.title);
+        return;
+      case 'file':
+        await launch(
+          link.ref.startsWith('file:')
+              ? Uri.file(link.ref.substring(5)).toString()
+              : link.ref,
+        );
+        return;
+      case 'link':
+        await openInlineLink(context, link.ref);
+        return;
+    }
+    if (!mounted) return;
+    if (page == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('That linked element no longer exists.')),
+      );
+      return;
+    }
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => page!));
+  }
+
+  /// Link an app element (§187): searchable picker over works,
+  /// characters, notes/journals, materials, references,
+  /// stories, wiki/lore and contacts, plus a pasted link.
+  Future<void> _addLink() async {
+    final db = context.read<AppStorage>().sqlite;
+    final List<StudioTaskLink> options = [
+      if (!_isMissions)
+        for (final StudioWork w in await _repository.allWorks())
+          if (w.id != null)
+            StudioTaskLink(kind: 'work', ref: '${w.id}', title: w.title),
+      for (final StudioCharacter c in await CharacterRepository(
+        database: db,
+      ).all())
+        if (c.id != null)
+          StudioTaskLink(kind: 'character', ref: '${c.id}', title: c.name),
+      for (final StudioNote n in await _repository.allNotes())
+        if (n.id != null)
+          StudioTaskLink(kind: 'note', ref: '${n.id}', title: n.title),
+      for (final StudioMaterial m in await _repository.allMaterials())
+        if (m.id != null)
+          StudioTaskLink(kind: 'material', ref: '${m.id}', title: m.name),
+      for (final StudioReference r in await _repository.allReferences())
+        if (r.id != null)
+          StudioTaskLink(kind: 'reference', ref: '${r.id}', title: r.title),
+      for (final CharacterStory st in await CharacterRepository(
+        database: db,
+      ).allStories())
+        if (st.id != null)
+          StudioTaskLink(kind: 'story', ref: '${st.id}', title: st.title),
+      for (final LoreEntry e in await _repository.allLoreEntries())
+        if (e.id != null)
+          StudioTaskLink(kind: 'lore', ref: '${e.id}', title: e.title),
+      for (final Contact c in await ContactRepository(database: db).all())
+        if (c.id != null)
+          StudioTaskLink(kind: 'contact', ref: '${c.id}', title: c.name),
+      // §219: everything Journals can link, plus the rest of
+      // the app's content.
+      for (final CreatorComic c in await CreatorComicsStore.all())
+        StudioTaskLink(
+          kind: 'comic',
+          ref: '${c.scope}:${c.id}',
+          title: '${c.title} (${c.scope == 'fiction' ? 'Fiction' : 'Creator'})',
+        ),
+      for (final SectionFolder f in await SectionFoldersStore.all())
+        StudioTaskLink(
+          kind: 'folder',
+          ref: '${f.section}:${f.id}',
+          title: '${f.title} (${f.section})',
+        ),
+      for (final StudioTemplate t in await _repository.allTemplates())
+        if (t.id != null)
+          StudioTaskLink(kind: 'template', ref: '${t.id}', title: t.name),
+      for (final ManualPublishedWork m
+          in await _repository.allManualPublished())
+        if (m.id != null)
+          StudioTaskLink(kind: 'manual', ref: '${m.id}', title: m.title),
+      for (final CustomWiki w in await _repository.allCustomWikis())
+        StudioTaskLink(kind: 'wiki', ref: w.articleUrl, title: w.name),
+      for (final StudioService sv in await _repository.allServices(
+        ServiceScope.service,
+      ))
+        if (sv.id != null)
+          StudioTaskLink(kind: 'service', ref: '${sv.id}', title: sv.name),
+      for (final StudioService sv in await _repository.allServices(
+        ServiceScope.wishlist,
+      ))
+        if (sv.id != null)
+          StudioTaskLink(kind: 'wishlist', ref: '${sv.id}', title: sv.name),
+      for (final ShopList l in await _repository.allShopLists())
+        if (l.id != null)
+          StudioTaskLink(kind: 'shopList', ref: '${l.id}', title: l.name),
+      for (final PlaylistFolder f in await PlaylistRepository(
+        database: db,
+      ).allFolders())
+        if (f.id != null)
+          StudioTaskLink(kind: 'playlist', ref: '${f.id}', title: f.name),
+      for (final StudioResource r in await Task6Repository(
+        database: db,
+      ).allResources())
+        if (r.id != null)
+          StudioTaskLink(kind: 'resource', ref: '${r.id}', title: r.title),
+      for (final UsefulPage u in await UsefulPagesRepository(
+        database: db,
+      ).all())
+        StudioTaskLink(kind: 'useful', ref: u.url, title: u.title),
+      for (final StudioDownload d in await _repository.allDownloads())
+        if (d.id != null)
+          StudioTaskLink(kind: 'download', ref: '${d.id}', title: d.title),
+      for (final StudioTask t in await _repository.allTasks())
+        if (t.id != null && t.id != _savedId)
+          StudioTaskLink(kind: 'task', ref: '${t.id}', title: t.title),
+      for (final StudioTask t in await _repository.allTasks(
+        scope: StudioTaskScope.missions,
+      ))
+        if (t.id != null && t.id != _savedId)
+          StudioTaskLink(kind: 'mission', ref: '${t.id}', title: t.title),
+    ];
+    if (_isMissions) {
+      options.removeWhere(
+        (o) => !const {
+          'character',
+          'story',
+          'lore',
+          'comic',
+          'folder',
+          'wiki',
+          'mission',
+        }.contains(o.kind),
+      );
+    }
+    if (!mounted) return;
+    final StudioTaskLink? picked = await showDialog<StudioTaskLink>(
+      context: context,
+      builder: (context) =>
+          _TaskLinkPickerDialog(options: options, iconFor: _linkIcon),
+    );
+    if (picked == null || !mounted) return;
+    if (!_linkedItems.contains(picked)) {
+      setState(() {
+        _linkedItems = [..._linkedItems, picked];
+        _applyPhaseActivities();
       });
     }
   }
 
-  Future<void> _confirmDelete(StudioTask task) async {
+  /// Attendees (§188): pick an existing contact or create a
+  /// new one (the shared contact editor), then file it here.
+  Future<void> _addAttendee() async {
+    final ContactRepository contacts = ContactRepository(
+      database: context.read<AppStorage>().sqlite,
+    );
+    final List<Contact> all = await contacts.all();
+    if (!mounted) return;
+    final Object? picked = await showDialog<Object>(
+      context: context,
+      builder: (context) => _AttendeePickerDialog(
+        contacts: all
+            .where(
+              (c) =>
+                  c.id != null && !_attendees.any((a) => a.contactId == c.id),
+            )
+            .toList(),
+      ),
+    );
+    if (!mounted || picked == null) return;
+    Contact? contact = picked is Contact ? picked : null;
+    if (picked == 'new') {
+      final Set<int> before = {
+        for (final Contact c in all)
+          if (c.id != null) c.id!,
+      };
+      final bool? saved = await showContactEditDialog(context, contacts);
+      if (!mounted || saved != true) return;
+      final List<Contact> after = await contacts.all();
+      contact = after
+          .where((c) => c.id != null && !before.contains(c.id))
+          .lastOrNull;
+      if (contact == null) return;
+    }
+    final Contact chosen = contact!;
+    if (chosen.id == null) return;
+    setState(
+      () => _attendees = [
+        ..._attendees,
+        StudioTaskAttendee(contactId: chosen.id!, name: chosen.name),
+      ],
+    );
+  }
+
+  /// Notify me (§188): the switch opts this item into a
+  /// system notification; turning it on asks the OS for
+  /// permission right there (explicit opt-in).
+  Future<void> _setNotify(bool value) async {
+    setState(() => _notify = value);
+    if (!value) return;
+    try {
+      final plugin = await NotificationHandler.of(context).notifications;
+      await TaskNotificationService(plugin).requestPermission();
+    } on Object {
+      // No notification surface (desktop/test): the flag
+      // still saves; delivery stays honest in Settings.
+    }
+  }
+
+  Future<void> _confirmDelete() async {
+    final int? taskId = _savedId;
+    if (taskId == null) return;
+    final StudioTask task = _currentTask(_titleController.text.trim());
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete ${task.title}?'),
-        content: const Text('This deletes the task. This cannot be undone.'),
+        content: Text('This deletes the $_kindLabel. This cannot be undone.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -767,31 +1524,35 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
     if (confirmed ?? false) {
       if (mounted) {
         final plugin = await NotificationHandler.of(context).notifications;
-        await TaskNotificationService(plugin).cancelTask(task.id!);
+        await TaskNotificationService(plugin).cancelTask(taskId);
       }
-      await _repository.deleteTask(task.id!);
+      await _repository.deleteTask(taskId);
       if (mounted) Navigator.of(context).pop(true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final bool isNew = widget.task == null;
+    final bool isNew = _savedId == null;
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text(isNew ? 'New task / event' : 'Edit task / event'),
+          title: Text(
+            _isMissions
+                ? (isNew ? 'New mission / quest' : 'Edit mission / quest')
+                : (isNew ? 'New task / event' : 'Edit task / event'),
+          ),
           actions: [
             if (!isNew)
               IconButton(
                 icon: const Icon(Icons.delete),
-                tooltip: 'Delete task',
-                onPressed: _saving ? null : () => _confirmDelete(widget.task!),
+                tooltip: _isMissions ? 'Delete mission / quest' : 'Delete task',
+                onPressed: _saving ? null : _confirmDelete,
               ),
             IconButton(
               icon: const Icon(Icons.check),
-              tooltip: 'Save task',
-              onPressed: _saving ? null : _save,
+              tooltip: _isMissions ? 'Save mission / quest' : 'Save task',
+              onPressed: _saving ? null : () => _save(),
             ),
           ],
         ),
@@ -821,17 +1582,28 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
               enabled: !_saving,
             ),
             const SizedBox(height: 16),
+            CoverImageField(
+              cover: _cover,
+              label: 'Hover image',
+              enabled: !_saving,
+              onChanged: (cover) => setState(() => _cover = cover),
+            ),
+            const SizedBox(height: 16),
             SegmentedButton<StudioTaskKind>(
-              segments: const [
+              segments: [
                 ButtonSegment(
                   value: StudioTaskKind.task,
-                  label: Text('Task'),
-                  icon: Icon(Icons.task_alt),
+                  label: Text(_isMissions ? 'Mission' : 'Task'),
+                  icon: Icon(
+                    _isMissions ? Icons.flag_outlined : Icons.task_alt,
+                  ),
                 ),
                 ButtonSegment(
                   value: StudioTaskKind.event,
-                  label: Text('Event'),
-                  icon: Icon(Icons.event),
+                  label: Text(_isMissions ? 'Quest' : 'Event'),
+                  icon: Icon(
+                    _isMissions ? Icons.explore_outlined : Icons.event,
+                  ),
                 ),
               ],
               selected: {_kind},
@@ -841,26 +1613,263 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
             ),
             if (_kind == StudioTaskKind.event) ...[
               const SizedBox(height: 16),
+              if (_isMissions)
+                DropdownButtonFormField<StudioQuestType?>(
+                  initialValue: _questType,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Quest type',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    const DropdownMenuItem<StudioQuestType?>(
+                      child: Text('No type'),
+                    ),
+                    for (final StudioQuestType type in StudioQuestType.values)
+                      DropdownMenuItem<StudioQuestType?>(
+                        value: type,
+                        child: Row(
+                          children: [
+                            Icon(_questTypeIcon(type), size: 20),
+                            const SizedBox(width: 12),
+                            Text(type.label),
+                          ],
+                        ),
+                      ),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (StudioQuestType? value) =>
+                            setState(() => _questType = value),
+                )
+              else
+                DropdownButtonFormField<StudioEventType?>(
+                  initialValue: _eventType,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Event type',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    const DropdownMenuItem<StudioEventType?>(
+                      child: Text('No type'),
+                    ),
+                    for (final StudioEventType type in StudioEventType.values)
+                      DropdownMenuItem<StudioEventType?>(
+                        value: type,
+                        child: Row(
+                          children: [
+                            Icon(_eventTypeIcon(type), size: 20),
+                            const SizedBox(width: 12),
+                            Text(type.label),
+                          ],
+                        ),
+                      ),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (StudioEventType? value) =>
+                            setState(() => _eventType = value),
+                ),
+              if ((_isMissions && _questType == StudioQuestType.other) ||
+                  (!_isMissions && _eventType == StudioEventType.other)) ...[
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _eventTypeCustomController,
+                  decoration: InputDecoration(
+                    labelText: _isMissions
+                        ? 'Custom quest type'
+                        : 'Custom event type',
+                    border: const OutlineInputBorder(),
+                  ),
+                  enabled: !_saving,
+                ),
+              ],
+              const SizedBox(height: 16),
               TextField(
                 controller: _locationController,
-                decoration: const InputDecoration(
-                  labelText: 'Location (optional)',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: _isMissions
+                      ? 'Place (optional)'
+                      : 'Location (optional)',
+                  border: const OutlineInputBorder(),
                 ),
                 enabled: !_saving,
               ),
+              if (!_isMissions) ...[
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Attendees',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: _saving ? null : _addAttendee,
+                      icon: const Icon(Icons.person_add_outlined),
+                      label: const Text('Add attendee'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (_attendees.isEmpty)
+                  const Text(
+                    'No attendees yet — add a contact you already '
+                    'have, or create a new one.',
+                  )
+                else
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final StudioTaskAttendee attendee in _attendees)
+                        InputChip(
+                          avatar: const Icon(Icons.person_outline, size: 18),
+                          label: Text(attendee.name),
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => ContactDetailPage(
+                                contactId: attendee.contactId,
+                              ),
+                            ),
+                          ),
+                          onDeleted: _saving
+                              ? null
+                              : () => setState(
+                                  () => _attendees = _attendees
+                                      .where((a) => a != attendee)
+                                      .toList(),
+                                ),
+                        ),
+                    ],
+                  ),
+              ],
+            ],
+            if (_kind == StudioTaskKind.task) ...[
+              const SizedBox(height: 16),
+              const Text(
+                'Activities',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _phaseLocked
+                    ? 'Created from the phases of the linked '
+                          'request/project. The check-in follows '
+                          'its status and cannot be changed here; '
+                          'the task is finished only when it is '
+                          'Published.'
+                    : _activities.isEmpty
+                    ? 'Add activities with a check-in box; the '
+                          '${_isMissions ? "mission" : "task"} cannot '
+                          'be marked finished until every activity '
+                          'is checked.'
+                    : 'Activities ${_activities.where((a) => a.done).length}'
+                          '/${_activities.length} checked'
+                          '${_canFinish ? "" : " — check them all "
+                                    "to finish the ${_isMissions ? "mission" : "task"}"}',
+              ),
+              for (int i = 0; i < _activities.length; i++)
+                CheckboxListTile(
+                  value: _activities[i].done,
+                  title: Text(
+                    _activities[i].title,
+                    style: _activities[i].done
+                        ? const TextStyle(
+                            decoration: TextDecoration.lineThrough,
+                          )
+                        : null,
+                  ),
+                  secondary: _phaseLocked
+                      ? const Icon(Icons.lock_outline)
+                      : IconButton(
+                          icon: const Icon(Icons.clear),
+                          tooltip: 'Remove activity',
+                          onPressed: _saving
+                              ? null
+                              : () => setState(
+                                  () => _activities = [
+                                    for (int j = 0; j < _activities.length; j++)
+                                      if (j != i) _activities[j],
+                                  ],
+                                ),
+                        ),
+                  onChanged: _saving || _phaseLocked
+                      ? null
+                      : (bool? value) => setState(
+                          () => _activities = [
+                            for (int j = 0; j < _activities.length; j++)
+                              j == i
+                                  ? _activities[j].copyWith(
+                                      done: value ?? false,
+                                    )
+                                  : _activities[j],
+                          ],
+                        ),
+                ),
+              if (!_phaseLocked)
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _activityController,
+                        decoration: const InputDecoration(
+                          labelText: 'New activity',
+                          border: OutlineInputBorder(),
+                        ),
+                        enabled: !_saving,
+                        onSubmitted: (_) => _addActivity(),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonalIcon(
+                      onPressed: _saving ? null : _addActivity,
+                      icon: const Icon(Icons.add_task_outlined),
+                      label: const Text('Add activity'),
+                    ),
+                  ],
+                ),
             ],
             SwitchListTile(
               title: const Text('Notify me'),
               subtitle: const Text(
-                'Needs notifications on in Settings; fires at '
-                'the reminder (or due date).',
+                'System notification at the reminder (or due '
+                'date). Also needs notifications on in Settings.',
               ),
               secondary: const Icon(Icons.notifications),
               value: _notify,
-              onChanged: _saving
+              onChanged: _saving ? null : _setNotify,
+            ),
+            ListTile(
+              leading: const Icon(Icons.music_note),
+              title: const Text('Custom notification audio'),
+              subtitle: Text(
+                _notificationSoundPath.isEmpty
+                    ? 'Uses the notification sound from Settings'
+                    : _notificationSoundPath.split('/').last,
+              ),
+              trailing: _notificationSoundPath.isEmpty
                   ? null
-                  : (value) => setState(() => _notify = value),
+                  : IconButton(
+                      icon: const Icon(Icons.clear),
+                      tooltip: 'Use Settings sound',
+                      onPressed: _saving
+                          ? null
+                          : () => setState(() => _notificationSoundPath = ''),
+                    ),
+              onTap: _saving
+                  ? null
+                  : () async {
+                      final result = await FilePicker.platform.pickFiles(
+                        type: FileType.audio,
+                      );
+                      final picked = result?.files.single.path;
+                      if (picked != null && mounted) {
+                        setState(() => _notificationSoundPath = picked);
+                      }
+                    },
             ),
             const SizedBox(height: 16),
             ListTile(
@@ -917,38 +1926,126 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                 ],
               ),
             ),
+            if (!_isMissions) ...[
+              const SizedBox(height: 16),
+              FutureBuilder<List<StudioWork>>(
+                future: _worksFuture,
+                builder: (context, snapshot) {
+                  final List<StudioWork> works = snapshot.data ?? [];
+                  return DropdownButtonFormField<int?>(
+                    initialValue: _workId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Linked work',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      const DropdownMenuItem<int?>(child: Text('No work')),
+                      for (final StudioWork work in works)
+                        DropdownMenuItem<int?>(
+                          value: work.id,
+                          child: Text('${work.kind.label}: ${work.title}'),
+                        ),
+                    ],
+                    onChanged: _saving
+                        ? null
+                        : (int? value) => setState(() {
+                            _workId = value;
+                            _applyPhaseActivities();
+                          }),
+                  );
+                },
+              ),
+            ],
             const SizedBox(height: 16),
-            FutureBuilder<List<StudioWork>>(
-              future: _worksFuture,
-              builder: (context, snapshot) {
-                final List<StudioWork> works = snapshot.data ?? [];
-                return DropdownButtonFormField<int?>(
-                  initialValue: _workId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Linked work',
-                    border: OutlineInputBorder(),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Linked elements',
+                    style: TextStyle(fontWeight: FontWeight.bold),
                   ),
-                  items: [
-                    const DropdownMenuItem<int?>(child: Text('No work')),
-                    for (final StudioWork work in works)
-                      DropdownMenuItem<int?>(
-                        value: work.id,
-                        child: Text('${work.kind.label}: ${work.title}'),
-                      ),
-                  ],
-                  onChanged: _saving
-                      ? null
-                      : (int? value) => setState(() => _workId = value),
-                );
-              },
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: _saving ? null : _addLink,
+                  icon: const Icon(Icons.add_link),
+                  label: const Text('Link element'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (_linkedItems.isEmpty)
+              const Text(
+                'No elements linked yet — link a work, character, '
+                'note, material, reference, story, wiki, contact '
+                'or a link.',
+              )
+            else
+              for (final StudioTaskLink link in _linkedItems)
+                Card(
+                  child: ListTile(
+                    leading: Icon(_linkIcon(link.kind)),
+                    title: Text(
+                      link.title.isEmpty ? link.ref : link.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(link.label),
+                    onTap: () => _openLink(link),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.clear),
+                      tooltip: 'Unlink',
+                      onPressed: _saving
+                          ? null
+                          : () => setState(
+                              () => _linkedItems = _linkedItems
+                                  .where((l) => l != link)
+                                  .toList(),
+                            ),
+                    ),
+                  ),
+                ),
+            const SizedBox(height: 16),
+            if (_savedId != null)
+              AttachmentSection(
+                ownerKind: AttachmentOwner.task,
+                ownerId: '$_savedId',
+              )
+            else ...[
+              const Text(
+                'Attached files',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
+                onPressed: _saving ? null : () => _save(pop: false),
+                icon: const Icon(Icons.attach_file),
+                label: const Text('Save & attach file'),
+              ),
+            ],
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              onPressed: _saving ? null : _addToCalendar,
+              icon: const Icon(Icons.event_available),
+              label: const Text('Add to calendar (.ics)'),
             ),
             if (!isNew) ...[
               const SizedBox(height: 16),
               CheckboxListTile(
-                title: const Text('Done'),
-                value: _done,
-                onChanged: _saving
+                title: const Text('Finished'),
+                subtitle: _phaseLocked
+                    ? const Text(
+                        'Finished only when the linked '
+                        'request/project is Published',
+                      )
+                    : _canFinish
+                    ? null
+                    : const Text(
+                        'Check every activity first — the task '
+                        'cannot be finished yet',
+                      ),
+                value: _done && _canFinish,
+                onChanged: _saving || _phaseLocked || !_canFinish
                     ? null
                     : (bool? value) => setState(() => _done = value ?? false),
               ),
@@ -965,14 +2062,131 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
             ],
             const SizedBox(height: 16),
             FilledButton.icon(
-              onPressed: _saving ? null : _save,
+              onPressed: _saving ? null : () => _save(),
               icon: const Icon(Icons.check),
-              label: Text(_saving ? 'Saving…' : 'Save task'),
+              label: Text(
+                _saving
+                    ? 'Saving…'
+                    : _isMissions
+                    ? 'Save mission / quest'
+                    : 'Save task',
+              ),
             ),
             const SizedBox(height: 16),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Icon per event type (§185), editor dropdown only.
+IconData _eventTypeIcon(StudioEventType type) => switch (type) {
+  StudioEventType.meet => Icons.groups_outlined,
+  StudioEventType.expo => Icons.storefront_outlined,
+  StudioEventType.convention => Icons.celebration_outlined,
+  StudioEventType.bazaar => Icons.shopping_bag_outlined,
+  StudioEventType.appointment => Icons.schedule_outlined,
+  StudioEventType.workshop => Icons.handyman_outlined,
+  StudioEventType.classCourse => Icons.school_outlined,
+  StudioEventType.stream => Icons.live_tv_outlined,
+  StudioEventType.concert => Icons.music_note_outlined,
+  StudioEventType.photoshoot => Icons.photo_camera_outlined,
+  StudioEventType.travel => Icons.flight_outlined,
+  StudioEventType.other => Icons.more_horiz,
+};
+
+/// Icon per quest type (§218), editor dropdown only.
+IconData _questTypeIcon(StudioQuestType type) => switch (type) {
+  StudioQuestType.adventure => Icons.explore_outlined,
+  StudioQuestType.exploration => Icons.map_outlined,
+  StudioQuestType.rescue => Icons.health_and_safety_outlined,
+  StudioQuestType.escort => Icons.shield_outlined,
+  StudioQuestType.delivery => Icons.inventory_2_outlined,
+  StudioQuestType.investigation => Icons.search_outlined,
+  StudioQuestType.battle => Icons.sports_martial_arts_outlined,
+  StudioQuestType.social => Icons.groups_outlined,
+  StudioQuestType.other => Icons.more_horiz,
+};
+
+/// Attendee picker (§188): existing contacts, searchable,
+/// plus creating a new contact. Pops a [Contact] or 'new'.
+class _AttendeePickerDialog extends StatefulWidget {
+  const _AttendeePickerDialog({required this.contacts});
+
+  final List<Contact> contacts;
+
+  @override
+  State<_AttendeePickerDialog> createState() => _AttendeePickerDialogState();
+}
+
+class _AttendeePickerDialogState extends State<_AttendeePickerDialog> {
+  final TextEditingController _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String query = _searchController.text.trim().toLowerCase();
+    final List<Contact> shown = widget.contacts
+        .where((c) => query.isEmpty || c.name.toLowerCase().contains(query))
+        .toList();
+    return AlertDialog(
+      title: const Text('Add attendee'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _searchController,
+              decoration: const InputDecoration(
+                labelText: 'Search contacts',
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.search),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 8),
+            Flexible(
+              child: shown.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('No contacts match. Create a new one below.'),
+                    )
+                  : ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: shown.length,
+                      itemBuilder: (context, index) {
+                        final Contact contact = shown[index];
+                        return ListTile(
+                          leading: ContactAvatar(contact: contact),
+                          title: Text(contact.name),
+                          subtitle: Text(contact.category.label),
+                          onTap: () =>
+                              Navigator.of(context).pop<Object>(contact),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton.tonalIcon(
+          onPressed: () => Navigator.of(context).pop<Object>('new'),
+          icon: const Icon(Icons.person_add_outlined),
+          label: const Text('Create new contact'),
+        ),
+      ],
     );
   }
 }

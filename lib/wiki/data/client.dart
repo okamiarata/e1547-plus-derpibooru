@@ -26,6 +26,12 @@ class WikiClient {
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('anthro.art has no wiki in the app.');
     }
+    if (isInkbunnyHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Inkbunny has no wiki in the app.');
+    }
+    if (isRule34Host(dio.options.baseUrl)) {
+      throw UnsupportedError('Rule34 has no wiki in the app.');
+    }
     if (isReadOnlyCustomHostGalleryHost(dio.options.baseUrl)) {
       throw UnsupportedError(
         '${customHostDisplayName(dio.options.baseUrl)} has no '

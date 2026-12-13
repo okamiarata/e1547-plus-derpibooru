@@ -12,6 +12,8 @@ import 'dart:convert';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' show parse;
 
+import 'package:e1547/shared/data/ehentai.dart';
+
 enum CustomHostSourceId {
   artistAlley,
   furYch,
@@ -22,6 +24,8 @@ enum CustomHostSourceId {
   vgen,
   furForge,
   furTrack,
+  eHentai,
+  exHentai,
 }
 
 class CustomHostSource {
@@ -126,6 +130,28 @@ const List<CustomHostSource> customHostGallerySources = [
     signInMethod: 'Website session (optional)',
     websiteSession: true,
     defaultRating: 'q',
+  ),
+  // E-Hentai / ExHentai (§213): compatibility only, manually
+  // added, never presets or recommendations. Guest reads
+  // public E-Hentai galleries; the optional website session
+  // unlocks Favorites/Watched and ExHentai itself.
+  CustomHostSource(
+    id: CustomHostSourceId.eHentai,
+    name: 'E-Hentai',
+    host: 'e-hentai.org',
+    baseUrl: 'https://e-hentai.org',
+    signInMethod: 'Website session (optional)',
+    websiteSession: true,
+    defaultRating: 'e',
+  ),
+  CustomHostSource(
+    id: CustomHostSourceId.exHentai,
+    name: 'ExHentai',
+    host: 'exhentai.org',
+    baseUrl: 'https://exhentai.org',
+    signInMethod: 'Website session (required)',
+    websiteSession: true,
+    defaultRating: 'e',
   ),
   CustomHostSource(
     id: CustomHostSourceId.furTrack,
@@ -350,6 +376,8 @@ String customHostProfileUrl(CustomHostSource source, String username) {
     CustomHostSourceId.furForge => '${source.baseUrl}/store/$encoded',
     CustomHostSourceId.furTrack =>
       '${source.baseUrl}/user/$encoded/photography',
+    CustomHostSourceId.eHentai ||
+    CustomHostSourceId.exHentai => '${source.baseUrl}/uploader/$encoded',
   };
 }
 
@@ -543,6 +571,10 @@ CustomHostLink? parseCustomHostLink(String link) {
           searchTags: tags,
         );
       }
+      return null;
+    case CustomHostSourceId.eHentai || CustomHostSourceId.exHentai:
+      // Dedicated parser (parseEhentaiLink) handles gallery,
+      // page, uploader, search, popular, watched, favorites.
       return null;
   }
 }
@@ -851,7 +883,7 @@ bool _isCandidateSessionCookie(String name) {
     return false;
   }
   return RegExp(
-    r'(session|auth|token|remember|login|logged|jwt|access|refresh|sid|user)',
+    r'(session|auth|token|remember|login|logged|jwt|access|refresh|sid|user|ipb_member_id|ipb_pass_hash|igneous)',
   ).hasMatch(lower);
 }
 
@@ -1254,6 +1286,16 @@ bool customHostCaptureSessionReady({
       html.contains('enter the chat') &&
       (html.contains('bookmarks') || html.contains('tracked threads'))) {
     return true;
+  }
+  // E-Hentai/ExHentai (§213): ipb/igneous cookies plus a
+  // signed-in page; sad panda/blank never lights the check.
+  if (host != null && isEhentaiFamilyHost(host)) {
+    return ehentaiCaptureSessionReady(
+      cookies: cookies,
+      pageHtml: pageHtml,
+      pageUrl: pageUrl,
+      host: host,
+    );
   }
   if (!hasCandidate && !hasToken) return false;
   // Returned from an external identity provider (Google

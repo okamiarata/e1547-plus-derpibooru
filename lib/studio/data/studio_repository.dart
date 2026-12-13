@@ -216,6 +216,21 @@ class StudioRepository {
       section: work.kind == StudioWorkKind.project ? 'project' : 'request',
       target: work.title,
     );
+    // §220 (Okami 2026-12-13): creating a project/request
+    // automatically creates its task, linked to the work so
+    // its activities are the work's phases (§217) and it
+    // finishes only when the work is Published.
+    await insertTask(
+      StudioTask(
+        title: work.title,
+        notes: work.description,
+        dueDate: work.dueDate,
+        workId: id,
+        linkedItems: [
+          StudioTaskLink(kind: 'work', ref: '$id', title: work.title),
+        ],
+      ),
+    );
     _bump();
     return id;
   }
@@ -238,6 +253,9 @@ class StudioRepository {
       section: work.kind == StudioWorkKind.project ? 'project' : 'request',
       target: work.title,
     );
+    // §217: a status change through the editor also moves
+    // the phase activities of linked tasks.
+    await _syncLinkedTasks(id);
     _bump();
   }
 
@@ -272,6 +290,9 @@ class StudioRepository {
     } else if (wasPublished) {
       await _syncWorkLinkMarks(id, published: false);
     }
+    // §217: linked tasks follow the new phase; the task is
+    // finished only when the work is Published.
+    await _syncLinkedTasks(id);
     _bump();
   }
 
@@ -325,6 +346,7 @@ class StudioRepository {
     // The work just became published: its linked posts get
     // their marks, like a status change to published.
     await _syncWorkLinkMarks(id, published: true);
+    await _syncLinkedTasks(id);
     _bump();
   }
 
@@ -349,6 +371,9 @@ class StudioRepository {
       'DELETE FROM studio_notes_table WHERE work_id = ?',
       [id],
     );
+    // §217: tasks linked only as an element survive the work;
+    // their phase activities become manual again.
+    await _unlockPhaseTasks(id);
     await database.customStatement(
       'DELETE FROM studio_tasks_table WHERE work_id = ?',
       [id],
@@ -997,8 +1022,16 @@ class StudioRepository {
     'done',
     'work_id',
     'kind',
+    'scope',
     'notify',
     'location',
+    'event_type',
+    'event_type_custom',
+    'notification_sound_path',
+    'cover',
+    'linked_items',
+    'attendees',
+    'activities',
     'external_uid',
     'created_at',
     'updated_at',
@@ -1009,24 +1042,40 @@ class StudioRepository {
     task.notes,
     task.dueDate?.toIso8601String(),
     task.reminderAt?.toIso8601String(),
-    if (task.done) 1 else 0,
+    if (task.effectiveDone) 1 else 0,
     task.workId,
     task.kind.name,
+    task.scope.name,
     if (task.notify) 1 else 0,
     task.location,
+    task.isEvent ? (task.toJson()['event_type'] as String) : '',
+    task.isEvent ? task.eventTypeCustom : '',
+    task.notificationSoundPath,
+    task.toJson()['cover'],
+    task.toJson()['linked_items'],
+    task.isEvent && !task.isMissionScope ? task.toJson()['attendees'] : '[]',
+    task.isEvent ? '[]' : task.toJson()['activities'],
     task.externalUid,
     task.createdAt.toIso8601String(),
     task.updatedAt.toIso8601String(),
   ];
 
-  Future<List<StudioTask>> allTasks() async {
+  /// §218: one scope at a time — Tasks / Events by default,
+  /// Fiction Missions / Quests with [StudioTaskScope.missions].
+  /// Legacy rows without the column read as tasks scope.
+  Future<List<StudioTask>> allTasks({
+    StudioTaskScope scope = StudioTaskScope.tasks,
+  }) async {
     final List<QueryRow> rows = await database
         .customSelect(
           'SELECT * FROM studio_tasks_table ORDER BY '
           'done ASC, due_date IS NULL ASC, due_date ASC, updated_at DESC, id ASC',
         )
         .get();
-    return rows.map((row) => StudioTask.fromRow(row.data)).toList();
+    return rows
+        .map((row) => StudioTask.fromRow(row.data))
+        .where((task) => task.scope == scope)
+        .toList();
   }
 
   Future<StudioTask?> getTask(int id) async {
@@ -1040,9 +1089,92 @@ class StudioRepository {
     return StudioTask.fromRow(rows.single.data);
   }
 
+  /// §217: a task linked to a request/project carries that
+  /// work's phases as locked activities; the check-ins follow
+  /// the work's status and the task is finished only when the
+  /// work is Published. Unlinked, phase activities become
+  /// manual again (check-ins kept, editable by hand).
+  Future<StudioTask> _syncTaskWithWork(StudioTask task) async {
+    if (task.isEvent || task.isMissionScope) return task;
+    final int? workId = task.linkedWorkId;
+    final StudioWork? work = workId == null ? null : await getWork(workId);
+    if (work == null) {
+      if (!task.hasPhaseActivities) return task;
+      return task.copyWith(
+        activities: [
+          for (final StudioTaskActivity a in task.activities)
+            a.copyWith(phase: ''),
+        ],
+      );
+    }
+    return task.copyWith(
+      activities: phaseActivitiesFor(work.status),
+      done: work.status == StudioWorkStatus.published,
+    );
+  }
+
+  /// §217: after a work's status changes, rewrite its linked
+  /// tasks' phase activities and finished flag in place (no
+  /// history entry — the work's status entry already says it).
+  Future<void> _syncLinkedTasks(int workId) async {
+    final StudioWork? work = await getWork(workId);
+    for (final StudioTask task in await allTasks()) {
+      if (task.isEvent || task.linkedWorkId != workId || task.id == null) {
+        continue;
+      }
+      final StudioTask synced = work == null
+          ? task.copyWith(
+              activities: [
+                for (final StudioTaskActivity a in task.activities)
+                  a.copyWith(phase: ''),
+              ],
+            )
+          : task.copyWith(
+              activities: phaseActivitiesFor(work.status),
+              done: work.status == StudioWorkStatus.published,
+            );
+      await database.customStatement(
+        'UPDATE studio_tasks_table SET done = ?, activities = ?, '
+        'updated_at = ? WHERE id = ?',
+        [
+          if (synced.effectiveDone) 1 else 0,
+          synced.toJson()['activities'],
+          DateTime.now().toIso8601String(),
+          task.id,
+        ],
+      );
+    }
+  }
+
+  /// §217: strip the phase lock from tasks linked to a work
+  /// that is about to be deleted (they keep their check-ins
+  /// as manual activities).
+  Future<void> _unlockPhaseTasks(int workId) async {
+    for (final StudioTask task in await allTasks()) {
+      if (task.workId == workId ||
+          task.linkedWorkId != workId ||
+          task.id == null ||
+          !task.hasPhaseActivities) {
+        continue;
+      }
+      final StudioTask unlocked = task.copyWith(
+        activities: [
+          for (final StudioTaskActivity a in task.activities)
+            a.copyWith(phase: ''),
+        ],
+      );
+      await database.customStatement(
+        'UPDATE studio_tasks_table SET activities = ? WHERE id = ?',
+        [unlocked.toJson()['activities'], task.id],
+      );
+    }
+  }
+
   Future<int> insertTask(StudioTask task) async {
     final DateTime now = DateTime.now();
-    final StudioTask stored = task.copyWith(createdAt: now, updatedAt: now);
+    final StudioTask stored = (await _syncTaskWithWork(
+      task,
+    )).copyWith(createdAt: now, updatedAt: now);
     final String placeholders = List.filled(
       _taskColumns.length,
       '?',
@@ -1066,7 +1198,9 @@ class StudioRepository {
     if (id == null) {
       throw ArgumentError('Cannot update a task without an id.');
     }
-    final StudioTask stored = task.copyWith(updatedAt: DateTime.now());
+    final StudioTask stored = (await _syncTaskWithWork(
+      task,
+    )).copyWith(updatedAt: DateTime.now());
     final String assignments = _taskColumns
         .map((column) => '$column = ?')
         .join(', ');
@@ -1084,6 +1218,26 @@ class StudioRepository {
     final int? id = task.id;
     if (id == null) {
       throw ArgumentError('Cannot update a task without an id.');
+    }
+    // §217: a task linked to a request/project finishes only
+    // when the work is Published; its check-in is not manual.
+    final StudioTask current = await getTask(id) ?? task;
+    if (!current.isEvent &&
+        !current.isMissionScope &&
+        current.linkedWorkId != null) {
+      final StudioWork? work = await getWork(current.linkedWorkId!);
+      if (work != null) {
+        throw StateError(
+          'This task follows its linked request/project: it is '
+          'finished only when that work is Published',
+        );
+      }
+    }
+    // §203: unchecked activities block finishing the task.
+    if (done && !task.canFinish) {
+      throw StateError(
+        'Check every activity before marking this task finished',
+      );
     }
     await database.customStatement(
       'UPDATE studio_tasks_table SET done = ?, updated_at = ? WHERE id = ?',

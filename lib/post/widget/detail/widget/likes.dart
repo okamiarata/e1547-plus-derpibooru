@@ -22,6 +22,8 @@ bool supportsPostFavorite(String host) =>
     !isYerfHost(host) &&
     !isRedditHost(host) &&
     !isAnthroArtHost(host) &&
+    !isInkbunnyHost(host) &&
+    !isRule34Host(host) &&
     !isFursuitDbHost(host) &&
     !isFurPicHost(host) &&
     !isCustomHostGalleryHost(host);
@@ -48,6 +50,8 @@ class LikeDisplay extends StatelessWidget {
         !isPixivHost(host) &&
         !isRedditHost(host) &&
         !isAnthroArtHost(host) &&
+        !isInkbunnyHost(host) &&
+        !isRule34Host(host) &&
         !isFursuitDbHost(host) &&
         !isReadOnlyCustomHostGalleryHost(host) &&
         !isWildDreamHost(host) &&
@@ -236,6 +240,8 @@ class FavoriteButton extends StatelessWidget {
               if (!isSoFurryHost(client.identity.host) &&
                   !isTailspaceHost(client.identity.host) &&
                   (isAnthroArtHost(client.identity.host) ||
+                      isInkbunnyHost(client.identity.host) ||
+                      isRule34Host(client.identity.host) ||
                       isFursuitDbHost(client.identity.host) ||
                       isReadOnlyCustomHostGalleryHost(client.identity.host))) {
                 messenger.showSnackBar(
@@ -313,6 +319,8 @@ class FavoriteButton extends StatelessWidget {
                   !isPixivHost(client.identity.host) &&
                   !isRedditHost(client.identity.host) &&
                   !isAnthroArtHost(client.identity.host) &&
+                  !isInkbunnyHost(client.identity.host) &&
+                  !isRule34Host(client.identity.host) &&
                   !isFursuitDbHost(client.identity.host) &&
                   !isReadOnlyCustomHostGalleryHost(client.identity.host) &&
                   !isWildDreamHost(client.identity.host) &&

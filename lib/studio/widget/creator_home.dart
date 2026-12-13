@@ -526,11 +526,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                         )
                       else
                         for (final StudioActivity entry in recent)
-                          StudioActivityTile(
-                            entry: entry,
-                            onTap: () =>
-                                openStudioActivitySection(context, entry),
-                          ),
+                          StudioActivityTile(entry: entry),
                     ],
                   );
                 },

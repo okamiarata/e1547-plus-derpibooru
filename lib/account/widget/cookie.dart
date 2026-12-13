@@ -146,6 +146,11 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   // probe (SPA Custom Hosts such as FurTrack keep the login
   // there, not in cookies). Saved only on the manual tap.
   Map<String, String> _webStorage = const {};
+
+  // Rule34 (§211): credentials read from the signed-in
+  // Account options page at the last readiness probe. Saved
+  // only on the manual check tap, never by itself.
+  ({String userId, String apiKey})? _rule34Credentials;
   final Map<String, int> _httpsUpgradeAttempts = {};
 
   // Confirmation elements and clearance cookies can settle after
@@ -373,6 +378,21 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       }
     }
     if (!context.mounted) return false;
+    if (isRule34Host(_targetHost)) {
+      final ({String userId, String apiKey})? credentials = _rule34Credentials;
+      if (credentials == null) return false;
+      return saveRule34CredentialsToIdentity(
+        client: client,
+        target: target,
+        credentials: credentials,
+        cookieHeader: mergeCapturedCookies(
+          existing: null,
+          captured: cookies,
+          captureAllCookies: true,
+        ),
+        userAgent: userAgent,
+      );
+    }
     return saveCapturedCookiesToIdentity(
       client: client,
       target: target,
@@ -515,6 +535,15 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             pageHtml: html,
             pageUrl: url,
           );
+        } else if (isRule34Host(host)) {
+          // §211: ready only when the Account options page
+          // shows the complete credentials line; Google/site
+          // sign-in alone keeps the check opaque.
+          _rule34Credentials = parseRule34CredentialsFromPage(
+            html,
+            pageUrl: url,
+          );
+          ready = _rule34Credentials != null;
         } else if (isWildDreamHost(host)) {
           ready = wildDreamCaptureSessionReady(
             cookies: byName,
@@ -815,6 +844,53 @@ Future<bool> saveCapturedCookiesToIdentity({
   return true;
 }
 
+/// Saves Rule34 credentials read from the signed-in Account
+/// options page (§211) into [target]: username becomes the
+/// numeric user_id, the api_key goes to its device-only
+/// header (sent only to api.rule34.xxx, stripped from base
+/// Dio headers), and the website cookies — harvested only
+/// from rule34.xxx itself, never from the Google detour —
+/// merge into the stored `Cookie` header. Called only from
+/// the manual check/Confirm tap. Returns whether the save
+/// landed (read back before reporting success).
+Future<bool> saveRule34CredentialsToIdentity({
+  required IdentityClient client,
+  required Identity target,
+  required ({String userId, String apiKey}) credentials,
+  String? cookieHeader,
+  String? userAgent,
+}) async {
+  final Identity? stored = await client.storedIdentity(target.id);
+  if (stored == null) return false;
+  final Map<String, String> headers = Map.of(stored.headers ?? {});
+  headers.remove(HttpHeaders.authorizationHeader);
+  headers[rule34ApiKeyHeader] = credentials.apiKey;
+  final String? merged = cookieHeader == null
+      ? headers[HttpHeaders.cookieHeader]
+      : mergeCapturedCookies(
+          existing: headers[HttpHeaders.cookieHeader],
+          captured: parseCookieHeader(
+            cookieHeader,
+          ).entries.map((entry) => Cookie(entry.key, entry.value)),
+          captureAllCookies: true,
+        );
+  if (merged != null) headers[HttpHeaders.cookieHeader] = merged;
+  if (userAgent != null && userAgent.isNotEmpty) {
+    headers[philomenaBrowserUserAgentHeader] = userAgent;
+  }
+  await client.replace(
+    stored.copyWith(username: credentials.userId, headers: headers),
+  );
+  final Identity? saved = await client.storedIdentity(target.id);
+  if (saved == null ||
+      saved.username != credentials.userId ||
+      saved.headers?[rule34ApiKeyHeader] != credentials.apiKey) {
+    return false;
+  }
+  client.refreshSessionIfActive(target.id);
+  return true;
+}
+
 /// Discards stored Cloudflare cookies once the host has rejected them.
 ///
 /// Silent: this is a header-only rotation — a notified replace
@@ -948,10 +1024,13 @@ List<String> captureUrlsForHost(String host, {String? currentUrl}) {
   if (isCustomHostWebsiteSessionHost(host) ||
       isSoFurryHost(host) ||
       isTailspaceHost(host) ||
-      isFListHost(host)) {
+      isFListHost(host) ||
+      isRule34Host(host)) {
     // Cookies only ever come from the source's own host (and
     // its www. variant): an OAuth detour to Google/Discord or
-    // a portfolio subdomain must not be harvested.
+    // a portfolio subdomain must not be harvested. Rule34
+    // (§211) signs in with Google on rule34.xxx itself; no
+    // Google cookie is ever read or saved.
     return urls;
   }
   if (currentUrl != null) {
@@ -992,6 +1071,9 @@ List<Cookie> scopeCaptureHarvest(
         Uri.tryParse(harvest.origin)?.host.toLowerCase() ?? '';
     final bool isTarget = originHost == targetHost;
     for (final Cookie cookie in harvest.cookies) {
+      // Rule34 (§211): only rule34.xxx's own cookies save —
+      // the Google sign-in detour contributes nothing.
+      if (isRule34Host(targetHost) && !isRule34Host(originHost)) continue;
       if (!isTarget && isCloudflareCookie(cookie.name)) continue;
       if (!isTarget && targetHost == 'www.pixiv.net') {
         // Pixiv-family origins contribute only their own

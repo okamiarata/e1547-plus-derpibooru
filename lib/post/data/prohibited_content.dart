@@ -1,10 +1,12 @@
 /// Hard prohibited category (Okami, 2026-12-12, priority):
 /// sexual content indicating a minor is prohibited in
-/// FluffyHoof on Pixiv (general and R-18) and F-List. This
+/// FluffyHoof on Pixiv (general and R-18), F-List and
+/// Inkbunny (§209), Rule34 (§210) and E-Hentai/ExHentai
+/// (§213). This
 /// is NOT the NSFW switch and NOT an editable blacklist
 /// entry: it applies with NSFW on or off, cannot be
 /// unblocked from Settings/Blacklist or Block/Unblock, and
-/// is never written to a Pixiv/F-List account. Safe,
+/// is never written to any account. Safe,
 /// non-sexual content with a minor character is fine and
 /// stays.
 ///
@@ -202,13 +204,18 @@ bool isProhibitedTag(String tag) => hasMinorSignal(tag);
 
 /// Whether [post] from [host] is prohibited sexual-minor
 /// content. Scoped to Pixiv (general + R-18 share the
-/// pixiv.net host) and F-List, per Okami's rule; safe
-/// Pixiv works with a minor character and no sexual
-/// context are allowed.
+/// pixiv.net host), F-List, Inkbunny, Rule34 and
+/// E-Hentai/ExHentai, per
+/// Okami's rule;
+/// safe works with a minor character and no sexual context
+/// are allowed.
 bool postIsProhibited({required String host, required PostSummary post}) {
   final bool pixiv = isPixivHost(host);
   final bool fList = isFListHost(host);
-  if (!pixiv && !fList) return false;
+  final bool inkbunny = isInkbunnyHost(host);
+  final bool rule34 = isRule34Host(host);
+  final bool ehentai = isEhentaiFamilyHost(host);
+  if (!pixiv && !fList && !inkbunny && !rule34 && !ehentai) return false;
   final List<String> tags = post.allTags.toList();
   final String description = post is Post ? post.description : '';
   final bool minor =
@@ -217,6 +224,8 @@ bool postIsProhibited({required String host, required PostSummary post}) {
   if (!minor) return false;
   if (post.rating == Rating.e) return true;
   if (fList) return true;
+  // Rule34 questionable is a sexual context too.
+  if (rule34 && post.rating == Rating.q) return true;
   return tags.any(hasSexualSignal) || hasSexualSignal(description);
 }
 

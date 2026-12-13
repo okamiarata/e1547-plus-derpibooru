@@ -119,11 +119,16 @@ class UsernameFormField extends StatelessWidget {
     required this.controller,
     this.labelText = 'Username',
     this.helperText,
+    this.optional = false,
   });
 
   final TextEditingController controller;
   final String labelText;
   final String? helperText;
+
+  /// Rule34 (§211): user_id may stay empty when signing in
+  /// on the website (Google) right after adding.
+  final bool optional;
 
   @override
   Widget build(BuildContext context) {
@@ -143,7 +148,7 @@ class UsernameFormField extends StatelessWidget {
         autofillHints: const [AutofillHints.username],
         textInputAction: TextInputAction.next,
         validator: (value) {
-          if (value!.trim().isEmpty) {
+          if (!optional && value!.trim().isEmpty) {
             return 'You must provide a ${labelText.toLowerCase()}.';
           }
           return null;
@@ -161,6 +166,7 @@ class ApikeyFormField extends StatefulWidget {
     this.philomena = false,
     this.bluesky = false,
     this.soFurry = false,
+    this.rule34 = false,
   });
 
   final TextEditingController controller;
@@ -180,6 +186,12 @@ class ApikeyFormField extends StatefulWidget {
   /// Access Token the user created in their own account
   /// settings — only non-empty is checked.
   final bool soFurry;
+
+  /// Whether the host is Rule34 (§211): the field may stay
+  /// empty (website/Google sign-in right after adding) or
+  /// carry the whole `&api_key=...&user_id=...` line pasted
+  /// from Account options — no strict key shape.
+  final bool rule34;
 
   @override
   State<ApikeyFormField> createState() => _ApikeyFormFieldState();
@@ -211,6 +223,11 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
               : widget.soFurry
               ? 'Create one in SoFurry Settings → Personal '
                     'Access Tokens. Never use your main password here.'
+              : widget.rule34
+              ? 'Optional: leave empty to sign in on '
+                    'rule34.xxx (Google works) right after '
+                    'adding, or paste the whole '
+                    '&api_key=...&user_id=... line.'
               : null,
           helperMaxLines: 3,
           border: const OutlineInputBorder(),
@@ -240,6 +257,11 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
         autofillHints: const [AutofillHints.password],
         textInputAction: TextInputAction.done,
         validator: (value) {
+          if (widget.rule34) {
+            // Empty = website sign-in next; a pasted line or
+            // bare key is accepted as-is (§211).
+            return null;
+          }
           if (value!.isEmpty) {
             if (widget.bluesky) {
               return 'You must provide an app password.';

@@ -171,6 +171,7 @@ enum FeedResolverKind {
   spotify,
   soundCloud,
   reddit,
+  pinterest,
 }
 
 /// A recommendation that needs one input before subscribing:
@@ -235,6 +236,8 @@ class FeedResolverRecommendation {
         return client.resolveSoundCloudFeed(input);
       case FeedResolverKind.reddit:
         return Future.value(redditFeedUrl(input));
+      case FeedResolverKind.pinterest:
+        return Future.value(pinterestFeedUrl(input));
     }
   }
 }
@@ -308,6 +311,25 @@ const List<FeedResolverRecommendation> feedResolverRecommendations = [
         'A creator\u2019s tracks with playable audio, from SoundCloud\u2019s native feed.',
     inputLabel: 'SoundCloud username',
     inputHint: 'eelkekleijn',
+  ),
+  // Pinterest (§206, Okami 2026-12-13): no preset board and
+  // no official recommendation — the user supplies a public
+  // board/profile link and it becomes that board's public
+  // RSS. Pinterest does not document this RSS, so the card
+  // states the limits instead of promising it.
+  FeedResolverRecommendation(
+    kind: FeedResolverKind.pinterest,
+    name: 'Pinterest board / profile',
+    category: FeedCategory.general,
+    description:
+        'A public Pinterest board (collection) or profile, '
+        'read through its public RSS feed — no account needed.',
+    inputLabel: 'Board or profile link',
+    inputHint: 'https://www.pinterest.com/user/board/',
+    note:
+        'Public boards only. Pinterest does not document this '
+        'RSS: latest ~25 pins, small thumbnails, and it may '
+        'stop working.',
   ),
 ];
 
@@ -498,4 +520,91 @@ String? redditFeedUrl(String input) {
   final String? name = normalizeRedditSubreddit(trimmed);
   if (name == null) return null;
   return 'https://www.reddit.com/r/$name/new/.rss?limit=25';
+}
+
+/// Whether [input] is a Pinterest link at all (any regional
+/// `pinterest.*` host), so Add a feed can answer honestly
+/// when the link is a pin/search/section instead of a board
+/// or profile.
+bool isPinterestLink(String input) {
+  final Uri? uri = Uri.tryParse(input.trim());
+  if (uri == null || uri.host.isEmpty) return false;
+  final String host = uri.host.toLowerCase();
+  return host == 'pinterest.com' ||
+      host.startsWith('pinterest.') ||
+      host.contains('.pinterest.');
+}
+
+/// A public Pinterest board's or profile's RSS feed (§206):
+/// `<user>/<board>` becomes
+/// `https://www.pinterest.com/<user>/<board>.rss` and a bare
+/// profile becomes `.../<user>/feed.rss`. Accepts a full
+/// board/profile link (any regional Pinterest host, tracking
+/// query dropped), a schemeless `pinterest.com/<user>/<board>`
+/// link, `user/board`, `@user` or a bare username; an
+/// already-`.rss` link is canonicalized to www.pinterest.com.
+///
+/// Pinterest does not document this RSS (see §205): public
+/// boards only, latest ~25 pins, no pagination, and it may
+/// stop working — the resolver card says so, and no board is
+/// preset or recommended. Pins, search/ideas pages and board
+/// sections have no verified RSS and return null.
+String? pinterestFeedUrl(String input) {
+  String trimmed = input.trim();
+  if (trimmed.isEmpty) return null;
+  // Schemeless Pinterest link: give it a scheme so it parses
+  // as a URL instead of a user/board path.
+  final String lower = trimmed.toLowerCase();
+  if (lower.startsWith('www.pinterest.') || lower.startsWith('pinterest.')) {
+    trimmed = 'https://$trimmed';
+  }
+  final Uri? uri = Uri.tryParse(trimmed);
+  final List<String> segments;
+  if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+    if (!isPinterestLink(trimmed)) return null;
+    segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+  } else {
+    segments = trimmed
+        .split('/')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (segments.isNotEmpty) {
+      segments[0] = segments[0].replaceAll(RegExp(r'^@+'), '');
+    }
+  }
+  if (segments.isEmpty || segments.length > 2) return null;
+  const Set<String> reserved = {
+    'pin',
+    'search',
+    'ideas',
+    'today',
+    'categories',
+    'explore',
+    'business',
+    'about',
+    'login',
+    'signup',
+    'settings',
+    'notifications',
+    'messages',
+    '_',
+  };
+  final String user = segments[0];
+  if (user.isEmpty || reserved.contains(user.toLowerCase())) return null;
+  String encode(String segment) => Uri.encodeComponent(segment);
+  if (segments.length == 1) {
+    if (user.toLowerCase().endsWith('.rss')) return null;
+    return 'https://www.pinterest.com/${encode(user)}/feed.rss';
+  }
+  String board = segments[1];
+  if (board.toLowerCase() == 'feed.rss') {
+    return 'https://www.pinterest.com/${encode(user)}/feed.rss';
+  }
+  if (board.toLowerCase().endsWith('.rss')) {
+    board = board.substring(0, board.length - 4);
+    if (board.isEmpty) return null;
+  }
+  if (reserved.contains(board.toLowerCase())) return null;
+  return 'https://www.pinterest.com/${encode(user)}/${encode(board)}.rss';
 }

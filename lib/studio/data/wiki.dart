@@ -169,6 +169,20 @@ const List<WikiSite> wikiSites = [
     articleUrl: 'https://bronies.fandom.com/wiki/',
     supportsExtracts: false,
   ),
+  // Fanlore (Okami, 2026-12-13 §214): MediaWiki 1.43,
+  // api.php under /w (Special:Version entry points), article
+  // path /wiki/$1. Its installed extensions carry neither
+  // TextExtracts nor PageImages, so search asks for neither
+  // summary nor thumbnail and results are title + link; the
+  // article itself reads in-app through the shared MediaWiki
+  // reader like every other wiki here.
+  WikiSite(
+    id: 'fanlore',
+    name: 'Fanlore',
+    apiUrl: 'https://fanlore.org/w/api.php',
+    articleUrl: 'https://fanlore.org/wiki/',
+    supportsExtracts: false,
+  ),
 ];
 
 /// One wiki search result: title, plain-text summary when the

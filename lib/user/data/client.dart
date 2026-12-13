@@ -67,6 +67,12 @@ class UserClient {
 
   bool get _isAnthroArt => isAnthroArtHost(identity.host);
 
+  bool get _isInkbunny => isInkbunnyHost(identity.host);
+
+  bool get _isRule34 => isRule34Host(identity.host);
+
+  bool get _isEhentai => isEhentaiFamilyHost(identity.host);
+
   bool get _isFursuitDb => isFursuitDbHost(identity.host);
 
   bool get _isTailspace => isTailspaceHost(identity.host);
@@ -98,6 +104,18 @@ class UserClient {
         'Use the username instead.',
       );
     }
+    if (_isInkbunny) {
+      throw UnsupportedError(
+        'Inkbunny users cannot be looked up by numeric id '
+        'as guests. Use the username instead.',
+      );
+    }
+    if (_isRule34) {
+      throw UnsupportedError(
+        'Rule34 users cannot be looked up by numeric id. '
+        'Use the username instead.',
+      );
+    }
     if (_isFursuitDb) {
       throw UnsupportedError(
         'db.fursuit.me users cannot be looked up by numeric '
@@ -114,6 +132,12 @@ class UserClient {
       throw UnsupportedError(
         'FurPic artists cannot be looked up by numeric id. '
         'Use the username instead.',
+      );
+    }
+    if (_isEhentai) {
+      throw UnsupportedError(
+        '${ehentaiDisplayName(identity.host)} uploaders cannot '
+        'be looked up by numeric id. Use the username instead.',
       );
     }
     if (_customHostSource != null) {
@@ -297,6 +321,68 @@ class UserClient {
       }
       return user;
     }
+    if (_isRule34) {
+      final String username = name.trim().replaceFirst('@', '');
+      final List<Post> posts;
+      try {
+        posts = await rule34Search(
+          dio: dio,
+          userId: identity.username,
+          apiKey: identity.headers?[rule34ApiKeyHeader],
+          tags: 'user:$username',
+          page: 1,
+          limit: 1,
+          cancelToken: cancelToken,
+        );
+      } on Rule34Exception catch (e) {
+        throw UnsupportedError(e.message);
+      }
+      if (posts.isEmpty) {
+        throw UnsupportedError(
+          'Could not load user $name on Rule34: no posts '
+          'found for that uploader.',
+        );
+      }
+      final Post post = posts.first;
+      return User(
+        id: post.uploaderId,
+        name: post.uploaderName ?? username,
+        avatarId: null,
+        about: null,
+        stats: null,
+      );
+    }
+    if (_isInkbunny) {
+      // No guest profile endpoint: one submission by this
+      // username proves the artist and carries id/name.
+      final String username = name.trim().replaceFirst('@', '');
+      final InkbunnySearchPage result;
+      try {
+        result = await inkbunnySearchPage(
+          InkbunnyGuestSession(dio),
+          inkbunnySearchQuery('user:$username'),
+          page: 1,
+          limit: 1,
+          cancelToken: cancelToken,
+        );
+      } on InkbunnyException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+      if (result.posts.isEmpty) {
+        throw UnsupportedError(
+          'Could not load user $name on Inkbunny: no public '
+          'submissions are visible to guests.',
+        );
+      }
+      final Post post = result.posts.first;
+      return User(
+        id: post.uploaderId,
+        name: post.uploaderName ?? username,
+        avatarId: null,
+        about: null,
+        stats: null,
+      );
+    }
     if (_isAnthroArt) {
       // The gallery page carries the user's postsData blob; an
       // unknown user has no usable blob (or 404s), so the user
@@ -395,6 +481,33 @@ class UserClient {
       throw UnsupportedError(
         'Could not load user $name on SoFurry: the account '
         'does not exist or has no public works.',
+      );
+    }
+    if (_isEhentai) {
+      final String username = name.trim().replaceFirst('@', '');
+      final result =
+          await ehentaiListingPage(
+            dio,
+            identity.host,
+            ehentaiSearchQuery('uploader:$username'),
+            page: 1,
+            cancelToken: cancelToken,
+          ).catchError((Object e) {
+            throw UnsupportedError(e is EhentaiException ? e.message : '$e');
+          });
+      if (result.galleries.isEmpty) {
+        throw UnsupportedError(
+          'Could not load uploader $name on '
+          '${ehentaiDisplayName(identity.host)}: no galleries '
+          'found for that uploader.',
+        );
+      }
+      return User(
+        id: 0,
+        name: username,
+        avatarId: null,
+        about: null,
+        stats: null,
       );
     }
     if (_customHostSource != null) {
@@ -979,6 +1092,18 @@ class UserClient {
       throw UnsupportedError(
         'User lists are not available on anthro.art: the site '
         'has no user search endpoint.',
+      );
+    }
+    if (_isInkbunny) {
+      throw UnsupportedError(
+        'User lists are not available on Inkbunny as guests: '
+        'search submissions by user: instead.',
+      );
+    }
+    if (_isRule34) {
+      throw UnsupportedError(
+        'User lists are not available on Rule34: search '
+        'posts by user: instead.',
       );
     }
     if (_isFursuitDb) {
