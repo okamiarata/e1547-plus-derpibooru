@@ -68,5 +68,6 @@ export 'kink_compatibility.dart';
 export 'task5.dart';
 export 'task6.dart';
 export 'task11.dart';
+export 'furryguides.dart';
 export 'notification_service.dart';
 export 'task7.dart';

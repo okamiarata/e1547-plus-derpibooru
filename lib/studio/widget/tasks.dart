@@ -223,6 +223,46 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
     }
   }
 
+  /// §305: import conventions from furryguides.com —
+  /// pick from the upcoming calendar (search + multi
+  /// select); dedupe by external uid on re-import.
+  Future<void> _importFurryGuides() async {
+    final List<FurryGuidesEvent> events;
+    try {
+      events = (await fetchFurryGuidesEvents())
+          .where((event) => event.isUpcoming)
+          .toList();
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('FurryGuides: $e')));
+      }
+      return;
+    }
+    if (!mounted) return;
+    final List<FurryGuidesEvent>? picked =
+        await showDialog<List<FurryGuidesEvent>>(
+          context: context,
+          builder: (context) => _FurryGuidesImportDialog(events: events),
+        );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    final int added = await _repository.importCalendarTasks([
+      for (final FurryGuidesEvent event in picked) event.toStudioTask(),
+    ]);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          added == 0
+              ? 'Nothing new to import (already imported).'
+              : 'Imported $added convention(s) from FurryGuides.',
+        ),
+      ),
+    );
+    _refresh();
+  }
+
   void _previousMonth() => setState(
     () => _focusedMonth = DateTime(_focusedMonth.year, _focusedMonth.month - 1),
   );
@@ -246,6 +286,8 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                 switch (value) {
                   case 'import-ics':
                     await _importIcs();
+                  case 'import-furryguides':
+                    await _importFurryGuides();
                   case 'export-ics':
                     final List<StudioTask> tasks = await _repository.allTasks(
                       scope: widget.scope,
@@ -285,6 +327,14 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                     title: Text('Import calendar (.ics)'),
                   ),
                 ),
+                if (!widget.isMissions)
+                  const PopupMenuItem(
+                    value: 'import-furryguides',
+                    child: ListTile(
+                      leading: Icon(Icons.event),
+                      title: Text('Import from FurryGuides'),
+                    ),
+                  ),
                 const PopupMenuItem(
                   value: 'export-ics',
                   child: ListTile(
@@ -2190,6 +2240,103 @@ class _AttendeePickerDialogState extends State<_AttendeePickerDialog> {
           onPressed: () => Navigator.of(context).pop<Object>('new'),
           icon: const Icon(Icons.person_add_outlined),
           label: const Text('Create new contact'),
+        ),
+      ],
+    );
+  }
+}
+
+/// §305: pick upcoming FurryGuides conventions to import
+/// into Tasks / Events (search by name/place, multi
+/// select). Source attribution stays visible; nothing
+/// imports until Import is tapped.
+class _FurryGuidesImportDialog extends StatefulWidget {
+  const _FurryGuidesImportDialog({required this.events});
+  final List<FurryGuidesEvent> events;
+  @override
+  State<_FurryGuidesImportDialog> createState() =>
+      _FurryGuidesImportDialogState();
+}
+
+class _FurryGuidesImportDialogState extends State<_FurryGuidesImportDialog> {
+  String _query = '';
+  final Set<String> _selected = {};
+
+  @override
+  Widget build(BuildContext context) {
+    final String query = _query.trim().toLowerCase();
+    final List<FurryGuidesEvent> shown = [
+      for (final FurryGuidesEvent event in widget.events)
+        if (query.isEmpty ||
+            '${event.name} ${event.location}'.toLowerCase().contains(query))
+          event,
+    ];
+    String day(DateTime d) =>
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-'
+        '${d.day.toString().padLeft(2, '0')}';
+    return AlertDialog(
+      title: const Text('Import from FurryGuides'),
+      content: SizedBox(
+        width: 520,
+        height: 520,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Upcoming conventions from furryguides.com. '
+              'Pick the ones to add to Tasks / Events.',
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Search name or place',
+              ),
+              onChanged: (value) => setState(() => _query = value),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: shown.isEmpty
+                  ? const Center(child: Text('No conventions match.'))
+                  : ListView.builder(
+                      itemCount: shown.length,
+                      itemBuilder: (context, index) {
+                        final FurryGuidesEvent event = shown[index];
+                        return CheckboxListTile(
+                          value: _selected.contains(event.externalUid),
+                          onChanged: (checked) => setState(() {
+                            if (checked == true) {
+                              _selected.add(event.externalUid);
+                            } else {
+                              _selected.remove(event.externalUid);
+                            }
+                          }),
+                          title: Text(event.name),
+                          subtitle: Text(
+                            '${day(event.start)}'
+                            '${event.end != null && day(event.end!) != day(event.start) ? ' to ${day(event.end!)}' : ''}'
+                            '${event.location.isEmpty ? '' : '\n${event.location}'}',
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _selected.isEmpty
+              ? null
+              : () => Navigator.of(context).pop([
+                  for (final FurryGuidesEvent event in widget.events)
+                    if (_selected.contains(event.externalUid)) event,
+                ]),
+          child: Text('Import ${_selected.length}'),
         ),
       ],
     );
