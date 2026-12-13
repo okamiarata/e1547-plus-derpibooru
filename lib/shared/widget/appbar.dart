@@ -37,15 +37,12 @@ AppBarLeadingConfiguration getLeadingConfiguration({
     ModalRoute? parentRoute = ModalRoute.of(context);
     bool isFirst = parentRoute?.isFirst ?? false;
     bool canPop = parentRoute?.canPop ?? false;
-    // A drawer section reset above Home is still a top-level
-    // section: menu only, no back arrow duplicating Home.
-    // Android back still returns Home through the stack.
-    bool isSection =
-        isFirst ||
-        (context.watch<RouterDrawerController?>()?.destinations.any(
-              (destination) => destination.path == parentRoute?.settings.name,
-            ) ??
-            false);
+    // Task 8: only the root route is menu-only. Every page
+    // above it — a pushed section, the guide, or a mode Home
+    // pushed by the drawer switcher — shows the back arrow
+    // next to the menu, and back returns to where the user
+    // was (the page beneath), not to Home.
+    bool isSection = isFirst;
 
     Widget drawerButton() => IconButton(
       icon: const Icon(Icons.menu),

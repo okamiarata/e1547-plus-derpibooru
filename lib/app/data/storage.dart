@@ -751,6 +751,85 @@ CREATE TABLE IF NOT EXISTS studio_published_titles_table (
 );
 ''';
 
+/// Task 5 sections (schema v37, Okami 2026-12-12): material
+/// offers, Shop Lists, Services/Subscriptions, Wishlist and
+/// Downloads. Manual/local first; shop imports fill same rows.
+const String task5V37Sql = '''
+CREATE TABLE IF NOT EXISTS studio_material_offers_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, material_id INTEGER NOT NULL,
+  provider TEXT NOT NULL DEFAULT '', price REAL NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'MXN', link TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '', nsfw INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS studio_shop_lists_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+  work_id INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS studio_shop_list_items_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, list_id INTEGER NOT NULL,
+  material_id INTEGER, offer_id INTEGER, name TEXT NOT NULL,
+  provider TEXT NOT NULL DEFAULT '', price REAL NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'MXN', quantity INTEGER NOT NULL DEFAULT 1,
+  bought INTEGER NOT NULL DEFAULT 0, paid INTEGER NOT NULL DEFAULT 0,
+  link TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS studio_services_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL DEFAULT 'service',
+  name TEXT NOT NULL, provider TEXT NOT NULL DEFAULT '', price REAL NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'MXN', link TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '', period TEXT NOT NULL DEFAULT 'none',
+  active INTEGER NOT NULL DEFAULT 1, installments_total INTEGER NOT NULL DEFAULT 1,
+  installments_paid INTEGER NOT NULL DEFAULT 0, nsfw INTEGER NOT NULL DEFAULT 0,
+  notes TEXT NOT NULL DEFAULT '', source_host TEXT NOT NULL DEFAULT '',
+  source_post_id INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS studio_downloads_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL,
+  title TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
+  file_path TEXT NOT NULL DEFAULT '', metadata TEXT NOT NULL DEFAULT '{}',
+  nsfw INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+''';
+
+/// Task 11 (schema v38, Okami 2026-12-12): notification centre
+/// log + Notify-me registry (artists/feeds; tags stay in
+/// Subscriptions). studio_tasks_table gains kind/notify/
+/// location/external_uid via guarded ALTERs in [_applyTask11].
+const String task11V38Sql = '''
+CREATE TABLE IF NOT EXISTS notification_log_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL,
+  title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '', is_read INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS notify_subscriptions_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL,
+  sub_key TEXT NOT NULL, label TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
+  UNIQUE(kind, sub_key));
+''';
+
+/// Task 6 (schema v39, Okami 2026-12-12, §175): Useful Sites
+/// tags + free-form category, the Resources catalogue (apps,
+/// games, downloads, extensions, mods) and the shared Attach
+/// File table (owner kind/id; copied into studio_attachments on
+/// Android, linked in place on desktop — mode records which).
+/// useful_pages columns go through guarded ALTERs in
+/// `_applyTask6`; the new tables are IF NOT EXISTS.
+const String task6V39Sql = '''
+CREATE TABLE IF NOT EXISTS studio_resources_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL DEFAULT 'other',
+  title TEXT NOT NULL, url TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '[]', platform TEXT NOT NULL DEFAULT '',
+  version TEXT NOT NULL DEFAULT '', author TEXT NOT NULL DEFAULT '',
+  license TEXT NOT NULL DEFAULT '', price TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '', nsfw INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS studio_attachments_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, owner_kind TEXT NOT NULL,
+  owner_id TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL,
+  original_path TEXT NOT NULL DEFAULT '', mode TEXT NOT NULL DEFAULT 'linked',
+  size_bytes INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS studio_attachments_owner
+  ON studio_attachments_table (owner_kind, owner_id);
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -769,7 +848,78 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 36;
+  int get schemaVersion => 40;
+
+  Future<void> _applyTask11() async {
+    await customStatement(task11V38Sql);
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_tasks_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    final Set<String> names = {
+      for (final QueryRow r in columns) r.read<String>('name'),
+    };
+    const Map<String, String> additions = {
+      'kind': "TEXT NOT NULL DEFAULT 'task'",
+      'notify': 'INTEGER NOT NULL DEFAULT 0',
+      'location': "TEXT NOT NULL DEFAULT ''",
+      'external_uid': "TEXT NOT NULL DEFAULT ''",
+    };
+    for (final MapEntry<String, String> e in additions.entries) {
+      if (!names.contains(e.key)) {
+        await customStatement(
+          'ALTER TABLE studio_tasks_table ADD COLUMN ${e.key} ${e.value}',
+        );
+      }
+    }
+  }
+
+  Future<void> _applyTask6() async {
+    await customStatement(task6V39Sql);
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(useful_pages)',
+    ).get();
+    if (columns.isEmpty) return;
+    final Set<String> names = {
+      for (final QueryRow r in columns) r.read<String>('name'),
+    };
+    const Map<String, String> additions = {
+      'tags': "TEXT NOT NULL DEFAULT '[]'",
+      'custom_category': "TEXT NOT NULL DEFAULT ''",
+    };
+    for (final MapEntry<String, String> e in additions.entries) {
+      if (!names.contains(e.key)) {
+        await customStatement(
+          'ALTER TABLE useful_pages ADD COLUMN ${e.key} ${e.value}',
+        );
+      }
+    }
+  }
+
+  /// Task 7 (schema v40): a request can name its commission
+  /// platform and the manual external link to it. Guarded
+  /// ALTERs, like task 11, so a v39 database (task 6) and a
+  /// fresh install both land on the same columns.
+  Future<void> _applyTask7() async {
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_works_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    final Set<String> names = {
+      for (final QueryRow r in columns) r.read<String>('name'),
+    };
+    const Map<String, String> additions = {
+      'platform': "TEXT NOT NULL DEFAULT ''",
+      'external_url': "TEXT NOT NULL DEFAULT ''",
+    };
+    for (final MapEntry<String, String> e in additions.entries) {
+      if (!names.contains(e.key)) {
+        await customStatement(
+          'ALTER TABLE studio_works_table ADD COLUMN ${e.key} ${e.value}',
+        );
+      }
+    }
+  }
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -802,6 +952,10 @@ class AppDatabase extends $AppDatabase {
         await customStatement(characterLinkedItemsV34Sql);
         await customStatement(manualContentTypeV35Sql);
         await customStatement(publishedTitlesV36Sql);
+        await customStatement(task5V37Sql);
+        await _applyTask11();
+        await _applyTask6();
+        await _applyTask7();
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -972,6 +1126,18 @@ CREATE TABLE IF NOT EXISTS feeds (
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
         }
+      }
+      if (from < 39) {
+        await _applyTask6();
+      }
+      if (from < 40) {
+        await _applyTask7();
+      }
+      if (from < 38) {
+        await _applyTask11();
+      }
+      if (from < 37) {
+        await customStatement(task5V37Sql);
       }
       if (from < 36) {
         await customStatement(publishedTitlesV36Sql);

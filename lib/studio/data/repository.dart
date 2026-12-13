@@ -37,6 +37,23 @@ class CharacterRepository {
 
   static final ValueNotifier<int> version = ValueNotifier<int>(0);
 
+  /// Logs one Characters/Stories change into the shared
+  /// activity table (task 12 Characters Timeline; same table
+  /// and shape as `StudioRepository._log` — no new schema).
+  Future<void> _log({
+    required String action,
+    required String section,
+    required String target,
+    String? detail,
+  }) async {
+    await database.customStatement(
+      'INSERT INTO studio_history_table '
+      '(action, section, target, detail, created_at) '
+      'VALUES (?, ?, ?, ?, ?)',
+      [action, section, target, detail, DateTime.now().toIso8601String()],
+    );
+  }
+
   /// Columns written on insert/update, in order (no `id`: it
   /// auto-increments).
   static const List<String> _columns = [
@@ -196,6 +213,12 @@ class CharacterRepository {
     final QueryRow row = await database
         .customSelect('SELECT last_insert_rowid() AS id')
         .getSingle();
+    await _log(
+      action: 'created',
+      section: 'character',
+      target: character.name,
+      detail: character.type.label,
+    );
     version.value++;
     return row.read<int>('id');
   }
@@ -215,6 +238,12 @@ class CharacterRepository {
       'UPDATE characters_table SET $assignments WHERE id = ?',
       [..._values(stored), id],
     );
+    await _log(
+      action: 'updated',
+      section: 'character',
+      target: character.name,
+      detail: character.type.label,
+    );
     version.value++;
   }
 
@@ -231,6 +260,12 @@ class CharacterRepository {
           await deleteLocalImage(image.path);
         }
       }
+      await _log(
+        action: 'deleted',
+        section: 'character',
+        target: character.name,
+        detail: character.type.label,
+      );
     }
     version.value++;
   }
@@ -672,6 +707,12 @@ class CharacterRepository {
     final QueryRow row = await database
         .customSelect('SELECT last_insert_rowid() AS id')
         .getSingle();
+    await _log(
+      action: 'created',
+      section: 'story',
+      target: story.title,
+      detail: story.kind.label,
+    );
     version.value++;
     return row.read<int>('id');
   }
@@ -688,6 +729,12 @@ class CharacterRepository {
     await database.customStatement(
       'UPDATE character_stories_table SET $assignments WHERE id = ?',
       [..._storyValues(stored), id],
+    );
+    await _log(
+      action: 'updated',
+      section: 'story',
+      target: story.title,
+      detail: story.kind.label,
     );
     version.value++;
   }
@@ -709,6 +756,7 @@ class CharacterRepository {
   /// foreign-key cascade is declared on the tables — see
   /// storage.dart v21).
   Future<void> deleteStory(int id) async {
+    final CharacterStory? story = await getStory(id);
     await database.customStatement(
       'DELETE FROM character_chapters_table WHERE story_id = ?',
       [id],
@@ -721,7 +769,27 @@ class CharacterRepository {
       'DELETE FROM character_stories_table WHERE id = ?',
       [id],
     );
+    if (story != null) {
+      await _log(
+        action: 'deleted',
+        section: 'story',
+        target: story.title,
+        detail: story.kind.label,
+      );
+    }
     version.value++;
+  }
+
+  /// Chapter changes log against their story (task 12): the
+  /// Timeline row reads «Created <story> • Chapter: <title>».
+  Future<void> _logChapter(String action, CharacterChapter chapter) async {
+    final CharacterStory? story = await getStory(chapter.storyId);
+    await _log(
+      action: action,
+      section: 'story',
+      target: story?.title ?? chapter.title,
+      detail: chapter.title.isEmpty ? 'Chapter' : 'Chapter: ${chapter.title}',
+    );
   }
 
   // --------------------------------------------------------- chapters
@@ -804,6 +872,7 @@ class CharacterRepository {
     final QueryRow idRow = await database
         .customSelect('SELECT last_insert_rowid() AS id')
         .getSingle();
+    await _logChapter('created', chapter);
     await touchStory(chapter.storyId);
     version.value++;
     return idRow.read<int>('id');
@@ -822,6 +891,7 @@ class CharacterRepository {
       'UPDATE character_chapters_table SET $assignments WHERE id = ?',
       [..._chapterValues(stored), id],
     );
+    await _logChapter('updated', chapter);
     await touchStory(chapter.storyId);
     version.value++;
   }
@@ -829,18 +899,33 @@ class CharacterRepository {
   Future<void> deleteChapter(int id) async {
     final List<QueryRow> rows = await database
         .customSelect(
-          'SELECT story_id FROM character_chapters_table WHERE id = ?',
+          'SELECT story_id, title FROM character_chapters_table '
+          'WHERE id = ?',
           variables: [Variable.withInt(id)],
         )
         .get();
     final int? storyId = rows.isEmpty
         ? null
         : rows.single.read<int>('story_id');
+    final String? chapterTitle = rows.isEmpty
+        ? null
+        : rows.single.read<String?>('title');
     await database.customStatement(
       'DELETE FROM character_chapters_table WHERE id = ?',
       [id],
     );
-    if (storyId != null) await touchStory(storyId);
+    if (storyId != null) {
+      final CharacterStory? story = await getStory(storyId);
+      await _log(
+        action: 'deleted',
+        section: 'story',
+        target: story?.title ?? chapterTitle ?? 'Story',
+        detail: chapterTitle == null || chapterTitle.isEmpty
+            ? 'Chapter'
+            : 'Chapter: $chapterTitle',
+      );
+      await touchStory(storyId);
+    }
     version.value++;
   }
 

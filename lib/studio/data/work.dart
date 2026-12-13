@@ -101,6 +101,8 @@ class StudioWork {
     this.characterId,
     this.characterTag,
     this.characterSource,
+    this.platform = '',
+    this.externalUrl = '',
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -186,6 +188,10 @@ class StudioWork {
       characterId: row['character_id'] as int?,
       characterTag: row['character_tag'] as String?,
       characterSource: row['character_source'] as String?,
+      // Rows written before schema v40 have no platform /
+      // external-link columns and read as manual, unlinked.
+      platform: row['platform'] as String? ?? '',
+      externalUrl: row['external_url'] as String? ?? '',
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
@@ -297,6 +303,16 @@ class StudioWork {
   /// Null when the work has no source character. Schema v20.
   final String? characterSource;
 
+  /// Task 7: the commission platform this request is tracked
+  /// for (a `commissionPlatforms` id, see task7.dart), or ''
+  /// for a plain manual request. Schema v40.
+  final String platform;
+
+  /// Task 7: the manual link to the request/listing/order on
+  /// [platform], pasted by the user. Opening it is external;
+  /// nothing is sent to the platform. Schema v40.
+  final String externalUrl;
+
   final DateTime createdAt;
 
   final DateTime updatedAt;
@@ -394,6 +410,8 @@ class StudioWork {
     'character_id': characterId,
     'character_tag': characterTag,
     'character_source': characterSource,
+    'platform': platform,
+    'external_url': externalUrl,
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -423,6 +441,8 @@ class StudioWork {
     int? characterId,
     String? characterTag,
     String? characterSource,
+    String? platform,
+    String? externalUrl,
     DateTime? createdAt,
     DateTime? updatedAt,
 
@@ -468,6 +488,8 @@ class StudioWork {
     characterSource: clearCharacter
         ? null
         : (characterSource ?? this.characterSource),
+    platform: platform ?? this.platform,
+    externalUrl: externalUrl ?? this.externalUrl,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );

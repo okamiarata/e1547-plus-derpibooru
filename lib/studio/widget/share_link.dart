@@ -1,12 +1,13 @@
 import 'package:e1547/app/app.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 
 /// Options for a link shared into FluffyHoof from another app:
 /// open it as a post, or import it into Stories, Characters,
 /// Materials or the feeds. An unrecognized link shows the
-/// invalid-link notice instead. (The How to use button is
-/// task 8 and intentionally not here yet.)
+/// invalid-link notice instead, with a button to the
+/// "How to use?" guide (task 8).
 Future<void> showSharedLinkOptions(
   BuildContext context, {
   required String url,
@@ -19,7 +20,8 @@ Future<void> showSharedLinkOptions(
       url.endsWith('.rss') ||
       url.contains('/feed');
   if (parsed == null && !isFeedLike) {
-    await showDialog<void>(
+    final NavigatorState navigator = Navigator.of(context);
+    final bool? guide = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Enlace no válido'),
@@ -29,9 +31,19 @@ Future<void> showSharedLinkOptions(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Cerrar'),
           ),
+          TextButton.icon(
+            onPressed: () => Navigator.of(context).pop(true),
+            icon: const Icon(Icons.help_outline),
+            label: const Text('How to use?'),
+          ),
         ],
       ),
     );
+    if (guide == true) {
+      await navigator.push(
+        MaterialPageRoute(builder: (context) => const HowToUsePage()),
+      );
+    }
     return;
   }
   final String? choice = await showDialog<String>(

@@ -1,4 +1,4 @@
-/// One extra to-do task of the creator's Tasks page.
+/// One to-do task or calendar event of Tasks / Events (task 11).
 ///
 /// Besides these manual tasks, the Tasks page also shows the
 /// studio works (requests and projects) on their due dates — those
@@ -13,6 +13,10 @@
 /// Stored locally in the app's Drift database
 /// (`studio_tasks_table`, raw SQL — no generated table code; see
 /// StudioRepository).
+/// Task 11: a row is either a to-do task or a calendar event;
+/// both live in the same table/page (Tasks / Events).
+enum StudioTaskKind { task, event }
+
 class StudioTask {
   StudioTask({
     this.id,
@@ -22,6 +26,10 @@ class StudioTask {
     this.reminderAt,
     this.done = false,
     this.workId,
+    this.kind = StudioTaskKind.task,
+    this.notify = false,
+    this.location = '',
+    this.externalUid = '',
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -44,6 +52,10 @@ class StudioTask {
       reminderAt: _parseDateOrNull(row['reminder_at']),
       done: (row['done'] as int? ?? 0) != 0,
       workId: row['work_id'] as int?,
+      kind: row['kind'] == 'event' ? StudioTaskKind.event : StudioTaskKind.task,
+      notify: (row['notify'] as int? ?? 0) != 0,
+      location: row['location'] as String? ?? '',
+      externalUid: row['external_uid'] as String? ?? '',
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
@@ -78,6 +90,22 @@ class StudioTask {
   /// The request or project this task belongs to, if any.
   final int? workId;
 
+  final StudioTaskKind kind;
+
+  /// Opt-in "Notify me" for this task/event (task 11). Only
+  /// fires when the global notifications switch is also on.
+  final bool notify;
+
+  final String location;
+
+  /// UID from an imported .ics file, for dedupe on re-import.
+  final String externalUid;
+
+  bool get isEvent => kind == StudioTaskKind.event;
+
+  /// When this item wants attention: reminder first, else due.
+  DateTime? get remindAt => reminderAt ?? dueDate;
+
   final DateTime createdAt;
 
   final DateTime updatedAt;
@@ -104,6 +132,10 @@ class StudioTask {
     'reminder_at': reminderAt?.toIso8601String(),
     'done': done ? 1 : 0,
     'work_id': workId,
+    'kind': kind.name,
+    'notify': notify ? 1 : 0,
+    'location': location,
+    'external_uid': externalUid,
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -116,6 +148,10 @@ class StudioTask {
     DateTime? reminderAt,
     bool? done,
     int? workId,
+    StudioTaskKind? kind,
+    bool? notify,
+    String? location,
+    String? externalUid,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) => StudioTask(
@@ -126,6 +162,10 @@ class StudioTask {
     reminderAt: reminderAt ?? this.reminderAt,
     done: done ?? this.done,
     workId: workId ?? this.workId,
+    kind: kind ?? this.kind,
+    notify: notify ?? this.notify,
+    location: location ?? this.location,
+    externalUid: externalUid ?? this.externalUid,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );

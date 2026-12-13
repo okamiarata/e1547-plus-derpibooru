@@ -1282,6 +1282,11 @@ class _JournalDetailPageState extends State<JournalDetailPage> {
                     linkResolver: _linkResolver,
                   ),
                 ],
+                const SizedBox(height: 24),
+                AttachmentSection(
+                  ownerKind: AttachmentOwner.journal,
+                  ownerId: '${widget.noteId}',
+                ),
                 const SizedBox(height: 16),
               ],
             ),

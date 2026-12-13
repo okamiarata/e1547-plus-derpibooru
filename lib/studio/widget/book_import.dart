@@ -177,7 +177,7 @@ Future<int?> importBookToCharacters(
     final String stored = await storeBookFile(picked.bytes, picked.name);
     if (picked.isPdf) {
       final String title = _titleFromFileName(picked.name);
-      return await repository.insert(
+      final int id = await repository.insert(
         StudioCharacter(
           name: title,
           type: type,
@@ -193,6 +193,18 @@ Future<int?> importBookToCharacters(
           ],
         ),
       );
+      if (context.mounted) {
+        await _recordBookDownload(
+          context,
+          category: DownloadCategory.characters,
+          title: title,
+          kind: pdfSource,
+          stored: stored,
+          localId: id,
+          nsfw: nsfw,
+        );
+      }
+      return id;
     }
     final EpubBook book = parsed!;
     final List<CharacterImage> images = [];
@@ -211,7 +223,7 @@ Future<int?> importBookToCharacters(
             if (block.text.trim().isNotEmpty) block.text.trim(),
         ].join('\n\n'),
     ].join('\n\n---\n\n');
-    return await repository.insert(
+    final int id = await repository.insert(
       StudioCharacter(
         name: book.title,
         type: type,
@@ -229,9 +241,70 @@ Future<int?> importBookToCharacters(
         ],
       ),
     );
+    if (context.mounted) {
+      await _recordBookDownload(
+        context,
+        category: DownloadCategory.characters,
+        title: book.title,
+        kind: epubSource,
+        stored: stored,
+        localId: id,
+        nsfw: nsfw,
+        author: book.author,
+        tags: book.tags,
+      );
+    }
+    return id;
   } on Object catch (error) {
     if (context.mounted) _showBookError(context, error);
     return null;
+  }
+}
+
+/// Task 10: an EPUB/PDF imported into Characters/Lore fills
+/// Downloads too (Stories books go through `importFanfic`).
+/// The book file stays shared with the character/lore entry,
+/// so deleting the download never deletes that file.
+Future<void> _recordBookDownload(
+  BuildContext context, {
+  required DownloadCategory category,
+  required String title,
+  required String kind,
+  required String stored,
+  required int localId,
+  required bool nsfw,
+  String author = '',
+  List<String> tags = const [],
+  String? markKey,
+}) async {
+  final int downloadId =
+      await StudioRepository(
+        database: context.read<AppStorage>().sqlite,
+      ).recordDownload(
+        StudioDownload(
+          category: category,
+          title: title,
+          source: kind,
+          filePath: stored,
+          metadata: {
+            'local_id': localId,
+            'dedupe_key': category == DownloadCategory.characters
+                ? 'character:$localId'
+                : 'mark:$markKey',
+            if (markKey != null) 'mark_key': markKey,
+            if (author.isNotEmpty) 'author': author,
+            if (tags.isNotEmpty) 'tags': tags,
+          },
+          nsfw: nsfw,
+        ),
+      );
+  if (context.mounted) {
+    showDownloadRecordedSnackBar(
+      context,
+      message: 'Imported $title',
+      category: category,
+      downloadId: downloadId,
+    );
   }
 }
 
@@ -381,6 +454,20 @@ Future<int?> importBookToLore(BuildContext context) async {
         );
         await mark(chapterId);
       }
+    }
+    if (context.mounted) {
+      await _recordBookDownload(
+        context,
+        category: DownloadCategory.wikis,
+        title: title,
+        kind: picked.isPdf ? pdfSource : epubSource,
+        stored: stored,
+        localId: parentId,
+        nsfw: nsfw,
+        author: book?.author ?? '',
+        tags: book?.tags ?? const [],
+        markKey: 'lore:$parentId',
+      );
     }
     return parentId;
   } on Object catch (error) {

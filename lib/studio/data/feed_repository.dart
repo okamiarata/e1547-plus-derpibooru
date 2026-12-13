@@ -11,6 +11,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/links.dart';
+import 'package:e1547/studio/data/task6.dart' show encodeTagList;
 import 'package:e1547/studio/data/useful_page.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:flutter/foundation.dart';
@@ -153,12 +154,14 @@ class UsefulPagesRepository {
     final UsefulPage stored = page.copyWith(createdAt: now);
     await database.customStatement(
       'INSERT INTO useful_pages (title, url, category, description, '
-      'created_at) VALUES (?, ?, ?, ?, ?)',
+      'tags, custom_category, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [
         stored.title,
         stored.url,
         stored.category.name,
         stored.description,
+        encodeTagList(stored.tags),
+        stored.customCategory,
         stored.createdAt.toIso8601String(),
       ],
     );
@@ -176,8 +179,16 @@ class UsefulPagesRepository {
     }
     await database.customStatement(
       'UPDATE useful_pages SET title = ?, url = ?, category = ?, '
-      'description = ? WHERE id = ?',
-      [page.title, page.url, page.category.name, page.description, id],
+      'description = ?, tags = ?, custom_category = ? WHERE id = ?',
+      [
+        page.title,
+        page.url,
+        page.category.name,
+        page.description,
+        encodeTagList(page.tags),
+        page.customCategory,
+        id,
+      ],
     );
     version.value++;
   }
@@ -518,16 +529,24 @@ class NewSubmissionsSource {
   /// sources still show.
   ///
   /// [addToFeedOnly] narrows to the tags whose toggle is ON:
-  /// the main feed's load (see `FeedsPage`).
+  /// the main feed's load (see `FeedsPage`). [onlyIdentityId]
+  /// narrows to one source's subscriptions: the Gallery-mode
+  /// New Submissions (task 12), which shows the active source
+  /// only — the Feeds New Submissions/Timeline keep every
+  /// source. Both narrowings compose.
   Future<NewSubmissionsLoad> fetchPage(
     int page, {
     bool addToFeedOnly = false,
+    int? onlyIdentityId,
     void Function(NewSubmissionsLoad load)? onPartial,
     Duration sourceTimeout = const Duration(seconds: 25),
   }) async {
-    final List<TagSubscription> all = addToFeedOnly
+    final List<TagSubscription> subscribed = addToFeedOnly
         ? await subscriptions.addToFeed()
         : await subscriptions.all();
+    final List<TagSubscription> all = onlyIdentityId == null
+        ? subscribed
+        : subscribed.where((s) => s.identityId == onlyIdentityId).toList();
     if (all.isEmpty) return const NewSubmissionsLoad(posts: []);
     final List<Identity> known = await identities.all();
     final Map<int, Identity> byId = {

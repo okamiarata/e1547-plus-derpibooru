@@ -209,7 +209,10 @@ SourcePreset? sourcePresetForHost(String host) {
 bool isAiSourceHost(String host) =>
     const {'blep.art', 'tantabus.ai'}.contains(_bareHost(host));
 
-/// AI tag blacklist applied when the global AI switch is off.
+/// AI tag blacklist applied when the global AI switch is
+/// off (task 9): DeviantArt's local `ai_generated` tag (from
+/// `isAiGenerated`, never written to the account), Bluesky
+/// hashtags and the same tags on every other source.
 const List<String> aiTagBlacklist = [
   'ai_generated',
   'ai-generated',
@@ -219,11 +222,22 @@ const List<String> aiTagBlacklist = [
   'ai',
 ];
 
+/// Canonical form for the blacklist comparison: sources
+/// spell the same tag differently (DeviantArt
+/// `ai_generated`, Bluesky hashtags `#AIArt` / `#ai-generated`
+/// lowercased to `aiart` / `ai-generated`), so case, a
+/// leading `#` and `-`/`_`/space separators do not matter.
+/// The comparison stays exact on the canonical form, so
+/// `aim` or `said` never match `ai`.
+String _canonicalAiTag(String tag) => tag
+    .toLowerCase()
+    .trim()
+    .replaceFirst(RegExp(r'^#+'), '')
+    .replaceAll(RegExp(r'[-_\s]+'), '');
+
 bool hasAiTag(Iterable<String> tags) {
-  final Set<String> normalized = tags
-      .map((t) => t.toLowerCase().trim().replaceAll(' ', '_'))
-      .toSet();
-  return aiTagBlacklist.any(normalized.contains);
+  final Set<String> normalized = tags.map(_canonicalAiTag).toSet();
+  return aiTagBlacklist.map(_canonicalAiTag).any(normalized.contains);
 }
 
 /// Custom Host-only sources (never presets): detected sign-in

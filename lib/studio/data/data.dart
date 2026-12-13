@@ -59,3 +59,8 @@ export 'wiki_source.dart';
 export 'work.dart';
 export 'work_link.dart';
 export 'kink_compatibility.dart';
+export 'task5.dart';
+export 'task6.dart';
+export 'task11.dart';
+export 'notification_service.dart';
+export 'task7.dart';

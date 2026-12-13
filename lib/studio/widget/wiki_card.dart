@@ -208,6 +208,7 @@ class _WikiArticleCardState extends State<WikiArticleCard> {
                       item: item,
                       markKeyOverride: widget.markKeyOverride,
                       contentSnapshotLoader: widget.contentSnapshotLoader,
+                      downloadCategory: DownloadCategory.wikis,
                     ),
                   ],
                   if (widget.trailingAction != null) widget.trailingAction!,

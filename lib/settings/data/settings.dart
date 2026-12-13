@@ -19,6 +19,13 @@ class Settings extends NotifiedSettings {
     syncAiSwitch();
     ContentMarks.instance.load();
     enableNsfwContent = () => hideNsfwPublished.value = false;
+    // Task 13: the current mode must always be an enabled one,
+    // however the disabled set changed (Settings switch, restored
+    // preferences, ...). Enforcing it here, once, keeps the
+    // drawer switcher and the mode routes from ever landing on a
+    // mode the user turned off.
+    disabledDrawerModes.addListener(_ensureActiveDrawerModeEnabled);
+    _ensureActiveDrawerModeEnabled();
   }
 
   static Future<Settings> getInstance() async =>
@@ -50,6 +57,106 @@ class Settings extends NotifiedSettings {
     initialValue: DrawerMode.viewer,
     values: DrawerMode.values,
   );
+
+  /// Task 13: drawer modes the user turned off in Settings, by
+  /// enum name. Stored as the disabled set (not the enabled one)
+  /// so every mode is enabled by default and a mode added in a
+  /// later version starts enabled too. Disabled modes disappear
+  /// from the drawer switcher; the global viewers (image, video
+  /// and reading viewers) are not modes and can never be turned
+  /// off. At least one mode always stays enabled: disabling the
+  /// last enabled mode is refused, and disabling the current
+  /// mode falls back to the first enabled one in
+  /// [orderedDrawerModes] order.
+  late final ValueNotifier<List<String>> disabledDrawerModes =
+      createSetting<List<String>>(
+        key: 'disabledDrawerModes',
+        initialValue: const [],
+      );
+
+  /// Task 13: the user's drawer-mode order, by enum name, set by
+  /// dragging the mode rows in Settings (the same drag-handle
+  /// interaction as the Journal blocks). Unknown names are
+  /// ignored and modes missing from a saved order (added in a
+  /// later version) are appended in enum order, so the result
+  /// always contains every mode exactly once.
+  late final ValueNotifier<List<String>> drawerModeOrder =
+      createSetting<List<String>>(
+        key: 'drawerModeOrder',
+        initialValue: const [],
+      );
+
+  /// Every drawer mode, in the user's saved order.
+  List<DrawerMode> get orderedDrawerModes {
+    final List<DrawerMode> ordered = [];
+    for (final String name in drawerModeOrder.value) {
+      for (final DrawerMode mode in DrawerMode.values) {
+        if (mode.name == name && !ordered.contains(mode)) {
+          ordered.add(mode);
+        }
+      }
+    }
+    for (final DrawerMode mode in DrawerMode.values) {
+      if (!ordered.contains(mode)) ordered.add(mode);
+    }
+    return ordered;
+  }
+
+  bool isDrawerModeEnabled(DrawerMode mode) =>
+      !disabledDrawerModes.value.contains(mode.name);
+
+  /// The enabled drawer modes, in the user's saved order: what
+  /// the drawer switcher shows.
+  List<DrawerMode> get enabledDrawerModes =>
+      orderedDrawerModes.where(isDrawerModeEnabled).toList();
+
+  /// Turns [mode] on or off. Returns false (changing nothing)
+  /// when asked to disable the last enabled mode. Disabling the
+  /// current mode moves [drawerMode] to the first remaining
+  /// enabled mode in the user's order.
+  bool setDrawerModeEnabled(DrawerMode mode, bool enabled) {
+    final Set<String> disabled = disabledDrawerModes.value.toSet();
+    if (enabled) {
+      if (!disabled.remove(mode.name)) return true;
+    } else {
+      if (enabledDrawerModes.length <= 1 && isDrawerModeEnabled(mode)) {
+        return false;
+      }
+      if (!disabled.add(mode.name)) return true;
+    }
+    // The constructor listener applies the current-mode fallback.
+    disabledDrawerModes.value = disabled.toList();
+    return true;
+  }
+
+  /// Moves the mode at [oldIndex] to [newIndex] in the user's
+  /// order, with the indices the reorderable list reports
+  /// (newIndex already adjusted for the removed item),
+  /// exactly like reordering Journal blocks. The full order is
+  /// persisted, so it survives restarts.
+  void reorderDrawerModes(int oldIndex, int newIndex) {
+    final List<DrawerMode> ordered = orderedDrawerModes;
+    if (oldIndex < 0 || oldIndex >= ordered.length) return;
+    final DrawerMode mode = ordered.removeAt(oldIndex);
+    ordered.insert(newIndex.clamp(0, ordered.length), mode);
+    drawerModeOrder.value = ordered.map((mode) => mode.name).toList();
+  }
+
+  void _ensureActiveDrawerModeEnabled() {
+    final List<DrawerMode> enabled = enabledDrawerModes;
+    if (enabled.isEmpty) {
+      // A saved set with every mode off (corrupt or hand-edited
+      // preferences) would strand the drawer: turn them all
+      // back on. Setting the value re-enters this listener with
+      // a non-empty enabled list, so it terminates.
+      disabledDrawerModes.value = const [];
+      return;
+    }
+    if (!enabled.contains(drawerMode.value)) {
+      drawerMode.value = enabled.first;
+    }
+  }
+
   late final ValueNotifier<Handedness> handedness = createEnumSetting(
     key: 'handedness',
     initialValue: Handedness.right,
@@ -205,8 +312,47 @@ class Settings extends NotifiedSettings {
     initialValue: false,
   );
 
+  /// Task 11 notifications: opt-in, off by default. Permission
+  /// is only requested when the user turns this on.
+  late final ValueNotifier<bool> notificationsEnabled = createSetting<bool>(
+    key: 'notificationsEnabled',
+    initialValue: false,
+  );
+
+  /// Small vs large (with image / expanded text) notifications.
+  late final ValueNotifier<bool> notificationLarge = createSetting<bool>(
+    key: 'notificationLarge',
+    initialValue: false,
+  );
+
+  /// Custom notification audio file (Android; '' = default).
+  late final ValueNotifier<String> notificationSoundPath =
+      createSetting<String>(key: 'notificationSoundPath', initialValue: '');
+
+  /// Image shown on large notifications ('' = none).
+  late final ValueNotifier<String> notificationImagePath =
+      createSetting<String>(key: 'notificationImagePath', initialValue: '');
+
   late final ValueNotifier<bool> showDev = createSetting<bool>(
     key: 'showDev',
     initialValue: false,
   );
+
+  /// Task 14: interface language, 'en' or 'es'. There is no
+  /// app-wide string catalog yet (app texts are hardcoded), so
+  /// this honestly drives only what has real localization
+  /// behind it: the Material/Cupertino/relative-time delegates
+  /// through the app locale, plus the Settings language
+  /// and Dev Tools strings. It must not promise a full
+  /// translation until a catalog exists.
+  late final ValueNotifier<String> interfaceLanguage = createSetting<String>(
+    key: 'interfaceLanguage',
+    initialValue: 'en',
+  );
+
+  /// The stored language, normalized: anything that is not
+  /// 'es' reads as 'en', so a corrupt or future value can
+  /// never strand the app in an unsupported locale.
+  String get normalizedInterfaceLanguage =>
+      interfaceLanguage.value == 'es' ? 'es' : 'en';
 }

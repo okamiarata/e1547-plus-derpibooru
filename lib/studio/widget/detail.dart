@@ -166,7 +166,19 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
       // confirmed it: apply the imported fields and save.
       await _repository.update(result.applyTo(character));
       if (!mounted) return;
+      final int downloadId = await recordCharacterDownload(
+        context,
+        result,
+        character.id!,
+      );
+      if (!mounted) return;
       setState(() => _syncMessage = 'Profile synced from ${result.source}.');
+      showDownloadRecordedSnackBar(
+        context,
+        message: 'Profile synced from ${result.source}.',
+        category: DownloadCategory.characters,
+        downloadId: downloadId,
+      );
     } on Object catch (e) {
       if (!mounted) return;
       setState(() => _syncMessage = e.toString());
@@ -975,6 +987,12 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                   ),
                 ),
               ],
+              const SizedBox(height: 24),
+              if (character.id != null)
+                AttachmentSection(
+                  ownerKind: AttachmentOwner.character,
+                  ownerId: '${character.id}',
+                ),
               const SizedBox(height: 16),
             ],
           ),

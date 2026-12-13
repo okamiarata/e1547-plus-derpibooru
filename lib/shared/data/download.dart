@@ -88,8 +88,12 @@ abstract final class FileDownloader {
   /// Downloads a file to the specified directory.
   /// The user may choose a directory, if the parameter `directory` is null or the app does not have permission to write to the specified directory.
   ///
+  /// Returns where the file landed, so Downloads can record
+  /// (and later delete) exactly its own file: the SAF
+  /// directory URI on Android, the file path on desktop.
+  ///
   /// Not supported on iOS.
-  static Future<void> downloadFile({
+  static Future<String?> downloadFile({
     required File file,
     required String? directory,
     String? folderName,
@@ -132,6 +136,7 @@ abstract final class FileDownloader {
         );
         // This should probably only happen in [downloadImage].
         await MediaScanner.loadMedia(path: target);
+        return target;
       } else {
         String directoryPath = await _throwOnNull(
           _resolveDirectory(directory),
@@ -151,6 +156,7 @@ abstract final class FileDownloader {
 
         final targetFile = File(join(directoryPath, name));
         await targetFile.writeAsBytes(await file.readAsBytes());
+        return targetFile.path;
       }
     } on Exception catch (e) {
       throw FileDownloadException.from(e);
@@ -158,7 +164,9 @@ abstract final class FileDownloader {
   }
 
   /// Downloads an image file to the device's gallery or a specified directory.
-  static Future<void> downloadImage({
+  /// Returns the location like [downloadFile]; null on iOS
+  /// (gallery copy the app cannot point at or delete).
+  static Future<String?> downloadImage({
     required File file,
     required String? directory,
     String? folderName,
@@ -167,8 +175,9 @@ abstract final class FileDownloader {
   }) async {
     if (Platform.isIOS) {
       await ImageGallerySaverPlus.saveFile(file.path);
+      return null;
     } else {
-      await downloadFile(
+      return downloadFile(
         file: file,
         directory: directory,
         folderName: folderName,

@@ -180,6 +180,13 @@ class _MaterialsPageState extends State<MaterialsPage> {
               label: 'Materials',
             ),
             IconButton(
+              icon: const Icon(Icons.shopping_cart_outlined),
+              tooltip: 'Shop Lists',
+              onPressed: () => Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const ShopListsPage())),
+            ),
+            IconButton(
               icon: const Icon(Icons.category),
               tooltip: 'Manage categories',
               onPressed: _manageCategories,
@@ -423,6 +430,14 @@ class _MaterialsPageState extends State<MaterialsPage> {
                         itemId: '${material.id}',
                       );
                     }
+                  case 'offers':
+                    if (material.id != null)
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              MaterialOffersPage(material: material),
+                        ),
+                      );
                   case 'edit':
                     _editMaterial(material);
                   case 'nsfw':
@@ -448,6 +463,10 @@ class _MaterialsPageState extends State<MaterialsPage> {
                         ? 'Unmark NSFW'
                         : 'Mark NSFW',
                   ),
+                ),
+                PopupMenuItem(
+                  value: 'offers',
+                  child: Text('Providers / offers'),
                 ),
                 PopupMenuItem(value: 'edit', child: Text('Edit')),
                 PopupMenuItem(value: 'delete', child: Text('Delete')),

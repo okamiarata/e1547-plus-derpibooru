@@ -1,0 +1,997 @@
+import 'dart:io';
+
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:e1547/app/app.dart';
+import 'package:e1547/settings/settings.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+/// Task 6 (Okami 2026-12-12, §175): Resources catalogue +
+/// the shared Attach File section. Useful Sites lives in
+/// useful_pages.dart and shares the import dialog below.
+
+Task6Repository _repo(BuildContext c) =>
+    Task6Repository(database: c.read<AppStorage>().sqlite);
+
+IconData resourceKindIcon(ResourceKind kind) => switch (kind) {
+  ResourceKind.app => Icons.apps,
+  ResourceKind.game => Icons.sports_esports,
+  ResourceKind.download => Icons.download,
+  ResourceKind.extension => Icons.extension,
+  ResourceKind.mod => Icons.handyman,
+  ResourceKind.other => Icons.inventory_2,
+};
+
+/// Paste-a-list import dialog shared by Useful Sites and
+/// Resources: JSON or plain text lines. [onImport] parses and
+/// stores, returning the message to show (added/skipped).
+Future<bool> showTask6ImportDialog(
+  BuildContext context, {
+  required String title,
+  required String hint,
+  required Future<String> Function(String text) onImport,
+}) async {
+  final TextEditingController controller = TextEditingController();
+  final bool? done = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(hint, style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              maxLines: 10,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                hintText: 'Paste the list here',
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () async {
+            final String message = await onImport(controller.text);
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text(message)));
+            Navigator.of(context).pop(true);
+          },
+          child: const Text('Import'),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+  return done ?? false;
+}
+
+// ---------------------------------------------------------------------
+// Attach File (shared)
+// ---------------------------------------------------------------------
+
+/// The shared Attach File section (§175): the same widget in
+/// references, journals, characters, resources and
+/// stories/fanfics. Android/iOS copy the picked file into the
+/// app's `studio_attachments` folder after a warning (a picked
+/// path may not stay readable there); desktop links the
+/// original in place. Removing never deletes the original —
+/// only the app's own copy. A missing file offers Relink.
+class AttachmentSection extends StatefulWidget {
+  const AttachmentSection({
+    super.key,
+    required this.ownerKind,
+    required this.ownerId,
+  });
+
+  final String ownerKind;
+  final String ownerId;
+
+  @override
+  State<AttachmentSection> createState() => _AttachmentSectionState();
+}
+
+class _AttachmentSectionState extends State<AttachmentSection> {
+  late final Task6Repository _repository = _repo(context);
+  late Future<List<StudioAttachment>> _future = _load();
+
+  Future<List<StudioAttachment>> _load() =>
+      _repository.attachmentsFor(widget.ownerKind, widget.ownerId);
+
+  @override
+  void initState() {
+    super.initState();
+    Task6Repository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    Task6Repository.version.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    setState(() {
+      _future = _load();
+    });
+  }
+
+  bool get _copies => Platform.isAndroid || Platform.isIOS;
+
+  Future<Directory> _attachmentsDir() async => Directory(
+    p.join(
+      (await getApplicationSupportDirectory()).path,
+      AttachmentFiles.folderName,
+    ),
+  );
+
+  /// Picks one file and stores it per platform. Returns the
+  /// stored (name, path, originalPath, mode, size), or null
+  /// when cancelled / unreadable (the reason is shown).
+  Future<
+    ({
+      String name,
+      String path,
+      String original,
+      AttachmentMode mode,
+      int size,
+    })?
+  >
+  _pickAndStore() async {
+    if (_copies) {
+      // Warning BEFORE copying, as agreed: the copy lives in
+      // the app and uses its storage; the original is untouched.
+      final bool? go = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Attach file'),
+          content: const Text(
+            'On this device the file will be copied into the '
+            'app (studio_attachments) so it stays available. '
+            'The copy uses app storage; your original file is '
+            'not changed or deleted.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Pick file'),
+            ),
+          ],
+        ),
+      );
+      if (go != true || !mounted) return null;
+    }
+    final FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Attach file',
+        // Bytes as fallback: on Android the picker may return
+        // a content URI with no path (same as References).
+        withData: _copies,
+      );
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not pick a file: $e')));
+      }
+      return null;
+    }
+    final PlatformFile? picked = result?.files.firstOrNull;
+    if (picked == null || !mounted) return null;
+    final AttachmentMode mode = AttachmentFiles.modeFor(isAndroid: _copies);
+    if (mode == AttachmentMode.linked) {
+      if (picked.path == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('That file has no path to link. Try another file.'),
+          ),
+        );
+        return null;
+      }
+      return (
+        name: picked.name,
+        path: picked.path!,
+        original: picked.path!,
+        mode: mode,
+        size: picked.size,
+      );
+    }
+    final Directory dir = await _attachmentsDir();
+    await dir.create(recursive: true);
+    final File dest = File(
+      p.join(dir.path, AttachmentFiles.uniqueName(dir, picked.name)),
+    );
+    if (picked.path != null) {
+      await File(picked.path!).copy(dest.path);
+    } else if (picked.bytes != null) {
+      await dest.writeAsBytes(picked.bytes!);
+    } else {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'That file could not be read. Try another file or another app.',
+            ),
+          ),
+        );
+      }
+      return null;
+    }
+    return (
+      name: picked.name,
+      path: dest.path,
+      original: picked.path ?? '',
+      mode: mode,
+      size: await dest.length(),
+    );
+  }
+
+  Future<void> _attach() async {
+    final stored = await _pickAndStore();
+    if (stored == null) return;
+    await _repository.addAttachment(
+      StudioAttachment(
+        ownerKind: widget.ownerKind,
+        ownerId: widget.ownerId,
+        name: stored.name,
+        path: stored.path,
+        originalPath: stored.original,
+        mode: stored.mode,
+        sizeBytes: stored.size,
+      ),
+    );
+  }
+
+  Future<void> _relink(StudioAttachment attachment) async {
+    final stored = await _pickAndStore();
+    if (stored == null) return;
+    await _repository.relinkAttachment(
+      attachment,
+      name: stored.name,
+      path: stored.path,
+      originalPath: stored.original,
+      mode: stored.mode,
+      sizeBytes: stored.size,
+    );
+    // The old copy is the app's own; drop it so relinks do not
+    // pile up orphans. A linked original is never deleted.
+    if (attachment.path != stored.path) {
+      await AttachmentFiles.deleteOwnCopy(attachment, await _attachmentsDir());
+    }
+  }
+
+  Future<void> _remove(StudioAttachment attachment) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Remove "${attachment.name}"?'),
+        content: Text(
+          attachment.mode == AttachmentMode.copied
+              ? 'The copy inside the app is deleted. Your '
+                    'original file is never deleted.'
+              : 'Only the link is removed. The original file '
+                    'is never deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _repository.removeAttachment(attachment.id!);
+    await AttachmentFiles.deleteOwnCopy(attachment, await _attachmentsDir());
+  }
+
+  Future<void> _open(StudioAttachment attachment) async {
+    if (!attachment.exists) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This file is missing — relink or remove it.'),
+        ),
+      );
+      return;
+    }
+    final OpenResult result = await OpenFilex.open(attachment.path);
+    if (result.type != ResultType.done && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not open file: ${result.message}')),
+      );
+    }
+  }
+
+  String _sizeLabel(int bytes) {
+    if (bytes <= 0) return '';
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Attached files',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _attach,
+              icon: const Icon(Icons.attach_file),
+              label: const Text('Attach file'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        FutureBuilder<List<StudioAttachment>>(
+          future: _future,
+          builder: (context, snapshot) {
+            final List<StudioAttachment> items = snapshot.data ?? const [];
+            if (items.isEmpty) {
+              return const Text('No files attached yet.');
+            }
+            return Column(
+              children: [
+                for (final StudioAttachment a in items)
+                  Card(
+                    child: ListTile(
+                      leading: Icon(
+                        a.exists
+                            ? Icons.attach_file
+                            : Icons.broken_image_outlined,
+                      ),
+                      title: Text(
+                        a.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        [
+                          if (!a.exists) 'Missing file',
+                          a.mode == AttachmentMode.copied
+                              ? 'Copy in app'
+                              : 'Linked original',
+                          if (_sizeLabel(a.sizeBytes).isNotEmpty)
+                            _sizeLabel(a.sizeBytes),
+                          a.path,
+                        ].join(' · '),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () => _open(a),
+                      trailing: PopupMenuButton<String>(
+                        tooltip: 'Attachment actions',
+                        onSelected: (action) {
+                          switch (action) {
+                            case 'open':
+                              _open(a);
+                            case 'relink':
+                              _relink(a);
+                            case 'remove':
+                              _remove(a);
+                          }
+                        },
+                        itemBuilder: (context) => const [
+                          PopupMenuItem(value: 'open', child: Text('Open')),
+                          PopupMenuItem(
+                            value: 'relink',
+                            child: Text('Relink…'),
+                          ),
+                          PopupMenuItem(value: 'remove', child: Text('Remove')),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------
+// Resources
+// ---------------------------------------------------------------------
+
+/// The Resources catalogue (§175): apps, games, download pages,
+/// extensions and mods, categorized, tagged and searchable,
+/// added by hand or imported from a pasted JSON/text list.
+class ResourcesPage extends StatefulWidget {
+  const ResourcesPage({super.key});
+
+  @override
+  State<ResourcesPage> createState() => _ResourcesPageState();
+}
+
+class _ResourcesPageState extends State<ResourcesPage> {
+  late final Task6Repository _repository = _repo(context);
+  late Future<List<StudioResource>> _future = _repository.allResources();
+  final TextEditingController _search = TextEditingController();
+  ResourceKind? _kind;
+
+  @override
+  void initState() {
+    super.initState();
+    Task6Repository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    Task6Repository.version.removeListener(_refresh);
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    setState(() {
+      _future = _repository.allResources();
+    });
+  }
+
+  Future<void> _import() async {
+    await showTask6ImportDialog(
+      context,
+      title: 'Import resources',
+      hint:
+          'Paste a JSON list (title/name, url, kind/type: app, '
+          'game, download, extension, mod; category, tags, '
+          'platform, version, author…) or one resource per '
+          'line: Title | url | category | tags.',
+      onImport: (text) async {
+        final parsed = parseResourcesImport(text);
+        final result = await _repository.importResources(parsed.resources);
+        return 'Imported ${result.added} resource(s); '
+            '${result.skipped + parsed.skipped} skipped '
+            '(duplicates or unreadable).';
+      },
+    );
+  }
+
+  Future<void> _edit(StudioResource? resource) async {
+    final StudioResource? saved = await showDialog<StudioResource>(
+      context: context,
+      builder: (context) => _ResourceEditDialog(resource: resource),
+    );
+    if (saved != null) await _repository.saveResource(saved);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool hideNsfw = context.watch<Settings>().hideNsfwPublished.value;
+    return Scaffold(
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(
+          title: const Text('Resources'),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.playlist_add),
+              tooltip: 'Import list',
+              onPressed: _import,
+            ),
+            IconButton(
+              icon: const Icon(Icons.add),
+              tooltip: 'Add a resource',
+              onPressed: () => _edit(null),
+            ),
+          ],
+        ),
+      ),
+      drawer: const RouterDrawer(),
+      body: LimitedWidthLayout.builder(
+        builder: (context) => FutureBuilder<List<StudioResource>>(
+          future: _future,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: HexagonalLoadingIndicator());
+            }
+            if (snapshot.hasError) {
+              return const IconMessage(
+                icon: Icon(Icons.warning_amber),
+                title: Text('Failed to load the resources'),
+              );
+            }
+            final List<StudioResource> all = (snapshot.data ?? const [])
+                .where((r) => !hideNsfw || !r.nsfw)
+                .toList();
+            final List<StudioResource> visible = all
+                .where(
+                  (r) =>
+                      (_kind == null || r.kind == _kind) &&
+                      r.matches(_search.text),
+                )
+                .toList();
+            return Padding(
+              padding: LimitedWidthLayout.of(
+                context,
+              ).padding.add(defaultActionListPadding),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: _search,
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      labelText: 'Search resources',
+                      hintText: 'Title, tag, platform, author…',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                  const SizedBox(height: 8),
+                  CategorySegmentedButton<ResourceKind?>(
+                    segments: [
+                      (value: null, label: 'All', icon: Icons.select_all),
+                      for (final ResourceKind kind in ResourceKind.values)
+                        (
+                          value: kind,
+                          label: kind.label,
+                          icon: resourceKindIcon(kind),
+                        ),
+                    ],
+                    selected: _kind,
+                    onChanged: (value) => setState(() => _kind = value),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: visible.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(32),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.inventory_2, size: 48),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    all.isEmpty
+                                        ? 'No resources yet'
+                                        : 'Nothing matches',
+                                    style: const TextStyle(fontSize: 20),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  const Text(
+                                    'Catalogue apps, games, download '
+                                    'pages, extensions and mods — by '
+                                    'hand or importing a list.',
+                                    textAlign: TextAlign.center,
+                                  ),
+                                  const SizedBox(height: 16),
+                                  FilledButton.icon(
+                                    onPressed: () => _edit(null),
+                                    icon: const Icon(Icons.add),
+                                    label: const Text('Add a resource'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : GridView.builder(
+                            padding: EdgeInsets.zero,
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 2,
+                                  mainAxisSpacing: 8,
+                                  crossAxisSpacing: 8,
+                                  childAspectRatio: 0.75,
+                                ),
+                            itemCount: visible.length,
+                            itemBuilder: (context, index) =>
+                                _card(visible[index]),
+                          ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _card(StudioResource r) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => ResourceDetailPage(resource: r),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: ColoredBox(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: Center(
+                  child: r.imageUrl.isEmpty
+                      ? Icon(resourceKindIcon(r.kind), size: 48)
+                      : CachedNetworkImage(
+                          imageUrl: r.imageUrl,
+                          width: 64,
+                          height: 64,
+                          fit: BoxFit.contain,
+                          cacheManager: context.read<BaseCacheManager>(),
+                          placeholder: (context, url) =>
+                              Icon(resourceKindIcon(r.kind), size: 48),
+                          errorWidget: (context, url, error) =>
+                              Icon(resourceKindIcon(r.kind), size: 48),
+                        ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    r.title,
+                    style: Theme.of(context).textTheme.titleMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    [
+                      r.kind.label,
+                      if (r.category.isNotEmpty) r.category,
+                      if (r.platform.isNotEmpty) r.platform,
+                      if (r.version.isNotEmpty) r.version,
+                    ].join(' · '),
+                    style: Theme.of(context).textTheme.bodySmall,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (r.tags.isNotEmpty)
+                    Text(
+                      r.tags.map((t) => '#$t').join(' '),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One resource in full: every field, open/edit/delete, and
+/// its attached files.
+class ResourceDetailPage extends StatefulWidget {
+  const ResourceDetailPage({super.key, required this.resource});
+
+  final StudioResource resource;
+
+  @override
+  State<ResourceDetailPage> createState() => _ResourceDetailPageState();
+}
+
+class _ResourceDetailPageState extends State<ResourceDetailPage> {
+  late StudioResource _resource = widget.resource;
+
+  Future<void> _edit() async {
+    final StudioResource? saved = await showDialog<StudioResource>(
+      context: context,
+      builder: (context) => _ResourceEditDialog(resource: _resource),
+    );
+    if (saved == null || !mounted) return;
+    await _repo(context).saveResource(saved);
+    setState(() => _resource = saved);
+  }
+
+  Future<void> _delete() async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete "${_resource.title}"?'),
+        content: const Text(
+          'The catalogue entry is deleted. Attached files keep '
+          'their rows until removed from a detail page; '
+          'originals are never deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _repo(context).deleteResource(_resource.id!);
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final StudioResource r = _resource;
+    final List<(String, String)> fields = [
+      ('Kind', r.kind.label),
+      if (r.category.isNotEmpty) ('Category', r.category),
+      if (r.platform.isNotEmpty) ('Platform', r.platform),
+      if (r.version.isNotEmpty) ('Version', r.version),
+      if (r.author.isNotEmpty) ('Author', r.author),
+      if (r.license.isNotEmpty) ('License', r.license),
+      if (r.price.isNotEmpty) ('Price', r.price),
+      if (r.url.isNotEmpty) ('URL', r.url),
+    ];
+    return Scaffold(
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(
+          title: Text(r.title),
+          actions: [
+            if (r.url.isNotEmpty)
+              IconButton(
+                icon: const Icon(Icons.open_in_new),
+                tooltip: 'Open',
+                onPressed: () => launch(r.url),
+              ),
+            IconButton(
+              icon: const Icon(Icons.edit),
+              tooltip: 'Edit resource',
+              onPressed: _edit,
+            ),
+            IconButton(
+              icon: const Icon(Icons.delete),
+              tooltip: 'Delete resource',
+              onPressed: _delete,
+            ),
+          ],
+        ),
+      ),
+      body: LimitedWidthLayout.builder(
+        builder: (context) => ListView(
+          padding: LimitedWidthLayout.of(
+            context,
+          ).padding.add(defaultActionListPadding),
+          children: [
+            Row(
+              children: [
+                Icon(resourceKindIcon(r.kind), size: 40),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    r.title,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+                if (r.nsfw) const Chip(label: Text('NSFW')),
+              ],
+            ),
+            if (r.description.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(r.description),
+            ],
+            if (r.tags.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final String tag in r.tags)
+                    Chip(
+                      label: Text('#$tag'),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 16),
+            Card(
+              child: Column(
+                children: [
+                  for (final (String label, String value) in fields)
+                    ListTile(title: Text(label), subtitle: Text(value)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            if (r.id != null)
+              AttachmentSection(
+                ownerKind: AttachmentOwner.resource,
+                ownerId: '${r.id}',
+              ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ResourceEditDialog extends StatefulWidget {
+  const _ResourceEditDialog({required this.resource});
+
+  final StudioResource? resource;
+
+  @override
+  State<_ResourceEditDialog> createState() => _ResourceEditDialogState();
+}
+
+class _ResourceEditDialogState extends State<_ResourceEditDialog> {
+  late final Map<String, TextEditingController> _c = {
+    'title': TextEditingController(text: widget.resource?.title),
+    'url': TextEditingController(text: widget.resource?.url),
+    'description': TextEditingController(text: widget.resource?.description),
+    'category': TextEditingController(text: widget.resource?.category),
+    'tags': TextEditingController(
+      text: (widget.resource?.tags ?? const []).join(', '),
+    ),
+    'platform': TextEditingController(text: widget.resource?.platform),
+    'version': TextEditingController(text: widget.resource?.version),
+    'author': TextEditingController(text: widget.resource?.author),
+    'license': TextEditingController(text: widget.resource?.license),
+    'price': TextEditingController(text: widget.resource?.price),
+    'imageUrl': TextEditingController(text: widget.resource?.imageUrl),
+  };
+  late ResourceKind _kind = widget.resource?.kind ?? ResourceKind.other;
+  late bool _nsfw = widget.resource?.nsfw ?? false;
+  String? _error;
+
+  @override
+  void dispose() {
+    for (final TextEditingController c in _c.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Widget _field(String key, String label, {String? hint, int maxLines = 1}) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+          controller: _c[key],
+          maxLines: maxLines,
+          decoration: InputDecoration(
+            labelText: label,
+            hintText: hint,
+            border: const OutlineInputBorder(),
+          ),
+        ),
+      );
+
+  void _save() {
+    final String title = _c['title']!.text.trim();
+    if (title.isEmpty) {
+      setState(() => _error = 'A title is needed.');
+      return;
+    }
+    final String rawUrl = _c['url']!.text.trim();
+    final String? url = rawUrl.isEmpty ? '' : normalizeImportedUrl(rawUrl);
+    if (url == null) {
+      setState(() => _error = 'That URL does not look valid.');
+      return;
+    }
+    Navigator.of(context).pop(
+      StudioResource(
+        id: widget.resource?.id,
+        kind: _kind,
+        title: title,
+        url: url,
+        description: _c['description']!.text.trim(),
+        category: _c['category']!.text.trim(),
+        tags: parseTagList(_c['tags']!.text),
+        platform: _c['platform']!.text.trim(),
+        version: _c['version']!.text.trim(),
+        author: _c['author']!.text.trim(),
+        license: _c['license']!.text.trim(),
+        price: _c['price']!.text.trim(),
+        imageUrl: _c['imageUrl']!.text.trim(),
+        nsfw: _nsfw,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.resource == null ? 'Add a resource' : 'Edit resource'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _field('title', 'Title', hint: 'Krita'),
+              DropdownButtonFormField<ResourceKind>(
+                initialValue: _kind,
+                decoration: const InputDecoration(
+                  labelText: 'Kind',
+                  border: OutlineInputBorder(),
+                ),
+                items: ResourceKind.values
+                    .map(
+                      (k) => DropdownMenuItem(value: k, child: Text(k.label)),
+                    )
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) setState(() => _kind = value);
+                },
+              ),
+              const SizedBox(height: 12),
+              _field('url', 'URL / download page'),
+              _field('category', 'Category', hint: 'Drawing, Fursuit…'),
+              _field('tags', 'Tags', hint: 'comma, separated'),
+              _field('description', 'Description', maxLines: 3),
+              _field('platform', 'Platform', hint: 'Android, Windows, Web…'),
+              _field('version', 'Version'),
+              _field('author', 'Author / developer'),
+              _field('license', 'License', hint: 'GPL, Freeware…'),
+              _field('price', 'Price', hint: r'Free, $10…'),
+              _field('imageUrl', 'Image / icon URL'),
+              Row(
+                children: [
+                  Checkbox(
+                    value: _nsfw,
+                    onChanged: (v) => setState(() => _nsfw = v ?? false),
+                  ),
+                  const Text('NSFW'),
+                ],
+              ),
+              if (_error != null)
+                Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save')),
+      ],
+    );
+  }
+}

@@ -9,6 +9,8 @@ import 'package:e1547/logs/logs.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:e1547/studio/studio.dart';
 import 'package:flutter_sub/flutter_sub.dart';
 import 'package:local_auth/local_auth.dart';
 
@@ -238,6 +240,23 @@ class SettingsPage extends StatelessWidget {
                 ),
               ),
               const Divider(),
+              // Task 9: the initial configuration stays
+              // changeable here — the same shared controls
+              // as the first-launch onboarding step
+              // (language, NSFW, AI sources/tags), writing
+              // the same Settings values.
+              const SectionHeader(
+                indent: SectionHeader.listTileIndent,
+                title: 'Initial setup',
+              ),
+              InitialSetupSettings(settings: settings),
+              const Divider(),
+              const SectionHeader(
+                indent: SectionHeader.listTileIndent,
+                title: 'Modes',
+              ),
+              DrawerModesSettings(settings: settings),
+              const Divider(),
               const SectionHeader(
                 indent: SectionHeader.listTileIndent,
                 title: 'Interactions',
@@ -324,28 +343,6 @@ class SettingsPage extends StatelessWidget {
               const Divider(),
               const SectionHeader(
                 indent: SectionHeader.listTileIndent,
-                title: 'Creator',
-              ),
-              ValueListenableBuilder<bool>(
-                valueListenable: settings.hideNsfwPublished,
-                builder: (context, value, child) => SwitchListTile(
-                  title: const Text('Hide NSFW works'),
-                  subtitle: Text(
-                    value
-                        ? 'NSFW works hidden on Commissions, Artworks, '
-                              'Art Trades and Fan Arts'
-                        : 'NSFW works shown on Commissions, Artworks, '
-                              'Art Trades and Fan Arts',
-                  ),
-                  secondary: const Icon(Icons.visibility_off),
-                  value: value,
-                  onChanged: (value) =>
-                      settings.hideNsfwPublished.value = value,
-                ),
-              ),
-              const Divider(),
-              const SectionHeader(
-                indent: SectionHeader.listTileIndent,
                 title: 'Security',
               ),
               if (PlatformCapabilities.hasSecureDisplay)
@@ -416,8 +413,145 @@ class SettingsPage extends StatelessWidget {
               const Divider(),
               const SectionHeader(
                 indent: SectionHeader.listTileIndent,
-                title: 'Development',
+                title: 'Notifications',
               ),
+              ValueListenableBuilder<bool>(
+                valueListenable: settings.notificationsEnabled,
+                builder: (context, enabled, child) => SwitchListTile(
+                  title: const Text('Notifications'),
+                  subtitle: const Text(
+                    'Opt-in. Only tasks/events, artists, feeds and '
+                    'tags you mark with Notify me.',
+                  ),
+                  secondary: const Icon(Icons.notifications),
+                  value: enabled,
+                  onChanged: (value) async {
+                    if (value) {
+                      final plugin = await NotificationHandler.of(
+                        context,
+                      ).notifications;
+                      final granted = await TaskNotificationService(
+                        plugin,
+                      ).requestPermission();
+                      if (!granted && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Notification permission was not granted.',
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                    settings.notificationsEnabled.value = value;
+                  },
+                ),
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: settings.notificationLarge,
+                builder: (context, large, child) => SwitchListTile(
+                  title: const Text('Large notifications'),
+                  subtitle: Text(
+                    large
+                        ? 'Expanded, with image when one is set'
+                        : 'Small, one line',
+                  ),
+                  secondary: const Icon(Icons.view_agenda),
+                  value: large,
+                  onChanged: (value) =>
+                      settings.notificationLarge.value = value,
+                ),
+              ),
+              ValueListenableBuilder<String>(
+                valueListenable: settings.notificationSoundPath,
+                builder: (context, path, child) => ListTile(
+                  leading: const Icon(Icons.music_note),
+                  title: const Text('Notification sound'),
+                  subtitle: Text(
+                    path.isEmpty ? 'Default sound' : path.split('/').last,
+                  ),
+                  trailing: path.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.clear),
+                          tooltip: 'Use default sound',
+                          onPressed: () =>
+                              settings.notificationSoundPath.value = '',
+                        ),
+                  onTap: () async {
+                    final result = await FilePicker.platform.pickFiles(
+                      type: FileType.audio,
+                    );
+                    final picked = result?.files.single.path;
+                    if (picked != null) {
+                      settings.notificationSoundPath.value = picked;
+                    }
+                  },
+                ),
+              ),
+              ValueListenableBuilder<String>(
+                valueListenable: settings.notificationImagePath,
+                builder: (context, path, child) => ListTile(
+                  leading: const Icon(Icons.image),
+                  title: const Text('Large notification image'),
+                  subtitle: Text(
+                    path.isEmpty ? 'No image' : path.split('/').last,
+                  ),
+                  trailing: path.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.clear),
+                          tooltip: 'Remove image',
+                          onPressed: () =>
+                              settings.notificationImagePath.value = '',
+                        ),
+                  onTap: () async {
+                    final result = await FilePicker.platform.pickFiles(
+                      type: FileType.image,
+                    );
+                    final picked = result?.files.single.path;
+                    if (picked != null) {
+                      settings.notificationImagePath.value = picked;
+                    }
+                  },
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.notifications_active),
+                title: const Text('Send test notification'),
+                subtitle: const Text('Only while notifications are on'),
+                onTap: () async {
+                  if (!settings.notificationsEnabled.value) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Turn notifications on first.'),
+                      ),
+                    );
+                    return;
+                  }
+                  final plugin = await NotificationHandler.of(
+                    context,
+                  ).notifications;
+                  await TaskNotificationService(plugin).showNow(
+                    id: 700000001,
+                    title: 'FluffyHoof',
+                    body: 'Test notification',
+                    globalEnabled: true,
+                    identity: settings.identity.value,
+                    style: settings.notificationLarge.value
+                        ? NotificationStyle.large
+                        : NotificationStyle.small,
+                    soundPath: settings.notificationSoundPath.value,
+                    imagePath: settings.notificationImagePath.value,
+                  );
+                },
+              ),
+              const Divider(),
+              const SectionHeader(
+                indent: SectionHeader.listTileIndent,
+                title: 'Dev Tools',
+              ),
+              DevToolsSettings(settings: settings),
               ValueListenableBuilder<bool>(
                 valueListenable: settings.showDev,
                 builder: (context, value, child) {
@@ -458,6 +592,108 @@ class SettingsPage extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Task 13: enable/disable and reorder the drawer modes.
+///
+/// Every mode starts enabled. A disabled mode disappears from
+/// the drawer switcher; disabling the current mode falls back
+/// to the first enabled one, and the last enabled mode cannot
+/// be turned off (its switch is disabled), so the drawer always
+/// has a mode to show. Rows reorder by dragging the handle,
+/// the same interaction as the Journal blocks
+/// ([ReorderableListView] + [ReorderableDragStartListener] with
+/// [Icons.drag_handle]); order and enabled set persist in
+/// [Settings]. The global viewers are not modes: they stay
+/// always available and their switch is locked on.
+class DrawerModesSettings extends StatelessWidget {
+  const DrawerModesSettings({super.key, required this.settings});
+
+  final Settings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        settings.drawerMode,
+        settings.disabledDrawerModes,
+        settings.drawerModeOrder,
+      ]),
+      builder: (context, child) {
+        final List<DrawerMode> ordered = settings.orderedDrawerModes;
+        final bool onlyOneEnabled = settings.enabledDrawerModes.length <= 1;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Drag to reorder the modes in the drawer. '
+                  'Turned-off modes are hidden there.',
+                ),
+              ),
+            ),
+            ReorderableListView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              buildDefaultDragHandles: false,
+              itemCount: ordered.length,
+              onReorderItem: settings.reorderDrawerModes,
+              itemBuilder: (context, index) {
+                final DrawerMode mode = ordered[index];
+                final bool enabled = settings.isDrawerModeEnabled(mode);
+                final bool current = settings.drawerMode.value == mode;
+                final bool locked = enabled && onlyOneEnabled;
+                return ListTile(
+                  key: ValueKey('drawer-mode-${mode.name}'),
+                  leading: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ReorderableDragStartListener(
+                        index: index,
+                        child: const Padding(
+                          padding: EdgeInsets.only(right: 8),
+                          child: Icon(Icons.drag_handle),
+                        ),
+                      ),
+                      Icon(enabled ? mode.icon : mode.outlinedIcon),
+                    ],
+                  ),
+                  title: Text(mode.label),
+                  subtitle: Text(
+                    locked
+                        ? 'At least one mode must stay enabled'
+                        : current
+                        ? 'Current mode'
+                        : enabled
+                        ? 'Shown in the drawer'
+                        : 'Hidden from the drawer',
+                  ),
+                  trailing: Switch(
+                    value: enabled,
+                    onChanged: locked
+                        ? null
+                        : (value) => settings.setDrawerModeEnabled(mode, value),
+                  ),
+                );
+              },
+            ),
+            const ListTile(
+              leading: Icon(Icons.visibility_outlined),
+              title: Text('Global viewers'),
+              subtitle: Text(
+                'Image, video and reading viewers are always '
+                'available and cannot be turned off',
+              ),
+              trailing: Switch(value: true, onChanged: null),
+            ),
+          ],
+        );
+      },
     );
   }
 }

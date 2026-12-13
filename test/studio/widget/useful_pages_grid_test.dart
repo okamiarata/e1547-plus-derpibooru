@@ -240,7 +240,9 @@ void main() {
 
     // Tap the filter chip, not the card's category label — both
     // say "Furry".
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Furry'));
+    await tester.tap(
+      find.text('Furry').first,
+    ); // segmented filter, before the cards
     await tester.pumpAndSettle();
 
     expect(find.text('WikiFur'), findsOneWidget);

@@ -7,7 +7,6 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
-import 'package:e1547/task/task.dart';
 import 'package:e1547/topic/topic.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:e1547/upload/upload.dart';
@@ -41,15 +40,17 @@ bool _visibleInCharacters(BuildContext context) =>
 bool _visibleInFeeds(BuildContext context) =>
     _drawerMode(context) == DrawerMode.feeds;
 
-/// The Timeline is per-mode: viewer keeps its followed posts,
-/// creator shows the studio activity history with due task
-/// reminders (dedicated build 4), and in feeds mode its place
-/// is taken by New Submissions (dedicated build 3, Part 3), so
-/// it is hidden there — and in characters mode, which has no
-/// follows at all.
-bool _visibleInViewerOrCreator(BuildContext context) {
+/// The Timeline is per-mode (task 12): viewer keeps its
+/// followed posts, creator shows the studio activity history
+/// with due task reminders (dedicated build 4), characters
+/// shows the Characters/Stories change log, and feeds has its
+/// own Timeline entry below New Submissions
+/// (`/feeds/timeline`, every source's subscriptions as text).
+bool _visibleInViewerCreatorOrCharacters(BuildContext context) {
   final DrawerMode mode = _drawerMode(context);
-  return mode == DrawerMode.viewer || mode == DrawerMode.creator;
+  return mode == DrawerMode.viewer ||
+      mode == DrawerMode.creator ||
+      mode == DrawerMode.characters;
 }
 
 final List<RouterDrawerDestination> rootDestintations = [
@@ -215,25 +216,49 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/timeline',
     name: 'Timeline',
     icon: const Icon(Icons.feed),
-    builder: (context) => _drawerMode(context) == DrawerMode.creator
-        ? const CreatorTimelinePage()
-        : const FollowsTimelinePage(),
+    builder: (context) => switch (_drawerMode(context)) {
+      DrawerMode.creator => const CreatorTimelinePage(),
+      DrawerMode.characters => const CharactersTimelinePage(),
+      _ => const FollowsTimelinePage(),
+    },
     unique: true,
     group: _drawerFollowsGroup,
-    visible: _visibleInViewerOrCreator,
+    visible: _visibleInViewerCreatorOrCharacters,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/gallery/new-submissions',
+    name: 'New Submissions',
+    icon: const Icon(Icons.fiber_new),
+    // Gallery New Submissions (task 12): the active source's
+    // subscribed tags only — the Feeds one below aggregates
+    // every source. Same page, narrowed scope.
+    builder: (context) => const NewSubmissionsPage(activeSourceOnly: true),
+    unique: true,
+    group: _drawerFollowsGroup,
+    visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
     path: '/new-submissions',
     name: 'New Submissions',
     icon: const Icon(Icons.fiber_new),
-    // The feeds-mode Timeline (dedicated build 3, Part 3):
-    // the same destination renamed, showing the new images of
-    // all subscribed tags on all gallery sources instead of the
-    // active source's followed posts. A separate route — not a
-    // rename of /timeline — because the drawer name is static:
-    // the viewer/creator Timeline keeps its name and page.
-    // It sits in the follows group, in the Timeline's place.
+    // Feeds New Submissions (dedicated build 3, Part 3): the
+    // new images of all subscribed tags on all gallery
+    // sources, in a grid. The Gallery variant above narrows
+    // to the active source only (task 12).
     builder: (context) => const NewSubmissionsPage(),
+    unique: true,
+    group: _drawerFollowsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/timeline',
+    name: 'Timeline',
+    icon: const Icon(Icons.feed),
+    // Feeds Timeline (task 12), below New Submissions: every
+    // source's subscriptions as a text stream (text posts
+    // included), source icon + name in dark gray above each
+    // post, Manage Subscriptions on top.
+    builder: (context) => const FeedsTimelinePage(),
     unique: true,
     group: _drawerFollowsGroup,
     visible: _visibleInFeeds,
@@ -265,8 +290,8 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'Random Fursuit',
     icon: const Icon(Icons.shuffle),
     // Plan B for the discarded Fursuit Database: the FurryAPI
-    // random photo lives in Feeds, below New Submissions (and
-    // below the Feeds Timeline when task 12 adds it).
+    // random photo lives in Feeds, below New Submissions and
+    // the Feeds Timeline (task 12).
     builder: (context) => const RandomImagePage(),
     unique: true,
     group: _drawerFollowsGroup,
@@ -405,6 +430,16 @@ final List<RouterDrawerDestination> rootDestintations = [
     group: _drawerCreatorGroup,
     visible: _visibleInCreator,
   ),
+  // Task 7: commission platforms as manual/link entries over
+  // the existing Requests works (no platform automation).
+  NamedRouterDrawerDestination(
+    path: '/commission-platforms',
+    name: 'Commission platforms',
+    icon: const Icon(Icons.storefront_outlined),
+    builder: (context) => const CommissionPlatformsPage(),
+    group: _drawerCreatorGroup,
+    visible: _visibleInCreator,
+  ),
   NamedRouterDrawerDestination(
     path: '/projects',
     name: 'Projects',
@@ -473,6 +508,22 @@ final List<RouterDrawerDestination> rootDestintations = [
     // categories shared by all modes.
     visible: _visibleInCreator,
     builder: (context) => const MaterialsPage(),
+    group: _drawerCreatorGroup,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/shop-lists',
+    name: 'Shop Lists',
+    icon: const Icon(Icons.shopping_cart_outlined),
+    visible: _visibleInCreator,
+    builder: (context) => const ShopListsPage(),
+    group: _drawerCreatorGroup,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/services',
+    name: 'Services / Subscriptions',
+    icon: const Icon(Icons.subscriptions_outlined),
+    visible: _visibleInCreator,
+    builder: (context) => const ServicesPage(),
     group: _drawerCreatorGroup,
   ),
   // Characters section replaced by one section per type
@@ -747,28 +798,34 @@ final List<RouterDrawerDestination> rootDestintations = [
     builder: (context) => const JournalPage(),
     group: _drawerSettingsGroup,
   ),
+  NamedRouterDrawerDestination(
+    path: '/wishlist',
+    name: 'Wishlist',
+    icon: const Icon(Icons.favorite_border),
+    builder: (context) => const WishlistPage(),
+    group: _drawerSettingsGroup,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/downloads',
+    name: 'Downloads',
+    icon: const Icon(Icons.download_outlined),
+    builder: (context) => const DownloadsPage(),
+    group: _drawerSettingsGroup,
+  ),
   RouterDrawerDestination(
     path: '/blacklist',
     builder: (context) => const DenyListPage(),
   ),
   NamedRouterDrawerDestination(
     path: '/tasks',
-    name: 'Tasks',
+    name: 'Tasks / Events',
     icon: const Icon(Icons.task_alt),
-    // In creator mode this is the to-do list with a calendar; in
-    // characters mode it is the creation tasks + campaign
-    // bitácora (CharacterTasksPage); in the other modes it stays
-    // the download-jobs queue (see PHILOMENA.md round 18). The
-    // entry itself never moves — the bottom block is shared by
-    // all modes.
-    builder: (context) => switch (_drawerMode(context)) {
-      DrawerMode.creator => const StudioTasksPage(),
-      DrawerMode.characters => const CharacterTasksPage(),
-      _ => const TasksPage(),
-    },
-    enabled: (context) =>
-        _nonRecursive<TasksPage>(context) &&
-        _nonRecursive<CharacterTasksPage>(context),
+    // Task 11: one global Tasks / Events (to-do + calendar) in
+    // every mode, replacing the per-mode Tasks pages. Character
+    // tasks and the download-jobs queue stay reachable from its
+    // app-bar menu, so nothing is orphaned.
+    builder: (context) => const StudioTasksPage(),
+    enabled: _nonRecursive<StudioTasksPage>,
     group: _drawerSettingsGroup,
   ),
   NamedRouterDrawerDestination(
@@ -779,6 +836,15 @@ final List<RouterDrawerDestination> rootDestintations = [
     // every mode, just above Settings and About — the bottom
     // block is shared by all modes, like Tasks.
     builder: (context) => const UsefulPagesPage(),
+    group: _drawerSettingsGroup,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/resources',
+    name: 'Resources',
+    icon: const Icon(Icons.inventory_2),
+    // Task 6 (§175): the apps/games/downloads/extensions/mods
+    // catalogue, next to Useful Pages in every mode.
+    builder: (context) => const ResourcesPage(),
     group: _drawerSettingsGroup,
   ),
   NamedRouterDrawerDestination(
@@ -805,6 +871,34 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'About',
     icon: const DrawerUpdateIcon(),
     builder: (context) => const AboutPage(),
+    group: _drawerSettingsGroup,
+  ),
+  // Task 8: the guide, in every mode, above Reminds and
+  // Notifications (which close the menu). Pushed, not unique,
+  // so the back arrow returns to where the user was.
+  NamedRouterDrawerDestination(
+    path: '/how-to-use',
+    name: 'How to use?',
+    icon: const Icon(Icons.help_outline),
+    builder: (context) => const HowToUsePage(),
+    enabled: _nonRecursive<HowToUsePage>,
+    group: _drawerSettingsGroup,
+  ),
+  // Task 11: Reminds and Notifications close the menu, in
+  // every mode. Reminds = this week by closeness; Notifications
+  // = centre with log, novedades, update and Notify me.
+  NamedRouterDrawerDestination(
+    path: '/reminds',
+    name: 'Reminds',
+    icon: const Icon(Icons.alarm),
+    builder: (context) => const RemindsPage(),
+    group: _drawerSettingsGroup,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/notifications',
+    name: 'Notifications',
+    icon: const Icon(Icons.notifications),
+    builder: (context) => const NotificationsCenterPage(),
     group: _drawerSettingsGroup,
   ),
 ];

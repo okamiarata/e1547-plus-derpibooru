@@ -166,3 +166,67 @@ class LoginStep extends StatelessWidget {
     );
   }
 }
+
+/// Task 9: the one initial configuration, right after the
+/// welcome — interface language, NSFW on/off and AI
+/// sources/tags on/off. The controls are the shared
+/// [InitialSetupSettings] Settings shows later, writing the
+/// same values live, so Skip (which leaves no source
+/// selected, never a default e926) still keeps the choices
+/// made here and they stay changeable in Settings.
+class InitialSetupStep extends StatelessWidget {
+  const InitialSetupStep({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final Settings settings = context.watch<Settings>();
+    return ValueListenableBuilder<String>(
+      valueListenable: settings.interfaceLanguage,
+      builder: (context, language, child) {
+        final bool es = settings.normalizedInterfaceLanguage == 'es';
+        String t(String en, String esText) => es ? esText : en;
+        return Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  t('Initial setup', 'Configuración inicial'),
+                  style: Theme.of(context).textTheme.headlineSmall,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  t(
+                    'Choose your language and what content '
+                        'shows. You can change all of this '
+                        'later in Settings.',
+                    'Elige tu idioma y qué contenido se '
+                        'muestra. Todo esto se puede cambiar '
+                        'después en Settings.',
+                  ),
+                  style: Theme.of(context).textTheme.bodyLarge,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 24),
+                InitialSetupSettings(settings: settings),
+                const SizedBox(height: 16),
+                Text(
+                  t(
+                    'Skip leaves no source selected until '
+                        'you add one.',
+                    'Skip deja ninguna fuente seleccionada '
+                        'hasta que añadas una.',
+                  ),
+                  style: Theme.of(context).textTheme.bodyMedium,
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

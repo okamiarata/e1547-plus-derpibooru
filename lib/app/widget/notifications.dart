@@ -100,6 +100,12 @@ class NotificationHandlerState extends State<NotificationHandler> {
           );
         }
         break;
+      case 'task':
+        resetNavigatorTo(navigator, '/tasks');
+        break;
+      case 'center':
+        resetNavigatorTo(navigator, '/notifications');
+        break;
       default:
         logger.warn('Unknown notification type {type}', {
           'type': notification.type,

@@ -58,3 +58,7 @@ export 'wiki_reader.dart';
 export 'wiki_tags.dart';
 export 'works.dart';
 export 'kink_compatibility.dart';
+export 'task5.dart';
+export 'task6.dart';
+export 'task11.dart';
+export 'task7.dart';

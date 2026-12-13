@@ -292,6 +292,20 @@ class GlobalContentSwitches extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Settings settings = context.watch<Settings>();
+    // Rebuild when the language changes in the initial setup
+    // step itself, not only on the next navigation.
+    return ValueListenableBuilder<String>(
+      valueListenable: settings.interfaceLanguage,
+      builder: (context, language, child) => _build(context, settings),
+    );
+  }
+
+  Widget _build(BuildContext context, Settings settings) {
+    // Task 9: these switches are part of the initial setup,
+    // so their strings follow the chosen interface language
+    // (task 14) like the language and Dev Tools strings.
+    final bool es = settings.normalizedInterfaceLanguage == 'es';
+    String t(String en, String esText) => es ? esText : en;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -300,7 +314,14 @@ class GlobalContentSwitches extends StatelessWidget {
           builder: (context, hide, _) => SwitchListTile(
             secondary: const Icon(Icons.explicit),
             title: const Text('NSFW'),
-            subtitle: const Text('Show adult content'),
+            subtitle: Text(
+              hide
+                  ? t(
+                      'Adult content hidden everywhere',
+                      'Contenido adulto oculto en todas partes',
+                    )
+                  : t('Show adult content', 'Mostrar contenido adulto'),
+            ),
             value: !hide,
             onChanged: (value) => settings.hideNsfwPublished.value = !value,
           ),
@@ -321,8 +342,24 @@ class GlobalContentSwitches extends StatelessWidget {
             valueListenable: settings.aiEnabled,
             builder: (context, enabled, _) => SwitchListTile(
               secondary: const Icon(Icons.smart_toy),
-              title: const Text('AI sources and tags'),
-              subtitle: const Text('Allow AI sources and AI-tagged content'),
+              title: Text(t('AI sources and tags', 'Fuentes y tags IA')),
+              subtitle: Text(
+                enabled
+                    ? t(
+                        'Allow AI sources (blep.art, Tantabus) '
+                            'and AI-tagged content',
+                        'Permitir fuentes IA (blep.art, '
+                            'Tantabus) y contenido con tags IA',
+                      )
+                    : t(
+                        'AI sources hidden; AI tags blocked '
+                            'in DeviantArt, Bluesky and other '
+                            'sources',
+                        'Fuentes IA ocultas; tags IA '
+                            'bloqueados en DeviantArt, Bluesky '
+                            'y demás fuentes',
+                      ),
+              ),
               value: enabled,
               onChanged: (value) => settings.aiEnabled.value = value,
             ),

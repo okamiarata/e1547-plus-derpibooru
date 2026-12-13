@@ -1,10 +1,21 @@
+import 'package:e1547/app/app.dart';
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/studio_repository.dart';
+import 'package:e1547/studio/data/task5.dart';
+import 'package:e1547/studio/widget/task5.dart';
 import 'package:e1547/task/task.dart';
 import 'package:flutter/material.dart';
 
 /// Enqueues download tasks for [items]. The floating task bubble surfaces
 /// progress; this call returns as soon as the tasks are persisted.
+///
+/// Task 10: each post also fills Downloads with its full info
+/// (tags, uploader, rating, sources…) at queue time; the task
+/// controller confirms the row with the file's real location
+/// when the download lands on the phone. A Ver notice opens
+/// Downloads on the exact item.
 Future<void> postDownloadingNotification(
   BuildContext context,
   Set<Post> items,
@@ -24,6 +35,64 @@ Future<void> postDownloadingNotification(
       ),
     ),
   );
+  if (!context.mounted) return;
+  try {
+    final String host = context.read<IdentityClient>().identity.host;
+    final StudioRepository repo = StudioRepository(
+      database: context.read<AppStorage>().sqlite,
+    );
+    int? lastId;
+    for (final Post post in items) {
+      lastId = await repo.recordDownload(
+        StudioDownload(
+          category: DownloadCategory.posts,
+          title: post.downloadFileName,
+          source: host,
+          url: post.file ?? '',
+          filePath: post.downloadFileName,
+          metadata: {
+            'status': 'queued',
+            'post_id': post.id,
+            'post_url': 'https://$host/posts/${post.id}',
+            'file_name': post.downloadFileName,
+            if (post.preview != null) 'image_url': post.preview,
+            if (post.sample != null) 'sample_url': post.sample,
+            'ext': post.ext,
+            'width': post.width,
+            'height': post.height,
+            'size': post.size,
+            'rating': post.rating.name,
+            'score': post.score,
+            'fav_count': post.favCount,
+            'uploader': post.uploaderName,
+            'uploader_id': post.uploaderId,
+            'created_at': post.createdAt.toIso8601String(),
+            if (post.description.isNotEmpty) 'description': post.description,
+            'sources': post.sources,
+            'tags': {
+              for (final e in post.tags.entries) e.key: e.value.join(', '),
+            },
+            if (post.pools != null) 'pools': post.pools,
+          },
+          nsfw: post.rating != Rating.s,
+        ),
+      );
+    }
+    if (context.mounted) {
+      showDownloadRecordedSnackBar(
+        context,
+        message: items.length == 1
+            ? 'Downloading ${items.single.downloadFileName}'
+            : 'Downloading ${items.length} posts',
+        category: DownloadCategory.posts,
+        downloadId: lastId,
+      );
+    }
+  } on Object catch (_) {
+    // No identity/storage in this tree (tests): the download
+    // itself is queued; the controller still records a basic
+    // row when the file lands.
+  }
 }
 
 /// Enqueues favorite or unfavorite tasks for [items], skipping ones already in

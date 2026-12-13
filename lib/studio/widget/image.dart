@@ -50,6 +50,10 @@ class CharacterImageView extends StatelessWidget {
             height: height,
             width: width,
             fit: fit,
+            // Task 14: a sized thumbnail decodes at its
+            // display size, never at full resolution.
+            cacheWidth: _decodeSize(context, width),
+            cacheHeight: _decodeSize(context, height),
           );
           if (!interactive) return view;
           return InkWell(
@@ -69,6 +73,8 @@ class CharacterImageView extends StatelessWidget {
       height: height,
       width: width,
       fit: fit,
+      memCacheWidth: _decodeSize(context, width),
+      memCacheHeight: _decodeSize(context, height),
       placeholder: (context, url) => _placeholder(context),
       errorWidget: (context, url, error) => _placeholder(context),
     );
@@ -79,6 +85,13 @@ class CharacterImageView extends StatelessWidget {
       child: view,
     );
   }
+
+  /// Decode bound for a sized thumbnail: display size ×
+  /// device pixel ratio, or null (full decode) when no size
+  /// was given, as in the detail header.
+  int? _decodeSize(BuildContext context, double? size) => size == null
+      ? null
+      : (size * MediaQuery.devicePixelRatioOf(context)).ceil();
 
   Widget _placeholder(BuildContext context) => Container(
     height: height,
@@ -136,7 +149,15 @@ class CharacterAvatar extends StatelessWidget {
         builder: (context, snapshot) {
           final File? file = snapshot.data;
           if (file == null) return _initials(context);
-          return _circle(context, Image.file(file, fit: BoxFit.cover));
+          return _circle(
+            context,
+            Image.file(
+              file,
+              fit: BoxFit.cover,
+              cacheWidth: _avatarDecodeSize(context),
+              cacheHeight: _avatarDecodeSize(context),
+            ),
+          );
         },
       );
     }
@@ -146,12 +167,18 @@ class CharacterAvatar extends StatelessWidget {
         imageUrl: image.path,
         httpHeaders: mediaHttpHeaders(image.path),
         fit: BoxFit.cover,
+        // Task 14: an avatar decodes at avatar size.
+        memCacheWidth: _avatarDecodeSize(context),
+        memCacheHeight: _avatarDecodeSize(context),
         cacheManager: context.read<BaseCacheManager>(),
         placeholder: (context, url) => _initials(context),
         errorWidget: (context, url, error) => _initials(context),
       ),
     );
   }
+
+  int _avatarDecodeSize(BuildContext context) =>
+      (radius * 2 * MediaQuery.devicePixelRatioOf(context)).ceil();
 
   Widget _circle(BuildContext context, Widget child) => Container(
     decoration: const BoxDecoration(shape: BoxShape.circle),

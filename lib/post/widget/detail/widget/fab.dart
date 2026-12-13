@@ -11,6 +11,7 @@ import 'package:e1547/studio/data/studio_repository.dart';
 import 'package:e1547/studio/widget/creator_comics.dart';
 import 'package:e1547/studio/widget/custom_category.dart';
 import 'package:e1547/studio/widget/section_folders.dart';
+import 'package:e1547/studio/widget/task5.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -199,6 +200,20 @@ class PostDetailQuickSave extends StatelessWidget {
           icon: Icons.auto_stories,
         ),
       const PopupMenuDivider(),
+      _menuItem(
+        value: () => showAddToWishlistServices(
+          context,
+          name: title,
+          provider: host,
+          link: url,
+          imageUrl: post.sample ?? post.preview ?? post.file ?? '',
+          nsfw: post.rating.name == 'e',
+          sourceHost: host,
+          sourcePostId: post.id,
+        ),
+        title: 'Add to Wishlist/Services',
+        icon: Icons.favorite_border,
+      ),
       _menuItem(
         value: () => _copyUrl(context, url),
         title: 'Copy link',

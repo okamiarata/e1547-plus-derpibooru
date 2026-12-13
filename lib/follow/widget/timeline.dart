@@ -217,13 +217,44 @@ class FurAffinityWatchedTimeline extends StatelessWidget {
 /// subscriptions with add/remove and the per-tag add-to-feed
 /// toggle. A toggle change refreshes this page through
 /// [TagSubscriptionRepository.version].
+///
+/// Task 12 modes of this same page (no duplicate fetch logic):
+/// [activeSourceOnly] is the Gallery-mode New Submissions —
+/// the active source's subscriptions only, same grid.
+/// [timeline] is the Feeds Timeline below New Submissions —
+/// every source's subscriptions as a text stream
+/// ([PostFeedTile], text posts included) instead of the grid,
+/// each item headed by its source icon + name in dark gray,
+/// with the same Manage Subscriptions button. The only
+/// difference between the Gallery and Feeds variants is the
+/// source scope (and grid vs text stream).
 class NewSubmissionsPage extends StatefulWidget {
-  const NewSubmissionsPage({super.key, this.source});
+  const NewSubmissionsPage({
+    super.key,
+    this.source,
+    this.activeSourceOnly = false,
+    this.timeline = false,
+    this.activeIdentityId,
+  });
 
   /// Test seam: the source answering instead of the live post
   /// clients. Production passes nothing and the page builds a
   /// real one from the stored identities.
   final NewSubmissionsSource? source;
+
+  /// Gallery mode (task 12): only the active source's
+  /// subscribed tags, instead of every source's.
+  final bool activeSourceOnly;
+
+  /// Feeds Timeline mode (task 12): text stream of every
+  /// source's subscriptions instead of the image grid.
+  final bool timeline;
+
+  /// The active identity for [activeSourceOnly]; production
+  /// reads it from the active client, tests pass it directly.
+  final int? activeIdentityId;
+
+  String get title => timeline ? 'Timeline' : 'New Submissions';
 
   @override
   State<NewSubmissionsPage> createState() => _NewSubmissionsPageState();
@@ -256,6 +287,14 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
       return null;
     }
   }
+
+  /// The identity [NewSubmissionsPage.activeSourceOnly]
+  /// narrows to, or null in the all-sources modes (and when
+  /// no client is provided — then nothing can be shown).
+  int? get _onlyIdentityId => !widget.activeSourceOnly
+      ? null
+      : widget.activeIdentityId ??
+            _NewSubmissionsPageState._maybeClient(context)?.identity.id;
 
   List<SourcedPost> _posts = [];
 
@@ -295,13 +334,17 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
       _page = 0;
     });
     try {
-      final bool hasSubscriptions = (await _tagRepository.all()).isNotEmpty;
+      final int? onlyIdentityId = _onlyIdentityId;
+      final bool hasSubscriptions = (await _tagRepository.all()).any(
+        (s) => onlyIdentityId == null || s.identityId == onlyIdentityId,
+      );
       if (mounted) setState(() => _hasSubscriptions = hasSubscriptions);
       // §153: paint each source as it lands; a hung source
       // times out into its error card instead of holding the
       // spinner over everything.
       final NewSubmissionsLoad load = await _source.fetchPage(
         1,
+        onlyIdentityId: onlyIdentityId,
         onPartial: (partial) {
           if (!mounted) return;
           setState(() {
@@ -333,7 +376,10 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
     setState(() => _loadingMore = true);
     final NewSubmissionsLoad load;
     try {
-      load = await _source.fetchPage(_page + 1);
+      load = await _source.fetchPage(
+        _page + 1,
+        onlyIdentityId: _onlyIdentityId,
+      );
     } on Object catch (error) {
       if (mounted) {
         setState(() {
@@ -373,7 +419,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
     final Client? client = _maybeClient(context);
     final Widget page = RouterDrawerEntry<NewSubmissionsPage>(
       child: AdaptiveScaffold(
-        appBar: const DefaultAppBar(title: Text('New Submissions')),
+        appBar: DefaultAppBar(title: Text(widget.title)),
         drawer: const RouterDrawer(),
         body: _body(context),
       ),
@@ -399,9 +445,21 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
           // is the active source's, applied to every source's
           // posts (a denied tag means the same everywhere).
           final PostFilter? filter = context.watch<PostFilter?>();
-          final List<SourcedPost> visible = filter == null
+          final List<SourcedPost> allowed = filter == null
               ? _posts
               : _posts.where((item) => filter.allows(item.post)).toList();
+          // Timeline: text-only posts only from the text
+          // sources (Bluesky/Reddit/Telegram/Twitter) — a
+          // writing post from an image source stays in its
+          // reading sections, not as a blank stream item.
+          final List<SourcedPost> visible = widget.timeline
+              ? allowed
+                    .where(
+                      (item) =>
+                          feedsTimelineShowsPost(item.post, item.identity.host),
+                    )
+                    .toList()
+              : allowed;
           return PullToRefresh(
             onRefresh: _refresh,
             child: CustomScrollView(
@@ -428,16 +486,32 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                 if (!_hasSubscriptions)
                   SliverToBoxAdapter(child: _emptySubscriptions(context))
                 else if (visible.isEmpty && _errors.isEmpty)
-                  const SliverToBoxAdapter(
+                  SliverToBoxAdapter(
                     child: Card(
                       child: ListTile(
-                        leading: Icon(Icons.inbox),
-                        title: Text('No new submissions'),
+                        leading: const Icon(Icons.inbox),
+                        title: Text(
+                          widget.timeline
+                              ? 'No timeline posts'
+                              : 'No new submissions',
+                        ),
                         subtitle: Text(
-                          'None of your subscribed tags has new images '
-                          'yet.',
+                          widget.timeline
+                              ? 'None of your subscribed tags has new '
+                                    'posts yet.'
+                              : 'None of your subscribed tags has new '
+                                    'images yet.',
                         ),
                       ),
+                    ),
+                  )
+                else if (widget.timeline)
+                  SliverPadding(
+                    padding: defaultActionListPadding,
+                    sliver: SliverList.builder(
+                      itemCount: visible.length,
+                      itemBuilder: (context, index) =>
+                          _FeedsTimelineTile(item: visible[index]),
                     ),
                   )
                 else
@@ -524,10 +598,16 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Subscribe to a tag on any of your gallery sources '
-              '— Derpibooru, e621, FurAffinity and the rest — and '
-              'its new images will show up here.',
+            Text(
+              widget.activeSourceOnly
+                  ? 'Subscribe to a tag on this source and its '
+                        'new images will show up here. Other '
+                        'sources\' subscriptions live in the '
+                        'Feeds New Submissions.'
+                  : 'Subscribe to a tag on any of your gallery '
+                        'sources — Derpibooru, e621, FurAffinity '
+                        'and the rest — and its new posts will '
+                        'show up here.',
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
@@ -591,6 +671,100 @@ class _NewSubmissionTile extends StatelessWidget {
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// The Feeds Timeline (task 12): [NewSubmissionsPage] in
+/// timeline mode — below New Submissions in the Feeds drawer,
+/// every source's subscriptions as a text stream with the
+/// source icon + name in dark gray above each post and the
+/// Manage Subscriptions button on top.
+class FeedsTimelinePage extends NewSubmissionsPage {
+  const FeedsTimelinePage({super.key, super.source}) : super(timeline: true);
+}
+
+/// Whether [post] from [host] belongs in the Feeds Timeline:
+/// posts with an image always do; text-only posts only from
+/// the text sources — Bluesky, Reddit, Telegram and Twitter
+/// (Threads replies ride as comments inside those posts, see
+/// [PostFeedTile]). A writing post from an image source has
+/// its own reading sections and must not appear as a blank
+/// stream item here.
+bool feedsTimelineShowsPost(Post post, String host) {
+  final bool hasImage =
+      post.file != null ||
+      (post.sample?.isNotEmpty ?? false) ||
+      (post.preview?.isNotEmpty ?? false);
+  if (hasImage) return true;
+  final String name = host.toLowerCase();
+  return isBlueskyHost(host) ||
+      isTwitterHost(host) ||
+      isRedditHost(host) ||
+      name.contains('telegram') ||
+      name.contains('t.me');
+}
+
+/// One Feeds Timeline item: the source header (favicon in
+/// full color, source name in dark gray — same header as the
+/// New Submissions grid cell) above the shared feed tile, so
+/// text posts show their text and image posts their image +
+/// description. The tile runs under the post's own source
+/// client, never the active one: detail, comments (Threads),
+/// votes and favorites belong to that source.
+class _FeedsTimelineTile extends StatelessWidget {
+  const _FeedsTimelineTile({required this.item});
+
+  final SourcedPost item;
+
+  @override
+  Widget build(BuildContext context) {
+    final Client? client = clientForIdentity(context, item.identity);
+    final Widget tile = client == null
+        ? Card(
+            child: ListTile(
+              leading: const Icon(Icons.article_outlined),
+              title: Text(
+                item.post.description.trim().isEmpty
+                    ? 'Post ${item.post.id}'
+                    : item.post.description.trim(),
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          )
+        : Provider<Client>.value(
+            value: client,
+            child: ImageCacheSizeProvider(
+              size: 800,
+              child: PostFeedTile(post: item.post),
+            ),
+          );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          child: Row(
+            children: [
+              SiteFavicon(url: item.identity.host, size: 18),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Dimmed(
+                  opacity: 0.6,
+                  child: Text(
+                    linkToDisplay(item.identity.host),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        tile,
       ],
     );
   }

@@ -29,17 +29,24 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
 
   late Future<List<UsefulPage>> _pagesFuture = _repository.all();
 
-  UsefulPageCategory? _filter;
+  /// Effective-category filter (§175): built-in labels and the
+  /// user's own categories share one filter row.
+  String? _filter;
+  final TextEditingController _search = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     UsefulPagesRepository.version.addListener(_refresh);
+    // List imports write through Task6Repository.
+    Task6Repository.version.addListener(_refresh);
   }
 
   @override
   void dispose() {
     UsefulPagesRepository.version.removeListener(_refresh);
+    Task6Repository.version.removeListener(_refresh);
+    _search.dispose();
     super.dispose();
   }
 
@@ -62,6 +69,11 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
         child: DefaultAppBar(
           title: const Text('Useful Pages'),
           actions: [
+            IconButton(
+              icon: const Icon(Icons.playlist_add),
+              tooltip: 'Import list',
+              onPressed: _importList,
+            ),
             IconButton(
               icon: const Icon(Icons.add),
               tooltip: 'Add a page',
@@ -91,13 +103,17 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
               if (pages.isEmpty) {
                 return _emptyState();
               }
-              final List<UsefulPage> visible = _filter == null
-                  ? pages
-                  : pages.where((page) => page.category == _filter).toList();
-              final List<UsefulPageCategory> present = pages
-                  .map((page) => page.category)
-                  .toSet()
+              final List<UsefulPage> visible = pages
+                  .where(
+                    (page) =>
+                        (_filter == null ||
+                            page.effectiveCategory == _filter) &&
+                        page.matches(_search.text),
+                  )
                   .toList();
+              final List<String> present =
+                  pages.map((page) => page.effectiveCategory).toSet().toList()
+                    ..sort();
               // A grid, not a list: one card per page, in the
               // gallery style (like the Custom Templates mosaic).
               return Padding(
@@ -107,18 +123,27 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    TextField(
+                      controller: _search,
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        labelText: 'Search useful sites',
+                        hintText: 'Title, category, tag…',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                    const SizedBox(height: 8),
                     if (present.length > 1) ...[
-                      CategorySegmentedButton<UsefulPageCategory?>(
+                      CategorySegmentedButton<String?>(
                         segments: [
                           (value: null, label: 'All', icon: Icons.select_all),
-                          for (final UsefulPageCategory category
-                              in UsefulPageCategory.values)
-                            if (present.contains(category))
-                              (
-                                value: category,
-                                label: category.label,
-                                icon: Icons.link,
-                              ),
+                          for (final String category in present)
+                            (
+                              value: category,
+                              label: category,
+                              icon: Icons.label,
+                            ),
                         ],
                         selected: _filter,
                         onChanged: (value) => setState(() => _filter = value),
@@ -126,19 +151,21 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                       const SizedBox(height: 8),
                     ],
                     Expanded(
-                      child: GridView.builder(
-                        padding: EdgeInsets.zero,
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 2,
-                              mainAxisSpacing: 8,
-                              crossAxisSpacing: 8,
-                              childAspectRatio: 0.75,
+                      child: visible.isEmpty
+                          ? const Center(child: Text('Nothing matches'))
+                          : GridView.builder(
+                              padding: EdgeInsets.zero,
+                              gridDelegate:
+                                  const SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: 2,
+                                    mainAxisSpacing: 8,
+                                    crossAxisSpacing: 8,
+                                    childAspectRatio: 0.75,
+                                  ),
+                              itemCount: visible.length,
+                              itemBuilder: (context, index) =>
+                                  _pageCard(visible[index]),
                             ),
-                        itemCount: visible.length,
-                        itemBuilder: (context, index) =>
-                            _pageCard(visible[index]),
-                      ),
                     ),
                   ],
                 ),
@@ -247,11 +274,20 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                     ],
                   ),
                   Text(
-                    page.category.label,
+                    page.effectiveCategory,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
+                  if (page.tags.isNotEmpty)
+                    Text(
+                      page.tags.map((t) => '#$t').join(' '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
                   if (page.description.isNotEmpty) ...[
                     const SizedBox(height: 4),
                     Text(
@@ -288,6 +324,29 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
   }
 
   Widget _faviconFallback() => const Icon(Icons.link, size: 48);
+
+  Future<void> _importList() async {
+    await showTask6ImportDialog(
+      context,
+      title: 'Import useful sites',
+      hint:
+          'Paste a JSON list (title/name, url, category, tags, '
+          'description) or one site per line: '
+          'Title | url | category | tags | description. '
+          'Markdown links and bare URLs work too. '
+          'Already-saved URLs are skipped.',
+      onImport: (text) async {
+        final parsed = parseUsefulPagesImport(text);
+        final result = await Task6Repository(
+          database: context.read<AppStorage>().sqlite,
+        ).importUsefulPages(parsed.pages);
+        UsefulPagesRepository.version.value++;
+        return 'Imported ${result.added} site(s); '
+            '${result.skipped + parsed.skipped} skipped '
+            '(duplicates or unreadable).';
+      },
+    );
+  }
 
   Future<void> _deletePage(UsefulPage page) async {
     await _repository.delete(page.id!);
@@ -338,6 +397,11 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
   );
   late final TextEditingController _descriptionController =
       TextEditingController(text: widget.page?.description);
+  late final TextEditingController _customCategoryController =
+      TextEditingController(text: widget.page?.customCategory);
+  late final TextEditingController _tagsController = TextEditingController(
+    text: (widget.page?.tags ?? const []).join(', '),
+  );
   late UsefulPageCategory _category =
       widget.page?.category ?? UsefulPageCategory.other;
   String? _error;
@@ -350,6 +414,8 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
     _titleController.dispose();
     _urlController.dispose();
     _descriptionController.dispose();
+    _customCategoryController.dispose();
+    _tagsController.dispose();
     super.dispose();
   }
 
@@ -374,6 +440,8 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
           url: url,
           category: _category,
           description: _descriptionController.text.trim(),
+          tags: parseTagList(_tagsController.text),
+          customCategory: _customCategoryController.text.trim(),
         ),
       );
       await ContentMarks.instance.setElementNsfw('useful:$newId', _nsfw);
@@ -384,6 +452,8 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
           url: url,
           category: _category,
           description: _descriptionController.text.trim(),
+          tags: parseTagList(_tagsController.text),
+          customCategory: _customCategoryController.text.trim(),
         ),
       );
     }
@@ -402,66 +472,88 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
     final UsefulPage? page = widget.page;
     return AlertDialog(
       title: Text(page == null ? 'Add a page' : 'Edit page'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _titleController,
-            decoration: const InputDecoration(
-              labelText: 'Title',
-              hintText: 'WikiFur',
-              border: OutlineInputBorder(),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _titleController,
+              decoration: const InputDecoration(
+                labelText: 'Title',
+                hintText: 'WikiFur',
+                border: OutlineInputBorder(),
+              ),
+              autofocus: page == null,
             ),
-            autofocus: page == null,
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _urlController,
-            decoration: const InputDecoration(
-              labelText: 'URL',
-              hintText: 'https://en.wikifur.com',
-              border: OutlineInputBorder(),
-            ),
-            keyboardType: TextInputType.url,
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _descriptionController,
-            decoration: const InputDecoration(
-              labelText: 'Description',
-              hintText: 'What this page is',
-              border: OutlineInputBorder(),
-            ),
-            maxLines: 3,
-            textCapitalization: TextCapitalization.sentences,
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<UsefulPageCategory>(
-            initialValue: _category,
-            decoration: const InputDecoration(
-              labelText: 'Category',
-              border: OutlineInputBorder(),
-            ),
-            items: UsefulPageCategory.values
-                .map(
-                  (value) =>
-                      DropdownMenuItem(value: value, child: Text(value.label)),
-                )
-                .toList(),
-            onChanged: (value) {
-              if (value != null) {
-                setState(() => _category = value);
-              }
-            },
-          ),
-          if (_error != null) ...[
             const SizedBox(height: 12),
-            Text(
-              _error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            TextField(
+              controller: _urlController,
+              decoration: const InputDecoration(
+                labelText: 'URL',
+                hintText: 'https://en.wikifur.com',
+                border: OutlineInputBorder(),
+              ),
+              keyboardType: TextInputType.url,
             ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _descriptionController,
+              decoration: const InputDecoration(
+                labelText: 'Description',
+                hintText: 'What this page is',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 3,
+              textCapitalization: TextCapitalization.sentences,
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<UsefulPageCategory>(
+              initialValue: _category,
+              decoration: const InputDecoration(
+                labelText: 'Category',
+                border: OutlineInputBorder(),
+              ),
+              items: UsefulPageCategory.values
+                  .map(
+                    (value) => DropdownMenuItem(
+                      value: value,
+                      child: Text(value.label),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => _category = value);
+                }
+              },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _customCategoryController,
+              decoration: const InputDecoration(
+                labelText: 'Your own category (optional)',
+                hintText: 'Overrides the category above',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _tagsController,
+              decoration: const InputDecoration(
+                labelText: 'Tags',
+                hintText: 'comma, separated',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
       actions: [
         Row(

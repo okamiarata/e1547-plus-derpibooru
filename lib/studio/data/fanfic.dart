@@ -18,6 +18,8 @@ import 'package:e1547/studio/data/flist_groups.dart';
 import 'package:e1547/studio/data/journal_block.dart';
 import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/repository.dart';
+import 'package:e1547/studio/data/studio_repository.dart';
+import 'package:e1547/studio/data/task5.dart';
 import 'package:e1547/studio/data/wiki_article.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
@@ -4523,6 +4525,36 @@ Future<FanficImportResult> importFanfic(
       ),
     );
   }
+  // Task 10: importing/downloading a fanfic (EPUB/PDF book
+  // included) fills Downloads with the full info; the text
+  // itself stays in the story, in the app — only a book file
+  // sits on the phone, shared with the story, so deleting
+  // the download never deletes that file.
+  final bool book = fanfic.source == 'epub' || fanfic.source == 'pdf';
+  await StudioRepository(database: repository.database).recordDownload(
+    StudioDownload(
+      category: DownloadCategory.fanfics,
+      title: fanfic.title,
+      source: fanfic.source,
+      url: book ? '' : fanfic.sourceUrl,
+      filePath: book ? fanfic.sourceUrl : '',
+      metadata: {
+        'local_id': storyId,
+        'dedupe_key': 'story:$storyId',
+        'external_id': fanfic.externalId,
+        if (fanfic.author.isNotEmpty) 'author': fanfic.author,
+        if (fanfic.authorUrl != null) 'author_url': fanfic.authorUrl,
+        if (fanfic.rating.isNotEmpty) 'rating': fanfic.rating,
+        if (fanfic.status.isNotEmpty) 'status': fanfic.status,
+        if (fanfic.synopsis.isNotEmpty) 'synopsis': fanfic.synopsis,
+        if (fanfic.coverUrl != null) 'image_url': fanfic.coverUrl,
+        'word_count': fanfic.wordCount,
+        'chapters': fanfic.chapters.length,
+        'tags': fanfic.tags,
+      },
+      nsfw: fanfic.nsfw,
+    ),
+  );
   return FanficImportResult(
     storyId: storyId,
     addedChapters: fresh.length,

@@ -1408,6 +1408,11 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
               );
             },
           ),
+          const SizedBox(height: 24),
+          AttachmentSection(
+            ownerKind: AttachmentOwner.story,
+            ownerId: '${widget.storyId}',
+          ),
           const SizedBox(height: 16),
         ],
       ),

@@ -1,6 +1,11 @@
+import 'dart:io';
+
 import 'package:e1547/app/app.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
+import 'package:e1547/task/task.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -14,7 +19,8 @@ typedef _DueItem = ({
   StudioTask? task,
 });
 
-/// The creator's Tasks page: a to-do list with a calendar.
+/// Tasks / Events (task 11): one global to-do list + calendar
+/// in every mode.
 ///
 /// Requests and projects appear on their due dates; extra manual
 /// tasks can be added with their own due date and an in-app
@@ -23,10 +29,8 @@ typedef _DueItem = ({
 /// has no timezone setup for scheduled notifications; see
 /// PHILOMENA.md round 18).
 ///
-/// This is NOT the app's download-jobs page (`TasksPage`): in
-/// creator mode the drawer entry shows this page instead (see
-/// `lib/app/data/navigation.dart`); in viewer mode it still shows
-/// the download jobs.
+/// Character tasks and the download-jobs queue (`TasksPage`)
+/// stay reachable from this page's app-bar menu.
 class StudioTasksPage extends StatefulWidget {
   const StudioTasksPage({super.key, this.autoAdd = false});
 
@@ -131,7 +135,41 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
 
   Future<void> _toggleTask(StudioTask task, bool done) async {
     await _repository.setTaskDone(task, done);
+    if (done && task.id != null && mounted) {
+      final plugin = await NotificationHandler.of(context).notifications;
+      await TaskNotificationService(plugin).cancelTask(task.id!);
+    }
     _refresh();
+  }
+
+  Future<void> _importIcs() async {
+    final FilePickerResult? result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['ics'],
+    );
+    final String? path = result?.files.single.path;
+    if (path == null || !mounted) return;
+    try {
+      final List<StudioTask> parsed = parseIcs(await File(path).readAsString());
+      final int added = await _repository.importCalendarTasks(parsed);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            added == 0
+                ? 'Nothing new to import (already imported or empty).'
+                : 'Imported $added task(s)/event(s). '
+                      'Recurring events import their first date only.',
+          ),
+        ),
+      );
+      _refresh();
+    } on Object catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not import calendar: $e')));
+    }
   }
 
   void _previousMonth() => setState(
@@ -145,14 +183,82 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Tasks')),
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(
+          title: const Text('Tasks / Events'),
+          actions: [
+            PopupMenuButton<String>(
+              tooltip: 'More',
+              onSelected: (value) async {
+                switch (value) {
+                  case 'import-ics':
+                    await _importIcs();
+                  case 'export-ics':
+                    final List<StudioTask> tasks = await _repository.allTasks();
+                    if (mounted) {
+                      await Share.asFile(
+                        context,
+                        exportIcs(tasks),
+                        'fluffyhoof-tasks-events.ics',
+                      );
+                    }
+                  case 'character-tasks':
+                    if (mounted) {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (context) => const CharacterTasksPage(),
+                        ),
+                      );
+                    }
+                  case 'download-jobs':
+                    if (mounted) {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (context) => const TasksPage(),
+                        ),
+                      );
+                    }
+                }
+              },
+              itemBuilder: (context) => const [
+                PopupMenuItem(
+                  value: 'import-ics',
+                  child: ListTile(
+                    leading: Icon(Icons.file_upload),
+                    title: Text('Import calendar (.ics)'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'export-ics',
+                  child: ListTile(
+                    leading: Icon(Icons.file_download),
+                    title: Text('Export calendar (.ics)'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'character-tasks',
+                  child: ListTile(
+                    leading: Icon(Icons.pets),
+                    title: Text('Character tasks'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'download-jobs',
+                  child: ListTile(
+                    leading: Icon(Icons.download),
+                    title: Text('Download jobs'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
       drawer: const RouterDrawer(),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openEditor(null, _selectedDay),
-        tooltip: 'Add task',
+        tooltip: 'Add task / event',
         child: const Icon(Icons.add),
       ),
       body: LimitedWidthLayout.builder(
@@ -262,13 +368,13 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                     const SizedBox(height: 16),
                     const Divider(),
                     Text(
-                      'All to-do',
+                      'All tasks & events',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 8),
                     if (tasks.isEmpty)
                       const Text(
-                        'No extra tasks yet — add one with the + button.',
+                        'No tasks or events yet — add one with the + button.',
                       )
                     else
                       for (final StudioTask task in tasks) _taskTile(task),
@@ -462,6 +568,9 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
               'Due ${DateFormatting.named(task.dueDate!)}',
             if (task.reminderAt != null)
               'Reminder ${DateFormatting.named(task.reminderAt!)}',
+            if (task.isEvent) 'Event',
+            if (task.location.isNotEmpty) task.location,
+            if (task.notify) 'Notify me',
             if (task.notes.isNotEmpty) task.notes,
           ].join(' • '),
         ),
@@ -506,6 +615,14 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
 
   late bool _done = widget.task?.done ?? false;
 
+  late StudioTaskKind _kind = widget.task?.kind ?? StudioTaskKind.task;
+
+  late bool _notify = widget.task?.notify ?? false;
+
+  late final TextEditingController _locationController = TextEditingController(
+    text: widget.task?.location ?? '',
+  );
+
   bool _saving = false;
 
   String? _formError;
@@ -514,6 +631,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
   void dispose() {
     _titleController.dispose();
     _notesController.dispose();
+    _locationController.dispose();
     super.dispose();
   }
 
@@ -557,7 +675,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
   Future<void> _save() async {
     final String title = _titleController.text.trim();
     if (title.isEmpty) {
-      setState(() => _formError = 'Give the task a title.');
+      setState(() => _formError = 'Give it a title.');
       return;
     }
     setState(() {
@@ -576,13 +694,47 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
         reminderAt: _reminderAt,
         done: _done,
         workId: _workId,
+        kind: _kind,
+        notify: _notify,
+        location: _locationController.text.trim(),
+        externalUid: widget.task?.externalUid ?? '',
         createdAt: widget.task?.createdAt,
         updatedAt: widget.task?.updatedAt,
       );
-      if (task.id == null) {
-        await _repository.insertTask(task);
-      } else {
-        await _repository.updateTask(task);
+      final int id = task.id ?? await _repository.insertTask(task);
+      if (task.id != null) await _repository.updateTask(task);
+      // Opt-in scheduling: global switch + this item's Notify me.
+      if (mounted) {
+        final Settings settings = context.read<Settings>();
+        final plugin = await NotificationHandler.of(context).notifications;
+        final StudioTask? saved = await _repository.getTask(id);
+        if (saved != null) {
+          final bool scheduled = await TaskNotificationService(plugin)
+              .scheduleTask(
+                task: saved,
+                globalEnabled: settings.notificationsEnabled.value,
+                identity: settings.identity.value,
+                style: settings.notificationLarge.value
+                    ? NotificationStyle.large
+                    : NotificationStyle.small,
+                soundPath: settings.notificationSoundPath.value,
+                imagePath: settings.notificationImagePath.value,
+              );
+          if (scheduled && mounted) {
+            await NotificationCenterRepository(
+              database: context.read<AppStorage>().sqlite,
+            ).log(
+              NotificationLogEntry(
+                kind: saved.isEvent ? NotifyKind.event : NotifyKind.task,
+                title: saved.title,
+                body:
+                    'Reminder set for '
+                    '${DateFormatting.named(saved.remindAt!)}',
+                createdAt: DateTime.now(),
+              ),
+            );
+          }
+        }
       }
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (e) {
@@ -613,6 +765,10 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
       ),
     );
     if (confirmed ?? false) {
+      if (mounted) {
+        final plugin = await NotificationHandler.of(context).notifications;
+        await TaskNotificationService(plugin).cancelTask(task.id!);
+      }
       await _repository.deleteTask(task.id!);
       if (mounted) Navigator.of(context).pop(true);
     }
@@ -624,7 +780,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text(isNew ? 'New task' : 'Edit task'),
+          title: Text(isNew ? 'New task / event' : 'Edit task / event'),
           actions: [
             if (!isNew)
               IconButton(
@@ -665,6 +821,48 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
               enabled: !_saving,
             ),
             const SizedBox(height: 16),
+            SegmentedButton<StudioTaskKind>(
+              segments: const [
+                ButtonSegment(
+                  value: StudioTaskKind.task,
+                  label: Text('Task'),
+                  icon: Icon(Icons.task_alt),
+                ),
+                ButtonSegment(
+                  value: StudioTaskKind.event,
+                  label: Text('Event'),
+                  icon: Icon(Icons.event),
+                ),
+              ],
+              selected: {_kind},
+              onSelectionChanged: _saving
+                  ? null
+                  : (s) => setState(() => _kind = s.single),
+            ),
+            if (_kind == StudioTaskKind.event) ...[
+              const SizedBox(height: 16),
+              TextField(
+                controller: _locationController,
+                decoration: const InputDecoration(
+                  labelText: 'Location (optional)',
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
+              ),
+            ],
+            SwitchListTile(
+              title: const Text('Notify me'),
+              subtitle: const Text(
+                'Needs notifications on in Settings; fires at '
+                'the reminder (or due date).',
+              ),
+              secondary: const Icon(Icons.notifications),
+              value: _notify,
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() => _notify = value),
+            ),
+            const SizedBox(height: 16),
             ListTile(
               leading: const Icon(Icons.calendar_today),
               title: Text(
@@ -698,8 +896,8 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                     : 'Remind ${DateFormatting.named(_reminderAt!)}',
               ),
               subtitle: const Text(
-                'In-app reminder: the Tasks page shows it when the '
-                'time comes.',
+                'Shown in Reminds; with Notify me it also '
+                'sends a notification.',
               ),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,

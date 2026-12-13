@@ -37,7 +37,9 @@ class AppInitState extends State<AppInit> {
     final logs = await initializeLogger();
     final storage = await initializeAppStorage();
     await backfillOnboardingSeen(storage);
-    unawaited(initializeBackgroundTasks());
+    // Task 14: no background worker at startup. It initializes
+    // lazily when a task is registered (follow notifications);
+    // sessions are foreground and do not need it.
     try {
       VideoService.ensureInitialized();
     } on Object catch (e, s) {

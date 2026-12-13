@@ -1,3 +1,4 @@
+import 'package:e1547/studio/data/task6.dart' show decodeTagList, task6Matches;
 import 'package:flutter/foundation.dart';
 
 /// Which shelf a useful page sits on. `other` is the default
@@ -31,6 +32,8 @@ class UsefulPage {
     required this.url,
     this.category = UsefulPageCategory.other,
     this.description = '',
+    this.tags = const [],
+    this.customCategory = '',
     DateTime? createdAt,
   }) : createdAt = createdAt ?? _epoch;
 
@@ -41,6 +44,9 @@ class UsefulPage {
     category: UsefulPageCategory.fromName(row['category'] as String?),
     // Null for rows saved before the v18 description column.
     description: row['description'] as String? ?? '',
+    // Null for rows saved before the v39 tags/category columns.
+    tags: decodeTagList(row['tags']),
+    customCategory: row['custom_category'] as String? ?? '',
     createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
   );
 
@@ -58,6 +64,24 @@ class UsefulPage {
   /// user left it blank (and for rows saved before v18).
   final String description;
 
+  /// Free tags (§175), searchable and shown as chips.
+  final List<String> tags;
+
+  /// A category of the user's own (§175); when set it replaces
+  /// the built-in [category] label everywhere it is shown.
+  final String customCategory;
+
+  String get effectiveCategory =>
+      customCategory.isNotEmpty ? customCategory : category.label;
+
+  bool matches(String query) => task6Matches(query, [
+    title,
+    url,
+    effectiveCategory,
+    description,
+    ...tags,
+  ]);
+
   final DateTime createdAt;
 
   UsefulPage copyWith({
@@ -66,6 +90,8 @@ class UsefulPage {
     String? url,
     UsefulPageCategory? category,
     String? description,
+    List<String>? tags,
+    String? customCategory,
     DateTime? createdAt,
   }) => UsefulPage(
     id: id ?? this.id,
@@ -73,6 +99,8 @@ class UsefulPage {
     url: url ?? this.url,
     category: category ?? this.category,
     description: description ?? this.description,
+    tags: tags ?? this.tags,
+    customCategory: customCategory ?? this.customCategory,
     createdAt: createdAt ?? this.createdAt,
   );
 
@@ -82,6 +110,8 @@ class UsefulPage {
     'url': url,
     'category': category.name,
     'description': description,
+    'tags': tags,
+    'custom_category': customCategory,
     'created_at': createdAt.toIso8601String(),
   };
 }

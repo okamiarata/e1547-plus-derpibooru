@@ -61,68 +61,93 @@ class App extends StatelessWidget {
                 }
               });
               return LogLevelScope(
-                child: ValueListenableBuilder<AppTheme>(
-                  valueListenable: context.watch<Settings>().theme,
-                  builder: (context, value, child) => ExcludeSemantics(
-                    child: AnnotatedRegion<SystemUiOverlayStyle>(
-                      value:
-                          value.data.appBarTheme.systemOverlayStyle ??
-                          const SystemUiOverlayStyle(),
-                      child: SubValue<GlobalKey<NavigatorState>>(
-                        create: () => GlobalKey<NavigatorState>(),
-                        builder: (context, navigatorKey) => MaterialApp(
-                          title: AppInfo.instance.appName,
-                          theme: value.data,
-                          scrollBehavior: AndroidStretchScrollBehaviour(),
-                          localizationsDelegates: const [
-                            GlobalWidgetsLocalizations.delegate,
-                            GlobalMaterialLocalizations.delegate,
-                            GlobalCupertinoLocalizations.delegate,
-                            RelativeTimeLocalizations.delegate,
-                          ],
-                          navigatorKey: navigatorKey,
-                          navigatorObservers: [
-                            context.watch<AnyRouteObserver>(),
-                            RouteLoggerObserver(),
-                          ],
-                          routes: context
-                              .watch<RouterDrawerController>()
-                              .routes,
-                          builder: (context, child) => ThemedSkeletons(
-                            child: WindowFrame(
-                              child: WindowShortcuts(
-                                navigatorKey: navigatorKey,
-                                child: SecureDisplay(
-                                  child: LockScreen(
-                                    child: LoadingShell(
-                                      child: IdentityClientProvider(
-                                        child: NotificationHandler(
-                                          child: MultiProvider(
-                                            providers: [
-                                              TraitsClientProvider(),
-                                              ClientProvider(),
-                                              FileCacheProvider(),
-                                              TasksControllerProvider(),
-                                            ],
-                                            child: LoadingCore(
-                                              child: OnboardingGate(
-                                                child: AccountConnector(
-                                                  navigatorKey: navigatorKey,
-                                                  child: FollowConnector(
-                                                    child: AppLinkHandler(
-                                                      navigatorKey:
-                                                          navigatorKey,
-                                                      child: NotificationOpener(
+                child: ListenableBuilder(
+                  // Task 14: rebuild on theme or interface
+                  // language; the language drives the real
+                  // localization delegates below (system
+                  // widgets, dates, relative time). App texts
+                  // are not catalogued yet, so nothing here
+                  // promises a full translation.
+                  listenable: Listenable.merge([
+                    context.watch<Settings>().theme,
+                    context.watch<Settings>().interfaceLanguage,
+                  ]),
+                  builder: (context, child) {
+                    final AppTheme value = context
+                        .watch<Settings>()
+                        .theme
+                        .value;
+                    return ExcludeSemantics(
+                      child: AnnotatedRegion<SystemUiOverlayStyle>(
+                        value:
+                            value.data.appBarTheme.systemOverlayStyle ??
+                            const SystemUiOverlayStyle(),
+                        child: SubValue<GlobalKey<NavigatorState>>(
+                          create: () => GlobalKey<NavigatorState>(),
+                          builder: (context, navigatorKey) => MaterialApp(
+                            title: AppInfo.instance.appName,
+                            theme: value.data,
+                            scrollBehavior: AndroidStretchScrollBehaviour(),
+                            locale: Locale(
+                              context
+                                  .watch<Settings>()
+                                  .normalizedInterfaceLanguage,
+                            ),
+                            supportedLocales: const [
+                              Locale('en'),
+                              Locale('es'),
+                            ],
+                            localizationsDelegates: const [
+                              GlobalWidgetsLocalizations.delegate,
+                              GlobalMaterialLocalizations.delegate,
+                              GlobalCupertinoLocalizations.delegate,
+                              RelativeTimeLocalizations.delegate,
+                            ],
+                            navigatorKey: navigatorKey,
+                            navigatorObservers: [
+                              context.watch<AnyRouteObserver>(),
+                              RouteLoggerObserver(),
+                            ],
+                            routes: context
+                                .watch<RouterDrawerController>()
+                                .routes,
+                            builder: (context, child) => ThemedSkeletons(
+                              child: WindowFrame(
+                                child: WindowShortcuts(
+                                  navigatorKey: navigatorKey,
+                                  child: SecureDisplay(
+                                    child: LockScreen(
+                                      child: LoadingShell(
+                                        child: IdentityClientProvider(
+                                          child: NotificationHandler(
+                                            child: MultiProvider(
+                                              providers: [
+                                                TraitsClientProvider(),
+                                                ClientProvider(),
+                                                FileCacheProvider(),
+                                                TasksControllerProvider(),
+                                              ],
+                                              child: LoadingCore(
+                                                child: OnboardingGate(
+                                                  child: AccountConnector(
+                                                    navigatorKey: navigatorKey,
+                                                    child: FollowConnector(
+                                                      child: AppLinkHandler(
                                                         navigatorKey:
                                                             navigatorKey,
-                                                        child: FollowNotificationConnector(
-                                                          child: AppBubbleOverlay(
-                                                            navigatorKey:
-                                                                navigatorKey,
-                                                            child:
-                                                                PhilomenaWebViewHost(
-                                                                  child: child!,
-                                                                ),
+                                                        child: NotificationOpener(
+                                                          navigatorKey:
+                                                              navigatorKey,
+                                                          child: FollowNotificationConnector(
+                                                            child: AppBubbleOverlay(
+                                                              navigatorKey:
+                                                                  navigatorKey,
+                                                              child:
+                                                                  PhilomenaWebViewHost(
+                                                                    child:
+                                                                        child!,
+                                                                  ),
+                                                            ),
                                                           ),
                                                         ),
                                                       ),
@@ -142,8 +167,8 @@ class App extends StatelessWidget {
                           ),
                         ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
               );
             },

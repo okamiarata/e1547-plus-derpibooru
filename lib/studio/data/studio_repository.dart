@@ -117,6 +117,8 @@ class StudioRepository {
     'character_id',
     'character_tag',
     'character_source',
+    'platform',
+    'external_url',
     'created_at',
     'updated_at',
   ];
@@ -145,6 +147,8 @@ class StudioRepository {
     work.characterId,
     work.characterTag,
     work.characterSource,
+    work.platform,
+    work.externalUrl,
     work.createdAt.toIso8601String(),
     work.updatedAt.toIso8601String(),
   ];
@@ -992,6 +996,10 @@ class StudioRepository {
     'reminder_at',
     'done',
     'work_id',
+    'kind',
+    'notify',
+    'location',
+    'external_uid',
     'created_at',
     'updated_at',
   ];
@@ -1003,6 +1011,10 @@ class StudioRepository {
     task.reminderAt?.toIso8601String(),
     if (task.done) 1 else 0,
     task.workId,
+    task.kind.name,
+    if (task.notify) 1 else 0,
+    task.location,
+    task.externalUid,
     task.createdAt.toIso8601String(),
     task.updatedAt.toIso8601String(),
   ];
@@ -1090,6 +1102,26 @@ class StudioRepository {
       await _log(action: 'deleted', section: 'task', target: task.title);
     }
     _bump();
+  }
+
+  /// Imports parsed .ics tasks/events, skipping UIDs already
+  /// imported. Returns how many were added.
+  Future<int> importCalendarTasks(List<StudioTask> tasks) async {
+    int added = 0;
+    for (final StudioTask task in tasks) {
+      if (task.externalUid.isNotEmpty) {
+        final rows = await database
+            .customSelect(
+              'SELECT id FROM studio_tasks_table WHERE external_uid = ?',
+              variables: [Variable.withString(task.externalUid)],
+            )
+            .get();
+        if (rows.isNotEmpty) continue;
+      }
+      await insertTask(task);
+      added++;
+    }
+    return added;
   }
 
   // --------------------------------------------- manual published works

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:e1547/client/client.dart';
 import 'package:e1547/logs/logs.dart';
@@ -8,6 +9,7 @@ import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/task/task.dart';
 import 'package:flutter/foundation.dart';
+import 'package:drift/drift.dart' show Variable;
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 enum TaskKind { none, download, favorite, unfavorite, mixed, done }
@@ -325,13 +327,14 @@ class TasksController extends ChangeNotifier {
         progress?.value = null;
         _recomputeProgress();
         try {
-          await FileDownloader.downloadImage(
+          final String? location = await FileDownloader.downloadImage(
             file: response.file,
             directory: settings.downloadPath.value,
             folderName: AppInfo.instance.appName,
             fileName: fileName,
             onDirectoryChanged: (p) => settings.downloadPath.value = p,
           );
+          await _recordPostDownload(task, url, fileName, location);
         } on FileDownloadException {
           rethrow;
         } on Exception catch (e) {
@@ -341,6 +344,82 @@ class TasksController extends ChangeNotifier {
       }
     }
     throw FileDownloadException('Download stream ended without file');
+  }
+
+  /// Downloads (task 10): the finished post download lands in
+  /// `studio_downloads_table` — full info was recorded when
+  /// the download was queued (see postDownloadingNotification);
+  /// here the row is confirmed with the file's real location
+  /// so deleting it in Downloads deletes exactly this file.
+  /// A download queued before Downloads was wired (or a retry)
+  /// gets a basic row from the task metadata. Best-effort: a
+  /// bookkeeping failure never fails the download itself.
+  Future<void> _recordPostDownload(
+    Task task,
+    String url,
+    String fileName,
+    String? location,
+  ) async {
+    try {
+      final db = repository.attachedDatabase;
+      final String now = DateTime.now().toIso8601String();
+      final rows = await db
+          .customSelect(
+            'SELECT * FROM studio_downloads_table '
+            "WHERE category='posts' AND url=?",
+            variables: [Variable(url)],
+          )
+          .get();
+      final bool saf = location?.startsWith('content://') ?? false;
+      final Map<String, Object?> extra = {
+        'status': 'downloaded',
+        'post_id': task.postId,
+        'identity_id': identity,
+        'file_name': fileName,
+        if (saf) 'file_dir': location,
+        if (location != null) 'own_file': true,
+        if (task.metadata?.previewUrl != null)
+          'image_url': task.metadata!.previewUrl,
+      }..remove('deleted');
+      if (rows.isEmpty) {
+        await db.customInsert(
+          'INSERT INTO studio_downloads_table '
+          '(category,title,source,url,file_path,metadata,nsfw,created_at) '
+          'VALUES (?,?,?,?,?,?,?,?)',
+          variables: [
+            'posts',
+            fileName,
+            '',
+            url,
+            saf ? fileName : (location ?? fileName),
+            jsonEncode(extra),
+            0,
+            now,
+          ].map(Variable.new).toList(),
+        );
+        return;
+      }
+      Map<String, Object?> metadata = {};
+      try {
+        final Object? decoded = jsonDecode(
+          rows.single.data['metadata'] as String? ?? '{}',
+        );
+        if (decoded is Map) metadata = decoded.cast<String, Object?>();
+      } catch (_) {}
+      metadata = {...metadata, ...extra}..remove('deleted');
+      await db.customStatement(
+        'UPDATE studio_downloads_table SET file_path=?,metadata=?,'
+        'created_at=? WHERE id=?',
+        [
+          saf ? fileName : (location ?? fileName),
+          jsonEncode(metadata),
+          now,
+          rows.single.data['id'],
+        ],
+      );
+    } on Object catch (e, s) {
+      _logger.warn('Recording post download failed', null, e, s);
+    }
   }
 
   Future<void> cancel(int taskId) {

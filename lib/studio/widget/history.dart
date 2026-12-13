@@ -171,6 +171,7 @@ IconData studioActivityIcon(String section) => switch (section) {
   'draft' => Icons.cloud_upload,
   'quote' => Icons.calculate,
   'depicted-character' || 'character' => Icons.pets,
+  'story' => Icons.menu_book,
   'artist-request' => Icons.outgoing_mail,
   'contact' => Icons.contacts,
   'lore' => Icons.auto_stories,
@@ -193,6 +194,14 @@ String? studioActivityRoute(StudioActivity entry) => switch (entry.section) {
   'work-link' => '/requests',
   'artist-request' || 'contact' => '/contact-list',
   'lore' => '/lore',
+  'story' => '/stories',
+  // Character rows carry the type label as detail (task 12).
+  'character' => switch (entry.detail) {
+    'Fursona' || 'Ponysona' => '/characters/fursona-ponysona',
+    'Roleplay Character' => '/characters/roleplay',
+    'Media Character' => '/characters/media',
+    _ => '/characters/original',
+  },
   'published' || 'manual' || 'depicted-character' => switch (entry.detail) {
     'Commission' => '/commissions',
     'Artwork' => '/artworks',

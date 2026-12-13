@@ -479,16 +479,14 @@ class _FanficsTabState extends State<FanficsTab> {
   }
 
   void _onImported(int storyId, FanficImportResult result) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          result.alreadyImported
-              ? 'Fanfic updated: ${result.addedChapters} new '
-                    '${result.addedChapters == 1 ? 'chapter' : 'chapters'}.'
-              : 'Fanfic imported with ${result.addedChapters} '
-                    '${result.addedChapters == 1 ? 'chapter' : 'chapters'}.',
-        ),
-      ),
+    showFanficDownloadSnackBar(
+      context,
+      storyId: storyId,
+      message: result.alreadyImported
+          ? 'Fanfic updated: ${result.addedChapters} new '
+                '${result.addedChapters == 1 ? 'chapter' : 'chapters'}.'
+          : 'Fanfic imported with ${result.addedChapters} '
+                '${result.addedChapters == 1 ? 'chapter' : 'chapters'}.',
     );
     _openStory(storyId);
   }
@@ -595,16 +593,14 @@ Future<void> updateFanficWithFeedback(
       client: resolved,
     );
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          result.addedChapters == 0 && result.refreshedChapters == 0
-              ? 'Fanfic is up to date — no new chapters.'
-              : 'Fanfic updated: ${result.addedChapters} new '
-                    '${result.addedChapters == 1 ? 'chapter' : 'chapters'}'
-                    '${result.refreshedChapters == 0 ? '' : ', ${result.refreshedChapters} refreshed with text'}.',
-        ),
-      ),
+    showFanficDownloadSnackBar(
+      context,
+      storyId: result.storyId,
+      message: result.addedChapters == 0 && result.refreshedChapters == 0
+          ? 'Fanfic is up to date — no new chapters.'
+          : 'Fanfic updated: ${result.addedChapters} new '
+                '${result.addedChapters == 1 ? 'chapter' : 'chapters'}'
+                '${result.refreshedChapters == 0 ? '' : ', ${result.refreshedChapters} refreshed with text'}.',
     );
   } on FanficException catch (error) {
     if (!context.mounted) return;
@@ -665,14 +661,13 @@ Future<void> downloadMlpFictionsEpubWithFeedback(
       metadata.copyWith(chapters: merged, wordCount: book.wordCount),
     );
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
+    showFanficDownloadSnackBar(
+      context,
+      storyId: result.storyId,
+      message:
           'EPUB imported: ${result.refreshedChapters} '
           'chapters refreshed with text, '
           '${result.addedChapters} added.',
-        ),
-      ),
     );
   } on Object catch (error) {
     if (!context.mounted) return;

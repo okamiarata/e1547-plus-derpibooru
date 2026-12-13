@@ -38,7 +38,16 @@ class ContactAvatar extends StatelessWidget {
         builder: (context, snapshot) {
           final File? file = snapshot.data;
           if (file == null) return _initials(context);
-          return _circle(context, Image.file(file, fit: BoxFit.cover));
+          return _circle(
+            context,
+            Image.file(
+              file,
+              fit: BoxFit.cover,
+              // Task 14: an avatar decodes at avatar size.
+              cacheWidth: _decodeSize(context),
+              cacheHeight: _decodeSize(context),
+            ),
+          );
         },
       );
     }
@@ -47,12 +56,17 @@ class ContactAvatar extends StatelessWidget {
       CachedNetworkImage(
         imageUrl: image.path,
         fit: BoxFit.cover,
+        memCacheWidth: _decodeSize(context),
+        memCacheHeight: _decodeSize(context),
         cacheManager: context.read<BaseCacheManager>(),
         placeholder: (context, url) => _initials(context),
         errorWidget: (context, url, error) => _initials(context),
       ),
     );
   }
+
+  int _decodeSize(BuildContext context) =>
+      (radius * 2 * MediaQuery.devicePixelRatioOf(context)).ceil();
 
   Widget _circle(BuildContext context, Widget child) => Container(
     decoration: const BoxDecoration(shape: BoxShape.circle),

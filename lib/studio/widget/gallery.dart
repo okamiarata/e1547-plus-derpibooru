@@ -97,10 +97,13 @@ Future<void> showAddCharacterMenu(
         itemId: '$id',
       );
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Imported ${result.name} from ${result.source}.'),
-        ),
+      final int downloadId = await recordCharacterDownload(context, result, id);
+      if (!context.mounted) return;
+      showDownloadRecordedSnackBar(
+        context,
+        message: 'Imported ${result.name} from ${result.source}.',
+        category: DownloadCategory.characters,
+        downloadId: downloadId,
       );
       await Navigator.of(context).push(
         MaterialPageRoute(
@@ -130,10 +133,13 @@ Future<void> showAddCharacterMenu(
         itemId: '$id',
       );
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Imported ${result.name} from ${result.source}.'),
-        ),
+      final int downloadId = await recordCharacterDownload(context, result, id);
+      if (!context.mounted) return;
+      showDownloadRecordedSnackBar(
+        context,
+        message: 'Imported ${result.name} from ${result.source}.',
+        category: DownloadCategory.characters,
+        downloadId: downloadId,
       );
       await Navigator.of(context).push(
         MaterialPageRoute(

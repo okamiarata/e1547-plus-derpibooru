@@ -1963,6 +1963,12 @@ class ReferenceViewerPage extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(height: 24),
+            if (reference.id != null)
+              AttachmentSection(
+                ownerKind: AttachmentOwner.reference,
+                ownerId: '${reference.id}',
+              ),
             const SizedBox(height: 16),
           ],
         ),

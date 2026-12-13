@@ -1,8 +1,11 @@
 export 'about.dart';
 export 'database.dart';
+export 'dev_tools.dart';
 export 'donations.dart';
 export 'grid.dart';
 export 'handedness.dart';
+export 'how_to_use.dart';
 export 'icon.dart';
+export 'initial_setup.dart';
 export 'settings.dart';
 export 'text.dart';

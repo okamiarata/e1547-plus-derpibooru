@@ -11,9 +11,20 @@ export 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 final Logger _logger = Logger('BackgroundTasks');
 
+bool _backgroundWorkerInitialized = false;
+
 /// Registers background tasks for the app.
+///
+/// Task 14: non-global background services stay off unless
+/// something actually needs them. The worker is initialized
+/// lazily, only when a background task is registered or
+/// cancelled (today: follow notifications, which the user
+/// opts into per follow) — never unconditionally at startup.
+/// Session work is foreground and unaffected.
 Future<void> initializeBackgroundTasks() async {
   if (!PlatformCapabilities.hasBackgroundWorker) return;
+  if (_backgroundWorkerInitialized) return;
+  _backgroundWorkerInitialized = true;
   await Workmanager().initialize(executeBackgroundTasks);
   _logger.debug('Background worker initialized');
 }
@@ -35,6 +46,9 @@ CancelToken createBackgroundCancelToken(String task) {
 
 Future<void> registerFollowBackgroundTask(FollowRepository follows) async {
   if (!PlatformCapabilities.hasBackgroundWorker) return;
+  // Lazy init (task 14): registering or cancelling the one
+  // background task is what turns the worker on.
+  await initializeBackgroundTasks();
   if ((await follows.all(types: [FollowType.notify])).isEmpty) {
     _logger.debug('Unregistered {task}', {'task': followsBackgroundTaskKey});
     return Workmanager().cancelByUniqueName(followsBackgroundTaskKey);

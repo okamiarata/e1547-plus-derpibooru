@@ -362,9 +362,11 @@ void main() {
     expect(find.text('Artists'), findsNothing);
   });
 
-  testWidgets('New Submissions replaces Timeline in feeds mode only', (
+  testWidgets('task 12: New Submissions and Timeline in Gallery and Feeds', (
     tester,
   ) async {
+    // Feeds: New Submissions (all sources) with the Timeline
+    // (text stream) below it.
     env.settings.drawerMode.value = DrawerMode.feeds;
     await tester.pumpWidget(wrapDrawerOnly());
     await tester.pumpAndSettle();
@@ -372,11 +374,31 @@ void main() {
 
     await tester.scrollUntilVisible(find.text('New Submissions'), 200);
     expect(find.text('New Submissions'), findsOneWidget);
-    expect(find.text('Timeline'), findsNothing);
+    await tester.scrollUntilVisible(find.text('Timeline'), 200);
+    expect(find.text('Timeline'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Timeline')).dy,
+      greaterThan(tester.getTopLeft(find.text('New Submissions')).dy),
+    );
 
+    // Gallery: Timeline (followed) plus New Submissions of
+    // the active source only.
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
     env.settings.drawerMode.value = DrawerMode.viewer;
+    await tester.pumpWidget(wrapDrawerOnly());
+    await tester.pumpAndSettle();
+    await openDrawer(tester);
+
+    await tester.scrollUntilVisible(find.text('Timeline'), 200);
+    expect(find.text('Timeline'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('New Submissions'), 200);
+    expect(find.text('New Submissions'), findsOneWidget);
+
+    // Characters: its own Timeline entry.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    env.settings.drawerMode.value = DrawerMode.characters;
     await tester.pumpWidget(wrapDrawerOnly());
     await tester.pumpAndSettle();
     await openDrawer(tester);

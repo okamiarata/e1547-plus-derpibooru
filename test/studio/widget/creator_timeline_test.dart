@@ -109,7 +109,7 @@ void main() {
     await env.settle(tester);
 
     expect(find.byType(StudioTaskEditorPage), findsOneWidget);
-    expect(find.text('Edit task'), findsOneWidget);
+    expect(find.text('Edit task / event'), findsOneWidget);
   });
 
   testWidgets('empty timeline explains itself instead of No posts', (

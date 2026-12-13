@@ -301,6 +301,7 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
                 // The download snapshot: the article's blocks
                 // JSON — the reader renders the stored blocks
                 // offline (see [_loadSavedArticle]).
+                downloadCategory: DownloadCategory.wikis,
                 contentSnapshot: () => wikiArticleToStoredJson(
                   article.copyWith(
                     coverImageUrl: _resolvedCover ?? article.coverImageUrl,

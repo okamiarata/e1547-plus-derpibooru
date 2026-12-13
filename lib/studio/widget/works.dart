@@ -37,6 +37,7 @@ class WorksPage extends StatefulWidget {
     required this.title,
     this.linkResolver,
     this.autoAdd = false,
+    this.platformId,
   });
 
   final List<StudioWorkKind> kinds;
@@ -49,6 +50,10 @@ class WorksPage extends StatefulWidget {
 
   /// Open the add editor on arrival (Creator Home selector).
   final bool autoAdd;
+
+  /// Task 7: only works tracked for this commission platform
+  /// (the platform hub's View requests). Null = every platform.
+  final String? platformId;
 
   @override
   State<WorksPage> createState() => _WorksPageState();
@@ -201,6 +206,9 @@ class _WorksPageState extends State<WorksPage> {
   List<StudioWork> _filtered(List<StudioWork> works) {
     final String query = _query.trim().toLowerCase();
     return works.where((work) {
+      if (widget.platformId != null && work.platform != widget.platformId) {
+        return false;
+      }
       if (_statusFilter != null && work.status != _statusFilter) {
         return false;
       }
@@ -213,6 +221,8 @@ class _WorksPageState extends State<WorksPage> {
         work.requester,
         work.description,
         work.technique,
+        commissionPlatformLabel(work.platform),
+        work.externalUrl,
         ...work.tags,
       ].join(' ').toLowerCase();
       return query
@@ -245,6 +255,16 @@ class _WorksPageState extends State<WorksPage> {
         child: DefaultAppBar(
           title: Text(widget.title),
           actions: [
+            if (!widget.kinds.contains(StudioWorkKind.project))
+              IconButton(
+                icon: const Icon(Icons.storefront_outlined),
+                tooltip: 'Commission platforms',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => const CommissionPlatformsPage(),
+                  ),
+                ),
+              ),
             SectionFoldersButton(
               section: widget.kinds.contains(StudioWorkKind.project)
                   ? 'projects'
@@ -445,6 +465,8 @@ class _WorksPageState extends State<WorksPage> {
             subtitle: Text(
               [
                 work.kind.label,
+                if (work.platform.isNotEmpty)
+                  commissionPlatformLabel(work.platform),
                 if (work.medium != null) work.medium!.label,
                 if (work.requester.isNotEmpty) 'for ${work.requester}',
                 if (work.dueDate != null)
@@ -831,6 +853,11 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                       Chip(label: Text(work.technique)),
                     if (work.requestType.isNotEmpty)
                       Chip(label: Text(work.requestType)),
+                    if (work.platform.isNotEmpty)
+                      Chip(
+                        avatar: const Icon(Icons.storefront_outlined, size: 16),
+                        label: Text(commissionPlatformLabel(work.platform)),
+                      ),
                     if (work.displaySoftware.isNotEmpty)
                       Chip(label: Text(work.displaySoftware)),
                     if (work.price != null)
@@ -850,6 +877,16 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                 if (work.requester.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   _field('Requested by', work.requester),
+                ],
+                if (work.externalUrl.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  ListTile(
+                    leading: const Icon(Icons.open_in_new),
+                    title: const Text('Open on platform'),
+                    subtitle: Text(work.externalUrl),
+                    contentPadding: EdgeInsets.zero,
+                    onTap: () => launch(work.externalUrl),
+                  ),
                 ],
                 if (work.hasCharacter) ...[
                   const SizedBox(height: 16),
@@ -1901,6 +1938,7 @@ class WorkEditorPage extends StatefulWidget {
     this.work,
     this.allowedKinds,
     this.sourceCharacterSearch,
+    this.initialPlatformId,
   });
 
   final StudioWork? work;
@@ -1919,6 +1957,10 @@ class WorkEditorPage extends StatefulWidget {
     required SourceCharacterHost host,
   })?
   sourceCharacterSearch;
+
+  /// Task 7: preselected commission platform for a new work
+  /// (the platform hub's Add manual request).
+  final String? initialPlatformId;
 
   @override
   State<WorkEditorPage> createState() => _WorkEditorPageState();
@@ -1948,6 +1990,13 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
         ? ''
         : widget.work!.price!.toStringAsFixed(2),
   );
+  late final TextEditingController _externalUrlController =
+      TextEditingController(text: widget.work?.externalUrl ?? '');
+
+  /// Task 7: the commission platform id, '' for none.
+  late String _platformId =
+      widget.work?.platform ?? widget.initialPlatformId ?? '';
+
   late final TextEditingController _budgetController = TextEditingController(
     text: widget.work?.budget == null
         ? ''
@@ -2413,6 +2462,7 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
     _tagsController.dispose();
     _priceController.dispose();
     _budgetController.dispose();
+    _externalUrlController.dispose();
     _softwareCustomController.dispose();
     _customTypeController.dispose();
     super.dispose();
@@ -2465,6 +2515,13 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
       setState(
         () => _formError =
             'Fan Art and YCH works need a character — pick one before saving.',
+      );
+      return;
+    }
+    if (!isValidExternalWorkUrl(_externalUrlController.text)) {
+      setState(
+        () => _formError =
+            'The platform link must be an http(s) URL (or left empty).',
       );
       return;
     }
@@ -2529,11 +2586,27 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
         characterId: _characterId,
         characterTag: _characterTag,
         characterSource: _characterSource?.key,
+        platform: _platformId,
+        externalUrl: _externalUrlController.text.trim(),
         createdAt: widget.work?.createdAt,
         updatedAt: widget.work?.updatedAt,
       );
       if (work.id == null) {
         final int newId = await _repository.insertWork(work);
+        if (work.materials.isNotEmpty)
+          await _repository.ensureShopListForWork(
+            workId: newId,
+            title: work.title,
+            materials: [
+              for (final m in work.materials)
+                (
+                  materialId: m.materialId,
+                  name: m.label,
+                  price: m.price,
+                  currency: m.currency.code,
+                ),
+            ],
+          );
         await ContentMarks.instance.setElementNsfw('work:$newId', _nsfw);
         if (mounted) {
           await chooseImportFolder(
@@ -2545,6 +2618,20 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
         }
       } else {
         await _repository.updateWork(work);
+        if (work.id != null && work.materials.isNotEmpty)
+          await _repository.ensureShopListForWork(
+            workId: work.id!,
+            title: work.title,
+            materials: [
+              for (final m in work.materials)
+                (
+                  materialId: m.materialId,
+                  name: m.label,
+                  price: m.price,
+                  currency: m.currency.code,
+                ),
+            ],
+          );
         if (work.id != null)
           await ContentMarks.instance.setElementNsfw('work:${work.id}', _nsfw);
       }
@@ -2722,6 +2809,52 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
               ),
               maxLines: 4,
               enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            DropdownButtonFormField<String>(
+              isExpanded: true,
+              initialValue: _platformId,
+              decoration: const InputDecoration(
+                labelText: 'Commission platform (manual/link)',
+                hintText: 'Where this request lives, if anywhere',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                const DropdownMenuItem(value: '', child: Text('None')),
+                for (final CommissionPlatform platform in commissionPlatforms)
+                  DropdownMenuItem(
+                    value: platform.id,
+                    child: Text(platform.name),
+                  ),
+                if (_platformId.isNotEmpty &&
+                    commissionPlatformById(_platformId) == null)
+                  DropdownMenuItem(
+                    value: _platformId,
+                    child: Text(_platformId),
+                  ),
+              ],
+              onChanged: _saving
+                  ? null
+                  : (String? value) =>
+                        setState(() => _platformId = value ?? ''),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _externalUrlController,
+              decoration: const InputDecoration(
+                labelText: 'Platform link (manual)',
+                hintText: 'Paste the listing / order / profile link',
+                border: OutlineInputBorder(),
+              ),
+              keyboardType: TextInputType.url,
+              enabled: !_saving,
+            ),
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                'Manual/link only: the app opens this link '
+                'externally and sends nothing to the platform.',
+              ),
             ),
             const SizedBox(height: 16),
             // No autofocus: TagInput autofocuses by default, which

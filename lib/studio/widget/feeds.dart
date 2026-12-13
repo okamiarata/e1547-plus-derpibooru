@@ -1308,6 +1308,18 @@ class FanboxCreatorPage extends StatelessWidget {
   }
 }
 
+/// The status dot of one Feeds source (task 12), the same
+/// dot Gallery sources carry ([IdentityStatusDot]): green
+/// when its last load answered, red when it failed, amber
+/// while it has not loaded yet this session.
+IdentityStatus feedSourceStatus({
+  required bool loaded,
+  required String? error,
+}) {
+  if (!loaded) return IdentityStatus.warning;
+  return error == null ? IdentityStatus.ok : IdentityStatus.error;
+}
+
 /// One feed's fetch outcome: its items, or the readable error
 /// when the fetch failed (shown as a card, never a crash — one
 /// dead feed must not hide the others).
@@ -2478,6 +2490,8 @@ class _FeedsPageState extends State<FeedsPage> {
           // Temporary NSFW-off filter: NSFW-flagged feed items
           // leave the stream while the switch is off and come
           // back when it is on; subscriptions are untouched.
+          // Same for the AI-off tag blacklist (task 9), so a
+          // DeviantArt/Bluesky feed item tagged AI leaves too.
           if (!(nsfwHiddenSwitch.value &&
                   (item.nsfw ||
                       load.feed.nsfw ||
@@ -2491,12 +2505,13 @@ class _FeedsPageState extends State<FeedsPage> {
                         ai: false,
                       ))) &&
               !(aiHiddenSwitch.value &&
-                  ContentMarks.instance.postMarked(
-                    host: Uri.tryParse(item.link)?.host ?? '',
-                    tags: item.tags,
-                    artist: null,
-                    ai: true,
-                  )))
+                  (hasAiTag(item.tags) ||
+                      ContentMarks.instance.postMarked(
+                        host: Uri.tryParse(item.link)?.host ?? '',
+                        tags: item.tags,
+                        artist: null,
+                        ai: true,
+                      ))))
             (item: item, feed: load.feed, journal: null, story: null),
       for (final StudioNote journal in journals)
         (item: null, feed: null, journal: journal, story: null),
@@ -2543,6 +2558,31 @@ class _FeedsPageState extends State<FeedsPage> {
     return [for (final int i in mergedOrder) merged[i]];
   }
 
+  /// Task 12 status dot for one feed source, from its last
+  /// load outcome in [_data] (amber until it first lands).
+  IdentityStatus _feedStatus(String url) {
+    for (final _FeedLoad load in _data?.loads ?? const <_FeedLoad>[]) {
+      if (load.feed.url == url) {
+        return feedSourceStatus(loaded: true, error: load.error);
+      }
+    }
+    return feedSourceStatus(loaded: false, error: null);
+  }
+
+  /// The All-feeds dot: red when any source failed, green
+  /// when at least one answered and none failed, amber
+  /// before anything loaded.
+  IdentityStatus get _allFeedsStatus {
+    final List<_FeedLoad> loads = _data?.loads ?? const [];
+    if (loads.isEmpty) {
+      return feedSourceStatus(loaded: false, error: null);
+    }
+    return feedSourceStatus(
+      loaded: true,
+      error: loads.any((load) => load.error != null) ? 'error' : null,
+    );
+  }
+
   /// The source selector button in the app bar, like the
   /// gallery's source switcher button: the current source's
   /// favicon with a chevron (the RSS icon for All, a book for
@@ -2564,7 +2604,12 @@ class _FeedsPageState extends State<FeedsPage> {
             else if (source.kind == FeedSourceKind.stories)
               const Icon(Icons.menu_book, size: 26)
             else
-              FeedSourceIcon(feedUrl: feedUrl, size: 26),
+              IdentityStatusBadge(
+                status: source.isAll
+                    ? _allFeedsStatus
+                    : _feedStatus(feedUrl ?? ''),
+                child: FeedSourceIcon(feedUrl: feedUrl, size: 26),
+              ),
             const SizedBox(width: 2),
             const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
           ],
@@ -2614,7 +2659,15 @@ class _FeedsPageState extends State<FeedsPage> {
                       ? const Icon(Icons.book, size: 32)
                       : source.kind == FeedSourceKind.stories
                       ? const Icon(Icons.menu_book, size: 32)
-                      : FeedSourceIcon(feedUrl: source.feed?.url, size: 32),
+                      : IdentityStatusBadge(
+                          status: source.isAll
+                              ? _allFeedsStatus
+                              : _feedStatus(source.feed?.url ?? ''),
+                          child: FeedSourceIcon(
+                            feedUrl: source.feed?.url,
+                            size: 32,
+                          ),
+                        ),
                   title: source.isAll
                       ? 'All feeds'
                       : source.kind == FeedSourceKind.journals
@@ -3802,6 +3855,7 @@ class FeedItemActions extends StatefulWidget {
     this.contentSnapshot,
     this.contentSnapshotLoader,
     this.markKeyOverride,
+    this.downloadCategory = DownloadCategory.feeds,
   });
 
   final FeedItem item;
@@ -3809,6 +3863,10 @@ class FeedItemActions extends StatefulWidget {
   /// Mark key override (Lore entries use `lore:<id>` so they
   /// never leak into Feeds saved sections).
   final String? markKeyOverride;
+
+  /// Downloads category this surface fills (task 10): feeds
+  /// by default, wikis from the wiki reader/card.
+  final DownloadCategory downloadCategory;
 
   /// Vertical on the card (the "+" above the heart), horizontal
   /// in the reader's app bar.
@@ -3917,10 +3975,53 @@ class _FeedItemActionsState extends State<FeedItemActions>
                   );
                 }
               case 'download':
-                await _setFields(
-                  saved: !saved,
-                  content: saved ? null : await _loadDownloadContent(),
-                );
+                if (saved) {
+                  await _setFields(saved: false, content: null);
+                  await studio?.removeDownloadFor(
+                    widget.downloadCategory,
+                    widget.item.link,
+                  );
+                } else {
+                  final String? content = await _loadDownloadContent();
+                  await _setFields(saved: true, content: content);
+                  // Task 10: the same download fills Downloads
+                  // with the full info; the offline copy itself
+                  // stays in the mark, in the app.
+                  final int? downloadId = await studio?.recordDownload(
+                    StudioDownload(
+                      category: widget.downloadCategory,
+                      title: widget.item.title,
+                      source: widget.item.feedTitle,
+                      url: widget.item.link,
+                      metadata: {
+                        'mark_key': markKey,
+                        'dedupe_key': 'mark:$markKey',
+                        'feed_url': widget.item.feedUrl,
+                        if (widget.item.imageUrl != null)
+                          'image_url': widget.item.imageUrl,
+                        if (widget.item.summary != null)
+                          'summary': widget.item.summary,
+                        if (widget.item.mediaUrl != null)
+                          'media_url': widget.item.mediaUrl,
+                        if (widget.item.published != null)
+                          'published': widget.item.published!.toIso8601String(),
+                        'kind': widget.item.kind.name,
+                        'tags': widget.item.tags,
+                        'has_offline_content':
+                            content != null && content.isNotEmpty,
+                      },
+                      nsfw: widget.item.nsfw || (mark?.nsfw ?? false),
+                    ),
+                  );
+                  if (context.mounted) {
+                    showDownloadRecordedSnackBar(
+                      context,
+                      message: 'Downloaded ${widget.item.title}',
+                      category: widget.downloadCategory,
+                      downloadId: downloadId,
+                    );
+                  }
+                }
               case 'nsfw':
                 final bool next = !(mark?.nsfw ?? false);
                 await _setFields(nsfw: next);

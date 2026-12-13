@@ -1926,11 +1926,19 @@ Future<({int relatedId, String relation})?> pickCharacterRelationship(
         result.applyTo(StudioCharacter(name: result.name)),
       );
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Imported ${result.name} from ${result.source}.'),
-          ),
+        final int downloadId = await recordCharacterDownload(
+          context,
+          result,
+          newId,
         );
+        if (context.mounted) {
+          showDownloadRecordedSnackBar(
+            context,
+            message: 'Imported ${result.name} from ${result.source}.',
+            category: DownloadCategory.characters,
+            downloadId: downloadId,
+          );
+        }
       }
   }
   if (newId == null || newId == excludeId) return null;

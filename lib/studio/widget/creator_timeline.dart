@@ -215,3 +215,195 @@ class _CreatorTimelinePageState extends State<CreatorTimelinePage> {
     );
   }
 }
+
+/// The Characters-mode Timeline (task 12): the creator
+/// Timeline's counterpart for Characters — the change log of
+/// Characters, Stories/Fanfics and Lore, newest first, with
+/// the same [StudioActivityTile] rows. Writes log into the
+/// shared activity table (`CharacterRepository`), and rows
+/// that predate the logging still appear from their own
+/// created/updated dates (see [charactersTimelineEntries]) —
+/// no new schema.
+class CharactersTimelinePage extends StatefulWidget {
+  const CharactersTimelinePage({super.key});
+
+  @override
+  State<CharactersTimelinePage> createState() => _CharactersTimelinePageState();
+}
+
+class _CharactersTimelinePageState extends State<CharactersTimelinePage> {
+  late final StudioRepository _studioRepository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late final CharacterRepository _characterRepository = CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late Future<List<StudioActivity>> _entriesFuture = _load();
+
+  Future<List<StudioActivity>> _load() async {
+    final (
+      List<StudioActivity> activity,
+      List<StudioCharacter> characters,
+      List<CharacterStory> stories,
+    ) = await (
+      _studioRepository.allActivity(),
+      _characterRepository.all(),
+      _characterRepository.allStories(),
+    ).wait;
+    return charactersTimelineEntries(
+      activity: activity,
+      characters: characters,
+      stories: stories,
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    StudioRepository.version.addListener(_refresh);
+    CharacterRepository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    StudioRepository.version.removeListener(_refresh);
+    CharacterRepository.version.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    setState(() {
+      _entriesFuture = _load();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: const TransparentAppBar(
+        child: DefaultAppBar(title: Text('Timeline')),
+      ),
+      // Sections keep the menu button: the drawer lives on this page.
+      drawer: const RouterDrawer(),
+      body: LimitedWidthLayout.builder(
+        builder: (context) => FutureBuilder<List<StudioActivity>>(
+          future: _entriesFuture,
+          builder: (context, snapshot) {
+            final List<StudioActivity>? entries = snapshot.data;
+            if (entries == null) {
+              if (snapshot.hasError) {
+                return const IconMessage(
+                  icon: Icon(Icons.warning_amber),
+                  title: Text('Failed to load timeline'),
+                );
+              }
+              return const Center(child: HexagonalLoadingIndicator());
+            }
+            if (entries.isEmpty) {
+              return const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.feed, size: 48),
+                      SizedBox(height: 16),
+                      Text(
+                        'No changes yet',
+                        style: TextStyle(fontSize: 20),
+                        textAlign: TextAlign.center,
+                      ),
+                      SizedBox(height: 8),
+                      Text(
+                        'Changes to your characters, stories and '
+                        'lore — creating, editing, importing or '
+                        'syncing updates — will show up here.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+            return ListView(
+              padding: LimitedWidthLayout.of(
+                context,
+              ).padding.add(defaultActionListPadding),
+              children: [
+                Text(
+                  'Recent changes',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                for (final StudioActivity entry in entries)
+                  StudioActivityTile(
+                    entry: entry,
+                    onTap: () => openStudioActivitySection(context, entry),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// The Characters Timeline entries: the shared activity log
+/// narrowed to Characters/Stories/Lore, plus one derived
+/// entry per existing character/story that has no log entry
+/// yet (rows created before task 12 logging — their own
+/// created/updated date is the honest change date; once a
+/// write logs them, the log supersedes the derived entry so
+/// nothing shows twice). Newest first.
+List<StudioActivity> charactersTimelineEntries({
+  required List<StudioActivity> activity,
+  required List<StudioCharacter> characters,
+  required List<CharacterStory> stories,
+}) {
+  const Set<String> sections = {'character', 'story', 'lore'};
+  final List<StudioActivity> entries = [
+    for (final StudioActivity entry in activity)
+      if (sections.contains(entry.section)) entry,
+  ];
+  bool logged(String section, String target) => entries.any(
+    (entry) => entry.section == section && entry.target == target,
+  );
+  for (final StudioCharacter character in characters) {
+    if (logged('character', character.name)) continue;
+    entries.add(
+      StudioActivity(
+        action: character.updatedAt.isAfter(character.createdAt)
+            ? 'updated'
+            : 'created',
+        section: 'character',
+        target: character.name,
+        detail: character.type.label,
+        createdAt: character.updatedAt,
+      ),
+    );
+  }
+  for (final CharacterStory story in stories) {
+    if (logged('story', story.title)) continue;
+    entries.add(
+      StudioActivity(
+        action: story.updatedAt.isAfter(story.createdAt)
+            ? 'updated'
+            : 'created',
+        section: 'story',
+        target: story.title,
+        detail: story.kind.label,
+        createdAt: story.updatedAt,
+      ),
+    );
+  }
+  entries.sort((a, b) {
+    final int byDate = b.createdAt.compareTo(a.createdAt);
+    if (byDate != 0) return byDate;
+    return (b.id ?? 0).compareTo(a.id ?? 0);
+  });
+  return entries;
+}
