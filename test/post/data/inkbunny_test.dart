@@ -156,7 +156,7 @@ void main() {
       expect(posts.first.tags['general'], contains('red_panda'));
     });
 
-    test('private files are dropped so no guest sid is persisted', () {
+    test('private files kept bare so no sid is persisted (§256)', () {
       final List<Post> posts = inkbunnyPostsFromSubmission(
         submission(
           files: [
@@ -170,7 +170,7 @@ void main() {
           ],
         ),
       );
-      expect(posts.single.file, contains('art_screen'));
+      expect(posts.single.file, 'https://inkbunny.net/private_files/art.png');
       expect(posts.single.file, isNot(contains('sid=')));
     });
 

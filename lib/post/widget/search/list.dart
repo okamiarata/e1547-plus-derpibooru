@@ -709,10 +709,17 @@ class PostTimelineSliver extends StatelessWidget {
     super.key,
     required this.state,
     required this.fetchNextPage,
+    this.compact = false,
+    this.emptyText = 'No posts',
   });
 
   final PagingState<int, Post> state;
   final VoidCallback fetchNextPage;
+
+  /// Half-width Gallery Timeline column (§232): tiles scale
+  /// their action row to fit.
+  final bool compact;
+  final String emptyText;
 
   @override
   Widget build(BuildContext context) {
@@ -725,7 +732,7 @@ class PostTimelineSliver extends StatelessWidget {
         fetchNextPage: fetchNextPage,
         builderDelegate: defaultPagedChildBuilderDelegate<Post>(
           onRetry: fetchNextPage,
-          onEmpty: const Text('No posts'),
+          onEmpty: Text(emptyText),
           onError: const Text('Failed to load posts'),
           hideError:
               isFurTrackHost(context.read<IdentityClient>().identity.host) ||
@@ -738,7 +745,7 @@ class PostTimelineSliver extends StatelessWidget {
                 LimitedWidthLayout.maybeOf(context)?.padding ?? EdgeInsets.zero,
             child: ImageCacheSizeProvider(
               size: 800,
-              child: PostFeedTile(post: item),
+              child: PostFeedTile(post: item, compact: compact),
             ),
           ),
         ),

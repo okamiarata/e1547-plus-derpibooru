@@ -41,6 +41,19 @@ class FeedParseResult {
 /// See [parseFeedXml] and [parseFeedJson] for the per-format
 /// details.
 FeedParseResult parseFeed(String body, {required String feedUrl}) {
+  if (body.trimLeft().startsWith('[')) {
+    // §263: a site journal rendered from its own JSON array
+    // (id/title/date/tags/excerpt/cover/blocks) is its feed.
+    try {
+      final Object? decoded = jsonDecode(body);
+      if (decoded is List) return parseJournalFeed(decoded, feedUrl: feedUrl);
+    } on FormatException {
+      throw const FeedParseException(
+        'That URL did not return a valid feed (the JSON could not be read).',
+      );
+    }
+    throw const FeedParseException('That URL did not return a journal feed.');
+  }
   if (body.trimLeft().startsWith('{')) {
     final Object? decoded;
     try {
@@ -243,6 +256,103 @@ FeedParseResult parseFeedJson(
     title: title,
     items: _sorted(_dropRepeatedCovers(parsed)),
   );
+}
+
+/// §263: journal entries from a site's own JSON array.
+/// Drafts and future entries stay unpublished, exactly as the
+/// journal page filters them; `nsfw: true` or an NSFW tag
+/// marks the item. Blocks become reader HTML; entry links
+/// derive from the journal page pattern (`journal_entry.html?id=`).
+FeedParseResult parseJournalFeed(
+  List<Object?> entries, {
+  required String feedUrl,
+}) {
+  final Uri base = Uri.parse(feedUrl);
+  final String host = base.host;
+  final DateTime today = DateTime.now();
+  final List<FeedItem> items = [];
+  String esc(Object? value) => '$value'
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+  String abs(Object? value) {
+    final String text = '${value ?? ''}'.trim();
+    return text.isEmpty ? '' : base.resolve(text).toString();
+  }
+
+  String blockHtml(Object? raw) {
+    if (raw is! Map) return '';
+    final Map map = raw;
+    return switch ('${map['type'] ?? 'text'}') {
+      'heading' => '<h2>${esc(map['text'])}</h2>',
+      'quote' => '<blockquote>${esc(map['text'])}</blockquote>',
+      'image' =>
+        '<p><img src="${esc(abs(map['src']))}" alt="${esc(map['alt'])}"></p>'
+            '${'${map['caption'] ?? ''}'.isEmpty ? '' : '<p>${esc(map['caption'])}</p>'}',
+      'gallery' => [
+        for (final Object? image in (map['images'] as List? ?? const []))
+          if (image is Map)
+            '<p><img src="${esc(abs(image['src']))}" '
+                'alt="${esc(image['alt'])}"></p>',
+      ].join(),
+      'video' => '<p><a href="${esc(abs(map['src']))}">Video</a></p>',
+      'pdf' => '<p><a href="${esc(abs(map['src']))}">PDF</a></p>',
+      'divider' => '<hr>',
+      _ => '<p>${esc(map['text']).replaceAll('\n', '<br>')}</p>',
+    };
+  }
+
+  for (final Object? raw in entries) {
+    if (raw is! Map) continue;
+    final Map entry = raw;
+    final String id = '${entry['id'] ?? ''}'.trim();
+    final String title = '${entry['title'] ?? ''}'.trim();
+    if (id.isEmpty || title.isEmpty || entry['draft'] == true) continue;
+    final DateTime? published = _parseDate('${entry['date'] ?? ''}');
+    if (published != null &&
+        published.isAfter(DateTime(today.year, today.month, today.day + 1))) {
+      continue;
+    }
+    final List<String> tags = [
+      for (final Object? tag in (entry['tags'] as List? ?? const []))
+        '$tag'.trim(),
+    ].where((tag) => tag.isNotEmpty).toList();
+    final String link =
+        '${entry['url'] ?? entry['link'] ?? ''}'.trim().isNotEmpty
+        ? abs(entry['url'] ?? entry['link'])
+        : base
+              .resolve('journal_entry.html?id=${Uri.encodeComponent(id)}')
+              .toString();
+    final String content = [
+      for (final Object? block in (entry['blocks'] as List? ?? const []))
+        blockHtml(block),
+    ].join();
+    items.add(
+      FeedItem(
+        title: title,
+        link: link,
+        summary: '${entry['excerpt'] ?? entry['description'] ?? ''}'.trim(),
+        content: content.isEmpty ? null : content,
+        imageUrl: abs(entry['cover'] ?? entry['image']).isEmpty
+            ? null
+            : abs(entry['cover'] ?? entry['image']),
+        published: published,
+        tags: tags,
+        nsfw:
+            entry['nsfw'] == true ||
+            tags.any((tag) => tag.toLowerCase() == 'nsfw'),
+        feedTitle: '$host journal',
+        feedUrl: feedUrl,
+      ),
+    );
+  }
+  if (items.isEmpty) {
+    throw const FeedParseException(
+      'That journal JSON carries no published entries.',
+    );
+  }
+  return FeedParseResult(title: '$host journal', items: _sorted(items));
 }
 
 /// The chrome filter lives in `chrome_images.dart` now

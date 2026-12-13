@@ -226,6 +226,8 @@ class E621LinkParser extends BranchLinkParser {
     const RedditLinkParser(),
     const AnthroArtLinkParser(),
     const InkbunnyLinkParser(),
+    const WeasylLinkParser(),
+    const ItakuLinkParser(),
     const Rule34LinkParser(),
     const EhentaiLinkParser(),
     const FursuitDbLinkParser(),
@@ -500,6 +502,71 @@ class InkbunnyLinkParser extends LinkParser {
         type: LinkType.post,
         query: {'tags': 'fav:${parsed.favsUserId}'},
         host: 'https://inkbunny.net',
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// Weasyl links (`/submission/<id>/<slug>`, `/~<login>`):
+/// host-aware like Inkbunny.
+class WeasylLinkParser extends LinkParser {
+  const WeasylLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final WeasylLink? parsed = parseWeasylLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'post' when parsed.postId != null => Link(
+        type: LinkType.post,
+        id: parsed.postId,
+        host: 'https://www.weasyl.com',
+      ),
+      'user' when parsed.username != null => Link(
+        type: LinkType.user,
+        id: parsed.username,
+        host: 'https://www.weasyl.com',
+      ),
+      'search' => Link(
+        type: LinkType.post,
+        query: {'tags': parsed.username ?? ''},
+        host: 'https://www.weasyl.com',
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// Itaku links (`/images/<id>`, `/posts/<id>`,
+/// `/profile/<user>`, `/home/images?tags=`): host-aware.
+class ItakuLinkParser extends LinkParser {
+  const ItakuLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final ItakuLink? parsed = parseItakuLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'image' when parsed.postId != null => Link(
+        type: LinkType.post,
+        id: parsed.postId,
+        host: 'https://itaku.ee',
+      ),
+      'post' when parsed.postId != null => Link(
+        type: LinkType.post,
+        id: -parsed.postId!,
+        host: 'https://itaku.ee',
+      ),
+      'user' when parsed.username != null => Link(
+        type: LinkType.user,
+        id: parsed.username,
+        host: 'https://itaku.ee',
+      ),
+      'search' => Link(
+        type: LinkType.post,
+        query: {'tags': parsed.username ?? ''},
+        host: 'https://itaku.ee',
       ),
       _ => null,
     };

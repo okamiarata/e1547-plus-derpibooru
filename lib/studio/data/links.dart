@@ -5,15 +5,18 @@ import 'package:e1547/shared/data/booth.dart';
 import 'package:e1547/shared/data/custom_hosts.dart';
 import 'package:e1547/shared/data/danbooru.dart';
 import 'package:e1547/shared/data/deviantart.dart';
+import 'package:e1547/shared/data/ehentai.dart';
 import 'package:e1547/shared/data/furpic.dart';
 import 'package:e1547/shared/data/fursuitdb.dart';
 import 'package:e1547/shared/data/inkbunny.dart';
+import 'package:e1547/shared/data/itaku.dart';
 import 'package:e1547/shared/data/rule34.dart';
 import 'package:e1547/shared/data/pixiv.dart';
 import 'package:e1547/shared/data/reddit.dart';
 import 'package:e1547/shared/data/sofurry.dart';
 import 'package:e1547/shared/data/tailspace.dart';
 import 'package:e1547/shared/data/twitter.dart';
+import 'package:e1547/shared/data/weasyl.dart';
 import 'package:e1547/shared/data/wilddream.dart';
 import 'package:e1547/shared/data/yerf.dart';
 
@@ -63,6 +66,7 @@ String uploaderSearchTag(String host, String username) =>
         isCustomHostGalleryHost(host) ||
         isWildDreamHost(host) ||
         isBoothHost(host) ||
+        isWeasylHost(host) ||
         isSoFurryHost(host) ||
         isDeviantArtHost(host) ||
         isTwitterHost(host) ||
@@ -129,6 +133,14 @@ String uploaderSearchTag(String host, String username) =>
       host: 'inkbunny.net',
       postId: inkbunny.postId,
       url: inkbunnyPostUrl(inkbunny.postId!),
+    );
+  }
+  final WeasylLink? weasyl = parseWeasylLink(url);
+  if (weasyl != null && weasyl.kind == 'post') {
+    return (
+      host: 'weasyl.com',
+      postId: weasyl.postId,
+      url: weasylPostUrl(weasyl.postId!),
     );
   }
   final FursuitDbLink? fursuitDb = parseFursuitDbLink(url);
@@ -327,6 +339,20 @@ String manualPublishedUrl({required String host, required int postId}) {
       inkbunnyDecodePagePostId(postId)?.submissionId ?? postId,
     );
   }
+  if (bare == 'weasyl.com') {
+    return weasylPostUrl(postId);
+  }
+  if (bare == 'e-hentai.org' || bare == 'exhentai.org') {
+    // §258: the exact gallery, never the homepage. The
+    // token is part of the URL and only ever comes from a
+    // gallery seen this run (registry) — never invented.
+    final int gid = ehentaiDecodePagePostId(postId)?.gid ?? postId;
+    final EhentaiGalleryRef? ref = ehentaiGalleryRef(bare, gid);
+    return ref?.url ?? ehentaiBaseUrl(bare);
+  }
+  if (bare == 'itaku.ee') {
+    return postId < 0 ? itakuPostUrl(-postId) : itakuImageUrl(postId);
+  }
   if (bare == 'sofurry.com') {
     final SoFurryPostRef? ref = soFurryPostRefForId(postId);
     return ref == null ? soFurryBaseUrl : soFurryPostUrl(ref.submissionId);
@@ -516,6 +542,19 @@ String postPageUrl({required Post post, required String host}) {
     }
     return 'https://www.f-list.net/';
   }
+  if (isEhentaiFamilyHost(host)) {
+    for (final String source in post.sources) {
+      final EhentaiLink? link = parseEhentaiLink(source);
+      if (link != null && link.kind == 'gallery') return source.trim();
+    }
+    return manualPublishedUrl(host: host, postId: post.id);
+  }
+  if (isItakuHost(host)) {
+    for (final String source in post.sources) {
+      if (parseItakuLink(source) != null) return source.trim();
+    }
+    return manualPublishedUrl(host: host, postId: post.id);
+  }
   if (isWildDreamHost(host)) {
     return wildDreamPostUrl(post.id);
   }
@@ -539,6 +578,37 @@ String postPageUrl({required Post post, required String host}) {
 /// posts live under `/view/<id>` and Philomena posts under
 /// `/images/<id>`, so sharing the stored path verbatim 404s there.
 /// Non-post paths are hosted unchanged.
+/// §237: the link a downloaded post opens. Rows recorded
+/// before the fix stored `https://https://<host>/posts/<id>`
+/// (the identity host already carries its scheme, and
+/// `/posts/` is only Danbooru's shape), so opening one fell
+/// into the article reader's "Could not load this article".
+/// Repair those rows on open: drop the doubled scheme and
+/// canonicalize the path for the source host (Philomena
+/// `/images/<id>`, FurAffinity `/view/<id>/`).
+String repairedDownloadPostLink({
+  required String postUrl,
+  required String source,
+  required Object? postId,
+}) {
+  String link = postUrl.trim();
+  while (link.startsWith('https://https://') ||
+      link.startsWith('https://http://') ||
+      link.startsWith('http://https://') ||
+      link.startsWith('http://http://')) {
+    link = link.substring(link.indexOf('://') + 3);
+  }
+  final Uri? uri = Uri.tryParse(link);
+  if (uri != null && uri.host.isNotEmpty && uri.path.isNotEmpty) {
+    return canonicalHostedPostUrl(host: uri.host, path: uri.path);
+  }
+  final int? id = postId is int ? postId : int.tryParse('$postId');
+  if (source.trim().isNotEmpty && id != null) {
+    return canonicalHostedPostUrl(host: source, path: '/posts/$id');
+  }
+  return link;
+}
+
 String canonicalHostedPostUrl({required String host, required String path}) {
   final Uri? uri = Uri.tryParse(path);
   final List<String> segments =

@@ -13,6 +13,7 @@ import 'package:html/dom.dart';
 import 'package:html/parser.dart' show parse;
 
 import 'package:e1547/shared/data/ehentai.dart';
+import 'package:e1547/shared/data/json_gallery.dart';
 
 enum CustomHostSourceId {
   artistAlley,
@@ -26,6 +27,8 @@ enum CustomHostSourceId {
   furTrack,
   eHentai,
   exHentai,
+  // §261: a JSON gallery the user declared in Dev Tools.
+  userJson,
 }
 
 class CustomHostSource {
@@ -197,6 +200,20 @@ CustomHostSource? customHostGallerySourceForHost(String input) {
   if (host == 'portfolio.commishes.com' || host == 'loot.commishes.com') {
     return customHostGallerySources.firstWhere(
       (source) => source.id == CustomHostSourceId.ychCommishes,
+    );
+  }
+  // §261: a spec the user built and saved in Dev Tools turns
+  // that exact host into a guest JSON gallery Custom Host.
+  final JsonGallerySpec? spec = JsonGallerySpecs.instance.forHost(host);
+  if (spec != null) {
+    return CustomHostSource(
+      id: CustomHostSourceId.userJson,
+      name: spec.name,
+      host: spec.host,
+      baseUrl: spec.baseUrl,
+      signInMethod: 'Guest (JSON gallery spec from Dev Tools)',
+      websiteSession: false,
+      defaultRating: spec.defaultRating,
     );
   }
   return null;
@@ -378,6 +395,9 @@ String customHostProfileUrl(CustomHostSource source, String username) {
       '${source.baseUrl}/user/$encoded/photography',
     CustomHostSourceId.eHentai ||
     CustomHostSourceId.exHentai => '${source.baseUrl}/uploader/$encoded',
+    // §261: one artist, declared in the spec; their uploads
+    // are the whole gallery.
+    CustomHostSourceId.userJson => '${source.baseUrl}/',
   };
 }
 
@@ -575,6 +595,61 @@ CustomHostLink? parseCustomHostLink(String link) {
     case CustomHostSourceId.eHentai || CustomHostSourceId.exHentai:
       // Dedicated parser (parseEhentaiLink) handles gallery,
       // page, uploader, search, popular, watched, favorites.
+      return null;
+    case CustomHostSourceId.userJson:
+      // §261: a detail link matches a section template with
+      // the {id} filled in (path + query shape).
+      final JsonGallerySpec? spec = JsonGallerySpecs.instance.forHost(
+        source.host,
+      );
+      if (spec == null) return null;
+      // §263: listing search/category links (?q= / ?filter=,
+      // the artwork + commissions pattern) open Gallery
+      // search, with or without a declared listing URL.
+      final String q =
+          (uri.queryParameters['q'] ??
+                  uri.queryParameters['search'] ??
+                  uri.queryParameters['query'] ??
+                  '')
+              .trim();
+      final String filter =
+          (uri.queryParameters['filter'] ??
+                  uri.queryParameters['tag'] ??
+                  uri.queryParameters['category'] ??
+                  '')
+              .trim();
+      final bool listing = spec.sections.any((section) {
+        final Uri? declared = Uri.tryParse(section.listingUrl);
+        return declared != null && declared.path == uri.path;
+      });
+      if ((q.isNotEmpty || filter.isNotEmpty) &&
+          (listing || uri.path.endsWith('.html'))) {
+        final List<String> terms = [
+          if (q.isNotEmpty) q,
+          if (filter.isNotEmpty && filter.toLowerCase() != 'all')
+            'category:${customHostNormalizeTag(filter)}',
+        ];
+        if (terms.isNotEmpty) {
+          return CustomHostLink(
+            source: source,
+            kind: 'search',
+            url: uri.toString(),
+            searchTags: terms.join(' '),
+          );
+        }
+      }
+      for (final JsonGallerySection section in spec.sections) {
+        final Uri? template = Uri.tryParse(
+          section.detailTemplate.replaceAll('{id}', 'X'),
+        );
+        if (template == null) continue;
+        if (template.path == uri.path &&
+            template.queryParameters.keys.every(
+              (key) => uri.queryParameters.containsKey(key),
+            )) {
+          return post(uri.toString(), username: spec.artist);
+        }
+      }
       return null;
   }
 }

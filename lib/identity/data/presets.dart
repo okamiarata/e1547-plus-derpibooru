@@ -61,14 +61,19 @@ class SourcePreset {
   /// no API key; guests only receive Everyone+Teen posts).
   bool get isAnthroArt => isAnthroArtHost(host);
 
-  /// Whether the site is Inkbunny (official API, guest-only
-  /// and read-only: a real session would need the account
-  /// password, which the app never asks for).
+  /// Whether the site is Inkbunny (official API, read-only:
+  /// guest, or own username + API key — never the account
+  /// password).
   bool get isInkbunny => isInkbunnyHost(host);
 
   /// Rule34 (r34-react): tag search over rule34.xxx with
   /// the user's own api_key/user_id, read-only.
   bool get isRule34 => isRule34Host(host);
+
+  /// Whether the site is Weasyl (official API: guest frontpage
+  /// and artist galleries, optional own API key for ratings
+  /// and favorites; web search enriched via API §257).
+  bool get isWeasyl => isWeasylHost(host);
 
   /// Whether the site is db.fursuit.me (read-only, guest-only:
   /// fursuit database browse/search/detail HTML — no account,
@@ -173,14 +178,20 @@ const List<SourcePreset> sourcePresets = [
   // server-side for guests, and there is no sign-in. See
   // ANTHRO_ART.md.
   SourcePreset(name: 'anthro.art', host: 'https://anthro.art'),
-  // Inkbunny official API as guest (§209): search/detail/
-  // artist/pool reads, local NSFW filtering, no account
-  // password, API key, cookies, favorites or votes.
+  // Inkbunny official API (§209 guest, §256 own API key):
+  // search/detail/artist/pool reads, local NSFW filtering,
+  // no account password, cookies, favorites or votes.
   SourcePreset(name: 'Inkbunny', host: 'https://inkbunny.net'),
   // Rule34 as r34-react (§210): tag-based browsing of
   // rule34.xxx; official API needs the user's own
   // api_key + user_id, read-only, NSFW by default.
   SourcePreset(name: 'Rule34 (r34-react)', host: 'https://rule34.xxx'),
+  // Weasyl (§240): official API, guest frontpage/artist
+  // galleries + web search (§257), optional own API key.
+  SourcePreset(name: 'Weasyl', host: 'https://www.weasyl.com'),
+  // Itaku (§255): public JSON, guest-only/read-only preset;
+  // tag search, artist galleries, sections as pools.
+  SourcePreset(name: 'Itaku', host: 'https://itaku.ee'),
   // Fursuit Database temporarily discarded 2026-12-07 (HTTP
   // 403 on device): no preset/recommendation, existing
   // identities and data are kept.
@@ -285,6 +296,10 @@ String? customHostSignInMethod(String input) {
   if (uri != null && uri.host.isNotEmpty) name = uri.host;
   name = name.split('/').first;
   if (name.startsWith('www.')) name = name.substring(4);
+  // §261: a Dev Tools JSON gallery spec is guest-only.
+  if (JsonGallerySpecs.instance.forHost(name) != null) {
+    return 'Guest (JSON gallery spec from Dev Tools)';
+  }
   return customHostSignInMethods[name];
 }
 
@@ -319,6 +334,7 @@ const Map<String, SourceCategory> _sourceCategoriesByHost = {
   'db.fursuit.me': SourceCategory.furry,
   'inkbunny.net': SourceCategory.furry,
   'weasyl.com': SourceCategory.furry,
+  'itaku.ee': SourceCategory.furry,
   'furrynetwork.com': SourceCategory.furry,
   'furrystation.com': SourceCategory.furry,
   'aryion.com': SourceCategory.furry,

@@ -23,6 +23,7 @@ bool supportsPostFavorite(String host) =>
     !isRedditHost(host) &&
     !isAnthroArtHost(host) &&
     !isInkbunnyHost(host) &&
+    !isItakuHost(host) &&
     !isRule34Host(host) &&
     !isFursuitDbHost(host) &&
     !isFurPicHost(host) &&
@@ -52,6 +53,8 @@ class LikeDisplay extends StatelessWidget {
         !isAnthroArtHost(host) &&
         !isInkbunnyHost(host) &&
         !isRule34Host(host) &&
+        !isWeasylHost(host) &&
+        !isItakuHost(host) &&
         !isFursuitDbHost(host) &&
         !isReadOnlyCustomHostGalleryHost(host) &&
         !isWildDreamHost(host) &&

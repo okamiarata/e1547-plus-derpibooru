@@ -1407,12 +1407,13 @@ class CustomHostWebSessionSection extends StatelessWidget {
   }
 }
 
-/// Rule34 website session capture (§211): sign in on
-/// rule34.xxx itself — Google sign-in included, no password
-/// in the app — then open Account options; the check stays
-/// opaque until that page shows the API Access Credentials
-/// line, and only the manual tap saves user_id + api_key +
-/// rule34.xxx's own cookies (never Google's).
+/// Rule34 website session capture (§211, §254): the login
+/// lives on r34-react's Preferences page, so the capture
+/// opens there; Account options stays a shortcut for getting
+/// the key. The check stays opaque until Preferences (or
+/// Account options) shows the complete credentials, and only
+/// the manual tap saves user_id + api_key + rule34.xxx's own
+/// cookies (never Google's or github.io's).
 CookieCapturePage rule34WebSessionCapturePage(
   BuildContext context,
   Identity identity,
@@ -1425,16 +1426,16 @@ CookieCapturePage rule34WebSessionCapturePage(
     sessionCookieNames: const {},
     targetIdentity: identity,
     navigationShortcuts: const [
-      (label: 'Sign in', url: rule34LoginUrl),
+      (label: 'Preferences', url: rule34ReactPreferencesUrl),
       (label: 'Account options', url: rule34AccountOptionsUrl),
     ],
     instructions: Text(
-      'Sign in on rule34.xxx itself — Google sign-in works '
-      'there, and no password is entered in the app. Then '
-      'tap Account options above: when the API Access '
-      'Credentials line is visible, the check button lights '
-      'up and tapping it saves your user_id, api_key and '
-      'the rule34.xxx session cookies. Nothing is saved '
+      'Sign in on the r34-react Preferences page — that is '
+      'where the Rule34 (r34-react) login lives. When your '
+      'user_id and api_key are filled in there, the check '
+      'button lights up and tapping it saves them (plus any '
+      'rule34.xxx session cookies). If you need the key '
+      'first, tap Account options above. Nothing is saved '
       'automatically.',
       style: Theme.of(context).textTheme.bodySmall,
     ),
@@ -1477,12 +1478,12 @@ class Rule34WebSessionSection extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'Rule34 allows Google sign-in on rule34.xxx '
-              'itself: sign in there (no password in the app), '
-              'open Account options, and the app saves your '
-              'user_id, api_key and the rule34.xxx session '
-              'cookies when you tap the lit check. Cookies '
-              'only ever travel to rule34.xxx.',
+              'The Rule34 (r34-react) login lives on '
+              'r34-react\'s Preferences page: sign in there '
+              'and the app saves your user_id and api_key '
+              '(plus any rule34.xxx session cookies) when you '
+              'tap the lit check. Cookies only ever travel '
+              'to rule34.xxx.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
@@ -1522,7 +1523,7 @@ class Rule34WebSessionSection extends StatelessWidget {
               child: Text(
                 connected
                     ? 'Reconnect website session'
-                    : 'Sign in on rule34.xxx (Google works)',
+                    : 'Sign in on r34-react Preferences',
               ),
             ),
             if (connected) ...[

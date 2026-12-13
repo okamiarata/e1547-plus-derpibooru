@@ -124,9 +124,9 @@ class _AccountFormState extends State<AccountForm> {
                 soFurryMode == _SoFurryAuthMode.oauth)) {
           return true;
         }
-        // Rule34 (§211): fields are optional — leaving them
-        // empty adds the source and opens the website
-        // sign-in (Google works on rule34.xxx) right after.
+        // Rule34 (§211, §254): fields are optional — leaving
+        // them empty adds the source and opens the r34-react
+        // Preferences sign-in right after.
         if (isRule34Host(hostController.text)) return true;
         if (isFurAffinityHost(hostController.text) ||
             isPixivHost(hostController.text) ||
@@ -205,7 +205,7 @@ class _AccountFormState extends State<AccountForm> {
         (isTwitterHost(hostController.text) ||
             isYerfHost(hostController.text) ||
             isAnthroArtHost(hostController.text) ||
-            isInkbunnyHost(hostController.text) ||
+            isItakuHost(hostController.text) ||
             isFursuitDbHost(hostController.text) ||
             isFurPicHost(hostController.text)) &&
         withAuth != false) {
@@ -473,6 +473,12 @@ class _AccountFormState extends State<AccountForm> {
                 if (isRule34Host(hostController.text)) {
                   return const _Rule34AddInfoCard();
                 }
+                if (isWeasylHost(hostController.text)) {
+                  return const _WeasylAddInfoCard();
+                }
+                if (isItakuHost(hostController.text)) {
+                  return const _ItakuAddInfoCard();
+                }
                 if (isFursuitDbHost(hostController.text)) {
                   return const _FursuitDbAddInfoCard();
                 }
@@ -576,7 +582,7 @@ class _AccountFormState extends State<AccountForm> {
                         !isTwitterHost(hostController.text) &&
                         !isYerfHost(hostController.text) &&
                         !isAnthroArtHost(hostController.text) &&
-                        !isInkbunnyHost(hostController.text) &&
+                        !isItakuHost(hostController.text) &&
                         !isFursuitDbHost(hostController.text) &&
                         !isFurPicHost(hostController.text),
                     onChanged: (value) => setState(() {
@@ -672,10 +678,20 @@ class _AccountFormState extends State<AccountForm> {
                                       'API key is entered here.'
                                 : isRule34Host(hostController.text)
                                 ? 'Leave empty to sign in on '
-                                      'rule34.xxx (Google works) '
-                                      'right after adding; your '
-                                      'user_id is saved from '
-                                      'Account options.'
+                                      'r34-react Preferences right '
+                                      'after adding; your user_id '
+                                      'is saved from there.'
+                                : isInkbunnyHost(hostController.text)
+                                ? 'Your Inkbunny username. The API '
+                                      'key below is your own (enable '
+                                      'API Access in Inkbunny account '
+                                      'settings); never your account '
+                                      'password.'
+                                : isWeasylHost(hostController.text)
+                                ? 'Your Weasyl username. The API '
+                                      'key below is your own from '
+                                      'weasyl.com/control/apikeys; '
+                                      'no password is entered here.'
                                 : null,
                             optional: isRule34Host(hostController.text),
                           );
@@ -1379,11 +1395,60 @@ class _InkbunnyAddInfoCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Text(
-          'Inkbunny is guest-only and read-only in the app: '
-          'browse, keyword search, artists and pools through '
-          'the official API, with no account password, API '
-          'key, cookies, favorites or votes. NSFW filtering '
-          'is local; nothing is changed on any account.',
+          'Inkbunny is read-only in the app: browse, keyword '
+          'search, artists and pools through the official '
+          'API as guest, or sign in with your username and '
+          'your own API key (enable API Access in Inkbunny '
+          'account settings — never your account password). '
+          'No cookies, favorites or votes; NSFW filtering is '
+          'local and nothing is changed on any account.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+    );
+  }
+}
+
+class _WeasylAddInfoCard extends StatelessWidget {
+  const _WeasylAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Card(
+      margin: EdgeInsets.only(top: 12),
+      child: ListTile(
+        leading: Icon(Icons.pets),
+        title: Text('Weasyl'),
+        subtitle: Text(
+          'Official API: guest sees the frontpage and public '
+          'artist galleries. Sign in with your username and '
+          'your own API key (weasyl.com/control/apikeys) for '
+          'your rating settings and favorites. Search reads '
+          'the public web search and enriches each result '
+          'through the API; as guest it may only see general '
+          'ratings. No password is entered in the app.',
+        ),
+      ),
+    );
+  }
+}
+
+class _ItakuAddInfoCard extends StatelessWidget {
+  const _ItakuAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          'Itaku is guest-only and read-only in the app: tag '
+          'search, artist galleries, text posts and gallery '
+          'sections as pools through its public JSON, with no '
+          'account password, API key, cookies, likes or '
+          'follows. NSFW filtering is local; nothing is '
+          'changed on any account.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
@@ -1402,12 +1467,10 @@ class _Rule34AddInfoCard extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Text(
           'Rule34 (r34-react) is read-only tag search over '
-          'rule34.xxx. Sign in on rule34.xxx itself right '
-          'after adding — Google sign-in works there, and no '
-          'password is entered in the app — then open '
-          'Account options and tap the lit check to save '
-          'your user_id, api_key and the rule34.xxx session '
-          'cookies. Or paste the whole '
+          'rule34.xxx. Sign in on r34-react\'s Preferences '
+          'page right after adding — that is where its login '
+          'lives — and tap the lit check to save your '
+          'user_id and api_key. Or paste the whole '
           '&api_key=...&user_id=... line into the API key '
           'field instead. Use exactly one key per account. '
           'The key stays on this device and is sent only to '

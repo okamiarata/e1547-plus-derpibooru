@@ -215,10 +215,25 @@ class _ShopListsPageState extends State<ShopListsPage> {
 
   /// §202: Services Creator Shop Lists (scope 'services').
   bool get _services => widget.scope == 'services';
+
+  /// §246: the Creator Shop Lists page is unified — it shows
+  /// the Materials lists (scope 'creator') AND the Services
+  /// lists (scope 'services'), each labelled, and items can
+  /// be added from Materials or from Services. The Wishlist
+  /// cart keeps its own page/scope.
+  bool get _unified => widget.scope == 'creator';
+
+  Future<List<ShopList>> _load() async {
+    final StudioRepository repo = _repo(context);
+    if (!_unified) return repo.allShopLists(scope: widget.scope);
+    final List<ShopList> all = await repo.allShopLists();
+    return all.where((list) => list.scope != 'wishlist').toList();
+  }
+
   @override
   void initState() {
     super.initState();
-    _future = _repo(context).allShopLists(scope: widget.scope);
+    _future = _load();
     StudioRepository.version.addListener(_refresh);
   }
 
@@ -231,23 +246,77 @@ class _ShopListsPageState extends State<ShopListsPage> {
   void _refresh() {
     if (mounted) {
       setState(() {
-        _future = _repo(context).allShopLists(scope: widget.scope);
+        _future = _load();
       });
     }
   }
 
   Future<void> _addList() async {
+    String scope = widget.scope;
+    if (_unified) {
+      final String? picked = await showModalBottomSheet<String>(
+        context: context,
+        builder: (context) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.inventory_2_outlined),
+                title: const Text('Materials list'),
+                onTap: () => Navigator.of(context).pop('creator'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.subscriptions_outlined),
+                title: const Text('Services list'),
+                onTap: () => Navigator.of(context).pop('services'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (picked == null || !mounted) return;
+      scope = picked;
+    }
     final v = await _form(context, 'New Shop List', [('name', 'Name', '')]);
     if (v == null || v['name']!.isEmpty || !mounted) return;
-    await _repo(
-      context,
-    ).saveShopList(ShopList(name: v['name']!, scope: widget.scope));
+    await _repo(context).saveShopList(ShopList(name: v['name']!, scope: scope));
   }
 
   Future<void> _addItem(ShopList list) async {
     if (list.closed) return;
     if (_wishlist) return _addWishlistItems(list);
     if (_services) return _addServiceItems(list);
+    if (_unified) {
+      // §246: choose where the item comes from.
+      final String? source = await showModalBottomSheet<String>(
+        context: context,
+        builder: (context) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.inventory_2_outlined),
+                title: const Text('Add from Materials'),
+                onTap: () => Navigator.of(context).pop('materials'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.subscriptions_outlined),
+                title: const Text('Add from Services'),
+                onTap: () => Navigator.of(context).pop('services'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Manual item'),
+                onTap: () => Navigator.of(context).pop('manual'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (source == null || !mounted) return;
+      if (source == 'materials') return _addMaterialItems(list);
+      if (source == 'services') return _addServiceItems(list);
+    }
     final v = await _form(context, 'Add item', [
       ('name', 'Name', ''),
       ('provider', 'Provider / shop', ''),
@@ -328,6 +397,26 @@ class _ShopListsPageState extends State<ShopListsPage> {
     }
   }
 
+  /// §246: mark Materials library entries into a Shop List.
+  Future<void> _addMaterialItems(ShopList list) async {
+    if (list.id == null || list.closed) return;
+    final StudioRepository repo = _repo(context);
+    final List<StudioMaterial> all = await repo.allMaterials();
+    if (!mounted) return;
+    final Set<int?> inList = {for (final e in list.items) e.materialId};
+    final List<StudioMaterial> candidates = all
+        .where((m) => !inList.contains(m.id))
+        .toList();
+    final List<StudioMaterial>? picked = await showDialog<List<StudioMaterial>>(
+      context: context,
+      builder: (context) => _MaterialPickerDialog(items: candidates),
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    for (final StudioMaterial item in picked) {
+      await repo.addMaterialToShopList(listId: list.id!, material: item);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return _page(
@@ -352,7 +441,7 @@ class _ShopListsPageState extends State<ShopListsPage> {
                   ? 'Checklist lists for services and '
                         'subscriptions. Finished only when '
                         'bought and paid.'
-                  : 'Checklist lists for materials and products. '
+                  : 'Materials and Services shop lists together. '
                         'Finished only when bought and paid.',
             );
           }
@@ -373,6 +462,8 @@ class _ShopListsPageState extends State<ShopListsPage> {
                   title: Text(list.name),
                   subtitle: Text(
                     [
+                      if (_unified)
+                        list.scope == 'services' ? 'Services' : 'Materials',
                       if (list.isFinished) 'Finished',
                       list.closed ? 'Closed' : 'Open',
                       '${list.items.length} items',
@@ -425,7 +516,7 @@ class _ShopListsPageState extends State<ShopListsPage> {
                             FilterChip(
                               label: const Text('Bought'),
                               selected: item.bought,
-                              onSelected: (value) => _wishlist
+                              onSelected: (value) => list.scope == 'wishlist'
                                   ? _repo(
                                       context,
                                     ).setShopListItemBought(item, value)
@@ -433,7 +524,7 @@ class _ShopListsPageState extends State<ShopListsPage> {
                                       item.copyWith(bought: value),
                                     ),
                             ),
-                            if (!_wishlist) ...[
+                            if (list.scope != 'wishlist') ...[
                               const SizedBox(width: 6),
                               FilterChip(
                                 label: const Text('Paid'),
@@ -473,7 +564,7 @@ class _ShopListsPageState extends State<ShopListsPage> {
                               ? 'Add from Wishlist'
                               : _services
                               ? 'Add from Services'
-                              : 'Add item',
+                              : 'Add item (Materials / Services / manual)',
                         ),
                         onTap: () => _addItem(list),
                       ),
@@ -486,6 +577,70 @@ class _ShopListsPageState extends State<ShopListsPage> {
       ),
       add: _addList,
       addTip: 'New Shop List',
+    );
+  }
+}
+
+/// §246: choose Materials library entries for a Shop List.
+class _MaterialPickerDialog extends StatefulWidget {
+  const _MaterialPickerDialog({required this.items});
+  final List<StudioMaterial> items;
+  @override
+  State<_MaterialPickerDialog> createState() => _MaterialPickerDialogState();
+}
+
+class _MaterialPickerDialogState extends State<_MaterialPickerDialog> {
+  final Set<int> _picked = {};
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add from Materials'),
+      content: SizedBox(
+        width: 420,
+        child: widget.items.isEmpty
+            ? const Text('No materials left to add.')
+            : ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final StudioMaterial m in widget.items)
+                    CheckboxListTile(
+                      value: m.id != null && _picked.contains(m.id),
+                      title: Text(m.name),
+                      subtitle: Text(
+                        [
+                          if (m.category.isNotEmpty) m.category,
+                          if (m.provider.isNotEmpty) m.provider,
+                          formatCurrencyAmount(m.price, m.currency.code),
+                        ].join(' • '),
+                      ),
+                      onChanged: m.id == null
+                          ? null
+                          : (value) => setState(() {
+                              if (value ?? false) {
+                                _picked.add(m.id!);
+                              } else {
+                                _picked.remove(m.id);
+                              }
+                            }),
+                    ),
+                ],
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _picked.isEmpty
+              ? null
+              : () => Navigator.pop(context, [
+                  for (final StudioMaterial m in widget.items)
+                    if (_picked.contains(m.id)) m,
+                ]),
+          child: const Text('Add to Shop list'),
+        ),
+      ],
     );
   }
 }
@@ -1726,10 +1881,10 @@ class _ServiceEditDialogState extends State<_ServiceEditDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // §194: after the product type, import from a
-            // link above, "or", then the manual form.
-            if (widget.productType != null)
-              ImportProductLinkSection(onImported: _applyImported),
+            // §194/§255: import from a link above (Wishlist,
+            // plain Services and Gumroad alike), "or", then
+            // the manual form.
+            ImportProductLinkSection(onImported: _applyImported),
             if (_hasFormat) ...[
               DropdownButtonFormField<ServiceFormat>(
                 initialValue: _serviceFormat,
@@ -2743,7 +2898,16 @@ class _DownloadsPageState extends State<DownloadsPage> {
         break;
     }
     if (!mounted) return;
-    final String link = d.metadata['post_url'] as String? ?? d.url;
+    // §237: downloaded posts open their post page in the
+    // Gallery viewer; legacy rows stored a doubled-scheme
+    // `/posts/<id>` link that landed in the article reader.
+    final String link = d.category == DownloadCategory.posts
+        ? repairedDownloadPostLink(
+            postUrl: d.metadata['post_url'] as String? ?? '',
+            source: d.source,
+            postId: d.metadata['post_id'],
+          )
+        : d.metadata['post_url'] as String? ?? d.url;
     if (link.isNotEmpty) await openInlineLink(context, link);
   }
 

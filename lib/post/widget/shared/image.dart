@@ -211,7 +211,8 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       final BaseCacheManager cacheManager = context.read<BaseCacheManager>();
       PaintingBinding.instance.imageCache.evict(
         CachedNetworkImageProvider(
-          url,
+          resolveMediaUrl(url),
+          cacheKey: url,
           headers: mediaHttpHeaders(url),
           cacheManager: cacheManager,
         ),
@@ -256,7 +257,8 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       final BaseCacheManager cacheManager = context.read<BaseCacheManager>();
       PaintingBinding.instance.imageCache.evict(
         CachedNetworkImageProvider(
-          url,
+          resolveMediaUrl(url),
+          cacheKey: url,
           headers: mediaHttpHeaders(url),
           cacheManager: cacheManager,
         ),
@@ -366,7 +368,8 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       _wide ? null : widget.cacheSize,
       _wide ? widget.cacheSize : null,
       CachedNetworkImageProvider(
-        url,
+        resolveMediaUrl(url),
+        cacheKey: url,
         headers: mediaHttpHeaders(url),
         cacheManager: context.read<BaseCacheManager>(),
       ),
@@ -464,7 +467,8 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       fit: widget.fit,
       fadeInDuration: fades,
       fadeOutDuration: fades,
-      imageUrl: url,
+      imageUrl: resolveMediaUrl(url),
+      cacheKey: url,
       httpHeaders: mediaHttpHeaders(url),
       cacheManager: context.read<BaseCacheManager>(),
       errorWidget: (context, url, error) {

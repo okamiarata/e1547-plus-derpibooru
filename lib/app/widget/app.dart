@@ -142,11 +142,24 @@ class App extends StatelessWidget {
                                                             child: AppBubbleOverlay(
                                                               navigatorKey:
                                                                   navigatorKey,
-                                                              child:
-                                                                  PhilomenaWebViewHost(
-                                                                    child:
-                                                                        child!,
-                                                                  ),
+                                                              child: PhilomenaWebViewHost(
+                                                                child: Stack(
+                                                                  children: [
+                                                                    child!,
+                                                                    // §247: Playlist
+                                                                    // playback bar,
+                                                                    // bottom, while
+                                                                    // navigating.
+                                                                    const Positioned(
+                                                                      left: 0,
+                                                                      right: 0,
+                                                                      bottom: 0,
+                                                                      child:
+                                                                          PlaylistPlaybackBar(),
+                                                                    ),
+                                                                  ],
+                                                                ),
+                                                              ),
                                                             ),
                                                           ),
                                                         ),

@@ -62,6 +62,18 @@ class FeedClient {
   Future<void> _telegramGate = Future.value();
   DateTime? _telegramLastStart;
 
+  /// §261 Dev Tools: one guest https text read (page HTML or
+  /// gallery JSON), no cookies, for the page analyzer and the
+  /// JSON gallery builder.
+  Future<String> fetchText(String url) async {
+    final Uri? uri = Uri.tryParse(url.trim());
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+      throw const FeedParseException('Only https URLs can be tested.');
+    }
+    final Response<String> response = await _dio.get<String>(uri.toString());
+    return response.data ?? '';
+  }
+
   Future<FeedParseResult> fetchFeed(String url, {bool nsfw = false}) async {
     // Stored OpenRSS Archive.org subscriptions read the native
     // IA RSS instead (the OpenRSS route errors on device).
@@ -137,7 +149,17 @@ class FeedClient {
     if (body.trim().isEmpty) {
       throw FeedParseException('The feed at $url came back empty.');
     }
-    final FeedParseResult result = parseFeed(body, feedUrl: url);
+    FeedParseResult result;
+    try {
+      result = parseFeed(body, feedUrl: url);
+    } on FeedParseException {
+      // §263: a journal page is its own feed: resolve the
+      // same-host journal JSON it fetches and read that.
+      final String? journalJson = journalJsonUrlFromPage(body, url);
+      if (journalJson == null) rethrow;
+      final Response<String> json = await _dio.get<String>(journalJson);
+      result = parseFeed(json.data ?? '', feedUrl: journalJson);
+    }
     // Reddit's ended feeds can answer an empty Atom document
     // titled Not Found: never subscribe to that.
     if (isRedditHost(Uri.tryParse(url)?.host ?? '') &&
@@ -145,7 +167,7 @@ class FeedClient {
         (result.title ?? '').trim().toLowerCase() == 'not found') {
       throw const FeedParseException(redditRssEndedHelp);
     }
-    return _enrichMissingCovers(result);
+    return _enrichMissingCovers(_filterJournalFeed(result, url));
   }
 
   /// Items whose feed carries no cover image (Canterlot Comics'
@@ -283,6 +305,30 @@ class FeedClient {
   /// does not produce a body longer than the excerpt. This runs
   /// only on reader open/download, never during feed refresh.
   Future<FeedItem> fetchFullArticle(FeedItem item) async {
+    // §264: journal_entry.html?id= is rendered from journal.json;
+    // read the entry there instead of scraping the JS page.
+    final Uri? entryUri = Uri.tryParse(item.link);
+    if (entryUri != null &&
+        entryUri.pathSegments.lastOrNull == 'journal_entry.html' &&
+        (entryUri.queryParameters['id'] ?? '').isNotEmpty) {
+      try {
+        final String jsonUrl = entryUri.resolve('journal.json').toString();
+        final Response<String> json = await _dio.get<String>(jsonUrl);
+        final FeedParseResult feed = parseFeed(
+          json.data ?? '',
+          feedUrl: jsonUrl,
+        );
+        for (final FeedItem entry in feed.items) {
+          if (entry.link == item.link ||
+              Uri.tryParse(entry.link)?.queryParameters['id'] ==
+                  entryUri.queryParameters['id']) {
+            return entry;
+          }
+        }
+      } on Object {
+        // Fall through to the article reader below.
+      }
+    }
     if (!item.isExcerpt && !feedContentIsExcerpt(item.content, item.link)) {
       return item;
     }
@@ -857,4 +903,48 @@ String? extractFirstArticleImageUrl(String pageHtml, String itemLink) {
     return resolved;
   }
   return null;
+}
+
+/// §263: the journal JSON a journal page fetches, same host
+/// only; null for any other page.
+String? journalJsonUrlFromPage(String html, String pageUrl) {
+  final Uri base = Uri.parse(pageUrl);
+  if (!html.toLowerCase().contains('journal')) return null;
+  for (final RegExpMatch match in RegExp(
+    r"""fetch\(["']([^"']*journal[^"']*\.json[^"']*)["']""",
+  ).allMatches(html)) {
+    final Uri resolved = base.resolve(match.group(1)!);
+    if (resolved.host == base.host && resolved.scheme == 'https') {
+      return resolved.toString();
+    }
+  }
+  return null;
+}
+
+/// §264: journal search/tag links (`journal2.html?q=` /
+/// `?tag=`) filter the journal feed like the page does.
+FeedParseResult _filterJournalFeed(FeedParseResult result, String url) {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null) return result;
+  final String q = (uri.queryParameters['q'] ?? '').trim().toLowerCase();
+  final String tag =
+      (uri.queryParameters['tag'] ?? uri.queryParameters['filter'] ?? '')
+          .trim()
+          .toLowerCase();
+  if (q.isEmpty && tag.isEmpty) return result;
+  if (!result.title.toString().toLowerCase().contains('journal') &&
+      !uri.path.contains('journal')) {
+    return result;
+  }
+  final List<FeedItem> items = result.items.where((item) {
+    final bool tagOk =
+        tag.isEmpty ||
+        tag == 'all' ||
+        item.tags.any((t) => t.toLowerCase() == tag);
+    final String haystack =
+        '${item.title} ${item.summary ?? ''} ${item.tags.join(' ')}'
+            .toLowerCase();
+    return tagOk && (q.isEmpty || haystack.contains(q));
+  }).toList();
+  return FeedParseResult(title: result.title, items: items);
 }

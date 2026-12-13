@@ -229,13 +229,13 @@ void main() {
   test('listing enriches before painting; full page only on open', () async {
     final _FakeAdapter adapter = _FakeAdapter(metadata());
     final Dio dio = Dio()..httpClientAdapter = adapter;
-    final ({List<EhentaiGallery> galleries, bool rawEmpty}) page =
-        await ehentaiListingPage(
-          dio,
-          'https://e-hentai.org',
-          ehentaiSearchQuery('english'),
-          page: 1,
-        );
+    final ({List<EhentaiGallery> galleries, bool rawEmpty, int? nextCursor})
+    page = await ehentaiListingPage(
+      dio,
+      'https://e-hentai.org',
+      ehentaiSearchQuery('english'),
+      page: 1,
+    );
     expect(page.rawEmpty, isFalse);
     expect(page.galleries.single.gid, 123456);
     // Listing + gdata only: no image page was opened.

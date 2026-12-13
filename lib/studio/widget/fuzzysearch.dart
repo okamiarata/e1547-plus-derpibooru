@@ -353,7 +353,12 @@ class _ReverseResultCard extends StatelessWidget {
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: submission == null ? null : () => launch(submission),
+        // §241: a result from an app source opens in Gallery
+        // (openInlineLink resolves its post); anything else
+        // keeps the article/embedded-browser route.
+        onTap: submission == null
+            ? null
+            : () => openInlineLink(context, submission),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

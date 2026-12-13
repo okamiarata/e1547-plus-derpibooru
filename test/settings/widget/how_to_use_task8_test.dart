@@ -78,13 +78,13 @@ void main() {
       expect(destination.visible, isNull);
       // Pushed, not reset: back returns to where the user was.
       expect(destination.unique, isFalse);
-      // Above Reminds/Notifications, which close the menu.
+      // §264: Settings, About and How to use? at the bottom.
       final List<String> paths = rootDestintations.map((d) => d.path).toList();
-      expect(paths.indexOf('/how-to-use') < paths.indexOf('/reminds'), isTrue);
-      expect(
-        paths.indexOf('/how-to-use') < paths.indexOf('/notifications'),
-        isTrue,
-      );
+      expect(paths.sublist(paths.length - 3), [
+        '/settings',
+        '/about',
+        '/how-to-use',
+      ]);
     });
 
     test('guide covers every mode plus hosts, links and Dev Tools', () {
@@ -110,6 +110,15 @@ void main() {
       expect(all, contains('Abrir post'));
       expect(all, contains('invalid-link notice'));
       expect(all, contains('Settings > Dev Tools'));
+      expect(all, contains('JSON gallery builder'));
+      expect(all, contains('?q= and ?filter='));
+      expect(all, contains('journal2.html'));
+      expect(all, contains('journal_entry.html?id='));
+      final String allEs = howToUseSections
+          .expand((s) => s.bulletsEs)
+          .join('\n');
+      expect(allEs, contains('Constructor de galería JSON'));
+      expect(allEs, contains('Un journal es una feed'));
       expect(all, contains('back arrow returns to where you were'));
     });
 

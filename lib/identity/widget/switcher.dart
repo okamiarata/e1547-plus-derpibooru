@@ -439,6 +439,24 @@ Future<void> showAddSourceSheet(BuildContext context) {
           ],
         if (settings.customHostsEnabled.value) ...[
           const Divider(),
+          // §252 (Okami 2026-12-13): recommended links of
+          // compatible Custom Hosts may appear here.
+          const SourceMenuSection('Compatible Custom Hosts'),
+          for (final CustomHostSource source in customHostGallerySources)
+            SourceMenuTile(
+              leading: SiteFavicon(url: source.baseUrl, size: 32),
+              title: source.name,
+              subtitle: source.host,
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        IdentityPage(initialHost: source.baseUrl),
+                  ),
+                );
+              },
+            ),
           SourceMenuTile(
             leading: const Icon(Icons.language),
             title: 'Custom host',

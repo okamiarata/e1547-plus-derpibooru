@@ -31,7 +31,7 @@ class _MigrationTestUserV15 extends QueryExecutorUser {
 void main() {
   group('StudioCurrency', () {
     test('has the twelve currencies with distinct codes', () {
-      expect(StudioCurrency.values.length, 12);
+      expect(StudioCurrency.values.length, 13);
       expect(StudioCurrency.values.map((currency) => currency.code), [
         'MXN',
         'USD',
@@ -45,6 +45,7 @@ void main() {
         'JPY',
         'CAD',
         'AUD',
+        'CNY',
       ]);
       expect(
         StudioCurrency.values.map((currency) => currency.code).toSet().length,

@@ -62,6 +62,7 @@ const Set<String> _minorTagTokens = {
   'preteens',
   'loli',
   'lolicon',
+  'lolita',
   'shota',
   'shotacon',
   'cub',
@@ -214,8 +215,18 @@ bool postIsProhibited({required String host, required PostSummary post}) {
   final bool fList = isFListHost(host);
   final bool inkbunny = isInkbunnyHost(host);
   final bool rule34 = isRule34Host(host);
+  final bool weasyl = isWeasylHost(host);
   final bool ehentai = isEhentaiFamilyHost(host);
-  if (!pixiv && !fList && !inkbunny && !rule34 && !ehentai) return false;
+  final bool itaku = isItakuHost(host);
+  if (!pixiv &&
+      !fList &&
+      !inkbunny &&
+      !rule34 &&
+      !weasyl &&
+      !ehentai &&
+      !itaku) {
+    return false;
+  }
   final List<String> tags = post.allTags.toList();
   final String description = post is Post ? post.description : '';
   final bool minor =

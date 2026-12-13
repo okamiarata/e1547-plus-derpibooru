@@ -71,6 +71,10 @@ class UserClient {
 
   bool get _isRule34 => isRule34Host(identity.host);
 
+  bool get _isWeasyl => isWeasylHost(identity.host);
+
+  bool get _isItaku => isItakuHost(identity.host);
+
   bool get _isEhentai => isEhentaiFamilyHost(identity.host);
 
   bool get _isFursuitDb => isFursuitDbHost(identity.host);
@@ -113,6 +117,18 @@ class UserClient {
     if (_isRule34) {
       throw UnsupportedError(
         'Rule34 users cannot be looked up by numeric id. '
+        'Use the username instead.',
+      );
+    }
+    if (_isWeasyl) {
+      throw UnsupportedError(
+        'Weasyl users cannot be looked up by numeric id. '
+        'Use the username instead.',
+      );
+    }
+    if (_isItaku) {
+      throw UnsupportedError(
+        'Itaku users cannot be looked up by numeric id. '
         'Use the username instead.',
       );
     }
@@ -359,7 +375,11 @@ class UserClient {
       final InkbunnySearchPage result;
       try {
         result = await inkbunnySearchPage(
-          InkbunnyGuestSession(dio),
+          InkbunnySession(
+            dio,
+            username: identity.username,
+            apiKey: identity.headers?[inkbunnyApiKeyHeader],
+          ),
           inkbunnySearchQuery('user:$username'),
           page: 1,
           limit: 1,
@@ -378,6 +398,65 @@ class UserClient {
       return User(
         id: post.uploaderId,
         name: post.uploaderName ?? username,
+        avatarId: null,
+        about: null,
+        stats: null,
+      );
+    }
+    if (_isWeasyl) {
+      final String username = name.trim().replaceFirst('@', '');
+      try {
+        final Object? data = await weasylApi(
+          dio,
+          '/api/users/${Uri.encodeComponent(username)}/view',
+          apiKey: identity.headers?[weasylApiKeyHeader],
+          cancelToken: cancelToken,
+        );
+        final Map<String, dynamic> json = data is Map
+            ? data.cast<String, dynamic>()
+            : const {};
+        final Object? profile = json['profile'] ?? json['user'] ?? json;
+        if (profile is Map) {
+          final Map<String, dynamic> map = profile.cast<String, dynamic>();
+          final String login =
+              (map['login_name'] ?? map['username'] ?? username).toString();
+          final Object? userid = map['userid'] ?? map['user_id'];
+          return User(
+            id: userid is int ? userid : int.tryParse('$userid') ?? 0,
+            name: login,
+            avatarId: null,
+            about: UserAbout(
+              bio: map['profile_text']?.toString(),
+              comission: null,
+            ),
+            stats: null,
+          );
+        }
+      } on WeasylException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+      throw UnsupportedError(
+        'Could not load user $name on Weasyl: the account '
+        'does not exist.',
+      );
+    }
+    if (_isItaku) {
+      final String username = name.trim().replaceFirst('@', '');
+      final int? ownerId;
+      try {
+        ownerId = await itakuUserId(dio, username, cancelToken: cancelToken);
+      } on ItakuException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+      if (ownerId == null) {
+        throw UnsupportedError(
+          'Could not load user $name on Itaku: no public '
+          'profile with that name.',
+        );
+      }
+      return User(
+        id: ownerId,
+        name: username,
         avatarId: null,
         about: null,
         stats: null,
@@ -1103,6 +1182,12 @@ class UserClient {
     if (_isRule34) {
       throw UnsupportedError(
         'User lists are not available on Rule34: search '
+        'posts by user: instead.',
+      );
+    }
+    if (_isWeasyl) {
+      throw UnsupportedError(
+        'User lists are not available on Weasyl: search '
         'posts by user: instead.',
       );
     }

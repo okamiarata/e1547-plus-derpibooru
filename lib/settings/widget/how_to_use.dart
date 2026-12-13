@@ -402,9 +402,33 @@ const List<HowToUseSection> howToUseSections = [
       'The "Enable custom hosts" switch itself stays in '
           'Sources; Dev Tools only points to it, it is not '
           'duplicated there.',
-      'A host with no adapter yet cannot be read by adding '
-          'it alone: someone first has to implement the '
-          'adapter following those requirements.',
+      'JSON gallery builder: if your gallery page renders '
+          'from a public same-host JSON, analyze the page, '
+          'test the JSON and save a spec on this device '
+          '(sections, detail template with {id}, listing '
+          'URL). Then add the host in Sources. Nothing is '
+          'integrated or recommended by the app: adding '
+          'your site is your step.',
+      'Requirements that make that work: https JSON with '
+          'id/title/thumbnail/image/tags/category, stable '
+          'detail links (?id=), listing search/category '
+          'links (?q= and ?filter= open Gallery search), '
+          'and an SFW/NSFW switch or NSFW tag/field so '
+          'NSFW-off hiding is exact. og:title/og:image/'
+          'og:description on detail pages give shared '
+          'links a cover.',
+      'A journal is a feed: a journal page rendered from '
+          'its own JSON (journal2.html fetching '
+          'journal.json, entries at journal_entry.html?id=) '
+          'can be pasted in Feeds > Add a feed > Add a '
+          'custom feed, page or JSON. Journal ?q= search '
+          'and ?tag= filter links filter that feed, and '
+          'entry links open in the reader.',
+      'A host with no adapter and no public JSON/feed yet '
+          'cannot be read by adding it alone: publish the '
+          'JSON/feed above, or someone first has to '
+          'implement the adapter following those '
+          'requirements.',
     ],
     bulletsEs: [
       'Settings > Dev Tools explica cómo se adapta un Custom '
@@ -422,9 +446,35 @@ const List<HowToUseSection> howToUseSections = [
       'El interruptor "Enable custom hosts" se queda en '
           'Sources; Dev Tools solo lo menciona, no está '
           'duplicado ahí.',
-      'Un host sin adaptador todavía no se lee añadiéndolo '
-          'solo: primero alguien tiene que implementar el '
-          'adaptador siguiendo esos requerimientos.',
+      'Constructor de galería JSON: si tu galería se '
+          'renderiza desde un JSON público del mismo host, '
+          'analiza la página, prueba el JSON y guarda una '
+          'especificación en este dispositivo (secciones, '
+          'plantilla de detalle con {id}, URL de listado). '
+          'Luego añade el host en Sources. La app no '
+          'integra ni recomienda nada: añadir tu sitio es '
+          'tu paso.',
+      'Requerimientos para que funcione: JSON https con '
+          'id/title/thumbnail/image/tags/category, links '
+          'de detalle estables (?id=), links de búsqueda/'
+          'categoría del listado (?q= y ?filter= abren la '
+          'búsqueda de Gallery), y switch SFW/NSFW o tag/'
+          'campo NSFW para ocultar exacto con NSFW '
+          'apagado. og:title/og:image/og:description en '
+          'el detalle dan portada a los links compartidos.',
+      'Un journal es una feed: una página de journal '
+          'renderizada desde su propio JSON (journal2.html '
+          'cargando journal.json, entradas en '
+          'journal_entry.html?id=) se puede pegar en '
+          'Feeds > Add a feed > Add a custom feed, página '
+          'o JSON. Los links ?q= de búsqueda y ?tag= de '
+          'filtro del journal filtran esa feed, y las '
+          'entradas abren en el lector.',
+      'Un host sin adaptador y sin JSON/feed público '
+          'todavía no se lee añadiéndolo solo: publica el '
+          'JSON/feed de arriba, o primero alguien tiene '
+          'que implementar el adaptador siguiendo esos '
+          'requerimientos.',
     ],
   ),
 ];

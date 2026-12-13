@@ -54,11 +54,16 @@ Dio createDefaultDio(
     // base Cookie header leaking to FxTwitter.
     headers.remove(HttpHeaders.cookieHeader);
   }
-  if (isInkbunnyHost(identity.host)) {
+  if (isInkbunnyHost(identity.host) || isItakuHost(identity.host)) {
     // Guest API only: no website cookie is captured or sent.
     headers.remove(HttpHeaders.cookieHeader);
   }
   headers.remove(rule34ApiKeyHeader);
+  headers.remove(weasylApiKeyHeader);
+  headers.remove(inkbunnyApiKeyHeader);
+  if (isWeasylHost(identity.host)) {
+    headers.remove(HttpHeaders.cookieHeader);
+  }
   if (isRule34Host(identity.host)) {
     headers.remove(HttpHeaders.cookieHeader);
   }
@@ -90,7 +95,9 @@ Dio createDefaultDio(
       isRedditHost(identity.host) ||
       isAnthroArtHost(identity.host) ||
       isInkbunnyHost(identity.host) ||
+      isItakuHost(identity.host) ||
       isRule34Host(identity.host) ||
+      isWeasylHost(identity.host) ||
       isFursuitDbHost(identity.host) ||
       isReadOnlyCustomHostGalleryHost(identity.host) ||
       isWildDreamHost(identity.host) ||

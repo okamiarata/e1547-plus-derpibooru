@@ -1,4 +1,5 @@
 import 'package:e1547/app/app.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
@@ -55,6 +56,55 @@ class CharacterListTile extends StatelessWidget {
   }
 }
 
+/// Add-to-Fiction menu (§238/§242): one entry per Fiction
+/// section, opening that section's own add flow.
+Future<void> showAddFictionMenu(BuildContext context) async {
+  final Widget? page = await showModalBottomSheet<Widget>(
+    context: context,
+    builder: (context) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.pets),
+            title: const Text('Character'),
+            onTap: () => Navigator.of(context).pop(const CharacterEditorPage()),
+          ),
+          ListTile(
+            leading: const Icon(Icons.menu_book),
+            title: const Text('Story / Fanfic'),
+            onTap: () => Navigator.of(context).pop(const StoriesPage()),
+          ),
+          ListTile(
+            leading: const Icon(Icons.auto_stories),
+            title: const Text('Comic'),
+            onTap: () => Navigator.of(
+              context,
+            ).pop(const CreatorComicsPage(scope: 'fiction')),
+          ),
+          ListTile(
+            leading: const Icon(Icons.psychology),
+            title: const Text('Lore / Wiki'),
+            onTap: () => Navigator.of(context).pop(const LoreWikiPage()),
+          ),
+          ListTile(
+            leading: const Icon(Icons.flag),
+            title: const Text('Mission / Quest'),
+            onTap: () => Navigator.of(
+              context,
+            ).pop(const StudioTasksPage(scope: StudioTaskScope.missions)),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (page != null && context.mounted) {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (context) => page));
+  }
+}
+
 /// The characters-mode Home: a summarized view of the gallery,
 /// not a second gallery — counts by type, the most recently
 /// updated characters, and a button into the full gallery
@@ -85,11 +135,15 @@ class _CharactersHomeData {
     required this.characters,
     required this.stories,
     required this.loreEntries,
+    required this.comics,
   });
 
   final List<StudioCharacter> characters;
   final List<CharacterStory> stories;
   final List<LoreEntry> loreEntries;
+
+  /// §238 Fiction-scope comics, stored order (newest last).
+  final List<CreatorComic> comics;
 }
 
 class _CharactersHomePageState extends State<CharactersHomePage> {
@@ -108,15 +162,18 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
       List<StudioCharacter> characters,
       List<CharacterStory> stories,
       List<LoreEntry> loreEntries,
+      List<CreatorComic> comics,
     ) = await (
       _repository.all(),
       _repository.allStories(),
       _studioRepository.allLoreEntries(),
+      CreatorComicsStore.all(scope: 'fiction'),
     ).wait;
     return _CharactersHomeData(
       characters: characters,
       stories: stories,
       loreEntries: loreEntries,
+      comics: comics,
     );
   }
 
@@ -125,12 +182,14 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
     super.initState();
     CharacterRepository.version.addListener(_refresh);
     StudioRepository.version.addListener(_refresh);
+    CreatorComicsStore.version.addListener(_refresh);
   }
 
   @override
   void dispose() {
     CharacterRepository.version.removeListener(_refresh);
     StudioRepository.version.removeListener(_refresh);
+    CreatorComicsStore.version.removeListener(_refresh);
     super.dispose();
   }
 
@@ -180,11 +239,13 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                     characters: [],
                     stories: [],
                     loreEntries: [],
+                    comics: [],
                   );
               final List<StudioCharacter> characters = data.characters;
               if (characters.isEmpty &&
                   data.stories.isEmpty &&
-                  data.loreEntries.isEmpty) {
+                  data.loreEntries.isEmpty &&
+                  data.comics.isEmpty) {
                 return Center(
                   child: Padding(
                     padding: const EdgeInsets.all(32),
@@ -226,6 +287,17 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                   .take(6)
                   .toList();
               final List<LoreEntry> loreEntries = data.loreEntries
+                  .take(6)
+                  .toList();
+              // §238: newest Fiction comics first, like Creator
+              // Home's Recent Comics (§144); NSFW hidden with
+              // NSFW off.
+              final bool hideNsfw = context
+                  .watch<Settings>()
+                  .hideNsfwPublished
+                  .value;
+              final List<CreatorComic> comics = data.comics.reversed
+                  .where((comic) => !(hideNsfw && comic.nsfw))
                   .take(6)
                   .toList();
               return ListView(
@@ -312,8 +384,51 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    for (final CharacterStory story in stories)
-                      _StoryCard(story: story),
+                    // §242: grid tiles with hover/cover, never
+                    // a list of rows.
+                    _HomeGrid(
+                      tiles: [
+                        for (final CharacterStory story in stories)
+                          _StoryCard(story: story),
+                      ],
+                    ),
+                  ],
+                  if (comics.isNotEmpty) ...[
+                    const SizedBox(height: 24),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Comics',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (context) =>
+                                  const CreatorComicsPage(scope: 'fiction'),
+                            ),
+                          ),
+                          child: const Text('See all'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            mainAxisSpacing: 8,
+                            crossAxisSpacing: 8,
+                            childAspectRatio: 1 / 1.2,
+                          ),
+                      itemCount: comics.length,
+                      itemBuilder: (context, index) =>
+                          _ComicHomeTile(comic: comics[index]),
+                    ),
                   ],
                   if (loreEntries.isNotEmpty) ...[
                     const SizedBox(height: 24),
@@ -336,8 +451,12 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    for (final LoreEntry entry in loreEntries)
-                      _LoreCard(entry: entry),
+                    _HomeGrid(
+                      tiles: [
+                        for (final LoreEntry entry in loreEntries)
+                          _LoreCard(entry: entry),
+                      ],
+                    ),
                   ],
                   const SizedBox(height: 16),
                   FilledButton.icon(
@@ -353,6 +472,67 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
               );
             },
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// §238 one Fiction comic on Home: cover grid tile like
+/// Creator Home's Recent Comics, tap opens the reader.
+class _ComicHomeTile extends StatelessWidget {
+  const _ComicHomeTile({required this.comic});
+
+  final CreatorComic comic;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => CreatorComicReaderPage(comic: comic),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: comic.cover == null
+                  ? ColoredBox(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.surfaceContainerHighest,
+                      child: const Center(
+                        child: Icon(Icons.auto_stories, size: 40),
+                      ),
+                    )
+                  : CoverImage(image: comic.cover!, interactive: false),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: '${comic.title}\n'),
+                    TextSpan(
+                      text:
+                          '${comic.pageCount} files · '
+                          '${comic.chapters.length} subfolders'
+                          '${comic.nsfw ? ' · NSFW' : ''}'
+                          '${comic.ai ? ' · AI' : ''}',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -476,8 +656,31 @@ class _CharacterGridTile extends StatelessWidget {
   }
 }
 
-/// One story as a card: title, Story / Fan Fic kind chip and
-/// synopsis. Tap opens the story detail.
+/// §242 two-column grid shell for Home story/lore tiles.
+class _HomeGrid extends StatelessWidget {
+  const _HomeGrid({required this.tiles});
+
+  final List<Widget> tiles;
+
+  @override
+  Widget build(BuildContext context) {
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+        childAspectRatio: 1 / 1.2,
+      ),
+      itemCount: tiles.length,
+      itemBuilder: (context, index) => tiles[index],
+    );
+  }
+}
+
+/// §242 one story as a grid tile: hover/cover on top (book
+/// fallback), title and kind below — never a list row.
 class _StoryCard extends StatelessWidget {
   const _StoryCard({required this.story});
 
@@ -486,38 +689,68 @@ class _StoryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
-      child: ListTile(
-        leading: const Icon(Icons.menu_book),
-        title: Text(story.title),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              [story.kind.label, if (story.finished) 'Finished'].join(' • '),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            if (story.synopsis.isNotEmpty)
-              Text(
-                story.synopsis,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-          ],
-        ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(
             builder: (context) => StoryDetailPage(storyId: story.id!),
           ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: story.cover == null
+                  ? ColoredBox(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.surfaceContainerHighest,
+                      child: const Center(
+                        child: Icon(Icons.menu_book, size: 40),
+                      ),
+                    )
+                  : CoverImage(image: story.cover!, interactive: false),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    story.title,
+                    style: Theme.of(context).textTheme.titleSmall,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    [
+                      story.kind.label,
+                      if (story.finished) 'Finished',
+                      if (story.nsfw) 'NSFW',
+                    ].join(' • '),
+                    style: Theme.of(context).textTheme.bodySmall,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (story.synopsis.isNotEmpty)
+                    Text(
+                      story.synopsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-/// One Lore / Wiki entry as a card (design-consistency audit —
-/// the same card language as the Lore page's grid tile: source
-/// chip, title, text preview, date — never a list row). Tap
-/// opens the entry detail.
+/// §242 one Lore / Wiki entry as a grid tile: hover/cover
+/// (first content image) on top, title/source/date below.
 class _LoreCard extends StatelessWidget {
   const _LoreCard({required this.entry});
 
@@ -525,6 +758,7 @@ class _LoreCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String? cover = entry.coverImageUrl;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -533,113 +767,52 @@ class _LoreCard extends StatelessWidget {
             builder: (context) => LoreEntryDetailPage(entryId: entry.id!),
           ),
         ),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: cover == null || cover.isEmpty
+                  ? ColoredBox(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.surfaceContainerHighest,
+                      child: const Center(
+                        child: Icon(Icons.menu_book, size: 40),
+                      ),
+                    )
+                  : CoverImage(image: NoteImage.url(cover), interactive: false),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.menu_book, size: 18),
-                  const SizedBox(width: 6),
-                  Chip(
-                    label: Text(entry.source.label),
-                    visualDensity: VisualDensity.compact,
+                  Text(
+                    entry.title,
+                    style: Theme.of(context).textTheme.titleSmall,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
+                  Text(
+                    '${entry.source.label} • '
+                    '${DateFormatting.named(entry.updatedAt)}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (entry.plainText.isNotEmpty)
+                    Text(
+                      entry.plainText,
+                      style: Theme.of(context).textTheme.bodySmall,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                entry.title,
-                style: Theme.of(context).textTheme.titleMedium,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              if (entry.plainText.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  entry.plainText,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-              const SizedBox(height: 4),
-              Text(
-                DateFormatting.named(entry.updatedAt),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
-  }
-}
-
-/// Fiction Home global add selector: every Fiction section,
-/// each reusing its existing add flow (Character menu,
-/// Stories/Fanfics add menu, Fiction Comics new-comic flow,
-/// Lore/Wiki add menu) instead of Character only.
-Future<void> showAddFictionMenu(BuildContext context) async {
-  final String? choice = await showDialog<String>(
-    context: context,
-    builder: (context) => SimpleDialog(
-      title: const Text('Add to Fiction'),
-      children: [
-        SimpleDialogOption(
-          onPressed: () => Navigator.of(context).pop('character'),
-          child: const ListTile(
-            leading: Icon(Icons.pets),
-            title: Text('Character'),
-          ),
-        ),
-        SimpleDialogOption(
-          onPressed: () => Navigator.of(context).pop('stories'),
-          child: const ListTile(
-            leading: Icon(Icons.menu_book),
-            title: Text('Stories / Fanfics'),
-          ),
-        ),
-        SimpleDialogOption(
-          onPressed: () => Navigator.of(context).pop('comics'),
-          child: const ListTile(
-            leading: Icon(Icons.auto_stories),
-            title: Text('Comics'),
-          ),
-        ),
-        SimpleDialogOption(
-          onPressed: () => Navigator.of(context).pop('lore'),
-          child: const ListTile(
-            leading: Icon(Icons.library_books),
-            title: Text('Lore / Wiki'),
-          ),
-        ),
-      ],
-    ),
-  );
-  if (!context.mounted) return;
-  switch (choice) {
-    case 'character':
-      await showAddCharacterMenu(context);
-    case 'stories':
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => const StoriesPage(autoAdd: true),
-        ),
-      );
-    case 'comics':
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) =>
-              const CreatorComicsPage(scope: 'fiction', autoAdd: true),
-        ),
-      );
-    case 'lore':
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => const LoreWikiPage(autoAdd: true),
-        ),
-      );
   }
 }

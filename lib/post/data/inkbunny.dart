@@ -69,7 +69,22 @@ String? _publicUrl(Object? value) {
   if (url == null) return null;
   // Private file URLs need the guest sid in the query; the sid
   // is never persisted into cached posts or download links.
-  if (url.contains('/private_files/')) return null;
+  // §256: keep private_files URLs (dropping them painted
+  // black/warning tiles); the sid is added at load time
+  // from memory, and any sid already in the URL is stripped
+  // so it is never persisted in a post/cache/share.
+  if (url.contains('/private_files/')) {
+    final Uri? uri = Uri.tryParse(url);
+    if (uri != null && uri.queryParameters.containsKey('sid')) {
+      final Map<String, String> query = {...uri.queryParameters}..remove('sid');
+      return Uri(
+        scheme: uri.scheme,
+        host: uri.host,
+        path: uri.path,
+        queryParameters: query.isEmpty ? null : query,
+      ).toString();
+    }
+  }
   return url.startsWith('http') ? url : '$inkbunnyBaseUrl$url';
 }
 

@@ -439,18 +439,46 @@ class _EmbedVideoPlayer extends StatefulWidget {
   State<_EmbedVideoPlayer> createState() => _EmbedVideoPlayerState();
 }
 
+/// §251: HTML page hosting the embed in an iframe. Loading
+/// a YouTube embed URL directly in a WebView answers Error
+/// 153 (no embedding page/referrer); an iframe page with a
+/// youtube.com base URL gives the embed its referrer.
+String embedPlayerHtml(String embedUrl) =>
+    '<!doctype html><html><head><meta name="viewport" '
+    'content="width=device-width, initial-scale=1">'
+    '<style>html,body{margin:0;padding:0;background:#000;'
+    'height:100%}iframe{border:0;width:100%;height:100%}'
+    '</style></head><body>'
+    '<iframe src="$embedUrl" allow="autoplay; encrypted-media; '
+    'picture-in-picture" allowfullscreen></iframe>'
+    '</body></html>';
+
 class _EmbedVideoPlayerState extends State<_EmbedVideoPlayer> {
   late final WebViewController _controller = WebViewController()
     ..setJavaScriptMode(JavaScriptMode.unrestricted)
     ..setBackgroundColor(Colors.transparent)
-    ..loadRequest(Uri.parse(widget.url));
+    ..loadHtmlString(
+      embedPlayerHtml(widget.url),
+      baseUrl: 'https://www.youtube.com/',
+    );
 
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: AspectRatio(
-        aspectRatio: 16 / 9,
-        child: WebViewWidget(controller: _controller),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AspectRatio(
+            aspectRatio: 16 / 9,
+            child: WebViewWidget(controller: _controller),
+          ),
+          const SizedBox(height: 8),
+          TextButton.icon(
+            icon: const Icon(Icons.open_in_new),
+            label: const Text('Open on YouTube'),
+            onPressed: () => launch(canonicalExternalVideoUrl(widget.url)),
+          ),
+        ],
       ),
     );
   }

@@ -6,6 +6,8 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -338,6 +340,261 @@ String devToolsAdapterTemplate({required bool es}) => es
           'enclosure/media, cover)\n'
           'Test fixtures: listing, detail and profile HTML/JSON, '
           'with no cookies or tokens\n';
+
+/// §261: what a listing page needs to become a JSON gallery
+/// Custom Host, from its own HTML. Pure for tests.
+List<String> devToolsPageReport(
+  JsonGalleryPageReport report,
+  String pageUrl, {
+  required bool es,
+}) {
+  String t(String en, String esText) => es ? esText : en;
+  final List<String> lines = [
+    t('Page: $pageUrl', 'Página: $pageUrl'),
+    if (report.jsonUrls.isNotEmpty)
+      t(
+        'JSON the page itself loads: ${report.jsonUrls.join(', ')}. '
+            'That file is the gallery: declare it in the JSON '
+            'gallery builder below, no adapter code needed.',
+        'JSON que la propia página carga: '
+            '${report.jsonUrls.join(', ')}. Ese archivo es la '
+            'galería: decláralo en el constructor JSON de '
+            'abajo, sin código de adaptador.',
+      )
+    else
+      t(
+        'No same-host .json found in the page. If cards only '
+            'appear after JavaScript with no public JSON, the '
+            'site must publish one (or server-render cards) '
+            'before it can be added.',
+        'No se encontró .json del mismo host en la página. Si '
+            'las tarjetas solo aparecen tras JavaScript sin '
+            'JSON público, el sitio debe publicar uno (o '
+            'renderizar tarjetas en servidor) antes de poder '
+            'añadirse.',
+      ),
+    t(
+      'Detail links with ?id=: ${report.detailIdLinks} in the '
+          'HTML/scripts. The builder detail template is that '
+          'link with {id} where the item id goes.',
+      'Links de detalle con ?id=: ${report.detailIdLinks} en '
+          'el HTML/scripts. La plantilla de detalle del '
+          'constructor es ese link con {id} donde va el id.',
+    ),
+    t(
+      report.hasOgImage
+          ? 'og:image present: shared detail links carry a cover.'
+          : 'No og:image: shared links import without a cover '
+                'until detail pages serve og:title/og:image/'
+                'og:description.',
+      report.hasOgImage
+          ? 'og:image presente: los links de detalle llevan portada.'
+          : 'Sin og:image: los links compartidos importan sin '
+                'portada hasta que el detalle sirva og:title/'
+                'og:image/og:description.',
+    ),
+    t(
+      report.hasCanonical
+          ? 'Canonical link present.'
+          : 'No canonical link: one stable https URL per post '
+                'is still required for import by link.',
+      report.hasCanonical
+          ? 'Link canonical presente.'
+          : 'Sin link canonical: igual se requiere una URL '
+                'https estable por post para importar por link.',
+    ),
+    t(
+      report.feedUrls.isEmpty
+          ? report.journalFeedUrl != null
+                ? 'No RSS/Atom advertised, but the journal '
+                      'JSON below is the feed.'
+                : 'No feed advertised (link rel=alternate): '
+                      'publish RSS/Atom/JSON Feed to also '
+                      'enter Feeds.'
+          : 'Feed advertised: ${report.feedUrls.join(', ')}',
+      report.feedUrls.isEmpty
+          ? report.journalFeedUrl != null
+                ? 'Sin RSS/Atom anunciado, pero el JSON del '
+                      'journal de abajo es la feed.'
+                : 'Sin feed anunciada (link rel=alternate): '
+                      'publica RSS/Atom/JSON Feed para entrar '
+                      'también a Feeds.'
+          : 'Feed anunciada: ${report.feedUrls.join(', ')}',
+    ),
+    if (report.searchParam != null || report.filterParam != null)
+      t(
+        'Listing links resolve in Gallery: '
+            '${report.searchParam != null ? '?${report.searchParam}= search' : ''}'
+            '${report.searchParam != null && report.filterParam != null ? ' and ' : ''}'
+            '${report.filterParam != null ? '?${report.filterParam}= category' : ''} '
+            'open Gallery search (same rule in every section).',
+        'Los links de listado resuelven en Gallery: '
+            '${report.searchParam != null ? 'búsqueda ?${report.searchParam}=' : ''}'
+            '${report.searchParam != null && report.filterParam != null ? ' y ' : ''}'
+            '${report.filterParam != null ? 'categoría ?${report.filterParam}=' : ''} '
+            'abren la búsqueda de Gallery (misma regla en '
+            'todas las secciones).',
+      ),
+    if (report.journalFeedUrl != null)
+      t(
+        'Journal found: ${report.journalFeedUrl} is the '
+            'site own feed. Paste the journal page or its '
+            'JSON in Feeds > Add a feed > Add a custom feed; '
+            'entries link as ${report.journalEntryTemplate}; '
+            'journal ?q= search and ?tag= filter links '
+            'filter that feed.',
+        'Journal encontrado: ${report.journalFeedUrl} es la '
+            'feed propia del sitio. Pega la página del '
+            'journal o su JSON en Feeds > Add a feed > Add '
+            'a custom feed; las entradas enlazan como '
+            '${report.journalEntryTemplate} y los links '
+            '?q=/?tag= del journal filtran esa feed.',
+      ),
+    if (report.searchParam != null || report.filterParam != null)
+      t(
+        'Listing links resolve in Gallery: '
+            '${report.searchParam != null ? '?${report.searchParam}= search' : ''}'
+            '${report.searchParam != null && report.filterParam != null ? ' and ' : ''}'
+            '${report.filterParam != null ? '?${report.filterParam}= category' : ''} '
+            'open Gallery search (same rule in every section).',
+        'Los links de listado resuelven en Gallery: '
+            '${report.searchParam != null ? 'búsqueda ?${report.searchParam}=' : ''}'
+            '${report.searchParam != null && report.filterParam != null ? ' y ' : ''}'
+            '${report.filterParam != null ? 'categoría ?${report.filterParam}=' : ''} '
+            'abren la búsqueda de Gallery (misma regla en '
+            'todas las secciones).',
+      ),
+    if (report.journalFeedUrl != null)
+      t(
+        'Journal found: ${report.journalFeedUrl} is the '
+            'site own feed. Paste the journal page or its '
+            'JSON in Feeds > Add a feed > Add a custom feed; '
+            'entries link as ${report.journalEntryTemplate}; '
+            'journal ?q= search and ?tag= filter links '
+            'filter that feed.',
+        'Journal encontrado: ${report.journalFeedUrl} es la '
+            'feed propia del sitio. Pega la página del '
+            'journal o su JSON en Feeds > Add a feed > Add '
+            'a custom feed; las entradas enlazan como '
+            '${report.journalEntryTemplate} y los links '
+            '?q=/?tag= del journal filtran esa feed.',
+      ),
+    if (report.nsfwSwitch)
+      t(
+        'SFW/NSFW switch found on the page: that is the '
+            'site rating mechanism, nothing is missing. The '
+            'builder maps the JSON NSFW tag/field to explicit '
+            'and untagged items to safe, exactly like the '
+            'switch filters them.',
+        'Switch SFW/NSFW encontrado en la página: ese es el '
+            'mecanismo de rating del sitio, no falta nada. El '
+            'constructor mapea el tag/campo NSFW del JSON a '
+            'explicit y los items sin tag a safe, igual que '
+            'el switch los filtra.',
+      )
+    else if (report.nsfwGate)
+      t(
+        'NSFW gate text found: declare the rating in the JSON '
+            '(an nsfw tag per item, or an SFW/NSFW switch '
+            'filtering by it) so NSFW-off hiding is exact '
+            'instead of guessed.',
+        'Texto de puerta NSFW encontrado: declara el rating '
+            'en el JSON (tag nsfw por item, o un switch '
+            'SFW/NSFW que filtre por él) para que ocultar '
+            'con NSFW apagado sea exacto y no adivinado.',
+      ),
+  ];
+  return lines;
+}
+
+/// §261: what a gallery JSON carries, with detected fields.
+List<String> devToolsJsonReport(String body, {required bool es}) {
+  String t(String en, String esText) => es ? esText : en;
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(body);
+  } on Object {
+    return [t('That is not valid JSON.', 'Eso no es JSON válido.')];
+  }
+  final List<Map<String, Object?>> items = jsonGalleryItemsOf(decoded);
+  if (items.isEmpty) {
+    return [
+      t(
+        'No list of items found. Expected a JSON array of '
+            'objects (or an object holding one).',
+        'No se encontró lista de items. Se espera un array '
+            'JSON de objetos (o un objeto que lo contenga).',
+      ),
+    ];
+  }
+  final JsonGalleryFields f = detectJsonGalleryFields(items.first);
+  int missing(String key) =>
+      items.where((item) => '${item[key] ?? ''}'.trim().isEmpty).length;
+  const List<String> nsfwTags = ['nsfw', 'adult', 'explicit', 'r18', '18+'];
+  final int nsfw = items
+      .where((item) => jsonGalleryItemRating(item, f, nsfwTags) == 'e')
+      .length;
+  final bool ratingField = items.any(
+    (item) => const [
+      'rating',
+      'nsfw',
+      'is_nsfw',
+      'isNsfw',
+      'adult',
+      'mature',
+      'sfw',
+    ].any(item.containsKey),
+  );
+  return [
+    t(
+      '${items.length} items. Detected fields — id: ${f.id}, '
+          'title: ${f.title}, thumbnail: ${f.thumbnail}, '
+          'image: ${f.image}, description: ${f.description}, '
+          'tags: ${f.tags}, category: ${f.category}, '
+          'year: ${f.year}, images: ${f.images}.',
+      '${items.length} items. Campos detectados — id: ${f.id}, '
+          'title: ${f.title}, thumbnail: ${f.thumbnail}, '
+          'image: ${f.image}, description: ${f.description}, '
+          'tags: ${f.tags}, category: ${f.category}, '
+          'year: ${f.year}, images: ${f.images}.',
+    ),
+    t(
+      'Missing — id: ${missing(f.id)}, title: ${missing(f.title)}, '
+          'thumbnail: ${missing(f.thumbnail)}, '
+          'image: ${missing(f.image)}, tags: ${missing(f.tags)}.',
+      'Faltan — id: ${missing(f.id)}, title: ${missing(f.title)}, '
+          'thumbnail: ${missing(f.thumbnail)}, '
+          'image: ${missing(f.image)}, tags: ${missing(f.tags)}.',
+    ),
+    if (nsfw > 0)
+      t(
+        'Rating signal present: $nsfw items marked NSFW'
+            '${ratingField ? ' by rating field' : ' by tag'}. '
+            'That is the SFW/NSFW switch mechanism: marked '
+            'items are explicit, unmarked items are safe. '
+            'Nothing is missing.',
+        'Señal de rating presente: $nsfw items marcados '
+            'NSFW${ratingField ? ' por campo de rating' : ' por tag'}. '
+            'Ese es el mecanismo del switch SFW/NSFW: los '
+            'marcados son explicit y los sin marca son safe. '
+            'No falta nada.',
+      )
+    else
+      t(
+        'No NSFW tag or rating field in any item: untagged '
+            'items take the spec default rating. Add an nsfw '
+            'tag/field (or an SFW/NSFW switch filtering by '
+            'it) so NSFW-off hiding is exact.',
+        'Sin tag NSFW ni campo de rating en ningún item: '
+            'los sin marca toman el rating por defecto. '
+            'Añade tag/campo nsfw (o un switch SFW/NSFW que '
+            'filtre por él) para ocultar exacto con NSFW '
+            'apagado.',
+      ),
+    for (final Map<String, Object?> item in items.take(3))
+      '${item[f.id]} — ${item[f.title]}',
+  ];
+}
 
 class _GuideSection {
   const _GuideSection({
@@ -801,6 +1058,24 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
   List<String> _htmlReport = const [];
   bool _feedBusy = false;
   CustomHostSource _htmlSource = customHostGallerySources.first;
+  // §261 JSON gallery builder.
+  final TextEditingController _pageController = TextEditingController();
+  final TextEditingController _jsonUrlController = TextEditingController();
+  final TextEditingController _specNameController = TextEditingController();
+  final TextEditingController _specHostController = TextEditingController();
+  final TextEditingController _specArtistController = TextEditingController();
+  final TextEditingController _specSectionsController = TextEditingController();
+  final TextEditingController _specImportController = TextEditingController();
+  final TextEditingController _specFeedController = TextEditingController();
+  final TextEditingController _specFeedEntryController =
+      TextEditingController();
+  List<String> _pageReport = const [];
+  List<String> _jsonReport = const [];
+  List<String> _specReport = const [];
+  bool _builderBusy = false;
+  // §262: untagged-item rating; an SFW/NSFW switch on the
+  // analyzed page preselects safe.
+  String _specDefaultRating = 'q';
 
   @override
   void dispose() {
@@ -808,6 +1083,15 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
     _feedController.dispose();
     _htmlController.dispose();
     _htmlUrlController.dispose();
+    _pageController.dispose();
+    _jsonUrlController.dispose();
+    _specNameController.dispose();
+    _specHostController.dispose();
+    _specArtistController.dispose();
+    _specSectionsController.dispose();
+    _specImportController.dispose();
+    _specFeedController.dispose();
+    _specFeedEntryController.dispose();
     super.dispose();
   }
 
@@ -825,6 +1109,98 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
     } finally {
       if (mounted) setState(() => _feedBusy = false);
     }
+  }
+
+  Future<void> _analyzePage(bool es) async {
+    final String url = _pageController.text.trim();
+    if (url.isEmpty || _builderBusy) return;
+    setState(() => _builderBusy = true);
+    try {
+      final String html = await FeedClient().fetchText(url);
+      final JsonGalleryPageReport report = analyzeJsonGalleryPage(html, url);
+      if (!mounted) return;
+      setState(() {
+        _pageReport = devToolsPageReport(report, url, es: es);
+        if (report.jsonUrls.isNotEmpty &&
+            _jsonUrlController.text.trim().isEmpty) {
+          _jsonUrlController.text = report.jsonUrls.first;
+        }
+        if (report.nsfwSwitch) _specDefaultRating = 's';
+        final Uri? uri = Uri.tryParse(url);
+        if (uri != null && _specHostController.text.trim().isEmpty) {
+          _specHostController.text = bareCustomHostName(uri.host);
+        }
+      });
+    } on Object catch (error) {
+      if (mounted) setState(() => _pageReport = [error.toString()]);
+    } finally {
+      if (mounted) setState(() => _builderBusy = false);
+    }
+  }
+
+  Future<void> _testJson(bool es) async {
+    final String url = _jsonUrlController.text.trim();
+    if (url.isEmpty || _builderBusy) return;
+    setState(() => _builderBusy = true);
+    try {
+      final String body = await FeedClient().fetchText(url);
+      if (mounted) {
+        setState(() => _jsonReport = devToolsJsonReport(body, es: es));
+      }
+    } on Object catch (error) {
+      if (mounted) setState(() => _jsonReport = [error.toString()]);
+    } finally {
+      if (mounted) setState(() => _builderBusy = false);
+    }
+  }
+
+  JsonGallerySpec _specFromFields() {
+    final List<JsonGallerySection> sections = [];
+    for (final String line in _specSectionsController.text.split('\n')) {
+      final List<String> parts = line.split('|').map((p) => p.trim()).toList();
+      if (parts.length >= 3 && parts[1].isNotEmpty) {
+        sections.add(
+          JsonGallerySection(
+            label: parts[0],
+            jsonUrl: parts[1],
+            detailTemplate: parts[2],
+            listingUrl: parts.length >= 4 ? parts[3] : '',
+          ),
+        );
+      }
+    }
+    return JsonGallerySpec(
+      name: _specNameController.text.trim(),
+      host: bareCustomHostName(_specHostController.text),
+      artist: _specArtistController.text.trim(),
+      sections: sections,
+      defaultRating: _specDefaultRating,
+      feedUrl: _specFeedController.text.trim(),
+      feedEntryTemplate: _specFeedEntryController.text.trim(),
+    );
+  }
+
+  Future<void> _saveSpec(bool es) async {
+    final JsonGallerySpec spec = _specFromFields();
+    final List<String> errors = spec.validate();
+    if (errors.isNotEmpty) {
+      setState(() => _specReport = errors);
+      return;
+    }
+    await JsonGallerySpecs.instance.save(spec);
+    if (!mounted) return;
+    setState(() {
+      _specReport = [
+        es
+            ? 'Guardada. Activa "Enable custom hosts" en Sources '
+                  'y añade ${spec.host}: Gallery leerá su JSON '
+                  'como guest. Nada quedó integrado sin tu alta.'
+            : 'Saved. Enable custom hosts in Sources and add '
+                  '${spec.host}: Gallery will read its JSON as '
+                  'guest. Nothing was integrated without your '
+                  'adding it.',
+      ];
+    });
   }
 
   Widget _reportLines(List<String> lines) => Padding(
@@ -1014,6 +1390,285 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
               ),
             ),
             if (_htmlReport.isNotEmpty) _reportLines(_htmlReport),
+
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.data_object_outlined),
+              title: Text(
+                t(
+                  'JSON gallery builder — add your own site',
+                  'Constructor de galería JSON — añade tu sitio',
+                ),
+              ),
+              subtitle: Text(
+                t(
+                  'For a gallery page rendered from a public '
+                      'JSON file: analyze the page, test its '
+                      'JSON, declare sections and save the spec '
+                      'on this device. Then add the host in '
+                      'Sources like any Custom Host. The app '
+                      'ships no spec: adding it is your step.',
+                  'Para una galería renderizada desde un JSON '
+                      'público: analiza la página, prueba su '
+                      'JSON, declara las secciones y guarda la '
+                      'especificación en este dispositivo. Luego '
+                      'añade el host en Sources como cualquier '
+                      'Custom Host. La app no trae ninguna '
+                      'especificación: añadirla es tu paso.',
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _pageController,
+                          keyboardType: TextInputType.url,
+                          decoration: InputDecoration(
+                            labelText: t(
+                              'Analyze a gallery page URL',
+                              'Analizar URL de página de galería',
+                            ),
+                            hintText:
+                                'https://example.com/artwork/artwork.html',
+                          ),
+                          onSubmitted: (_) => _analyzePage(es),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: _builderBusy ? null : () => _analyzePage(es),
+                        child: Text(t('Analyze', 'Analizar')),
+                      ),
+                    ],
+                  ),
+                  if (_pageReport.isNotEmpty) _reportLines(_pageReport),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _jsonUrlController,
+                          keyboardType: TextInputType.url,
+                          decoration: InputDecoration(
+                            labelText: t(
+                              'Test a gallery JSON URL',
+                              'Probar URL de JSON de galería',
+                            ),
+                            hintText:
+                                'https://example.com/artwork/artworks.json',
+                          ),
+                          onSubmitted: (_) => _testJson(es),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: _builderBusy ? null : () => _testJson(es),
+                        child: Text(t('Test JSON', 'Probar JSON')),
+                      ),
+                    ],
+                  ),
+                  if (_jsonReport.isNotEmpty) _reportLines(_jsonReport),
+                  TextField(
+                    controller: _specNameController,
+                    decoration: InputDecoration(
+                      labelText: t('Site name', 'Nombre del sitio'),
+                    ),
+                  ),
+                  TextField(
+                    controller: _specHostController,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Exact host (no www)',
+                        'Host exacto (sin www)',
+                      ),
+                      hintText: 'example.com',
+                    ),
+                  ),
+                  TextField(
+                    controller: _specArtistController,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Artist (selectable, shows uploads)',
+                        'Artista (seleccionable, muestra uploads)',
+                      ),
+                    ),
+                  ),
+                  TextField(
+                    controller: _specSectionsController,
+                    minLines: 2,
+                    maxLines: 6,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Sections, one per line: '
+                            'Label | JSON URL | detail template {id} '
+                            '| listing URL (optional)',
+                        'Secciones, una por línea: '
+                            'Etiqueta | URL JSON | plantilla detalle {id} '
+                            '| URL listado (opcional)',
+                      ),
+                      hintText:
+                          'Artwork | https://example.com/artwork/'
+                          'artworks.json | https://example.com/'
+                          'artwork/artwork_detail.html?id={id}',
+                    ),
+                  ),
+                  TextField(
+                    controller: _specFeedController,
+                    keyboardType: TextInputType.url,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Journal / feed URL (optional)',
+                        'URL de journal / feed (opcional)',
+                      ),
+                      hintText: 'https://example.com/journal2.html',
+                    ),
+                  ),
+                  TextField(
+                    controller: _specFeedEntryController,
+                    keyboardType: TextInputType.url,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Feed entry template {id} (optional)',
+                        'Plantilla de entrada de feed {id} '
+                            '(opcional)',
+                      ),
+                      hintText:
+                          'https://example.com/journal_entry.html?id={id}',
+                    ),
+                  ),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey<String>(_specDefaultRating),
+                    initialValue: _specDefaultRating,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Items with no NSFW tag/field are',
+                        'Items sin tag/campo NSFW son',
+                      ),
+                    ),
+                    items: [
+                      DropdownMenuItem(
+                        value: 's',
+                        child: Text(
+                          t(
+                            'Safe (site has an SFW/NSFW switch)',
+                            'Safe (el sitio tiene switch SFW/NSFW)',
+                          ),
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: 'q',
+                        child: Text(
+                          t(
+                            'Questionable (no rating signal)',
+                            'Questionable (sin señal de rating)',
+                          ),
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: 'e',
+                        child: Text(t('Explicit', 'Explicit')),
+                      ),
+                    ],
+                    onChanged: (value) => setState(() {
+                      if (value != null) _specDefaultRating = value;
+                    }),
+                  ),
+                  const SizedBox(height: 8),
+                  FilledButton(
+                    onPressed: () => _saveSpec(es),
+                    child: Text(
+                      t(
+                        'Save spec on this device',
+                        'Guardar especificación en este dispositivo',
+                      ),
+                    ),
+                  ),
+                  if (_specReport.isNotEmpty) _reportLines(_specReport),
+                  for (final JsonGallerySpec saved
+                      in JsonGallerySpecs.instance.all)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.check_circle_outline),
+                      title: Text('${saved.name} — ${saved.host}'),
+                      subtitle: Text(
+                        saved.sections
+                            .map((section) => section.label)
+                            .join(', '),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.content_copy_outlined),
+                            tooltip: t('Copy spec', 'Copiar especificación'),
+                            onPressed: () => Clipboard.setData(
+                              ClipboardData(text: saved.encode()),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            tooltip: t('Delete spec', 'Borrar especificación'),
+                            onPressed: () async {
+                              await JsonGallerySpecs.instance.remove(
+                                saved.host,
+                              );
+                              if (mounted) setState(() {});
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  TextField(
+                    controller: _specImportController,
+                    minLines: 2,
+                    maxLines: 6,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Import a spec (paste its JSON)',
+                        'Importar especificación (pega su JSON)',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: () async {
+                      try {
+                        final JsonGallerySpec? spec = JsonGallerySpec.decode(
+                          _specImportController.text,
+                        );
+                        if (spec == null || spec.validate().isNotEmpty) {
+                          setState(() {
+                            _specReport = [
+                              ...(spec?.validate() ??
+                                  [
+                                    t(
+                                      'That spec JSON is not valid.',
+                                      'Ese JSON de especificación no '
+                                          'es válido.',
+                                    ),
+                                  ]),
+                            ];
+                          });
+                          return;
+                        }
+                        await JsonGallerySpecs.instance.save(spec);
+                        if (mounted) setState(() {});
+                      } on Object catch (error) {
+                        if (mounted) {
+                          setState(() => _specReport = [error.toString()]);
+                        }
+                      }
+                    },
+                    child: Text(t('Import spec', 'Importar especificación')),
+                  ),
+                ],
+              ),
+            ),
             ListTile(
               leading: const Icon(Icons.content_copy_outlined),
               title: Text(

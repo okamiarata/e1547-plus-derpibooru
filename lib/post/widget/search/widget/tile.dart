@@ -482,7 +482,8 @@ class _PostComicTileState extends State<PostComicTile>
     final String? url = _probeUrl;
     if (url == null || widget.post.type == PostType.video) return;
     _stream = CachedNetworkImageProvider(
-      url,
+      resolveMediaUrl(url),
+      cacheKey: url,
       headers: mediaHttpHeaders(url),
       cacheManager: context.read<BaseCacheManager>(),
     ).resolve(createLocalImageConfiguration(context))..addListener(_listener);
@@ -518,9 +519,14 @@ class _PostComicTileState extends State<PostComicTile>
 }
 
 class PostFeedTile extends StatelessWidget {
-  const PostFeedTile({super.key, required this.post});
+  const PostFeedTile({super.key, required this.post, this.compact = false});
 
   final Post post;
+
+  /// Half-width Gallery Timeline column (§232): same
+  /// Timeline format, action row scaled down to fit instead
+  /// of overflowing.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -758,7 +764,10 @@ class PostFeedTile extends StatelessWidget {
                       (post.preview?.isNotEmpty ?? false))
                     image(),
                   const SizedBox(height: 8),
-                  actions(),
+                  if (compact)
+                    FittedBox(fit: BoxFit.scaleDown, child: actions())
+                  else
+                    actions(),
                 ],
               ),
             ),

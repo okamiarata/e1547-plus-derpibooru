@@ -482,6 +482,27 @@ typedef TagPostsFetcher =
       required int page,
     });
 
+/// §235: read-only sources never join Gallery Favourites —
+/// they cannot hold favourites in the app, so asking them only
+/// painted "favorites are not read in the app" error cards
+/// (Artist Alley, Commissions.gg, YCH.Commishes…). Mirrors
+/// `supportsPostFavorite`: Tailspace stays in (its like/save
+/// is implemented), every Custom Host gallery stays out.
+bool galleryFavouritesIncludesHost(String host) =>
+    !isTwitterHost(host) &&
+    !isYerfHost(host) &&
+    !isRedditHost(host) &&
+    !isAnthroArtHost(host) &&
+    !isInkbunnyHost(host) &&
+    !isRule34Host(host) &&
+    // §240 Weasyl has no favorites-list API endpoint.
+    !isWeasylHost(host) &&
+    // §255 Itaku guest has no own favourites list.
+    !isItakuHost(host) &&
+    !isFursuitDbHost(host) &&
+    !isFurPicHost(host) &&
+    !isCustomHostGalleryHost(host);
+
 class NewSubmissionsSource {
   NewSubmissionsSource({
     required this.storage,
@@ -630,7 +651,10 @@ class NewSubmissionsSource {
     final List<Identity> accounts = (await identities.all())
         .where(
           (identity) =>
-              identity.username != null && identity.username!.isNotEmpty,
+              identity.username != null &&
+              identity.username!.isNotEmpty &&
+              // §235: read-only sources are not asked at all.
+              galleryFavouritesIncludesHost(identity.host),
         )
         .toList();
     if (accounts.isEmpty) return const NewSubmissionsLoad(posts: []);
@@ -681,8 +705,32 @@ class NewSubmissionsSource {
   /// Whether any Gallery identity has a username whose
   /// favourites §227 can ask for.
   Future<bool> hasFavouriteAccounts() async => (await identities.all()).any(
-    (identity) => identity.username != null && identity.username!.isNotEmpty,
+    (identity) =>
+        identity.username != null &&
+        identity.username!.isNotEmpty &&
+        galleryFavouritesIncludesHost(identity.host),
   );
+
+  /// §236: the saved identity behind an error card's host key
+  /// (the display form of its host), so "Sign in" can open
+  /// that account's Edit account page. A named identity wins
+  /// over an anonymous one on the same host.
+  Future<Identity?> identityForErrorHost(String hostKey) async {
+    final List<Identity> matches = (await identities.all())
+        .where(
+          (identity) =>
+              identity.host == hostKey ||
+              linkToDisplay(identity.host) == hostKey,
+        )
+        .toList();
+    if (matches.isEmpty) return null;
+    for (final Identity identity in matches) {
+      if (identity.username != null && identity.username!.isNotEmpty) {
+        return identity;
+      }
+    }
+    return matches.first;
+  }
 
   Future<List<Post>> _favouritesFetcher({
     required Identity identity,

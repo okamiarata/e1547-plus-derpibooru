@@ -5843,7 +5843,8 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
             title: 'Add a custom feed',
             description:
                 'Paste a feed URL. Supports RSS 2.0, Atom, '
-                'RDF (RSS 1.0) and JSON Feed.',
+                'RDF (RSS 1.0), JSON Feed and a site journal '
+                'page/JSON.',
             note: null,
             selected: _selectedSource == 'custom',
             onTap: _busy

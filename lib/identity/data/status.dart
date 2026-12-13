@@ -139,9 +139,16 @@ IdentityStatus identityStatus(Identity identity) {
         ? IdentityStatus.ok
         : IdentityStatus.warning;
   }
+  if (isInkbunnyHost(identity.host)) {
+    // Guest is complete; a username without its API key is
+    // a warning (guest browsing still works).
+    if (identity.username == null) return IdentityStatus.ok;
+    return (identity.headers?[inkbunnyApiKeyHeader]?.isNotEmpty ?? false)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
+  }
   if (isYerfHost(identity.host) ||
       isAnthroArtHost(identity.host) ||
-      isInkbunnyHost(identity.host) ||
       isFursuitDbHost(identity.host) ||
       isFurPicHost(identity.host) ||
       isBoothHost(identity.host)) {

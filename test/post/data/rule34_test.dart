@@ -73,6 +73,39 @@ void main() {
     );
   });
 
+  test('§254 credentials parse from r34-react Preferences', () {
+    // Capture-probe synthetic lines from typed fields.
+    final probe = parseRule34CredentialsFromPage(
+      'api_key=abc123XYZ\nuser_id=42',
+      pageUrl: rule34ReactPreferencesUrl,
+    );
+    expect(probe?.userId, '42');
+    expect(probe?.apiKey, 'abc123XYZ');
+    expect(
+      rule34CaptureSessionReady(
+        pageHtml: 'api_key=abc123XYZ\nuser_id=42',
+        pageUrl: rule34ReactPreferencesUrl,
+      ),
+      isTrue,
+    );
+    // JSON-ish web-storage shape.
+    final stored = parseRule34CredentialsFromPage(
+      '{"apiKey":"abc123XYZ","userId":"42"}',
+      pageUrl: rule34ReactPreferencesUrl,
+    );
+    expect(stored?.userId, '42');
+    expect(stored?.apiKey, 'abc123XYZ');
+    // Same text on any other github.io page: not read.
+    expect(
+      parseRule34CredentialsFromPage(
+        'api_key=abc123XYZ\nuser_id=42',
+        pageUrl: 'https://kurozenzen.github.io/other/',
+      ),
+      isNull,
+    );
+    expect(rule34LoginUrl, rule34ReactPreferencesUrl);
+  });
+
   test('§211 cookies harvest only from rule34.xxx, never Google', () {
     expect(
       captureUrlsForHost(

@@ -2450,6 +2450,13 @@ Future<Post?> fetchCustomHostPostByLink(Dio dio, String link) async {
   final CustomHostSource source = parsed.source;
   final String url = parsed.url;
   Post? post;
+  if (source.id == CustomHostSourceId.userJson) {
+    final List<Post> all = await fetchJsonGalleryPosts(dio, source);
+    for (final Post candidate in all) {
+      if (candidate.sources.first == url) return candidate;
+    }
+    return null;
+  }
   if (source.id == CustomHostSourceId.ychCommishes) {
     final RegExpMatch? code = RegExp(
       r'/auction/show/([^/]+)/',
@@ -2473,4 +2480,93 @@ Future<Post?> fetchCustomHostPostByLink(Dio dio, String link) async {
     post = customHostPostFromDetailHtml(source, html, url: url);
   }
   return post;
+}
+
+/// §261: posts of one user-declared JSON gallery section.
+/// The JSON is the listing and the detail at once (title,
+/// media, description, tags), so no detail page is fetched.
+List<Post> jsonGalleryPosts(
+  CustomHostSource source,
+  JsonGallerySpec spec,
+  JsonGallerySection section,
+  String body,
+) {
+  final List<Post> posts = [];
+  for (final JsonGalleryItem item in readJsonGallerySection(
+    spec,
+    section,
+    body,
+  )) {
+    final String? file = item.image ?? item.thumbnail;
+    if (file == null) continue;
+    final List<String> general = [
+      for (final String tag in item.tags) customHostNormalizeTag(tag),
+      if (item.category.isNotEmpty) customHostNormalizeTag(item.category),
+      if (section.label.isNotEmpty) customHostNormalizeTag(section.label),
+      if (item.year.isNotEmpty) item.year,
+    ].where((tag) => tag.isNotEmpty).toSet().toList();
+    final int year = int.tryParse(item.year) ?? 0;
+    posts.add(
+      _post(
+        source: source,
+        url: item.detailUrl,
+        file: file,
+        preview: item.thumbnail ?? file,
+        tags: {
+          'general': general,
+          if (spec.artist.isNotEmpty)
+            'artist': [customHostNormalizeTag(spec.artist)],
+        },
+        uploaderName: spec.artist.isEmpty ? null : spec.artist,
+        createdAt: year > 0
+            ? DateTime.utc(year)
+            : DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        rating: switch (item.rating) {
+          's' => Rating.s,
+          'e' => Rating.e,
+          _ => Rating.q,
+        },
+        description: [
+          item.title,
+          if (item.description.isNotEmpty) item.description,
+          if (item.extraImages.isNotEmpty)
+            '${item.extraImages.length} more image(s) on the site.',
+        ].join('\n\n'),
+      ),
+    );
+  }
+  return posts;
+}
+
+/// §261: every section of a user JSON gallery, read
+/// sequentially through the paced Custom Host getter.
+Future<List<Post>> fetchJsonGalleryPosts(
+  Dio dio,
+  CustomHostSource source, {
+  Map<String, String>? identityHeaders,
+  CancelToken? cancelToken,
+}) async {
+  await JsonGallerySpecs.instance.load();
+  final JsonGallerySpec? spec = JsonGallerySpecs.instance.forHost(source.host);
+  if (spec == null) {
+    throw CustomHostException(
+      'No JSON gallery spec is saved for ${source.host}. '
+      'Build one in Settings > Dev Tools first.',
+    );
+  }
+  final List<Post> posts = [];
+  final Set<String> seen = {};
+  for (final JsonGallerySection section in spec.sections) {
+    final String body = await customHostHtmlGet(
+      dio,
+      source,
+      section.jsonUrl,
+      identityHeaders: identityHeaders,
+      cancelToken: cancelToken,
+    );
+    for (final Post post in jsonGalleryPosts(source, spec, section, body)) {
+      if (seen.add(post.sources.first)) posts.add(post);
+    }
+  }
+  return posts;
 }

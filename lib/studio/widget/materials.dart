@@ -173,7 +173,7 @@ class _MaterialsPageState extends State<MaterialsPage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: const Text('Materials'),
+          title: const Text('Materials / Shop Lists'),
           actions: [
             const SectionFoldersButton(
               section: 'materials',
@@ -1072,6 +1072,30 @@ class _MaterialDialogState extends State<_MaterialDialog> {
     }
   }
 
+  /// §255: import a material from its product link
+  /// (Gumroad brushes/packs included) into this form;
+  /// nothing saves until Save. Notes have no field here,
+  /// so they are not invented into tags/contact.
+  void _applyImported(ImportedProduct product) {
+    setState(() {
+      if (product.name.isNotEmpty) _nameController.text = product.name;
+      if (product.provider.isNotEmpty) {
+        _providerController.text = product.provider;
+      }
+      if (product.price != null) {
+        _priceController.text = product.price!.toStringAsFixed(2);
+      }
+      if (product.currency.isNotEmpty) {
+        _currency = StudioCurrency.fromCode(product.currency);
+      }
+      if (product.link.isNotEmpty) _linkController.text = product.link;
+      if (product.imageUrl.isNotEmpty) {
+        final CharacterImage image = CharacterImage.url(product.imageUrl);
+        if (!_images.contains(image)) _images = [image, ..._images];
+      }
+    });
+  }
+
   void _addUrl() {
     final String url = _urlController.text.trim();
     if (url.isEmpty) return;
@@ -1139,6 +1163,7 @@ class _MaterialDialogState extends State<_MaterialDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              ImportProductLinkSection(onImported: _applyImported),
               TextField(
                 controller: _nameController,
                 decoration: const InputDecoration(

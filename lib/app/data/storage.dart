@@ -890,7 +890,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 49;
+  int get schemaVersion => 51;
 
   Future<void> _applyTask11() async {
     await customStatement(task11V38Sql);
@@ -1091,6 +1091,48 @@ class AppDatabase extends $AppDatabase {
     }
   }
 
+  /// §249 (schema v50): Playlist metadata — liked
+  /// (favorites), tags JSON and a manual cover file path.
+  /// Guarded ALTERs.
+  Future<void> _applyPlaylistMetadata() async {
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_playlist_items_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    final Set<String> names = {
+      for (final QueryRow r in columns) r.read<String>('name'),
+    };
+    const Map<String, String> additions = {
+      'liked': 'INTEGER NOT NULL DEFAULT 0',
+      'tags': "TEXT NOT NULL DEFAULT '[]'",
+      'cover_path': "TEXT NOT NULL DEFAULT ''",
+    };
+    for (final MapEntry<String, String> e in additions.entries) {
+      if (!names.contains(e.key)) {
+        await customStatement(
+          'ALTER TABLE studio_playlist_items_table ADD COLUMN '
+          '${e.key} ${e.value}',
+        );
+      }
+    }
+  }
+
+  /// §252 (schema v51): Playlist folders belong to the
+  /// Audio or Video column (kind on studio_playlists_table;
+  /// legacy folders default 'mixed' and show in both).
+  Future<void> _applyPlaylistFolderKind() async {
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_playlists_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    if (!columns.any((row) => row.read<String>('name') == 'kind')) {
+      await customStatement(
+        'ALTER TABLE studio_playlists_table ADD COLUMN kind '
+        "TEXT NOT NULL DEFAULT 'mixed'",
+      );
+    }
+  }
+
   /// §188–§192 (schema v43): attendees, Playlist tables and
   /// Wishlist product type columns.
   Future<void> _applyAttendeesPlaylist() async {
@@ -1218,6 +1260,8 @@ class AppDatabase extends $AppDatabase {
         await _applyWishlistShopList();
         await _applyPurchaseHistoryActivities();
         await _applyMissionScope();
+        await _applyPlaylistMetadata();
+        await _applyPlaylistFolderKind();
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -1388,6 +1432,12 @@ CREATE TABLE IF NOT EXISTS feeds (
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
         }
+      }
+      if (from < 51) {
+        await _applyPlaylistFolderKind();
+      }
+      if (from < 50) {
+        await _applyPlaylistMetadata();
       }
       if (from < 49) {
         await _applyMissionScope();

@@ -69,6 +69,10 @@ class PoolClient {
 
   bool get _isRule34 => isRule34Host(identity.host);
 
+  bool get _isWeasyl => isWeasylHost(identity.host);
+
+  bool get _isItaku => isItakuHost(identity.host);
+
   bool get _isEhentai => isEhentaiFamilyHost(identity.host);
 
   bool get _isFursuitDb => isFursuitDbHost(identity.host);
@@ -139,6 +143,15 @@ class PoolClient {
         'Pools are not available on Rule34 in the app: '
         'search by tags or parent:<id> instead.',
       );
+    }
+    if (_isWeasyl) {
+      throw UnsupportedError(
+        'Pools are not available on Weasyl in the app: '
+        'browse the artist gallery instead.',
+      );
+    }
+    if (_isItaku) {
+      return _getItakuPool(id: id, cancelToken: cancelToken);
     }
     if (_isFursuitDb) {
       throw UnsupportedError('Pools are not available on db.fursuit.me.');
@@ -229,6 +242,12 @@ class PoolClient {
       throw UnsupportedError(
         'Pools are not available on Rule34 in the app: '
         'search by tags or parent:<id> instead.',
+      );
+    }
+    if (_isWeasyl) {
+      throw UnsupportedError(
+        'Pools are not available on Weasyl in the app: '
+        'browse the artist gallery instead.',
       );
     }
     if (_isFursuitDb) {
@@ -528,7 +547,11 @@ class PoolClient {
     required int id,
     CancelToken? cancelToken,
   }) async {
-    final InkbunnyGuestSession session = InkbunnyGuestSession(dio);
+    final InkbunnySession session = InkbunnySession(
+      dio,
+      username: identity.username,
+      apiKey: identity.headers?[inkbunnyApiKeyHeader],
+    );
     final InkbunnySearchQuery query = inkbunnySearchQuery('pool:$id');
     final List<int> postIds = [];
     String? rid;
@@ -575,6 +598,56 @@ class PoolClient {
       createdAt: createdAt ?? now,
       updatedAt: updatedAt ?? now,
       description: description,
+      postIds: postIds,
+      postCount: postIds.length,
+      active: true,
+    );
+  }
+
+  /// Itaku gallery section as a pool (§255): walk the
+  /// section search cursor, prohibited rows excluded.
+  Future<Pool> _getItakuPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final List<int> postIds = [];
+    String? cursor;
+    DateTime? createdAt;
+    DateTime? updatedAt;
+    for (int attempt = 0; attempt < 10; attempt++) {
+      final ItakuSearchPage result;
+      try {
+        result = await itakuSearchPage(
+          dio,
+          itakuSearchQuery('pool:$id'),
+          cursor: cursor,
+          limit: 30,
+          cancelToken: cancelToken,
+        );
+      } on ItakuException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+      for (final Post post in result.posts) {
+        if (postIsProhibited(host: identity.host, post: post)) continue;
+        if (!postIds.contains(post.id)) postIds.add(post.id);
+        createdAt ??= post.createdAt;
+        updatedAt = post.createdAt;
+      }
+      cursor = result.nextCursor;
+      if (cursor == null) break;
+    }
+    if (postIds.isEmpty) {
+      throw UnsupportedError(
+        'That Itaku section is empty or unavailable to guests.',
+      );
+    }
+    final DateTime now = DateTime.now();
+    return Pool(
+      id: id,
+      name: 'Itaku section $id',
+      createdAt: createdAt ?? now,
+      updatedAt: updatedAt ?? now,
+      description: '',
       postIds: postIds,
       postCount: postIds.length,
       active: true,

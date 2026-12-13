@@ -157,6 +157,15 @@ class PostClient {
   /// own api_key/user_id, read-only.
   bool get _isRule34 => isRule34Host(identity.host);
 
+  /// Weasyl (§240): official API, guest frontpage/artist
+  /// galleries, own API key for ratings/favorites.
+  bool get _isWeasyl => isWeasylHost(identity.host);
+
+  /// Itaku (§255): public JSON, guest-only/read-only.
+  bool get _isItaku => isItakuHost(identity.host);
+
+  String? get _weasylApiKey => identity.headers?[weasylApiKeyHeader];
+
   /// E-Hentai/ExHentai Custom Host compatibility (§213):
   /// manually added only, read-only, lazy page images.
   bool get _isEhentai => isEhentaiFamilyHost(identity.host);
@@ -365,16 +374,24 @@ class PostClient {
   /// when the query restarts (page 1).
   final Map<String, Set<int>> _anthroArtSeenIds = {};
 
-  late final InkbunnyGuestSession _inkbunny = InkbunnyGuestSession(dio);
+  late final InkbunnySession _inkbunny = InkbunnySession(
+    dio,
+    username: identity.username,
+    apiKey: identity.headers?[inkbunnyApiKeyHeader],
+  );
   final Map<int, Post> _inkbunnyPosts = {};
   final Map<String, Set<int>> _inkbunnySeenIds = {};
   final Map<String, ({String? rid, int nextRawPage, int pagesCount})>
   _inkbunnyWalks = {};
 
+  final Map<String, int?> _weasylGalleryNext = {};
+  final Map<String, String?> _itakuCursors = {};
+  final Map<String, Set<int>> _itakuSeenIds = {};
+
   final Map<int, EhentaiGallery> _ehentaiGalleries = {};
   final Map<int, Post> _ehentaiPosts = {};
   final Map<String, Set<int>> _ehentaiSeenIds = {};
-  final Map<String, int> _ehentaiNextRawPage = {};
+  final Map<String, int?> _ehentaiNextCursor = {};
 
   final Map<int, Post> _tailspacePosts = tailspacePostCache;
 
@@ -1702,6 +1719,30 @@ class PostClient {
       }
       return post;
     }
+    if (_isWeasyl) {
+      final Post post = await weasylSubmission(
+        dio,
+        id,
+        apiKey: _weasylApiKey,
+        cancelToken: cancelToken,
+      );
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
+    if (_isItaku) {
+      final Post post;
+      try {
+        post = await itakuSubmission(dio, id, cancelToken: cancelToken);
+      } on ItakuException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+      if (postIsProhibited(host: identity.host, post: post)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
     if (_isRule34) {
       final Post post = await _getRule34(id, cancelToken: cancelToken);
       if (postIsProhibited(host: identity.host, post: post)) {
@@ -1969,6 +2010,8 @@ class PostClient {
         _isAnthroArt ||
         _isInkbunny ||
         _isRule34 ||
+        _isWeasyl ||
+        _isItaku ||
         _isFursuitDb ||
         _isTailspace ||
         _isFurPic ||
@@ -2049,6 +2092,22 @@ class PostClient {
     }
     if (_isInkbunny) {
       return _searchInkbunny(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isWeasyl) {
+      return _searchWeasyl(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isItaku) {
+      return _searchItaku(
         page: page,
         limit: limit,
         query: query,
@@ -3169,6 +3228,14 @@ class PostClient {
     if (_isDeviantArt) return _deviantArtSetFavourited(postId, true);
     if (_isBooth) return _boothSetWish(postId);
     if (_isWildDream) return _wildDreamSetFavorite(postId, favorite: true);
+    if (_isWeasyl) {
+      return weasylSetFavorite(
+        dio,
+        postId,
+        favorite: true,
+        apiKey: _weasylApiKey,
+      );
+    }
     _throwIfTwitter('Adding server-side favorites');
     _throwIfYerf('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
@@ -3206,6 +3273,14 @@ class PostClient {
     if (_isBluesky) return _blueskySetLike(postId, like: false);
     if (_isDeviantArt) return _deviantArtSetFavourited(postId, false);
     if (_isWildDream) return _wildDreamSetFavorite(postId, favorite: false);
+    if (_isWeasyl) {
+      return weasylSetFavorite(
+        dio,
+        postId,
+        favorite: false,
+        apiKey: _weasylApiKey,
+      );
+    }
     _throwIfTwitter('Removing server-side favorites');
     _throwIfYerf('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
@@ -6798,6 +6873,198 @@ class PostClient {
   }
 
   // ----------------------------------------------------------------
+  // Itaku (§255)
+  // ----------------------------------------------------------------
+
+  Future<List<Post>> _searchItaku({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final int pageNumber = page ?? 1;
+    final int perPage = (limit ?? 30).clamp(1, 30);
+    final ItakuSearchQuery translated = itakuSearchQuery(query?['tags'] ?? '');
+    if (translated.postId != null) {
+      if (pageNumber > 1) return const [];
+      try {
+        final Post post = await itakuSubmission(
+          dio,
+          translated.postId!,
+          cancelToken: cancelToken,
+        );
+        return postIsProhibited(host: identity.host, post: post)
+            ? const []
+            : [post];
+      } on ItakuException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+    }
+    final String key = '${query?['tags'] ?? ''}|$perPage';
+    final Set<int> seen = _itakuSeenIds.putIfAbsent(key, () => {});
+    if (pageNumber <= 1) {
+      seen.clear();
+      _itakuCursors.remove(key);
+    }
+    String? cursor = _itakuCursors[key];
+    if (pageNumber > 1 && cursor == null && seen.isNotEmpty) {
+      return const [];
+    }
+    final List<Post> collected = [];
+    for (
+      int attempt = 0;
+      attempt < 6 && collected.length < perPage;
+      attempt++
+    ) {
+      final ItakuSearchPage result;
+      try {
+        result = await itakuSearchPage(
+          dio,
+          translated,
+          cursor: cursor,
+          limit: perPage,
+          cancelToken: cancelToken,
+        );
+      } on ItakuException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+      cursor = result.nextCursor;
+      for (final Post post in result.posts) {
+        if (postIsProhibited(host: identity.host, post: post)) continue;
+        if (translated.rating != null &&
+            post.rating.name != translated.rating) {
+          continue;
+        }
+        if (translated.contentType == 'music' ||
+            translated.contentType == 'web') {
+          continue;
+        }
+        if (seen.add(post.id)) collected.add(post);
+      }
+      if (cursor == null) break;
+    }
+    _itakuCursors[key] = cursor;
+    return collected.take(perPage).toList();
+  }
+
+  // ----------------------------------------------------------------
+  // Weasyl (§240)
+  // ----------------------------------------------------------------
+
+  /// Weasyl browsing: empty is the frontpage, `user:` /
+  /// `uploader:` / `artist:` is that artist's gallery
+  /// (nextid walk), `id:` resolves one submission, and
+  /// plain words are the site web search (§257, guest HTML
+  /// enriched through the API; guest rating limits apply).
+  /// `fav:` still fails honestly (no favorites-list API).
+  /// Rating/exclusion/prohibited filters apply locally.
+  Future<List<Post>> _searchWeasyl({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final int pageNumber = page ?? 1;
+    final String tags = (query?['tags'] ?? '').trim();
+    String? username;
+    int? postId;
+    String? rating;
+    final List<String> words = [];
+    final Set<String> excluded = {};
+    for (final String token in tags.split(RegExp(r'\s+'))) {
+      if (token.isEmpty) continue;
+      final String lower = token.toLowerCase();
+      if (lower.startsWith('user:') ||
+          lower.startsWith('uploader:') ||
+          lower.startsWith('artist:')) {
+        username = token.substring(token.indexOf(':') + 1);
+      } else if (lower.startsWith('id:')) {
+        postId = int.tryParse(token.substring(3));
+      } else if (lower.startsWith('fav:') || lower.startsWith('favoritedby:')) {
+        throw const WeasylException(
+          'Weasyl has no favorites list in its official API; '
+          'open Favorites on weasyl.com (Browse).',
+        );
+      } else if (lower.startsWith('rating:')) {
+        rating = lower.substring(7);
+      } else if (token.startsWith('-') && token.length > 1) {
+        excluded.add(token.substring(1).toLowerCase());
+      } else if (lower.startsWith('order:') ||
+          lower.startsWith('type:') ||
+          lower == 'rating:safe') {
+        // Accepted, applied by the frontpage order itself.
+        if (lower == 'rating:safe') rating = 's';
+      } else {
+        words.add(token.replaceAll('_', ' '));
+      }
+    }
+    List<Post> posts;
+    if (words.isNotEmpty && postId == null && username == null) {
+      final String key = 'search:${words.join(' ').toLowerCase()}';
+      if (pageNumber <= 1) _weasylGalleryNext.remove(key);
+      final int? nextId = pageNumber <= 1 ? null : _weasylGalleryNext[key];
+      if (pageNumber > 1 && nextId == null) return const [];
+      final WeasylSearchPage result;
+      try {
+        result = await weasylWebSearch(
+          dio,
+          words.join(' '),
+          nextId: nextId,
+          apiKey: _weasylApiKey,
+          cancelToken: cancelToken,
+        );
+      } on WeasylException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+      _weasylGalleryNext[key] = result.nextId;
+      posts = result.posts;
+    } else if (postId != null) {
+      posts = pageNumber <= 1
+          ? [
+              await weasylSubmission(
+                dio,
+                postId,
+                apiKey: _weasylApiKey,
+                cancelToken: cancelToken,
+              ),
+            ]
+          : const [];
+    } else if (username != null && username.isNotEmpty) {
+      final String key = username.toLowerCase();
+      if (pageNumber <= 1) _weasylGalleryNext.remove(key);
+      final int? nextId = pageNumber <= 1 ? null : _weasylGalleryNext[key];
+      if (pageNumber > 1 && nextId == null) return const [];
+      final WeasylGalleryPage result = await weasylGallery(
+        dio,
+        username,
+        apiKey: _weasylApiKey,
+        nextId: nextId,
+        cancelToken: cancelToken,
+      );
+      _weasylGalleryNext[key] = result.nextId;
+      posts = result.posts;
+    } else {
+      // Frontpage has no older-page cursor in the API.
+      posts = pageNumber <= 1
+          ? await weasylFrontpage(
+              dio,
+              apiKey: _weasylApiKey,
+              cancelToken: cancelToken,
+            )
+          : const [];
+    }
+    return posts
+        .where(
+          (post) =>
+              !postIsProhibited(host: identity.host, post: post) &&
+              (rating == null || post.rating.name == rating) &&
+              !post.allTags.any(excluded.contains),
+        )
+        .take(limit ?? posts.length)
+        .toList();
+  }
+
+  // ----------------------------------------------------------------
   // Inkbunny (§209)
   // ----------------------------------------------------------------
 
@@ -7060,28 +7327,40 @@ class PostClient {
     final Set<int> seen = _ehentaiSeenIds.putIfAbsent(key, () => {});
     if (pageNumber <= 1) {
       seen.clear();
-      _ehentaiNextRawPage.remove(key);
+      _ehentaiNextCursor.remove(key);
     }
-    int rawPage = _ehentaiNextRawPage[key] ?? 1;
+    int? cursor = _ehentaiNextCursor[key];
+    bool exhausted = pageNumber > 1 && cursor == null && seen.isNotEmpty;
     final List<Post> collected = [];
+    // Cursor walk (§259): keep pulling raw listing pages
+    // until the Gallery page fills or the site cursor ends;
+    // filtered/prohibited/blocked rows never shrink a page
+    // into "No more posts" while more raw pages exist.
     for (
       int attempt = 0;
-      attempt < 4 && collected.length < perPage;
+      attempt < 10 && collected.length < perPage && !exhausted;
       attempt++
     ) {
-      final ({List<EhentaiGallery> galleries, bool rawEmpty}) result;
+      final ({List<EhentaiGallery> galleries, bool rawEmpty, int? nextCursor})
+      result;
       try {
         result = await ehentaiListingPage(
           dio,
           identity.host,
           translated,
-          page: rawPage,
+          page: attempt + 1,
+          cursor: cursor,
           cancelToken: cancelToken,
         );
       } on EhentaiException catch (e) {
         throw UnsupportedError(e.message);
       }
-      rawPage++;
+      if (result.rawEmpty ||
+          result.nextCursor == null ||
+          result.nextCursor == cursor) {
+        exhausted = true;
+      }
+      cursor = result.nextCursor;
       if (result.rawEmpty) break;
       List<EhentaiGallery> galleries = result.galleries
           .where((gallery) => _ehentaiVisible(gallery, translated))
@@ -7098,7 +7377,7 @@ class PostClient {
         if (seen.add(post.id)) collected.add(post);
       }
     }
-    _ehentaiNextRawPage[key] = rawPage;
+    _ehentaiNextCursor[key] = exhausted ? null : cursor;
     return collected.take(perPage).toList();
   }
 
@@ -8212,6 +8491,25 @@ class PostClient {
       );
     }
     Post? post;
+    if (source.id == CustomHostSourceId.userJson) {
+      // §261: the JSON item is the detail; find it by URL.
+      final List<Post> all = await fetchJsonGalleryPosts(
+        dio,
+        source,
+        identityHeaders: identity.headers,
+        cancelToken: cancelToken,
+      );
+      for (final Post candidate in all) {
+        _customHostPosts[candidate.id] = candidate;
+        if (candidate.sources.first == url) post = candidate;
+      }
+      if (post == null) {
+        throw CustomHostException(
+          'That ${source.name} post is not in its JSON gallery.',
+        );
+      }
+      return post;
+    }
     if (source.id == CustomHostSourceId.ychCommishes) {
       // HAR 2026-12-10: the detail JSON carries username,
       // numeric rating and media preview/thumb; the HTML
@@ -8283,6 +8581,58 @@ class PostClient {
   }) async {
     final CustomHostSource source = _customHostSource!;
     final int pageNumber = page ?? 1;
+    if (source.id == CustomHostSourceId.userJson) {
+      // §261: one JSON read, filtered locally by the tag box
+      // (plain words, tag:, category:, rating:, user: is the
+      // declared artist). One honest page.
+      if (pageNumber > 1) return [];
+      final List<Post> all = await fetchJsonGalleryPosts(
+        dio,
+        source,
+        identityHeaders: identity.headers,
+        cancelToken: cancelToken,
+      );
+      for (final Post post in all) {
+        _customHostPosts[post.id] = post;
+      }
+      final List<String> terms = (query?['tags'] ?? '')
+          .trim()
+          .split(RegExp(r'\s+'))
+          .where((t) => t.isNotEmpty)
+          .toList();
+      return all.where((post) {
+        for (final String raw in terms) {
+          final String token = raw.toLowerCase();
+          if (token.startsWith('rating:')) {
+            if (post.rating.name != token.substring(7)) return false;
+          } else if (token.startsWith('user:') ||
+              token.startsWith('artist:') ||
+              token.startsWith('uploader:')) {
+            final String want = customHostNormalizeTag(
+              token.split(':').skip(1).join(':'),
+            );
+            if (customHostNormalizeTag(post.uploaderName ?? '') != want) {
+              return false;
+            }
+          } else {
+            final String want = customHostNormalizeTag(
+              token.startsWith('tag:') || token.startsWith('category:')
+                  ? token.split(':').skip(1).join(':')
+                  : token,
+            );
+            final bool hit =
+                post.allTags.any(
+                  (tag) => customHostNormalizeTag(tag).contains(want),
+                ) ||
+                post.description.toLowerCase().contains(
+                  want.replaceAll('_', ' '),
+                );
+            if (!hit) return false;
+          }
+        }
+        return true;
+      }).toList();
+    }
     final CustomHostSearchPlan plan = customHostSearchPlan(
       source,
       query?['tags'] ?? '',

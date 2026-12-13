@@ -621,9 +621,14 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (task.cover != null)
-            AspectRatio(
-              aspectRatio: 16 / 9,
-              child: CoverImage(image: task.cover!, interactive: false),
+            // §244: tapping the hover/cover opens the
+            // mission/task too, not only the text row.
+            InkWell(
+              onTap: () => _openEditor(task),
+              child: AspectRatio(
+                aspectRatio: 16 / 9,
+                child: CoverImage(image: task.cover!, interactive: false),
+              ),
             ),
           ListTile(
             leading: Checkbox(

@@ -48,7 +48,8 @@ Future<void> preloadPostImage({
   final manager = context.read<BaseCacheManager>();
   await precacheImage(
     CachedNetworkImageProvider(
-      url,
+      resolveMediaUrl(url),
+      cacheKey: url,
       headers: mediaHttpHeaders(url),
       cacheManager: manager,
     ),

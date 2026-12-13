@@ -103,8 +103,8 @@ class IdentityPage extends StatelessWidget {
         }
         if (isRule34Host(target.host) &&
             !(target.headers?[rule34ApiKeyHeader]?.isNotEmpty ?? false)) {
-          // §211: no manual key pasted — offer the website
-          // sign-in (Google works on rule34.xxx) right away.
+          // §211/§254: no manual key pasted — offer the
+          // r34-react Preferences sign-in right away.
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (context) => philomenaDesktopWebView

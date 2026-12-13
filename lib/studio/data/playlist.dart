@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:e1547/app/app.dart';
 import 'package:flutter/foundation.dart';
@@ -19,6 +21,7 @@ class PlaylistFolder {
     this.parentId,
     this.itemCount = 0,
     this.folderCount = 0,
+    this.kind = 'mixed',
   });
 
   factory PlaylistFolder.fromRow(Map<String, Object?> row) => PlaylistFolder(
@@ -27,6 +30,7 @@ class PlaylistFolder {
     parentId: row['parent_id'] as int?,
     itemCount: (row['item_count'] as num?)?.toInt() ?? 0,
     folderCount: (row['folder_count'] as num?)?.toInt() ?? 0,
+    kind: row['kind'] as String? ?? 'mixed',
   );
 
   final int? id;
@@ -34,6 +38,12 @@ class PlaylistFolder {
   final int? parentId;
   final int itemCount;
   final int folderCount;
+
+  /// §252: 'audio', 'video' or legacy 'mixed' (both columns).
+  final String kind;
+
+  bool get isAudio => kind == 'audio' || kind == 'mixed';
+  bool get isVideo => kind == 'video' || kind == 'mixed';
 }
 
 @immutable
@@ -51,6 +61,10 @@ class PlaylistItem {
     this.filePath = '',
     this.thumbnailUrl = '',
     this.nsfw = false,
+    this.liked = false,
+    this.tags = const [],
+    this.coverPath = '',
+    this.createdAt,
   });
 
   factory PlaylistItem.fromRow(Map<String, Object?> row) => PlaylistItem(
@@ -72,7 +86,28 @@ class PlaylistItem {
     filePath: row['file_path'] as String? ?? '',
     thumbnailUrl: row['thumbnail_url'] as String? ?? '',
     nsfw: (row['nsfw'] as int? ?? 0) != 0,
+    liked: (row['liked'] as int? ?? 0) != 0,
+    tags: _tagsFromRow(row['tags']),
+    coverPath: row['cover_path'] as String? ?? '',
+    createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
   );
+
+  static List<String> _tagsFromRow(Object? raw) {
+    if (raw is! String || raw.isEmpty) return const [];
+    try {
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded.map((tag) => tag.toString()).toList();
+      }
+    } on FormatException {
+      // Fall through to comma split.
+    }
+    return raw
+        .split(',')
+        .map((tag) => tag.trim())
+        .where((t) => t.isNotEmpty)
+        .toList();
+  }
 
   final int? id;
   final int? folderId;
@@ -92,6 +127,14 @@ class PlaylistItem {
   final String thumbnailUrl;
   final bool nsfw;
 
+  /// §249: like = favorite.
+  final bool liked;
+  final List<String> tags;
+
+  /// Manual cover image file (§249); wins over [thumbnailUrl].
+  final String coverPath;
+  final DateTime? createdAt;
+
   bool get isVideo => mediaKind == PlaylistMediaKind.video;
 
   /// What the shared media viewer should play, if anything
@@ -99,21 +142,34 @@ class PlaylistItem {
   /// back to their page URL (embed/browser handling there).
   String get playableUrl => filePath.isNotEmpty ? filePath : url;
 
-  PlaylistItem copyWith({int? folderId, bool clearFolder = false}) =>
-      PlaylistItem(
-        id: id,
-        folderId: clearFolder ? null : folderId ?? this.folderId,
-        title: title,
-        mediaKind: mediaKind,
-        sourceKind: sourceKind,
-        artist: artist,
-        sourceHost: sourceHost,
-        sourcePostId: sourcePostId,
-        url: url,
-        filePath: filePath,
-        thumbnailUrl: thumbnailUrl,
-        nsfw: nsfw,
-      );
+  PlaylistItem copyWith({
+    int? folderId,
+    bool clearFolder = false,
+    String? title,
+    String? artist,
+    String? thumbnailUrl,
+    bool? nsfw,
+    bool? liked,
+    List<String>? tags,
+    String? coverPath,
+  }) => PlaylistItem(
+    id: id,
+    folderId: clearFolder ? null : folderId ?? this.folderId,
+    title: title ?? this.title,
+    mediaKind: mediaKind,
+    sourceKind: sourceKind,
+    artist: artist ?? this.artist,
+    sourceHost: sourceHost,
+    sourcePostId: sourcePostId,
+    url: url,
+    filePath: filePath,
+    thumbnailUrl: thumbnailUrl ?? this.thumbnailUrl,
+    nsfw: nsfw ?? this.nsfw,
+    liked: liked ?? this.liked,
+    tags: tags ?? this.tags,
+    coverPath: coverPath ?? this.coverPath,
+    createdAt: createdAt,
+  );
 }
 
 /// Media kind from a file name / URL extension, or null when
@@ -188,12 +244,17 @@ class PlaylistRepository {
     return rows.isEmpty ? null : PlaylistFolder.fromRow(rows.single.data);
   }
 
-  Future<int> createFolder(String name, {int? parentId}) async {
+  Future<int> createFolder(
+    String name, {
+    int? parentId,
+    String kind = 'mixed',
+  }) async {
     final String now = DateTime.now().toIso8601String();
     await database.customStatement(
       'INSERT INTO studio_playlists_table '
-      '(name, parent_id, created_at, updated_at) VALUES (?, ?, ?, ?)',
-      [name.trim(), parentId, now, now],
+      '(name, parent_id, kind, created_at, updated_at) '
+      'VALUES (?, ?, ?, ?, ?)',
+      [name.trim(), parentId, kind, now, now],
     );
     final QueryRow row = await database
         .customSelect('SELECT last_insert_rowid() AS id')
@@ -272,8 +333,9 @@ class PlaylistRepository {
     await database.customStatement(
       'INSERT INTO studio_playlist_items_table (folder_id, title, '
       'media_kind, source_kind, artist, source_host, source_post_id, '
-      'url, file_path, thumbnail_url, nsfw, created_at, updated_at) '
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'url, file_path, thumbnail_url, nsfw, liked, tags, '
+      'cover_path, created_at, updated_at) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         item.folderId,
         item.title,
@@ -286,6 +348,9 @@ class PlaylistRepository {
         item.filePath,
         item.thumbnailUrl,
         if (item.nsfw) 1 else 0,
+        if (item.liked) 1 else 0,
+        jsonEncode(item.tags),
+        item.coverPath,
         now,
         now,
       ],
@@ -306,6 +371,66 @@ class PlaylistRepository {
     version.value++;
   }
 
+  /// §249: every item (search / favorites across folders).
+  Future<List<PlaylistItem>> allItems() async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM studio_playlist_items_table '
+          'ORDER BY created_at ASC, id ASC',
+        )
+        .get();
+    return rows.map((row) => PlaylistItem.fromRow(row.data)).toList();
+  }
+
+  /// §249: items of a folder and its subfolders (Play All).
+  Future<List<PlaylistItem>> itemsRecursive(int? folderId) async {
+    final List<PlaylistItem> all = await allItems();
+    if (folderId == null) return all;
+    final List<PlaylistFolder> folders = await allFolders();
+    final Set<int> ids = {folderId};
+    for (int i = 0; i < ids.length; i++) {
+      for (final PlaylistFolder folder in folders) {
+        if (folder.parentId != null &&
+            ids.contains(folder.parentId) &&
+            folder.id != null) {
+          ids.add(folder.id!);
+        }
+      }
+    }
+    return all.where((item) => ids.contains(item.folderId)).toList();
+  }
+
+  /// §249: edit metadata (title/artist/tags/cover/NSFW/like).
+  Future<void> updateItem(PlaylistItem item) async {
+    if (item.id == null) return;
+    await database.customStatement(
+      'UPDATE studio_playlist_items_table SET title = ?, '
+      'artist = ?, thumbnail_url = ?, nsfw = ?, liked = ?, '
+      'tags = ?, cover_path = ?, updated_at = ? WHERE id = ?',
+      [
+        item.title,
+        item.artist,
+        item.thumbnailUrl,
+        if (item.nsfw) 1 else 0,
+        if (item.liked) 1 else 0,
+        jsonEncode(item.tags),
+        item.coverPath,
+        DateTime.now().toIso8601String(),
+        item.id,
+      ],
+    );
+    version.value++;
+  }
+
+  Future<void> setLiked(int itemId, bool liked) async {
+    await database.customStatement(
+      'UPDATE studio_playlist_items_table SET liked = ?, '
+      'updated_at = ? WHERE id = ?',
+      [if (liked) 1 else 0, DateTime.now().toIso8601String(), itemId],
+    );
+    version.value++;
+  }
+
   Future<void> deleteItem(int id) async {
     await database.customStatement(
       'DELETE FROM studio_playlist_items_table WHERE id = ?',
@@ -313,4 +438,41 @@ class PlaylistRepository {
     );
     version.value++;
   }
+}
+
+/// §249: Playlist ordering.
+enum PlaylistSort { date, name }
+
+List<PlaylistItem> sortPlaylistItems(
+  List<PlaylistItem> items,
+  PlaylistSort sort, {
+  bool ascending = true,
+}) {
+  final List<PlaylistItem> sorted = [...items];
+  sorted.sort((a, b) {
+    final int result = switch (sort) {
+      PlaylistSort.name => a.title.toLowerCase().compareTo(
+        b.title.toLowerCase(),
+      ),
+      PlaylistSort.date => (a.createdAt ?? DateTime(0)).compareTo(
+        b.createdAt ?? DateTime(0),
+      ),
+    };
+    return ascending ? result : -result;
+  });
+  return sorted;
+}
+
+/// §249: search by name, artist, tag or folder name.
+bool playlistItemMatches(
+  PlaylistItem item,
+  String query, {
+  String folderName = '',
+}) {
+  final String q = query.trim().toLowerCase();
+  if (q.isEmpty) return true;
+  return item.title.toLowerCase().contains(q) ||
+      item.artist.toLowerCase().contains(q) ||
+      folderName.toLowerCase().contains(q) ||
+      item.tags.any((tag) => tag.toLowerCase().contains(q));
 }

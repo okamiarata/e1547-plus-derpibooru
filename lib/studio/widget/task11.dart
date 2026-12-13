@@ -20,7 +20,17 @@ class RemindsPage extends StatefulWidget {
 }
 
 class _RemindsPageState extends State<RemindsPage> {
-  late Future<List<StudioTask>> _future = _repo(context).allTasks();
+  // §245 (Okami 2026-12-13): Reminds also covers Fiction
+  // missions and quests, not only Tasks / Events.
+  late Future<List<StudioTask>> _future = _load();
+
+  Future<List<StudioTask>> _load() async {
+    final StudioRepository repo = _repo(context);
+    return [
+      ...await repo.allTasks(),
+      ...await repo.allTasks(scope: StudioTaskScope.missions),
+    ];
+  }
 
   @override
   void initState() {
@@ -35,7 +45,7 @@ class _RemindsPageState extends State<RemindsPage> {
   }
 
   void _refresh() {
-    if (mounted) setState(() => _future = _repo(context).allTasks());
+    if (mounted) setState(() => _future = _load());
   }
 
   @override
@@ -59,8 +69,8 @@ class _RemindsPageState extends State<RemindsPage> {
                   padding: EdgeInsets.all(32),
                   child: Text(
                     'Nothing to remind this week.\n'
-                    'Tasks and events due in the next 7 days show '
-                    'here, nearest first.',
+                    'Tasks, events, missions and quests due in '
+                    'the next 7 days show here, nearest first.',
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -90,11 +100,15 @@ class _RemindsPageState extends State<RemindsPage> {
                   Card(
                     child: ListTile(
                       leading: Icon(
-                        task.isEvent ? Icons.event : Icons.task_alt,
+                        task.scope == StudioTaskScope.missions
+                            ? (task.isEvent ? Icons.explore : Icons.flag)
+                            : (task.isEvent ? Icons.event : Icons.task_alt),
                       ),
                       title: Text(task.title),
                       subtitle: Text(
                         [
+                          if (task.scope == StudioTaskScope.missions)
+                            task.isEvent ? 'Quest' : 'Mission',
                           DateFormatting.named(task.remindAt!),
                           if (task.location.isNotEmpty) task.location,
                           if (task.notify) 'Notify me on',
@@ -143,8 +157,10 @@ class _RemindsPageState extends State<RemindsPage> {
                       ),
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(
-                          builder: (context) =>
-                              StudioTaskEditorPage(task: task),
+                          builder: (context) => StudioTaskEditorPage(
+                            task: task,
+                            scope: task.scope,
+                          ),
                         ),
                       ),
                     ),

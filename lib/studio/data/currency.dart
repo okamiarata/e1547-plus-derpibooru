@@ -20,7 +20,8 @@ enum StudioCurrency {
   pen('PEN', 'S/'),
   jpy('JPY', '¥'),
   cad('CAD', r'$'),
-  aud('AUD', r'$');
+  aud('AUD', r'$'),
+  cny('CNY', '¥');
 
   const StudioCurrency(this.code, this.symbol);
 

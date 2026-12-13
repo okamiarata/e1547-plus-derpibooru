@@ -1,0 +1,513 @@
+/// Itaku submission parsing (§255): public JSON to [Post].
+///
+/// List rows carry no tags, so every row is enriched through
+/// its detail endpoint before it can paint — the hard
+/// prohibited-content rule must see tags/title/description
+/// first (same shape as Inkbunny §209). Ratings SFW /
+/// Questionable / NSFW map to s/q/e for the local NSFW
+/// switch; nothing is written to any account.
+library;
+
+import 'package:dio/dio.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+
+int _int(Object? value) =>
+    value is num ? value.round() : int.tryParse('${value ?? ''}') ?? 0;
+
+String? _string(Object? value) {
+  if (value is! String) return null;
+  final String trimmed = value.trim();
+  return trimmed.isEmpty ? null : trimmed;
+}
+
+Map<String, dynamic> _map(Object? value) {
+  if (value is Map<String, dynamic>) return value;
+  if (value is Map) {
+    return value.map((key, item) => MapEntry(key.toString(), item));
+  }
+  return const {};
+}
+
+List<Map<String, dynamic>> _maps(Object? value) => [
+  if (value is List)
+    for (final Object? item in value)
+      if (item is Map) _map(item),
+];
+
+String _tag(String raw) => raw
+    .trim()
+    .toLowerCase()
+    .replaceAll(RegExp(r'\s+'), '_')
+    .replaceAll(RegExp(r'[^a-z0-9_()\-]'), '');
+
+String? _url(Object? value) {
+  final String? url = _string(value);
+  if (url == null) return null;
+  return url.startsWith('http') ? url : '$itakuBaseUrl$url';
+}
+
+Rating itakuRating(Object? raw) => switch ('$raw'.toLowerCase()) {
+  'nsfw' => Rating.e,
+  'questionable' => Rating.q,
+  _ => Rating.s,
+};
+
+List<String> _tagNames(Object? value) => [
+  for (final Object? tag in (value as List? ?? const []))
+    if (tag is Map && _string(tag['name']) != null)
+      _tag(tag['name'] as String)
+    else if (tag is String && _tag(tag).isNotEmpty)
+      _tag(tag),
+];
+
+String _extOf(String? url, String fallback) {
+  final String path = Uri.tryParse(url ?? '')?.path.toLowerCase() ?? '';
+  final int dot = path.lastIndexOf('.');
+  if (dot >= 0) {
+    final String ext = path.substring(dot + 1);
+    if (RegExp(r'^[a-z0-9]{2,5}$').hasMatch(ext)) return ext;
+  }
+  return fallback;
+}
+
+/// Section (gallery folder) ids of one detail image: they
+/// are Itaku's pools in the app (`pool:<section id>`).
+List<int> itakuSectionIds(Map<String, dynamic> image) => [
+  for (final Map<String, dynamic> section in _maps(image['sections']))
+    if (_int(section['id']) > 0) _int(section['id']),
+];
+
+/// One detail image as a [Post], or null when unusable.
+Post? itakuPostFromImage(Map<String, dynamic> image) {
+  final int id = _int(image['id']);
+  if (id <= 0) return null;
+  if (image['too_mature'] == true || image['blacklisted'] == true) {
+    // The guest payload itself flags these as not for this
+    // viewer; never paint a placeholder for them.
+    return null;
+  }
+  final Map<String, dynamic> video = _map(image['video']);
+  final String? videoUrl = _url(video['video'] ?? image['video_file']);
+  final bool isVideo =
+      videoUrl != null || image['is_thumbnail_for_video'] == true;
+  final String? full = _url(image['image_xl'] ?? image['image']);
+  final String? large = _url(image['image_lg'] ?? image['image']);
+  final String? small = _url(image['image_sm'] ?? image['image']);
+  final String title = _string(image['title']) ?? '';
+  final String description =
+      _string(image['description']) ?? _string(image['content']) ?? '';
+  final String warning = _string(image['content_warning']) ?? '';
+  final Map<String, dynamic> categorized = _map(image['categorized_tags']);
+  final List<String> tags = {
+    ..._tagNames(image['tags']),
+    for (final Object? group in categorized.values) ..._tagNames(group),
+    if (_string(image['maturity_rating']) != null)
+      _tag(image['maturity_rating'] as String),
+    if (isVideo) 'video',
+  }.where((tag) => tag.isNotEmpty).toList();
+  final DateTime posted =
+      DateTime.tryParse(_string(image['date_added']) ?? '') ??
+      DateTime.fromMillisecondsSinceEpoch(0);
+  return Post(
+    id: id,
+    file: isVideo ? (videoUrl ?? full) : full,
+    sample: large ?? full ?? small,
+    preview: small ?? large ?? full,
+    width: _int(image['width']) > 0 ? _int(image['width']) : 400,
+    height: _int(image['height']) > 0 ? _int(image['height']) : 400,
+    ext: isVideo ? _extOf(videoUrl, 'mp4') : _extOf(full, 'jpg'),
+    size: 0,
+    variants: null,
+    tags: {'general': tags},
+    uploaderId: _int(image['owner']),
+    uploaderName:
+        _string(image['owner_username']) ?? _string(image['owner_displayname']),
+    createdAt: posted,
+    updatedAt: posted,
+    score: _int(image['num_likes']),
+    vote: null,
+    isDeleted: false,
+    rating: itakuRating(image['maturity_rating']),
+    favCount: _int(image['num_likes']),
+    isFavorited: false,
+    commentCount: _int(image['num_comments']),
+    description: [
+      if (title.isNotEmpty) title,
+      if (warning.isNotEmpty) 'Content warning: $warning',
+      if (description.isNotEmpty) description,
+    ].join('\n\n'),
+    sources: [itakuImageUrl(id)],
+    pools: itakuSectionIds(image),
+    relationships: const Relationships(
+      parentId: null,
+      hasChildren: false,
+      hasActiveChildren: false,
+      children: [],
+    ),
+  );
+}
+
+/// One text post (`/posts/<id>`) as a reading [Post]. The id
+/// is negated so it can never collide with an image id;
+/// [itakuSubmission] decodes it back to the post endpoint.
+/// A post with gallery images keeps the first as cover and
+/// the rest as children (image posts, positive ids).
+Post? itakuPostFromPost(Map<String, dynamic> post) {
+  final int id = _int(post['id']);
+  if (id <= 0) return null;
+  final List<Map<String, dynamic>> images = _maps(post['gallery_images']);
+  final Post? cover = images.isEmpty ? null : itakuPostFromImage(images.first);
+  final String title = _string(post['title']) ?? '';
+  final String content = _string(post['content']) ?? '';
+  final List<String> tags = {
+    ..._tagNames(post['tags']),
+    if (_string(post['maturity_rating']) != null)
+      _tag(post['maturity_rating'] as String),
+  }.where((tag) => tag.isNotEmpty).toList();
+  final DateTime posted =
+      DateTime.tryParse(_string(post['date_added']) ?? '') ??
+      DateTime.fromMillisecondsSinceEpoch(0);
+  final List<int> children = [
+    for (final Map<String, dynamic> image in images)
+      if (_int(image['id']) > 0) _int(image['id']),
+  ];
+  return Post(
+    id: -id,
+    file: cover?.file,
+    sample: cover?.sample,
+    preview: cover?.preview,
+    width: cover?.width ?? 400,
+    height: cover?.height ?? 400,
+    ext: 'txt',
+    size: 0,
+    variants: null,
+    tags: {'general': tags},
+    uploaderId: _int(post['owner']),
+    uploaderName:
+        _string(post['owner_username']) ?? _string(post['owner_displayname']),
+    createdAt: posted,
+    updatedAt: posted,
+    score: _int(post['num_likes']),
+    vote: null,
+    isDeleted: false,
+    rating: itakuRating(post['maturity_rating']),
+    favCount: _int(post['num_likes']),
+    isFavorited: false,
+    commentCount: _int(post['num_comments']),
+    description: [
+      if (title.isNotEmpty) title,
+      if (content.isNotEmpty) content,
+    ].join('\n\n'),
+    sources: [itakuPostUrl(id)],
+    pools: const [],
+    relationships: Relationships(
+      parentId: null,
+      hasChildren: children.isNotEmpty,
+      hasActiveChildren: children.isNotEmpty,
+      children: children,
+    ),
+  );
+}
+
+/// Detail of one image (positive id) or text post
+/// (negative id, see [itakuPostFromPost]).
+Future<Post> itakuSubmission(
+  Dio dio,
+  int id, {
+  CancelToken? cancelToken,
+}) async {
+  if (id < 0) {
+    final Object? data = await itakuApi(
+      dio,
+      '/api/posts/${-id}/',
+      cancelToken: cancelToken,
+    );
+    final Post? post = itakuPostFromPost(_map(data));
+    if (post == null) {
+      throw const ItakuException(
+        'That Itaku post is unavailable (deleted or not public).',
+      );
+    }
+    return post;
+  }
+  final Object? data = await itakuApi(
+    dio,
+    '/api/galleries/images/$id/',
+    cancelToken: cancelToken,
+  );
+  final Post? post = itakuPostFromImage(_map(data));
+  if (post == null) {
+    throw const ItakuException(
+      'That Itaku image is unavailable (deleted or not public).',
+    );
+  }
+  return post;
+}
+
+/// Owner id of [username] (`id:<n>` passes through), or
+/// null when the profile does not exist publicly.
+Future<int?> itakuUserId(
+  Dio dio,
+  String username, {
+  CancelToken? cancelToken,
+}) async {
+  final String name = username.trim().replaceFirst('@', '');
+  if (name.toLowerCase().startsWith('id:')) {
+    return int.tryParse(name.substring(3));
+  }
+  if (name.isEmpty) return null;
+  try {
+    final Object? data = await itakuApi(
+      dio,
+      '/api/user_profiles/${Uri.encodeComponent(name)}/',
+      cancelToken: cancelToken,
+    );
+    final int owner = _int(_map(data)['owner']);
+    return owner > 0 ? owner : null;
+  } on ItakuException {
+    return null;
+  }
+}
+
+class ItakuSearchQuery {
+  const ItakuSearchQuery({
+    this.requiredTags = const [],
+    this.negativeTags = const [],
+    this.optionalTags = const [],
+    this.username,
+    this.postId,
+    this.poolId,
+    this.favUsername,
+    this.rating,
+    this.contentType,
+    this.ordering = '-date_added',
+    this.textPosts = false,
+  });
+
+  final List<String> requiredTags;
+  final List<String> negativeTags;
+  final List<String> optionalTags;
+  final String? username;
+  final int? postId;
+
+  /// Gallery section id (`pool:<id>`).
+  final int? poolId;
+
+  /// Starred images of this user (`fav:<username>`).
+  final String? favUsername;
+
+  /// `s`, `q` or `e`, filtered locally from the detail rating.
+  final String? rating;
+
+  /// Gallery chip: image/video/reading/music/web.
+  final String? contentType;
+  final String ordering;
+
+  /// `type:reading` reads text posts instead of images.
+  final bool textPosts;
+}
+
+/// Translates the Gallery tag box to Itaku's public search.
+///
+/// - empty: newest public images
+/// - plain words: required tags; `~tag` optional, `-tag`
+///   negative (all three are real API parameters)
+/// - `user:`/`uploader:`/`artist:`: that artist's gallery
+/// - `id:` one image; `pool:<section id>` one section;
+///   `fav:<username>` that user's starred images
+/// - `rating:s|q|e`, `type:image|video|reading` local/API
+/// - `order:date|score|hot`: `-date_added` / `-num_likes`
+ItakuSearchQuery itakuSearchQuery(String tags) {
+  final List<String> required = [];
+  final List<String> negative = [];
+  final List<String> optional = [];
+  String? username;
+  int? postId;
+  int? poolId;
+  String? favUsername;
+  String? rating;
+  String? contentType;
+  String ordering = '-date_added';
+  bool textPosts = false;
+  for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
+    if (raw.isEmpty) continue;
+    final String lower = raw.toLowerCase();
+    if (lower.startsWith('user:') ||
+        lower.startsWith('uploader:') ||
+        lower.startsWith('artist:')) {
+      username = raw.substring(raw.indexOf(':') + 1);
+    } else if (lower.startsWith('id:')) {
+      postId = int.tryParse(raw.substring(3));
+    } else if (lower.startsWith('pool:')) {
+      poolId = int.tryParse(raw.substring(5));
+    } else if (lower.startsWith('fav:') || lower.startsWith('favoritedby:')) {
+      favUsername = raw.substring(raw.indexOf(':') + 1);
+    } else if (lower == 'rating:s' || lower == 'rating:safe') {
+      rating = 's';
+    } else if (lower == 'rating:q') {
+      rating = 'q';
+    } else if (lower == 'rating:e') {
+      rating = 'e';
+    } else if (lower.startsWith('type:')) {
+      contentType = lower.substring(5);
+      textPosts = contentType == 'reading';
+    } else if (lower.startsWith('order:')) {
+      ordering = switch (lower.substring(6)) {
+        'score' || 'hot' || 'likes' || 'favs' => '-num_likes',
+        'date_asc' || 'oldest' => 'date_added',
+        _ => '-date_added',
+      };
+    } else if (raw.startsWith('-') && raw.length > 1 && !lower.contains(':')) {
+      negative.add(raw.substring(1).replaceAll('_', ' '));
+    } else if (raw.startsWith('~') && raw.length > 1) {
+      optional.add(raw.substring(1).replaceAll('_', ' '));
+    } else if (lower.contains(':')) {
+      // Unknown metatag: dropped rather than sent as a tag
+      // that would silently empty the search.
+      continue;
+    } else {
+      required.add(raw.replaceAll('_', ' '));
+    }
+  }
+  return ItakuSearchQuery(
+    requiredTags: required,
+    negativeTags: negative,
+    optionalTags: optional,
+    username: username,
+    postId: postId,
+    poolId: poolId,
+    favUsername: favUsername,
+    rating: rating,
+    contentType: contentType,
+    ordering: ordering,
+    textPosts: textPosts,
+  );
+}
+
+typedef ItakuSearchPage = ({List<Post> posts, String? nextCursor});
+
+String? _nextCursor(Object? data) {
+  final Map<String, dynamic> links = _map(_map(data)['links']);
+  final String? next = _string(links['next']);
+  if (next == null) return null;
+  return Uri.tryParse(next)?.queryParameters['cursor'];
+}
+
+/// One search page. [cursor] pages an existing result set
+/// (the API's own `links.next` cursor, never a guessed
+/// page number). Image rows are enriched through detail
+/// before returning; a row whose detail fails is skipped,
+/// never painted half-known.
+Future<ItakuSearchPage> itakuSearchPage(
+  Dio dio,
+  ItakuSearchQuery query, {
+  String? cursor,
+  int limit = 30,
+  CancelToken? cancelToken,
+}) async {
+  final int pageSize = limit.clamp(1, 30);
+  if (query.textPosts) {
+    final Object? data = await itakuApi(
+      dio,
+      '/api/posts/',
+      query: {
+        'date_range': '',
+        'maturity_rating': const ['SFW', 'Questionable', 'NSFW'],
+        'ordering': query.ordering,
+        'page': '1',
+        'page_size': '$pageSize',
+        if (cursor != null) 'cursor': cursor,
+        if (query.requiredTags.isNotEmpty) 'required_tags': query.requiredTags,
+        if (query.negativeTags.isNotEmpty) 'negative_tags': query.negativeTags,
+        if (query.optionalTags.isNotEmpty) 'optional_tags': query.optionalTags,
+        if (query.username != null)
+          'owner': await itakuUserId(
+            dio,
+            query.username!,
+            cancelToken: cancelToken,
+          ),
+      },
+      cancelToken: cancelToken,
+    );
+    return (
+      posts: [
+        for (final Map<String, dynamic> post in _maps(_map(data)['results']))
+          if (itakuPostFromPost(post) != null) itakuPostFromPost(post)!,
+      ],
+      nextCursor: _nextCursor(data),
+    );
+  }
+  int? ownerId;
+  if (query.username != null) {
+    ownerId = await itakuUserId(dio, query.username!, cancelToken: cancelToken);
+    if (ownerId == null) {
+      throw ItakuException('No public Itaku artist named ${query.username}.');
+    }
+  }
+  int? starsOf;
+  if (query.favUsername != null) {
+    starsOf = await itakuUserId(
+      dio,
+      query.favUsername!,
+      cancelToken: cancelToken,
+    );
+    if (starsOf == null) {
+      throw ItakuException(
+        'No public Itaku artist named ${query.favUsername}.',
+      );
+    }
+  }
+  final Object? data = await itakuApi(
+    dio,
+    starsOf != null
+        ? '/api/galleries/images/user_starred_imgs/'
+        : '/api/galleries/images/',
+    query: {
+      'date_range': '',
+      'maturity_rating': const ['SFW', 'Questionable', 'NSFW'],
+      'ordering': starsOf != null ? '-like_date' : query.ordering,
+      'page': '1',
+      'page_size': '$pageSize',
+      'visibility': const ['PUBLIC', 'PROFILE_ONLY'],
+      if (cursor != null) 'cursor': cursor,
+      if (query.requiredTags.isNotEmpty) 'required_tags': query.requiredTags,
+      if (query.negativeTags.isNotEmpty) 'negative_tags': query.negativeTags,
+      if (query.optionalTags.isNotEmpty) 'optional_tags': query.optionalTags,
+      if (ownerId != null) 'owner': ownerId,
+      if (starsOf != null) 'stars_of': starsOf,
+      if (query.poolId != null) 'sections': query.poolId,
+      if (query.contentType == 'video') 'is_video': 'true',
+      if (query.contentType == 'image') 'is_video': 'false',
+    },
+    cancelToken: cancelToken,
+  );
+  final List<Post> posts = [];
+  for (final Map<String, dynamic> row in _maps(_map(data)['results'])) {
+    final int id = _int(row['id']);
+    if (id <= 0) continue;
+    try {
+      posts.add(await itakuSubmission(dio, id, cancelToken: cancelToken));
+    } on ItakuException {
+      // One unavailable row never empties the page.
+      continue;
+    }
+  }
+  return (posts: posts, nextCursor: _nextCursor(data));
+}
+
+/// Post an Itaku link points at, for shared link paths.
+/// Null when not an Itaku post/image link or prohibited.
+Future<Post?> fetchItakuPostByLink(
+  Dio dio,
+  String link, {
+  CancelToken? cancelToken,
+}) async {
+  final ItakuLink? parsed = parseItakuLink(link);
+  if (parsed == null || parsed.postId == null) return null;
+  final int id = parsed.kind == 'post' ? -parsed.postId! : parsed.postId!;
+  if (parsed.kind != 'post' && parsed.kind != 'image') return null;
+  final Post post = await itakuSubmission(dio, id, cancelToken: cancelToken);
+  if (postIsProhibited(host: itakuBaseUrl, post: post)) return null;
+  return post;
+}

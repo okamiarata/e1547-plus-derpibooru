@@ -440,28 +440,40 @@ void main() {
   testWidgets('FANBOX sits below New Comics and opens its section', (
     tester,
   ) async {
-    // Drawer order: Gallery Favourites directly below New
-    // Comics (§227), then FANBOX, in feeds mode; Gallery
-    // New Comics directly below Gallery New Submissions
-    // (§228).
+    // Drawer order (§234): New Submissions and New Comics
+    // first, then the timelines, then Gallery Favourites,
+    // then FANBOX; Gallery likewise New Submissions, New
+    // Comics, then Timeline.
     final List<String?> paths = [
       for (final destination in rootDestintations) destination.path,
     ];
     expect(
-      paths.indexOf('/feeds/gallery-favourites'),
+      paths.indexOf('/feeds/new-comics'),
+      paths.indexOf('/new-submissions') + 1,
+    );
+    expect(
+      paths.indexOf('/feeds/timeline'),
       paths.indexOf('/feeds/new-comics') + 1,
     );
     expect(
       paths.indexOf('/feeds/comics-timeline'),
-      paths.indexOf('/feeds/gallery-favourites') + 1,
+      paths.indexOf('/feeds/timeline') + 1,
+    );
+    expect(
+      paths.indexOf('/feeds/gallery-favourites'),
+      paths.indexOf('/feeds/comics-timeline') + 1,
     );
     expect(
       paths.indexOf('/feeds/fanbox'),
-      paths.indexOf('/feeds/comics-timeline') + 1,
+      paths.indexOf('/feeds/gallery-favourites') + 1,
     );
     expect(
       paths.indexOf('/gallery/new-comics'),
       paths.indexOf('/gallery/new-submissions') + 1,
+    );
+    expect(
+      paths.indexOf('/timeline'),
+      paths.indexOf('/gallery/new-comics') + 1,
     );
 
     env.settings.drawerMode.value = DrawerMode.feeds;

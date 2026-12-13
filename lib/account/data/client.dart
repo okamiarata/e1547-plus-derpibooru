@@ -670,13 +670,31 @@ class AccountClient with Disposable {
       return;
     }
     if (isInkbunnyHost(identity.host)) {
-      // Inkbunny is guest-only: one newest-submissions API
-      // page proves guest login + search answer.
+      // Inkbunny: one newest page proves guest or own-key
+      // login (§256) + search answer.
       await inkbunnySearchPage(
-        InkbunnyGuestSession(dio),
+        InkbunnySession(
+          dio,
+          username: identity.username,
+          apiKey: identity.headers?[inkbunnyApiKeyHeader],
+        ),
         inkbunnySearchQuery(''),
         page: 1,
         limit: 1,
+      );
+      return;
+    }
+    if (isItakuHost(identity.host)) {
+      await itakuSearchPage(dio, itakuSearchQuery(''), limit: 1);
+      return;
+    }
+    if (isWeasylHost(identity.host)) {
+      // Frontpage proves the API answers (and the own API
+      // key, when saved, is accepted).
+      await weasylFrontpage(
+        dio,
+        apiKey: identity.headers?[weasylApiKeyHeader],
+        count: 1,
       );
       return;
     }
@@ -952,6 +970,8 @@ class AccountClient with Disposable {
     if (isAnthroArtHost(identity.host)) return;
     if (isInkbunnyHost(identity.host)) return;
     if (isRule34Host(identity.host)) return;
+    if (isWeasylHost(identity.host)) return;
+    if (isItakuHost(identity.host)) return;
     if (isFursuitDbHost(identity.host)) return;
     if (isTailspaceHost(identity.host)) return;
     if (isFurPicHost(identity.host)) return;
@@ -993,6 +1013,8 @@ class AccountClient with Disposable {
         isAnthroArtHost(identity.host) ||
         isInkbunnyHost(identity.host) ||
         isRule34Host(identity.host) ||
+        isWeasylHost(identity.host) ||
+        isItakuHost(identity.host) ||
         isFursuitDbHost(identity.host) ||
         isTailspaceHost(identity.host) ||
         isFurPicHost(identity.host) ||

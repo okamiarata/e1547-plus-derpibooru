@@ -1,22 +1,27 @@
-/// Inkbunny guest Gallery support (§209, 2026-12-13).
+/// Inkbunny Gallery support (§209 guest, §256 sign-in).
 ///
-/// Inkbunny has an official JSON API. A real account session
-/// would require sending the account password (or an API key
-/// equivalent to it) to `api_login.php`, which FluffyHoof never
-/// asks for or stores, and there is no verified website-session
-/// cookie that can be captured with the manual checkmark and
-/// exchanged for an API `sid`. This adapter is therefore
-/// guest-only and read-only: it logs in as `guest`, widens only
-/// that throwaway guest session's rating mask (session-only,
-/// never an account setting), and lets the app's local NSFW
-/// switch and hard prohibited-content rule decide what paints.
-/// No cookies are sent; the guest `sid` travels only to
-/// inkbunny.net API endpoints and is never persisted.
+/// Official JSON API, read-only. Guest logs in as `guest`
+/// and widens only that throwaway session's rating mask.
+/// Sign-in (§256) is optional: username + the user's own
+/// API key (enabled in Inkbunny account settings, used in
+/// the password field of `api_login.php` — never the
+/// account password, which the app never asks for). A
+/// signed-in session's rating mask is never widened: the
+/// account's own settings decide, plus the local NSFW
+/// switch and hard prohibited-content rule. No cookies;
+/// the `sid` lives only in memory (media `private_files`
+/// URLs resolve with it at load time, never persisted).
 library;
 
 import 'package:dio/dio.dart';
+import 'package:e1547/shared/data/media_headers.dart';
 
 const String inkbunnyBaseUrl = 'https://inkbunny.net';
+
+/// Identity-headers key holding the user's own Inkbunny
+/// API key. Never sent as a literal header: only
+/// `api_login.php` on inkbunny.net receives it.
+const String inkbunnyApiKeyHeader = 'x-fluffyhoof-inkbunny-api-key';
 
 const String inkbunnyUnavailableHelp =
     'Inkbunny did not answer. Check your connection and try again.';
@@ -344,13 +349,18 @@ InkbunnySearchQuery inkbunnySearchQuery(String tags) {
   );
 }
 
-/// One guest API session. The `sid` lives only in memory in
-/// this object; an expired sid (error 2) re-logs in as guest
-/// once and retries.
-class InkbunnyGuestSession {
-  InkbunnyGuestSession(this.dio);
+/// One API session: guest by default, or the user's own
+/// username + API key (§256). The `sid` lives only in
+/// memory; an expired sid (error 2) re-logs in once.
+class InkbunnySession {
+  InkbunnySession(this.dio, {this.username, this.apiKey});
 
   final Dio dio;
+  final String? username;
+  final String? apiKey;
+
+  bool get signedIn =>
+      (username ?? '').trim().isNotEmpty && (apiKey ?? '').trim().isNotEmpty;
   String? _sid;
   Future<String>? _loginInFlight;
 
@@ -363,12 +373,30 @@ class InkbunnyGuestSession {
   }
 
   Future<String> _doLogin({CancelToken? cancelToken}) async {
-    final Map<String, dynamic> data = await _request(
-      'api_login.php',
-      data: const {'username': 'guest', 'password': '', 'output_mode': 'json'},
-      post: true,
-      cancelToken: cancelToken,
-    );
+    final Map<String, dynamic> data;
+    try {
+      data = await _request(
+        'api_login.php',
+        data: {
+          'username': signedIn ? username!.trim() : 'guest',
+          'password': signedIn ? apiKey!.trim() : '',
+          'output_mode': 'json',
+        },
+        post: true,
+        cancelToken: cancelToken,
+      );
+    } on InkbunnyException catch (e) {
+      if (signedIn && e.errorCode == 0) {
+        throw const InkbunnyException(
+          'Inkbunny refused that sign-in: check the username '
+          'and API key, and enable API Access in your '
+          'Inkbunny account settings first. Never enter your '
+          'account password here.',
+          errorCode: 0,
+        );
+      }
+      rethrow;
+    }
     final Object? sid = data['sid'];
     if (sid is! String || sid.isEmpty) {
       throw const InkbunnyException(
@@ -377,6 +405,8 @@ class InkbunnyGuestSession {
       );
     }
     _sid = sid;
+    registerInkbunnyMediaSid(sid);
+    if (signedIn) return sid;
     // Widen only this throwaway guest session so NSFW-on can
     // see what the site allows guests to see; the app filters
     // locally for NSFW-off. Session-only: no account exists
@@ -505,3 +535,6 @@ class InkbunnyGuestSession {
     return map;
   }
 }
+
+/// Guest alias kept for existing call sites.
+typedef InkbunnyGuestSession = InkbunnySession;

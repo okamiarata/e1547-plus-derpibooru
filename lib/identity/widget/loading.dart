@@ -88,6 +88,7 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     try {
       if (isAnthroArtHost(host) ||
           isInkbunnyHost(host) ||
+          isItakuHost(host) ||
           isFursuitDbHost(host) ||
           isFurPicHost(host)) {
         // Guest-only sources: no username, no API key, and no
@@ -200,6 +201,38 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
           headers: headers,
         );
         headers = _blueskyHeaders;
+      } else if (isInkbunnyHost(host)) {
+        // Own API key (§256), optional: guest keeps public
+        // reads; empty/omitted field keeps the stored key,
+        // Guest (username null) clears it (logout).
+        headers.remove(HttpHeaders.authorizationHeader);
+        headers.remove(HttpHeaders.cookieHeader);
+        if (username == null) {
+          headers.remove(inkbunnyApiKeyHeader);
+        } else {
+          username = username.trim().replaceFirst('@', '');
+          if (apikey != null &&
+              apikey.trim().isNotEmpty &&
+              apikey != OmittedPasswordTextInputFormatter.passwordOmitted) {
+            headers[inkbunnyApiKeyHeader] = apikey.trim();
+          }
+        }
+      } else if (isWeasylHost(host)) {
+        // Own API key (§240), optional: guest keeps public
+        // reads; empty/omitted field keeps the stored key,
+        // Guest (username null) clears it (logout).
+        headers.remove(HttpHeaders.authorizationHeader);
+        headers.remove(HttpHeaders.cookieHeader);
+        if (username == null) {
+          headers.remove(weasylApiKeyHeader);
+        } else {
+          username = username.trim().replaceFirst('@', '');
+          if (apikey != null &&
+              apikey.trim().isNotEmpty &&
+              apikey != OmittedPasswordTextInputFormatter.passwordOmitted) {
+            headers[weasylApiKeyHeader] = apikey.trim();
+          }
+        }
       } else if (isRule34Host(host)) {
         // Own api_key + user_id (§210/§211): pasted whole, or
         // saved by the website sign-in (Google on

@@ -147,9 +147,10 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   // there, not in cookies). Saved only on the manual tap.
   Map<String, String> _webStorage = const {};
 
-  // Rule34 (§211): credentials read from the signed-in
-  // Account options page at the last readiness probe. Saved
-  // only on the manual check tap, never by itself.
+  // Rule34 (§211, §254): credentials read from the
+  // r34-react Preferences login or Account options page at
+  // the last readiness probe. Saved only on the manual
+  // check tap, never by itself.
   ({String userId, String apiKey})? _rule34Credentials;
   final Map<String, int> _httpsUpgradeAttempts = {};
 
@@ -163,6 +164,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   // [redditCaptureNeedsOldReddit]). Once only — if old Reddit
   // still does not mint it, the check simply never lights.
   bool _redditOldRedirected = false;
+  bool _ehentaiExRedirected = false;
 
   // External identity-provider round-trip (Google sign-in):
   // the WebView left for the provider and came back to the
@@ -171,6 +173,11 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   // 2026-12-09); still never saves or closes by itself.
   bool _sawExternalAuth = false;
   bool _reloadedAfterAuth = false;
+
+  // §253: blank-WebView guard — load progress and the last
+  // main-frame error, with a Reload that re-runs the load.
+  int _loadProgress = 0;
+  String? _loadError;
 
   @override
   void initState() {
@@ -221,14 +228,40 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             unawaited(controller.loadRequest(upgraded));
             return NavigationDecision.prevent;
           },
+          onProgress: (int progress) {
+            if (mounted) setState(() => _loadProgress = progress);
+          },
+          onWebResourceError: (WebResourceError error) {
+            // Main-frame failures leave a blank page (Rule34
+            // sign-in, §253): surface them with Reload
+            // instead of a silent white screen.
+            if (error.isForMainFrame ?? true) {
+              logger.warn('Capture page failed to load', {
+                'url': error.url,
+                'code': error.errorCode,
+              });
+              if (mounted) {
+                setState(
+                  () => _loadError =
+                      'The page could not load '
+                      '(${error.description}). Check the '
+                      'connection and tap Reload.',
+                );
+              }
+            }
+          },
           onPageStarted: (String url) {
             _pageFinished = false;
-            if (mounted && _sessionReady) {
-              setState(() => _sessionReady = false);
+            if (mounted) {
+              setState(() {
+                _loadError = null;
+                if (_sessionReady) _sessionReady = false;
+              });
             }
           },
           onPageFinished: (String url) {
             _pageFinished = true;
+            if (mounted) setState(() => _loadProgress = 100);
             unawaited(_refreshReadiness(url));
           },
         ),
@@ -245,7 +278,15 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   }
 
   Future<void> _clearThenLoad(WebViewController controller) async {
-    await clearCloudflareCookiesForHost(_targetHost);
+    // §253: never let a stuck cookie clear keep the page
+    // blank forever — load anyway after a short wait.
+    try {
+      await clearCloudflareCookiesForHost(
+        _targetHost,
+      ).timeout(const Duration(seconds: 5));
+    } on Object catch (_) {
+      // Load with whatever cookies exist.
+    }
     if (!mounted) return;
     final Uri initial = Uri.parse(
       widget.initialUrl ?? normalizeHostUrl(_targetHost),
@@ -292,6 +333,19 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     // outerHTML is heavy and serializes the FANBOX
     // isLoggedIn meta marker with &quot; quotes, which kept
     // the save check opaque on the signed-in home.
+    if (isRule34Host(_targetHost)) {
+      // §254: Preferences is a SPA — typed credential fields
+      // are not in outerHTML, so probe them explicitly.
+      try {
+        final Object probe = await controller.runJavaScriptReturningResult(
+          rule34CaptureProbeScript,
+        );
+        final String? text = _decodeJavaScriptString(probe);
+        if (text != null && text.trim().isNotEmpty) return text;
+      } on Object catch (_) {
+        // Fall through to outerHTML.
+      }
+    }
     if (isPixivHost(_targetHost) ||
         isBoothHost(_targetHost) ||
         isFanboxHost(_targetHost)) {
@@ -536,9 +590,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             pageUrl: url,
           );
         } else if (isRule34Host(host)) {
-          // §211: ready only when the Account options page
-          // shows the complete credentials line; Google/site
-          // sign-in alone keeps the check opaque.
+          // §211/§254: ready only when Preferences or
+          // Account options shows the complete credentials;
+          // signing in alone keeps the check opaque.
           _rule34Credentials = parseRule34CredentialsFromPage(
             html,
             pageUrl: url,
@@ -554,6 +608,23 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             isSoFurryHost(host) ||
             isTailspaceHost(host) ||
             isFListHost(host)) {
+          if (!_ehentaiExRedirected &&
+              ehentaiCaptureNeedsExhentaiDetour(
+                cookies: byName,
+                pageHtml: html,
+                pageUrl: url,
+                host: host,
+              )) {
+            // §260: forum says Logged in but igneous is not
+            // minted yet; exhentai.org mints it under the
+            // same login. Navigation only — still no save.
+            _ehentaiExRedirected = true;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Finishing sign-in on ExHentai…')),
+            );
+            await controller.loadRequest(Uri.parse('https://exhentai.org/'));
+            return;
+          }
           ready = customHostCaptureSessionReady(
             cookies: byName,
             pageHtml: html,
@@ -758,6 +829,18 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
                 ],
               ),
             ),
+          if (_loadProgress < 100)
+            LinearProgressIndicator(value: _loadProgress / 100),
+          if (_loadError != null)
+            MaterialBanner(
+              content: Text(_loadError!),
+              actions: [
+                TextButton(
+                  onPressed: () => unawaited(_clearThenLoad(controller)),
+                  child: const Text('Reload'),
+                ),
+              ],
+            ),
           Expanded(child: WebViewWidget(controller: controller)),
         ],
       ),
@@ -844,9 +927,9 @@ Future<bool> saveCapturedCookiesToIdentity({
   return true;
 }
 
-/// Saves Rule34 credentials read from the signed-in Account
-/// options page (§211) into [target]: username becomes the
-/// numeric user_id, the api_key goes to its device-only
+/// Saves Rule34 credentials read from the r34-react
+/// Preferences login (§254) or Account options (§211) into
+/// [target]: username becomes the numeric user_id, the api_key goes to its device-only
 /// header (sent only to api.rule34.xxx, stripped from base
 /// Dio headers), and the website cookies — harvested only
 /// from rule34.xxx itself, never from the Google detour —
@@ -1021,6 +1104,21 @@ List<String> captureUrlsForHost(String host, {String? currentUrl}) {
     }
     return urls;
   }
+  if (isEhentaiFamilyHost(host)) {
+    // §260: login mints ipb_* on the forum/e-hentai.org,
+    // igneous on exhentai.org; harvest all three family
+    // origins (identity origin last, wins on clash).
+    // scopeCaptureHarvest keeps only the session cookies
+    // from non-target origins.
+    for (final String url in const [
+      'https://forums.e-hentai.org',
+      'https://e-hentai.org',
+      'https://exhentai.org',
+    ]) {
+      if (!urls.contains(url)) urls.insert(0, url);
+    }
+    return urls;
+  }
   if (isCustomHostWebsiteSessionHost(host) ||
       isSoFurryHost(host) ||
       isTailspaceHost(host) ||
@@ -1074,6 +1172,17 @@ List<Cookie> scopeCaptureHarvest(
       // Rule34 (§211): only rule34.xxx's own cookies save —
       // the Google sign-in detour contributes nothing.
       if (isRule34Host(targetHost) && !isRule34Host(originHost)) continue;
+      // §260 EH family: forum/sibling origins contribute
+      // only the session cookies, never their whole jar.
+      if (!isTarget &&
+          isEhentaiFamilyHost(targetHost) &&
+          !const {
+            'ipb_member_id',
+            'ipb_pass_hash',
+            'igneous',
+          }.contains(cookie.name)) {
+        continue;
+      }
       if (!isTarget && isCloudflareCookie(cookie.name)) continue;
       if (!isTarget && targetHost == 'www.pixiv.net') {
         // Pixiv-family origins contribute only their own

@@ -52,7 +52,8 @@ class _StoriesPageState extends State<StoriesPage> {
     database: context.read<AppStorage>().sqlite,
   );
 
-  late Future<List<_StoryTileData>> _storiesFuture = _load();
+  late Future<({List<_StoryTileData> stories, List<CreatorComic> comics})>
+  _storiesFuture = _load();
 
   final TextEditingController _searchController = TextEditingController();
 
@@ -71,7 +72,8 @@ class _StoriesPageState extends State<StoriesPage> {
     _ => _StoryMarkFilter.all,
   };
 
-  Future<List<_StoryTileData>> _load() async {
+  Future<({List<_StoryTileData> stories, List<CreatorComic> comics})>
+  _load() async {
     final StudioRepository marks = StudioRepository(
       database: context.read<AppStorage>().sqlite,
     );
@@ -95,7 +97,13 @@ class _StoriesPageState extends State<StoriesPage> {
         ),
       );
     }
-    return tiles;
+    // §243: Fiction comics carry their own liked/read/
+    // watchLater marks; the mark views (Favorites, Read,
+    // Watch Later) must include them, not only stories.
+    final List<CreatorComic> comics = await CreatorComicsStore.all(
+      scope: 'fiction',
+    );
+    return (stories: tiles, comics: comics);
   }
 
   @override
@@ -103,6 +111,7 @@ class _StoriesPageState extends State<StoriesPage> {
     super.initState();
     CharacterRepository.version.addListener(_refresh);
     StudioRepository.version.addListener(_refresh);
+    CreatorComicsStore.version.addListener(_refresh);
     if (widget.autoAdd) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _showAddMenu();
@@ -114,6 +123,7 @@ class _StoriesPageState extends State<StoriesPage> {
   void dispose() {
     CharacterRepository.version.removeListener(_refresh);
     StudioRepository.version.removeListener(_refresh);
+    CreatorComicsStore.version.removeListener(_refresh);
     _searchController.dispose();
     super.dispose();
   }
@@ -467,7 +477,12 @@ class _StoriesPageState extends State<StoriesPage> {
                             .read<Settings>()
                             .hideNsfwPublished,
                         builder: (context, hideNsfw, _) =>
-                            FutureBuilder<List<_StoryTileData>>(
+                            FutureBuilder<
+                              ({
+                                List<_StoryTileData> stories,
+                                List<CreatorComic> comics,
+                              })
+                            >(
                               future: _storiesFuture,
                               builder: (context, snapshot) {
                                 if (snapshot.connectionState ==
@@ -483,7 +498,33 @@ class _StoriesPageState extends State<StoriesPage> {
                                   );
                                 }
                                 final List<_StoryTileData> all =
-                                    snapshot.data ?? const [];
+                                    snapshot.data?.stories ?? const [];
+                                final List<CreatorComic> comics =
+                                    _markFilter == _StoryMarkFilter.all
+                                    ? const []
+                                    : (snapshot.data?.comics ?? const [])
+                                          .where(
+                                            (comic) =>
+                                                !(hideNsfw && comic.nsfw) &&
+                                                switch (_markFilter) {
+                                                  _StoryMarkFilter.favorites =>
+                                                    comic.liked,
+                                                  _StoryMarkFilter.read =>
+                                                    comic.read,
+                                                  _StoryMarkFilter.watchLater =>
+                                                    comic.watchLater,
+                                                  _StoryMarkFilter.all => false,
+                                                } &&
+                                                (_query.trim().isEmpty ||
+                                                    comic.title
+                                                        .toLowerCase()
+                                                        .contains(
+                                                          _query
+                                                              .trim()
+                                                              .toLowerCase(),
+                                                        )),
+                                          )
+                                          .toList();
                                 final List<_StoryTileData> stories = all
                                     .where(
                                       (tile) => _matches(tile.story, hideNsfw),
@@ -500,7 +541,7 @@ class _StoriesPageState extends State<StoriesPage> {
                                       },
                                     )
                                     .toList();
-                                if (stories.isEmpty) {
+                                if (stories.isEmpty && comics.isEmpty) {
                                   return Center(
                                     child: Padding(
                                       padding: const EdgeInsets.all(32),
@@ -541,16 +582,44 @@ class _StoriesPageState extends State<StoriesPage> {
                                     ),
                                   );
                                 }
-                                return ListView.builder(
+                                return ListView(
                                   padding: LimitedWidthLayout.of(
                                     context,
                                   ).padding.add(defaultActionListPadding),
-                                  itemCount: stories.length,
-                                  itemBuilder: (context, index) => StoryCard(
-                                    story: stories[index].story,
-                                    onTap: () =>
-                                        _openDetail(stories[index].story),
-                                  ),
+                                  children: [
+                                    if (comics.isNotEmpty) ...[
+                                      Text(
+                                        'Comics',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.titleMedium,
+                                      ),
+                                      const SizedBox(height: 8),
+                                      GridView.builder(
+                                        shrinkWrap: true,
+                                        physics:
+                                            const NeverScrollableScrollPhysics(),
+                                        gridDelegate:
+                                            const SliverGridDelegateWithFixedCrossAxisCount(
+                                              crossAxisCount: 2,
+                                              mainAxisSpacing: 8,
+                                              crossAxisSpacing: 8,
+                                              childAspectRatio: 1 / 1.2,
+                                            ),
+                                        itemCount: comics.length,
+                                        itemBuilder: (context, index) =>
+                                            _MarkedComicTile(
+                                              comic: comics[index],
+                                            ),
+                                      ),
+                                      const SizedBox(height: 16),
+                                    ],
+                                    for (final _StoryTileData tile in stories)
+                                      StoryCard(
+                                        story: tile.story,
+                                        onTap: () => _openDetail(tile.story),
+                                      ),
+                                  ],
                                 );
                               },
                             ),
@@ -562,6 +631,65 @@ class _StoriesPageState extends State<StoriesPage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// §243 one marked Fiction comic in Favorites/Read/Watch
+/// Later: cover grid tile, tap opens the reader.
+class _MarkedComicTile extends StatelessWidget {
+  const _MarkedComicTile({required this.comic});
+
+  final CreatorComic comic;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => CreatorComicReaderPage(comic: comic),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: comic.cover == null
+                  ? ColoredBox(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.surfaceContainerHighest,
+                      child: const Center(
+                        child: Icon(Icons.auto_stories, size: 40),
+                      ),
+                    )
+                  : CoverImage(image: comic.cover!, interactive: false),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: '${comic.title}\n'),
+                    TextSpan(
+                      text:
+                          '${comic.pageCount} files'
+                          '${comic.nsfw ? ' · NSFW' : ''}',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

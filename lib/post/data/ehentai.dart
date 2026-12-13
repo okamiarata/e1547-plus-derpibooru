@@ -104,6 +104,16 @@ class EhentaiGallery {
       }
     }
     add('general', _tag(category));
+    // Block uploader/artist must match before painting
+    // (§259 follow-up): the denylist form is
+    // `user:<name_with_underscores>`, so carry it as a tag
+    // too — a creator with no blockable tags can still be
+    // blocked whole, locally only.
+    final String? name = uploader?.trim();
+    if (name != null && name.isNotEmpty) {
+      add('general', 'user:${_tag(name)}');
+      add('general', 'uploader:${_tag(name)}');
+    }
     return result;
   }
 
@@ -150,6 +160,18 @@ class EhentaiGallery {
   /// enriched metadata before cover/title paint.
   bool get prohibited {
     if (expunged) return true;
+    // Fail closed (§259): a sexual-context gallery (every
+    // category but Non-H, or an unknown/empty category)
+    // whose metadata is incomplete — no tags at all, so a
+    // creator who tagged nothing blockable cannot be
+    // cleared — never paints. Non-H with no tags is safe
+    // content and stays.
+    final bool sexualContext =
+        category.trim().isEmpty || category.trim().toLowerCase() != 'non-h';
+    final bool hasTags = tags.values.any(
+      (names) => names.any((name) => name.trim().isNotEmpty),
+    );
+    if (sexualContext && !hasTags) return true;
     if (isExhentaiHost(host) &&
         ehentaiRealPeopleCategories.contains(category.trim().toLowerCase())) {
       return true;
@@ -213,7 +235,7 @@ List<({int gid, String token})> ehentaiListingRefs(String html) {
   final List<({int gid, String token})> refs = [];
   final Set<int> seen = {};
   for (final RegExpMatch match in RegExp(
-    r'/g/(\d+)/([0-9a-f]{10})/',
+    r'/g/(\d+)/([0-9a-f]{10,})/',
   ).allMatches(html)) {
     final int gid = int.parse(match.group(1)!);
     if (seen.add(gid)) refs.add((gid: gid, token: match.group(2)!));
@@ -538,11 +560,26 @@ Future<List<EhentaiGallery>> ehentaiGalleries(
 /// One listing page enriched and hard-filtered. Returns the
 /// galleries that may paint plus whether the raw page had
 /// any gallery at all (pagination honesty).
-Future<({List<EhentaiGallery> galleries, bool rawEmpty})> ehentaiListingPage(
+/// Next-page cursor (`?next=<gid>`) from a listing page:
+/// the site paginates by gallery-id cursor, and the old
+/// `page=N` parameter is ignored — every request returned
+/// page 1, dedupe emptied it, and search stopped after a
+/// few posts with "No more posts" (§259).
+int? ehentaiNextCursor(String html) {
+  final RegExpMatch? match =
+      RegExp(r'id="unext"[^>]*href="[^"]*[?&]next=(\d+)').firstMatch(html) ??
+      RegExp(r'href="[^"]*[?&]next=(\d+)"[^>]*id="unext"').firstMatch(html) ??
+      RegExp(r'[?&]next=(\d+)').firstMatch(html);
+  return match == null ? null : int.tryParse(match.group(1)!);
+}
+
+Future<({List<EhentaiGallery> galleries, bool rawEmpty, int? nextCursor})>
+ehentaiListingPage(
   Dio dio,
   String host,
   EhentaiSearchQuery query, {
   required int page,
+  int? cursor,
   CancelToken? cancelToken,
 }) async {
   final String base = ehentaiBaseUrl(host);
@@ -550,18 +587,23 @@ Future<({List<EhentaiGallery> galleries, bool rawEmpty})> ehentaiListingPage(
     dio,
     '$base${query.path}',
     queryParameters: {
-      if (page > 1) 'page': page - 1,
+      if (cursor != null) 'next': cursor,
       if (query.searchText.isNotEmpty) 'f_search': query.searchText,
       if (query.searchText.isNotEmpty) 'f_apply': 'Apply Filter',
     },
     cancelToken: cancelToken,
   );
+  final int? nextCursor = ehentaiNextCursor(html);
   final List<({int gid, String token})> refs = ehentaiListingRefs(html);
   for (final ref in refs) {
     registerEhentaiGallery(host, ref.gid, ref.token);
   }
   if (refs.isEmpty) {
-    return (galleries: const <EhentaiGallery>[], rawEmpty: true);
+    return (
+      galleries: const <EhentaiGallery>[],
+      rawEmpty: true,
+      nextCursor: null,
+    );
   }
   final List<EhentaiGallery> galleries = await ehentaiGalleries(
     dio,
@@ -572,6 +614,7 @@ Future<({List<EhentaiGallery> galleries, bool rawEmpty})> ehentaiListingPage(
   return (
     galleries: galleries.where((gallery) => !gallery.prohibited).toList(),
     rawEmpty: false,
+    nextCursor: nextCursor,
   );
 }
 
@@ -593,9 +636,45 @@ Future<EhentaiGallery?> ehentaiGalleryById(
   return galleries.first;
 }
 
+/// Gallery HTML page links cache (§260): one HTML page
+/// carries ~40 thumbs, and pool/grid/detail reads ask for
+/// overlapping windows — refetching the same page made
+/// some pools crawl. In-memory only, keyed host+gid+page.
+final Map<String, Map<int, ({String? thumb, String pageUrl})>>
+_ehentaiPageLinksCache = {};
+
+Future<Map<int, ({String? thumb, String pageUrl})>> _ehentaiPageLinks(
+  Dio dio,
+  EhentaiGallery gallery,
+  int htmlPage, {
+  CancelToken? cancelToken,
+}) async {
+  final String key = '${gallery.host}:${gallery.gid}:$htmlPage';
+  final Map<int, ({String? thumb, String pageUrl})>? cached =
+      _ehentaiPageLinksCache[key];
+  if (cached != null) return cached;
+  final String html = await ehentaiHtmlGet(
+    dio,
+    gallery.url,
+    queryParameters: {if (htmlPage > 0) 'p': htmlPage},
+    cancelToken: cancelToken,
+  );
+  final Map<int, ({String? thumb, String pageUrl})> links =
+      ehentaiGalleryPageLinks(gallery.host, gallery.gid, html);
+  if (links.isNotEmpty) {
+    if (_ehentaiPageLinksCache.length > 200) {
+      _ehentaiPageLinksCache.remove(_ehentaiPageLinksCache.keys.first);
+    }
+    _ehentaiPageLinksCache[key] = links;
+  }
+  return links;
+}
+
 /// Thumb posts for a window of gallery pages, from gallery
-/// HTML pages only (no image quota). Sequential, one HTML
-/// page per ~40 thumbs, only for the requested window.
+/// HTML pages only (no image quota). Needed HTML pages
+/// fetch in parallel (bounded) and cache, so a pool paints
+/// its first window without walking every page in series
+/// (§260); later windows reuse the cache.
 Future<List<Post>> ehentaiPageThumbPosts(
   Dio dio,
   EhentaiGallery gallery, {
@@ -603,28 +682,32 @@ Future<List<Post>> ehentaiPageThumbPosts(
   required int count,
   CancelToken? cancelToken,
 }) async {
-  final List<Post> posts = [];
-  int page = startPage;
   final int end = startPage + count - 1;
-  while (page <= end && page <= gallery.fileCount) {
-    final int htmlPage = (page - 1) ~/ 40;
-    final String html = await ehentaiHtmlGet(
-      dio,
-      gallery.url,
-      queryParameters: {if (htmlPage > 0) 'p': htmlPage},
-      cancelToken: cancelToken,
+  final int last = end > gallery.fileCount ? gallery.fileCount : end;
+  if (startPage > last) return const [];
+  final List<int> htmlPages = [
+    for (int p = (startPage - 1) ~/ 40; p <= (last - 1) ~/ 40; p++) p,
+  ];
+  final Map<int, ({String? thumb, String pageUrl})> links = {};
+  for (int i = 0; i < htmlPages.length; i += 4) {
+    final List<int> chunk = htmlPages.sublist(
+      i,
+      i + 4 > htmlPages.length ? htmlPages.length : i + 4,
     );
-    final Map<int, ({String? thumb, String pageUrl})> links =
-        ehentaiGalleryPageLinks(gallery.host, gallery.gid, html);
-    if (links.isEmpty) break;
-    final List<int> pages = links.keys.toList()..sort();
-    for (final int p in pages) {
-      if (p < page || p > end) continue;
-      posts.add(gallery.toPost(page: p, thumbUrl: links[p]!.thumb));
+    final List<Map<int, ({String? thumb, String pageUrl})>> results =
+        await Future.wait([
+          for (final int htmlPage in chunk)
+            _ehentaiPageLinks(dio, gallery, htmlPage, cancelToken: cancelToken),
+        ]);
+    for (final result in results) {
+      links.addAll(result);
     }
-    page = pages.last + 1;
   }
-  return posts;
+  return [
+    for (int page = startPage; page <= last; page++)
+      if (links[page] != null)
+        gallery.toPost(page: page, thumbUrl: links[page]!.thumb),
+  ];
 }
 
 /// Full image for one gallery page: gallery HTML to find
@@ -637,14 +720,8 @@ Future<Post> ehentaiPageFullPost(
   CancelToken? cancelToken,
 }) async {
   final int htmlPage = (page - 1) ~/ 40;
-  final String html = await ehentaiHtmlGet(
-    dio,
-    gallery.url,
-    queryParameters: {if (htmlPage > 0) 'p': htmlPage},
-    cancelToken: cancelToken,
-  );
   final Map<int, ({String? thumb, String pageUrl})> links =
-      ehentaiGalleryPageLinks(gallery.host, gallery.gid, html);
+      await _ehentaiPageLinks(dio, gallery, htmlPage, cancelToken: cancelToken);
   final ({String? thumb, String pageUrl})? link = links[page];
   if (link == null) {
     throw const EhentaiException(

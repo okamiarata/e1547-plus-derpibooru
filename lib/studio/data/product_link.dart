@@ -80,6 +80,13 @@ Uri normalizeProductLink(String link) {
 Future<ImportedProduct> fetchImportedProduct(String link, {Dio? dio}) async {
   final Uri uri = normalizeProductLink(link);
   final Dio client = dio ?? _defaultDio();
+  // §255 Gumroad: the public product JSON first (no
+  // session/cookies, no OAuth, no checkout), HTML parser
+  // as fallback for custom domains / `/p/` links.
+  if (isGumroadProductLink(uri)) {
+    final ImportedProduct? gumroad = await _fetchGumroadProduct(client, uri);
+    if (gumroad != null && !gumroad.isEmpty) return gumroad;
+  }
   final Response<String> response;
   try {
     response = await client.get<String>(
@@ -326,3 +333,98 @@ const String _browserUserAgent =
     'Mozilla/5.0 (Linux; Android 14; Pixel 8) '
     'AppleWebKit/537.36 (KHTML, like Gecko) '
     'Chrome/126.0.0.0 Mobile Safari/537.36';
+
+/// §255: a Gumroad product link (`gumroad.com/l/<permalink>`
+/// or `<seller>.gumroad.com/l/<permalink>`).
+bool isGumroadProductLink(Uri uri) {
+  final String host = uri.host.toLowerCase();
+  if (host != 'gumroad.com' && !host.endsWith('.gumroad.com')) return false;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  return segments.length >= 2 && segments[0] == 'l';
+}
+
+/// Public JSON URL of a Gumroad product link.
+Uri gumroadProductJsonUri(Uri uri) => Uri(
+  scheme: uri.scheme,
+  host: uri.host,
+  path: '${uri.path.replaceAll(RegExp(r'/+$'), '')}.json',
+);
+
+Future<ImportedProduct?> _fetchGumroadProduct(Dio client, Uri uri) async {
+  try {
+    final Response<String> response = await client.get<String>(
+      gumroadProductJsonUri(uri).toString(),
+      options: Options(responseType: ResponseType.plain),
+    );
+    final Object? decoded = jsonDecode(response.data ?? '');
+    if (decoded is Map) {
+      return parseGumroadProductJson(
+        decoded.cast<String, dynamic>(),
+        fallbackLink: uri.toString(),
+      );
+    }
+  } on Object {
+    // Fall through to the HTML parser below.
+  }
+  return null;
+}
+
+/// Parses Gumroad's public `/l/<permalink>.json` payload.
+/// Pure and fixture-testable. Pay-what-you-want prices use
+/// the suggested price when declared and stay editable in
+/// the form; nothing is bought or saved by importing.
+ImportedProduct parseGumroadProductJson(
+  Map<String, dynamic> json, {
+  required String fallbackLink,
+}) {
+  String textOf(Object? value) => value is String
+      ? value.trim()
+      : value == null
+      ? ''
+      : '$value'.trim();
+  Map<String, dynamic> mapOf(Object? value) =>
+      value is Map ? value.cast<String, dynamic>() : const {};
+  final Map<String, dynamic> seller = mapOf(json['seller']);
+  final bool payWhatYouWant = json['is_pay_what_you_want'] == true;
+  final num? cents = payWhatYouWant
+      ? (json['suggested_price_cents'] as num? ?? json['price_cents'] as num?)
+      : json['price_cents'] as num?;
+  String image = textOf(json['thumbnail_url']);
+  if (image.isEmpty && json['covers'] is List) {
+    for (final Object? cover in json['covers'] as List) {
+      image = cover is Map
+          ? textOf(cover['url'] ?? cover['original_url'])
+          : textOf(cover);
+      if (image.isNotEmpty) break;
+    }
+  }
+  String notes = textOf(json['summary']);
+  if (notes.isEmpty) {
+    notes = textOf(json['description_html'])
+        .replaceAll(RegExp(r'<[^>]+>'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+  if (payWhatYouWant && cents != null) {
+    notes = [
+      'Pay what you want on Gumroad; suggested price imported.',
+      if (notes.isNotEmpty) notes,
+    ].join(' ');
+  }
+  if (notes.length > 500) notes = '${notes.substring(0, 500).trim()}…';
+  String currency = textOf(json['currency_code']).toUpperCase();
+  if (!RegExp(r'^[A-Z]{3}$').hasMatch(currency)) currency = '';
+  return ImportedProduct(
+    name: textOf(json['name']),
+    provider: textOf(seller['name']).isNotEmpty
+        ? textOf(seller['name'])
+        : 'Gumroad',
+    price: cents == null ? null : cents / 100,
+    currency: currency,
+    link: textOf(json['url']).isNotEmpty ? textOf(json['url']) : fallbackLink,
+    imageUrl: image,
+    notes: notes,
+  );
+}

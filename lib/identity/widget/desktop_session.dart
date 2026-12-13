@@ -276,29 +276,27 @@ class TailspaceDesktopSessionCapturePage extends DesktopSessionCapturePage {
       );
 }
 
-/// Desktop Rule34 capture (§211): sign in on rule34.xxx
-/// itself (Google sign-in included, no password in the app),
-/// open Account options in the window, and Confirm lights
-/// only when that page shows the API credentials line.
+/// Desktop Rule34 capture (§211, §254): the login lives on
+/// r34-react's Preferences page, which opens in the window;
+/// Confirm lights only when Preferences (or Account options)
+/// shows the complete API credentials.
 class Rule34DesktopSessionCapturePage extends DesktopSessionCapturePage {
   const Rule34DesktopSessionCapturePage({super.key, required super.identity})
     : super(
         signInUrl: rule34LoginUrl,
         sessionCookieNames: const {},
         instructions:
-            'Sign in on rule34.xxx in the browser window that '
-            'just opened — Google sign-in works there, and no '
-            'password is entered in the app. Then open '
-            'Account options in that window: when the API '
-            'Access Credentials line is visible, the Confirm '
-            'button lights up and tapping it saves your '
-            'user_id, api_key and the rule34.xxx session '
-            'cookies. Nothing is saved automatically.',
+            'Sign in on the r34-react Preferences page in the '
+            'browser window that just opened. When your '
+            'user_id and api_key are filled in there, the '
+            'Confirm button lights up and tapping it saves '
+            'them (plus any rule34.xxx session cookies). If '
+            'you need the key first, it is in rule34.xxx '
+            'Account options. Nothing is saved automatically.',
         notSignedInMessage:
-            'No Rule34 credentials found yet — sign in on '
-            'rule34.xxx (Google works), open Account options '
-            'so the API Access Credentials line shows, then '
-            'tap Confirm.',
+            'No Rule34 credentials found yet — sign in on the '
+            'r34-react Preferences page so your user_id and '
+            'api_key show there, then tap Confirm.',
         saveSession: saveRule34DesktopWebSession,
       );
 }
@@ -548,6 +546,16 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       // Pixiv family: same small marker probe as mobile —
       // outerHTML serializes the FANBOX isLoggedIn meta
       // marker with &quot; quotes.
+      if (isRule34Host(widget.identity.host)) {
+        // §254: same Preferences SPA probe as mobile.
+        final Object? probe = await webview.evaluateJavaScript(
+          rule34CaptureProbeScript,
+        );
+        final String? text = probe is String
+            ? decodeJavaScriptString(probe)?.trim()
+            : null;
+        if (text != null && text.isNotEmpty) return text;
+      }
       if (isPixivHost(widget.identity.host) ||
           isBoothHost(widget.identity.host)) {
         final Object? probe = await webview.evaluateJavaScript(

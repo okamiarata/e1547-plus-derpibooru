@@ -62,7 +62,14 @@ extension PostTagging on PostSummary {
           // uploader id too, which also heals blocks already
           // saved in that form; the canonical form written now
           // is `user:!<id>`.
-          return uploaderName?.toLowerCase() == value ||
+          // Names with spaces block as `user:foo_bar` while
+          // the uploader name keeps its spaces (E-Hentai
+          // §259): compare both forms normalized.
+          String norm(String? text) =>
+              (text ?? '').toLowerCase().replaceAll('_', ' ').trim();
+          return norm(uploaderName) == norm(value) ||
+              allTags.contains('user:${value.toLowerCase()}') ||
+              allTags.contains('uploader:${value.toLowerCase()}') ||
               (uploaderId > 0 && uploaderId == int.tryParse(value));
         case 'userid':
           NumberRange? range = NumberRange.tryParse(value);

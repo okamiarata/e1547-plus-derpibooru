@@ -213,19 +213,6 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
-    path: '/timeline',
-    name: 'Timeline',
-    icon: const Icon(Icons.feed),
-    builder: (context) => switch (_drawerMode(context)) {
-      DrawerMode.creator => const CreatorTimelinePage(),
-      DrawerMode.characters => const CharactersTimelinePage(),
-      _ => const FollowsTimelinePage(),
-    },
-    unique: true,
-    group: _drawerFollowsGroup,
-    visible: _visibleInViewerCreatorOrCharacters,
-  ),
-  NamedRouterDrawerDestination(
     path: '/gallery/new-submissions',
     name: 'New Submissions',
     icon: const Icon(Icons.fiber_new),
@@ -250,19 +237,17 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
-    path: '/gallery/subscribed-timeline',
-    name: 'Subscribed Timeline',
-    icon: const Icon(Icons.view_column),
-    // §231: Gallery Subscribed Timeline below Gallery New
-    // Comics — two columns, subscribed posts and pools of
-    // the selected source only.
-    builder: (context) => const NewSubmissionsPage(
-      activeSourceOnly: true,
-      subscribedTimeline: true,
-    ),
+    path: '/timeline',
+    name: 'Timeline',
+    icon: const Icon(Icons.feed),
+    builder: (context) => switch (_drawerMode(context)) {
+      DrawerMode.creator => const CreatorTimelinePage(),
+      DrawerMode.characters => const CharactersTimelinePage(),
+      _ => const FollowsTimelinePage(),
+    },
     unique: true,
     group: _drawerFollowsGroup,
-    visible: _visibleInViewer,
+    visible: _visibleInViewerCreatorOrCharacters,
   ),
   NamedRouterDrawerDestination(
     path: '/new-submissions',
@@ -273,6 +258,15 @@ final List<RouterDrawerDestination> rootDestintations = [
     // sources, in a grid. The Gallery variant above narrows
     // to the active source only (task 12).
     builder: (context) => const NewSubmissionsPage(),
+    unique: true,
+    group: _drawerFollowsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/new-comics',
+    name: 'New Comics',
+    icon: const Icon(Icons.auto_stories),
+    builder: (context) => const NewComicsPage(),
     unique: true,
     group: _drawerFollowsGroup,
     visible: _visibleInFeeds,
@@ -291,10 +285,12 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInFeeds,
   ),
   NamedRouterDrawerDestination(
-    path: '/feeds/new-comics',
-    name: 'New Comics',
+    path: '/feeds/comics-timeline',
+    name: 'Comics Timeline',
     icon: const Icon(Icons.auto_stories),
-    builder: (context) => const NewComicsPage(),
+    // §230/§234: pools of the subscribed comics, in Feeds
+    // with the timelines, before Gallery Favourites.
+    builder: (context) => const ComicsTimelinePage(),
     unique: true,
     group: _drawerFollowsGroup,
     visible: _visibleInFeeds,
@@ -303,21 +299,11 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/feeds/gallery-favourites',
     name: 'Gallery Favourites',
     icon: const Icon(Icons.favorite),
-    // §227: below New Comics — every liked post of every
+    // §227/§234: after the timelines, before FANBOX —
+    // every liked post of every
     // Gallery source in one grid (same page as New
     // Submissions, favourites scope).
     builder: (context) => const NewSubmissionsPage(favourites: true),
-    unique: true,
-    group: _drawerFollowsGroup,
-    visible: _visibleInFeeds,
-  ),
-  NamedRouterDrawerDestination(
-    path: '/feeds/comics-timeline',
-    name: 'Comics Timeline',
-    icon: const Icon(Icons.auto_stories),
-    // §230: Timeline stream of the subscribed pools/comics
-    // behind New Comics, in Feeds below Gallery Favourites.
-    builder: (context) => const ComicsTimelinePage(),
     unique: true,
     group: _drawerFollowsGroup,
     visible: _visibleInFeeds,
@@ -595,7 +581,7 @@ final List<RouterDrawerDestination> rootDestintations = [
   ),
   NamedRouterDrawerDestination(
     path: '/materials',
-    name: 'Materials',
+    name: 'Materials / Shop Lists',
     icon: const Icon(Icons.inventory_2),
     // §155 (Okami 2026-12-12): Materials is a creator-only
     // category, so it sits right below Submit in the Creator
@@ -995,32 +981,6 @@ final List<RouterDrawerDestination> rootDestintations = [
     builder: (context) => const ContactListPage(),
     group: _drawerSettingsGroup,
   ),
-  NamedRouterDrawerDestination(
-    path: '/settings',
-    name: 'Settings',
-    icon: const Icon(Icons.settings),
-    builder: (context) => const SettingsPage(),
-    enabled: _nonRecursive<SettingsPage>,
-    group: _drawerSettingsGroup,
-  ),
-  NamedRouterDrawerDestination(
-    path: '/about',
-    name: 'About',
-    icon: const DrawerUpdateIcon(),
-    builder: (context) => const AboutPage(),
-    group: _drawerSettingsGroup,
-  ),
-  // Task 8: the guide, in every mode, above Reminds and
-  // Notifications (which close the menu). Pushed, not unique,
-  // so the back arrow returns to where the user was.
-  NamedRouterDrawerDestination(
-    path: '/how-to-use',
-    name: 'How to use?',
-    icon: const Icon(Icons.help_outline),
-    builder: (context) => const HowToUsePage(),
-    enabled: _nonRecursive<HowToUsePage>,
-    group: _drawerSettingsGroup,
-  ),
   // Task 11: Reminds and Notifications close the menu, in
   // every mode. Reminds = this week by closeness; Notifications
   // = centre with log, novedades, update and Notify me.
@@ -1036,6 +996,32 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'Notifications',
     icon: const Icon(Icons.notifications),
     builder: (context) => const NotificationsCenterPage(),
+    group: _drawerSettingsGroup,
+  ),
+  // §264: Settings, About and How to use? close the drawer.
+  NamedRouterDrawerDestination(
+    path: '/settings',
+    name: 'Settings',
+    icon: const Icon(Icons.settings),
+    builder: (context) => const SettingsPage(),
+    enabled: _nonRecursive<SettingsPage>,
+    group: _drawerSettingsGroup,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/about',
+    name: 'About',
+    icon: const DrawerUpdateIcon(),
+    builder: (context) => const AboutPage(),
+    group: _drawerSettingsGroup,
+  ),
+  // Task 8: the guide, in every mode, at the very bottom of the drawer (§264). Pushed, not unique,
+  // so the back arrow returns to where the user was.
+  NamedRouterDrawerDestination(
+    path: '/how-to-use',
+    name: 'How to use?',
+    icon: const Icon(Icons.help_outline),
+    builder: (context) => const HowToUsePage(),
+    enabled: _nonRecursive<HowToUsePage>,
     group: _drawerSettingsGroup,
   ),
 ];

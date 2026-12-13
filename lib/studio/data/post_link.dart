@@ -190,6 +190,30 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           host: parsed.host,
           kind: 'inkbunny',
         );
+      case 'weasyl':
+        final Post? post = await fetchWeasylPostByLink(client, link);
+        if (post == null) {
+          return const PublicationLinkFailed(
+            'That Weasyl submission is unavailable.',
+          );
+        }
+        return PublicationLinkResolved(
+          post: post,
+          host: parsed.host,
+          kind: 'weasyl',
+        );
+      case 'itaku':
+        final Post? post = await fetchItakuPostByLink(client, link);
+        if (post == null) {
+          return const PublicationLinkFailed(
+            'That Itaku submission is unavailable.',
+          );
+        }
+        return PublicationLinkResolved(
+          post: post,
+          host: parsed.host,
+          kind: 'itaku',
+        );
       case 'fursuitdb':
         final Post? post = await fetchFursuitDbPostByLink(client, link);
         if (post == null) {
@@ -443,7 +467,7 @@ Future<String> templateImageUrlForPaste(
       'That is not an image link or a post link. Paste a direct '
       'image URL, or the link of a post on Derpibooru, e621, '
       'FurAffinity, Twitter, Bluesky, Pixiv, Reddit, anthro.art, '
-      'Inkbunny, '
+      'Inkbunny, Itaku, Weasyl, '
       'db.fursuit.me or WildDream.',
     ),
   };

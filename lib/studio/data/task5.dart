@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
+import 'package:e1547/studio/data/material.dart';
 import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/studio_repository.dart';
 import 'package:e1547/studio/data/wiki_article.dart';
@@ -1033,6 +1034,39 @@ extension Task5Repository on StudioRepository {
         price: item.price,
         currency: item.currency,
         link: item.link,
+      ),
+    );
+  }
+
+  /// §246: add a Materials library entry to a Shop List,
+  /// snapshotting its cheapest known offer when it has one.
+  Future<int> addMaterialToShopList({
+    required int listId,
+    required StudioMaterial material,
+  }) async {
+    if (material.id == null) {
+      throw StateError('Save the material before adding it to a Shop List');
+    }
+    final List<QueryRow> existing = await database
+        .customSelect(
+          'SELECT id FROM studio_shop_list_items_table '
+          'WHERE list_id=? AND material_id=?',
+          variables: [Variable(listId), Variable(material.id)],
+        )
+        .get();
+    if (existing.isNotEmpty) return existing.first.data['id'] as int;
+    final List<MaterialOffer> offers = await materialOffers(material.id!);
+    final MaterialOffer? offer = offers.isEmpty ? null : offers.first;
+    return saveShopListItem(
+      ShopListItem(
+        listId: listId,
+        materialId: material.id,
+        offerId: offer?.id,
+        name: material.name,
+        provider: offer?.provider ?? material.provider,
+        price: offer?.price ?? material.price,
+        currency: offer?.currency ?? material.currency.code,
+        link: offer?.link ?? material.link,
       ),
     );
   }

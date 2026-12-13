@@ -205,8 +205,7 @@ class FluffleClient {
         .map(FluffleResult.fromJson)
         .whereType<FluffleResult>()
         .toList();
-    results.sort((a, b) => (a.distance ?? 2).compareTo(b.distance ?? 2));
-    return results;
+    return sortFluffleResults(results);
   }
 
   String? _errorDetail(Object? data) {
@@ -218,4 +217,25 @@ class FluffleClient {
         .toList();
     return messages.isEmpty ? null : messages.join('; ');
   }
+}
+
+/// §239: exact matches first, then probable, then unlikely
+/// (unknown labels between probable and unlikely); distance
+/// only orders inside the same match kind — an unlikely
+/// result with a small distance must not jump ahead of an
+/// exact/probable one.
+List<FluffleResult> sortFluffleResults(List<FluffleResult> results) {
+  int rank(String? match) => switch (match?.toLowerCase()) {
+    'exact' => 0,
+    'probable' => 1,
+    'unlikely' => 3,
+    _ => 2,
+  };
+  final List<FluffleResult> sorted = [...results];
+  sorted.sort((a, b) {
+    final int byMatch = rank(a.match).compareTo(rank(b.match));
+    if (byMatch != 0) return byMatch;
+    return (a.distance ?? 2).compareTo(b.distance ?? 2);
+  });
+  return sorted;
 }

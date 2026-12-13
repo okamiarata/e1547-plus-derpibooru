@@ -210,17 +210,59 @@ bool ehentaiCaptureSessionReady({
       (cookies['igneous'] ?? '').isNotEmpty && cookies['igneous'] != 'mystery';
   final bool ex = host != null && isExhentaiHost(host);
   if (ex ? !(igneous && member) : !(member && pass)) return false;
-  final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
+  final Uri? uri = Uri.tryParse(pageUrl ?? '');
+  final String path = uri?.path.toLowerCase() ?? '';
+  final String pageHost = uri?.host.toLowerCase() ?? '';
+  // Forum "Logged in as …" (§260): the login lives on
+  // forums.e-hentai.org; its proof counts for E-Hentai.
+  // For ExHentai the igneous check above still gates, and
+  // the capture detours to exhentai.org to mint it.
+  final bool forumProof =
+      pageHost == 'forums.e-hentai.org' &&
+      (html.contains('logged in as') ||
+          html.contains('log out') ||
+          html.contains('my controls'));
+  if (forumProof && member && pass) return !ex || igneous;
   if (path.contains('login') || html.contains('type="password"')) {
     return false;
   }
   return html.contains('my home') ||
       html.contains('my galleries') ||
       html.contains('my favorites') ||
+      html.contains('front page') ||
+      html.contains('popular') ||
       html.contains('log out') ||
       html.contains('logout') ||
+      html.contains('logged in as') ||
       html.contains('watched') ||
       html.contains('favorites');
+}
+
+/// §260: signed in on the forum (ipb pair + Logged in
+/// proof) but ExHentai has not minted `igneous` yet — the
+/// capture WebView detours to exhentai.org once, under the
+/// same login, so the cookie exists before saving.
+bool ehentaiCaptureNeedsExhentaiDetour({
+  required Map<String, String> cookies,
+  required String pageHtml,
+  String? pageUrl,
+  String? host,
+}) {
+  if (host == null || !isExhentaiHost(host)) return false;
+  final String igneous = cookies['igneous'] ?? '';
+  if (igneous.isNotEmpty && igneous != 'mystery') return false;
+  final bool member =
+      (cookies['ipb_member_id'] ?? '').isNotEmpty &&
+      cookies['ipb_member_id'] != '0';
+  final bool pass = (cookies['ipb_pass_hash'] ?? '').isNotEmpty;
+  if (!member || !pass) return false;
+  final String html = pageHtml.toLowerCase();
+  final String pageHost = Uri.tryParse(pageUrl ?? '')?.host.toLowerCase() ?? '';
+  if (pageHost == 'exhentai.org') return false;
+  return html.contains('logged in as') ||
+      html.contains('log out') ||
+      html.contains('my home') ||
+      html.contains('my controls');
 }
 
 /// Whether stored headers carry a plausible session.

@@ -2,6 +2,7 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/studio/data/studio_repository.dart';
 import 'package:e1547/studio/data/task5.dart';
 import 'package:e1547/studio/widget/task5.dart';
@@ -53,7 +54,7 @@ Future<void> postDownloadingNotification(
           metadata: {
             'status': 'queued',
             'post_id': post.id,
-            'post_url': 'https://$host/posts/${post.id}',
+            'post_url': postPageUrl(post: post, host: host),
             'file_name': post.downloadFileName,
             if (post.preview != null) 'image_url': post.preview,
             if (post.sample != null) 'sample_url': post.sample,

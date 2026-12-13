@@ -95,3 +95,30 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
 /// The Referer value for [url], or null when none is required.
 String? mediaRefererForUrl(String url, {String? referer}) =>
     mediaHttpHeaders(url, referer: referer)?['Referer'];
+
+/// §256 Inkbunny `private_files` media needs the API
+/// session id as `?sid=` at load time. The sid lives only
+/// in memory here: posts/cache/share/download keep the
+/// bare URL, and the image cache key stays the bare URL.
+String? _inkbunnyMediaSid;
+
+void registerInkbunnyMediaSid(String? sid) {
+  _inkbunnyMediaSid = (sid == null || sid.isEmpty) ? null : sid;
+}
+
+/// Adds the in-memory Inkbunny sid to a `private_files`
+/// URL on inkbunny.net only; every other URL is unchanged
+/// and an existing sid is never duplicated.
+String resolveMediaUrl(String url) {
+  final String? sid = _inkbunnyMediaSid;
+  if (sid == null) return url;
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null) return url;
+  final String host = uri.host.toLowerCase();
+  if (host != 'inkbunny.net' && host != 'www.inkbunny.net') return url;
+  if (!uri.path.contains('/private_files/')) return url;
+  if (uri.queryParameters.containsKey('sid')) return url;
+  return uri
+      .replace(queryParameters: {...uri.queryParameters, 'sid': sid})
+      .toString();
+}

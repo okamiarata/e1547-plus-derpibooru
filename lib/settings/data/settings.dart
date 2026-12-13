@@ -18,6 +18,7 @@ class Settings extends NotifiedSettings {
     aiEnabled.addListener(syncAiSwitch);
     syncAiSwitch();
     ContentMarks.instance.load();
+    JsonGallerySpecs.instance.load();
     enableNsfwContent = () => hideNsfwPublished.value = false;
     // Task 13: the current mode must always be an enabled one,
     // however the disabled set changed (Settings switch, restored

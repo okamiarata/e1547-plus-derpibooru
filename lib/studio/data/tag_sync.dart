@@ -132,6 +132,20 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
   if (inkbunny != null && inkbunny.kind == 'post' && inkbunny.postId != null) {
     return (host: 'inkbunny.net', kind: 'inkbunny', id: inkbunny.postId!);
   }
+  final WeasylLink? weasyl = parseWeasylLink(link);
+  if (weasyl != null && weasyl.kind == 'post' && weasyl.postId != null) {
+    return (host: 'weasyl.com', kind: 'weasyl', id: weasyl.postId!);
+  }
+  final ItakuLink? itaku = parseItakuLink(link);
+  if (itaku != null &&
+      (itaku.kind == 'image' || itaku.kind == 'post') &&
+      itaku.postId != null) {
+    return (
+      host: 'itaku.ee',
+      kind: 'itaku',
+      id: itaku.kind == 'post' ? -itaku.postId! : itaku.postId!,
+    );
+  }
   final FursuitDbLink? fursuitDb = parseFursuitDbLink(link);
   if (fursuitDb != null &&
       fursuitDb.kind == 'suit' &&
@@ -405,6 +419,42 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
         if (tags.isEmpty) {
           throw const CharacterTagSyncException(
             'No tags found on that Inkbunny submission.',
+          );
+        }
+        return CharacterTagSyncResult(
+          tags: tags,
+          source: parsed.host,
+          link: link,
+        );
+      case 'weasyl':
+        final Post? post = await fetchWeasylPostByLink(dio, link);
+        if (post == null) {
+          throw const CharacterTagSyncException(
+            'That Weasyl submission is unavailable.',
+          );
+        }
+        final List<String> tags = post.tags['general'] ?? const [];
+        if (tags.isEmpty) {
+          throw const CharacterTagSyncException(
+            'No tags found on that Weasyl submission.',
+          );
+        }
+        return CharacterTagSyncResult(
+          tags: tags,
+          source: parsed.host,
+          link: link,
+        );
+      case 'itaku':
+        final Post? post = await fetchItakuPostByLink(dio, link);
+        if (post == null) {
+          throw const CharacterTagSyncException(
+            'That Itaku submission is unavailable.',
+          );
+        }
+        final List<String> tags = post.tags['general'] ?? const [];
+        if (tags.isEmpty) {
+          throw const CharacterTagSyncException(
+            'No tags found on that Itaku submission.',
           );
         }
         return CharacterTagSyncResult(
