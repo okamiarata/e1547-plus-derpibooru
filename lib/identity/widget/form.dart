@@ -773,6 +773,7 @@ class _AccountFormState extends State<AccountForm> {
                             komga: _komgaMode,
                             inkbunny: isInkbunnyHost(hostController.text),
                             weasyl: isWeasylHost(hostController.text),
+                            e621Like: isDanbooruUploadHost(hostController.text),
                           );
                         },
                       ),

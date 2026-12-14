@@ -170,6 +170,7 @@ class ApikeyFormField extends StatefulWidget {
     this.komga = false,
     this.inkbunny = false,
     this.weasyl = false,
+    this.e621Like = false,
   });
 
   final TextEditingController controller;
@@ -212,6 +213,15 @@ class ApikeyFormField extends StatefulWidget {
   /// weasyl.com/control/apikeys — likewise not e621
   /// shaped; only non-empty checked, Weasyl validates.
   final bool weasyl;
+
+  /// e621/e926/blep.art (§343 sweep): the only hosts
+  /// whose API key really is the 24/32 alphanumeric
+  /// shape. Every other source reaching this field
+  /// without a reliable known format is only checked
+  /// non-empty — the source itself validates at
+  /// save/use with an honest error, never a guessed
+  /// length/alphabet block.
+  final bool e621Like;
 
   @override
   State<ApikeyFormField> createState() => _ApikeyFormFieldState();
@@ -343,11 +353,19 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
             return null;
           }
 
-          if (!RegExp(r'^[A-z\d]{24,32}$').hasMatch(value)) {
-            return 'API key is a 24 or 32-character sequence of {A..z} and {0..9}\n'
-                'e.g. $apiKeyExample';
+          if (widget.e621Like) {
+            if (!RegExp(r'^[A-z\d]{24,32}$').hasMatch(value)) {
+              return 'API key is a 24 or 32-character sequence of {A..z} and {0..9}\n'
+                  'e.g. $apiKeyExample';
+            }
+            return null;
           }
 
+          // §343 sweep: no reliable format for this source;
+          // do not block on length/alphabet.
+          if (value.trim().length < 4) {
+            return 'That key looks too short.';
+          }
           return null;
         },
       ),

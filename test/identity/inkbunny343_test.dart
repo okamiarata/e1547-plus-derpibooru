@@ -27,7 +27,7 @@ void main() {
     }
   });
 
-  testWidgets('§343 e621 keeps its 24/32 check', (tester) async {
+  testWidgets('§343 unknown source key is not length-blocked', (tester) async {
     final GlobalKey<FormState> key = GlobalKey<FormState>();
     await tester.pumpWidget(
       MaterialApp(
@@ -35,6 +35,28 @@ void main() {
           body: Form(
             key: key,
             child: ApikeyFormField(controller: TextEditingController()),
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(
+      find.byType(TextFormField),
+      'a-very-long-key_with-symbols.1234567890',
+    );
+    expect(key.currentState!.validate(), isTrue);
+  });
+
+  testWidgets('§343 e621 keeps its 24/32 check', (tester) async {
+    final GlobalKey<FormState> key = GlobalKey<FormState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Form(
+            key: key,
+            child: ApikeyFormField(
+              controller: TextEditingController(),
+              e621Like: true,
+            ),
           ),
         ),
       ),
