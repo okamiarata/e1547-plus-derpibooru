@@ -437,6 +437,9 @@ class PostClient {
   /// 50 twice): from there the walk continues on the
   /// newest-by-users stream instead of ending.
   final Map<String, int> _pixivDiscoveryFallbackStart = {};
+  // §346: author work ids from profile/all, cached per
+  // user+section so paging does not refetch the full list.
+  final Map<String, List<int>> _pixivAuthorIdsCache = {};
   static final Map<String, Future<List<Post>>> _tailspaceComicFetches = {};
   final Map<String, Set<int>> _tailspaceSeenIds = {};
 
@@ -10998,15 +11001,13 @@ class PostClient {
         }
         return _interleavePixivPosts(safe, spicy);
       case PixivQueryKind.author:
-        final List<Post> works = await _pixivAuthorWorks(
+        return _pixivAuthorWorks(
           translated.userId!,
           page: pageNumber,
           workType: translated.workType,
+          r18Only: r18Only,
           cancelToken: cancelToken,
         );
-        return works
-            .where((post) => !r18Only || post.rating == Rating.e)
-            .toList();
       case PixivQueryKind.bookmarks:
         // Favourite tag (Okami 2026-12-11, captura 917):
         // 未分類 (721) showed the same grid as All
@@ -11181,35 +11182,31 @@ class PostClient {
       }
     }
     if (translated.userId != null && translated.word.isEmpty) {
-      final Map<String, dynamic> top = await pixivAjaxGet(
-        dio,
-        '/ajax/user/${translated.userId}/profile/top',
-        queryParameters: {'lang': 'en'},
-        cancelToken: cancelToken,
-      );
-      final Object? body = top['body'];
-      final Set<int> ids = {};
-      if (body is Map) {
-        final Object? works = body['novels'];
-        if (works is Map) {
-          for (final Object? key in works.keys) {
-            final int? id = int.tryParse(key.toString());
-            if (id != null) ids.add(id);
-          }
-        }
-      }
-      final List<int> sorted = ids.toList()..sort((a, b) => b.compareTo(a));
+      // §346: profile/all (every novel id), not profile/top
+      // (recent few only, which cut uploads at "No more
+      // posts"); scan batches until the page fills after
+      // the rating filter or ids exhaust.
+      final List<int> sorted = await _pixivAuthorIds(translated.userId!, const [
+        'novels',
+      ], cancelToken: cancelToken);
       const int perPage = 48;
-      final int start = (page - 1) * perPage;
-      if (start >= sorted.length) return [];
-      final List<int> slice = sorted.sublist(start).take(perPage).toList();
-      final Map<String, dynamic> json = await pixivAjaxGet(
-        dio,
-        '/ajax/user/${translated.userId}/novels',
-        queryParameters: {'ids[]': slice, 'lang': 'en'},
-        cancelToken: cancelToken,
-      );
-      return _pixivNovelRatingFilter(pixivNovelsFromWorks(json), translated);
+      final int skip = (page - 1) * perPage;
+      final List<Post> collected = [];
+      for (int start = 0; start < sorted.length; start += perPage) {
+        final List<int> slice = sorted.sublist(start).take(perPage).toList();
+        final Map<String, dynamic> json = await pixivAjaxGet(
+          dio,
+          '/ajax/user/${translated.userId}/novels',
+          queryParameters: {'ids[]': slice, 'lang': 'en'},
+          cancelToken: cancelToken,
+        );
+        collected.addAll(
+          _pixivNovelRatingFilter(pixivNovelsFromWorks(json), translated),
+        );
+        if (collected.length >= skip + perPage) break;
+      }
+      if (skip >= collected.length) return [];
+      return collected.sublist(skip).take(perPage).toList();
     }
     if (translated.r18Section == 'new' ||
         translated.r18Section == 'following') {
@@ -11330,51 +11327,90 @@ class PostClient {
     return _pixivModePosts(pixivNovelsFromSearch(json), translated.mode);
   }
 
-  /// An author's works: profile/top lists the work ids, then
-  /// profile/illusts hydrates one page of them (48 at a time,
-  /// newest first).
-  Future<List<Post>> _pixivAuthorWorks(
-    int userId, {
-    required int page,
-    String workType = 'all',
+  /// Every work id of an author (§346): `/profile/all`
+  /// lists all illust/manga/novel ids; `/profile/top` only
+  /// the recent few, which cut artist uploads at 6 with
+  /// "No more posts" (Okami 2026-12-14, user 31981350).
+  /// Cached per user+sections for the paging walk.
+  Future<List<int>> _pixivAuthorIds(
+    int userId,
+    List<String> sections, {
     CancelToken? cancelToken,
   }) async {
-    final Map<String, dynamic> top = await pixivAjaxGet(
+    final String key = '$userId:${sections.join(',')}';
+    final List<int>? cached = _pixivAuthorIdsCache[key];
+    if (cached != null) return cached;
+    final Map<String, dynamic> all = await pixivAjaxGet(
       dio,
-      '/ajax/user/$userId/profile/top',
+      '/ajax/user/$userId/profile/all',
       queryParameters: {'lang': 'en'},
       cancelToken: cancelToken,
     );
-    final Object? body = top['body'];
+    final Object? body = all['body'];
     final Set<int> ids = {};
     if (body is Map) {
-      for (final String section in ['illusts', 'manga']) {
+      for (final String section in sections) {
         final Object? works = body[section];
         if (works is Map) {
-          for (final Object? key in works.keys) {
-            final int? id = int.tryParse(key.toString());
+          for (final Object? k in works.keys) {
+            final int? id = int.tryParse(k.toString());
+            if (id != null) ids.add(id);
+          }
+        } else if (works is List) {
+          for (final Object? k in works) {
+            final int? id = int.tryParse(k.toString());
             if (id != null) ids.add(id);
           }
         }
       }
     }
     final List<int> sorted = ids.toList()..sort((a, b) => b.compareTo(a));
+    _pixivAuthorIdsCache[key] = sorted;
+    return sorted;
+  }
+
+  /// An author's works: profile/all lists every work id,
+  /// then profile/illusts hydrates batches of 48 newest
+  /// first. Work-type/R-18 filters scan further batches
+  /// until the page fills or ids exhaust, so a filtered
+  /// chip never ends early (§346).
+  Future<List<Post>> _pixivAuthorWorks(
+    int userId, {
+    required int page,
+    String workType = 'all',
+    bool r18Only = false,
+    CancelToken? cancelToken,
+  }) async {
+    final List<int> sorted = await _pixivAuthorIds(userId, const [
+      'illusts',
+      'manga',
+    ], cancelToken: cancelToken);
     const int perPage = 48;
-    final int start = (page - 1) * perPage;
-    if (start >= sorted.length) return [];
-    final List<int> slice = sorted.sublist(start).take(perPage).toList();
-    final Map<String, dynamic> json = await pixivAjaxGet(
-      dio,
-      '/ajax/user/$userId/profile/illusts',
-      queryParameters: {
-        'ids[]': slice,
-        'work_category': 'illustManga',
-        'is_first_page': page == 1 ? 1 : 0,
-        'lang': 'en',
-      },
-      cancelToken: cancelToken,
-    );
-    return pixivPostsFromWorks(json, workType: workType);
+    final int skip = (page - 1) * perPage;
+    final List<Post> collected = [];
+    final Set<int> seen = {};
+    for (int start = 0; start < sorted.length; start += perPage) {
+      final List<int> slice = sorted.sublist(start).take(perPage).toList();
+      final Map<String, dynamic> json = await pixivAjaxGet(
+        dio,
+        '/ajax/user/$userId/profile/illusts',
+        queryParameters: {
+          'ids[]': slice,
+          'work_category': 'illustManga',
+          'is_first_page': start == 0 ? 1 : 0,
+          'lang': 'en',
+        },
+        cancelToken: cancelToken,
+      );
+      for (final Post post in pixivPostsFromWorks(json, workType: workType)) {
+        if (r18Only && post.rating != Rating.e) continue;
+        if (seen.add(post.id)) collected.add(post);
+      }
+      if (collected.length >= skip + perPage) break;
+    }
+    collected.sort((a, b) => b.id.compareTo(a.id));
+    if (skip >= collected.length) return [];
+    return collected.sublist(skip).take(perPage).toList();
   }
 
   /// Bookmark/un-bookmark (the heart). Writes need the website

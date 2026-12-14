@@ -2361,7 +2361,7 @@ void main() {
     test('author works paginate ids newest first with ids[]', () async {
       final _FakeAdapter adapter = _FakeAdapter([
         (
-          (options) => options.uri.path.endsWith('/profile/top'),
+          (options) => options.uri.path.endsWith('/profile/all'),
           (_) => _json({
             'error': false,
             'body': {
@@ -2393,6 +2393,55 @@ void main() {
         '11',
         '10',
       ]);
+    });
+
+    test('§346 author uploads page past profile/top few', () async {
+      // 60 ids: page 1 fills 48, page 2 serves the rest —
+      // never "No more posts" after the recent few.
+      final List<int> allIds = [for (int i = 60; i >= 1; i--) i];
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path.endsWith('/profile/all'),
+          (_) => _json({
+            'error': false,
+            'body': {
+              'illusts': {for (final int id in allIds) '$id': null},
+              'manga': <String, Object?>{},
+            },
+          }),
+        ),
+        (
+          (options) => options.uri.path.endsWith('/profile/illusts'),
+          (options) => _json({
+            'error': false,
+            'body': {
+              'works': {
+                for (final String id
+                    in options.uri.queryParametersAll['ids[]']!)
+                  id: listItem(id: int.parse(id)),
+              },
+            },
+          }),
+        ),
+      ]);
+      final PostClient client = postClient(adapter);
+      final List<Post> first = await client.page(
+        query: {'tags': 'user:31981350'},
+      );
+      expect(first, hasLength(48));
+      expect(first.first.id, 60);
+      final List<Post> second = await client.page(
+        page: 2,
+        query: {'tags': 'user:31981350'},
+      );
+      expect(second.map((post) => post.id), [
+        for (int i = 12; i >= 1; i--) i,
+      ]);
+      final List<Post> third = await client.page(
+        page: 3,
+        query: {'tags': 'user:31981350'},
+      );
+      expect(third, isEmpty);
     });
 
     test(
