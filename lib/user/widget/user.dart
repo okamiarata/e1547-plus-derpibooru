@@ -732,7 +732,10 @@ class _ArtistFollowButtonState extends State<ArtistFollowButton> {
   @override
   Widget build(BuildContext context) {
     final Client client = context.watch<Client>();
-    if (!client.users.supportsArtistFollow) {
+    // §345: Follow only on follow-compatible sources and
+    // only signed in; guests see Subscribe (local) alone.
+    if (!client.users.supportsArtistFollow ||
+        (client.identity.username ?? '').isEmpty) {
       return const SizedBox.shrink();
     }
     final bool following = _following ?? false;

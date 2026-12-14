@@ -336,10 +336,13 @@ Future<String?> showFanboxSearch(
             subtitle: Text(
               '@${c.creatorId}${c.hasAdultContent ? ' · NSFW' : ''}',
             ),
-            trailing: FilledButton.tonal(
-              onPressed: () => toggleFollow(c, followed),
-              child: Text(followed ? 'Following' : 'Follow'),
-            ),
+            // §345: no Follow button without a FANBOX session.
+            trailing: headers == null
+                ? null
+                : FilledButton.tonal(
+                    onPressed: () => toggleFollow(c, followed),
+                    child: Text(followed ? 'Following' : 'Follow'),
+                  ),
             // A user opens their full profile (Posts/Plan/Shop,
             // Okami 2026-12-11); its + subscribes and closes both.
             onTap: () {
@@ -535,6 +538,8 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
   bool _loadingFollows = true;
   bool get _loading => _loadingNew || _loadingRecommended || _loadingFollows;
   bool _searching = false;
+  // §345: follow surfaces only with a FANBOX session.
+  bool _hasFanboxSession = false;
   int _searchGeneration = 0;
   final Set<String> _followedIds = {};
   final Set<String> _unfollowedIds = {};
@@ -570,6 +575,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       });
     }
     final Map<String, String>? headers = await fanboxSessionHeaders(context);
+    _hasFanboxSession = headers != null;
     // Local subscriptions paint first, in their own
     // Subscribed section: subscribing in the app must show
     // here even while the FANBOX-account follows cannot
@@ -799,6 +805,8 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
               avatar: Icon(Icons.check, size: 16),
               label: Text('Subscribed'),
             )
+          : !_hasFanboxSession
+          ? null
           : FilledButton.tonal(
               onPressed: () => _toggleFollow(c, realFollowed),
               child: Text(realFollowed ? 'Following' : 'Follow'),
@@ -1205,8 +1213,10 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                       ? Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Expanded(child: _column('New', _newChildren())),
-                            const VerticalDivider(width: 1),
+                            if (_hasFanboxSession) ...[
+                              Expanded(child: _column('New', _newChildren())),
+                              const VerticalDivider(width: 1),
+                            ],
                             Expanded(
                               child: _column(
                                 'Recommended users',
@@ -1220,37 +1230,41 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                                 _subscribedChildren(),
                               ),
                             ),
-                            const VerticalDivider(width: 1),
-                            Expanded(
-                              child: _column(
-                                'Follows',
-                                _followsChildren(),
-                                action: OutlinedButton.icon(
-                                  onPressed: _showManageFollows,
-                                  icon: const Icon(Icons.people, size: 18),
-                                  label: const Text('Manage follows'),
+                            if (_hasFanboxSession) ...[
+                              const VerticalDivider(width: 1),
+                              Expanded(
+                                child: _column(
+                                  'Follows',
+                                  _followsChildren(),
+                                  action: OutlinedButton.icon(
+                                    onPressed: _showManageFollows,
+                                    icon: const Icon(Icons.people, size: 18),
+                                    label: const Text('Manage follows'),
+                                  ),
                                 ),
                               ),
-                            ),
+                            ],
                           ],
                         )
                       : DefaultTabController(
-                          length: 4,
+                          length: _hasFanboxSession ? 4 : 2,
                           child: Column(
                             children: [
-                              const TabBar(
+                              TabBar(
                                 isScrollable: true,
                                 tabs: [
-                                  Tab(text: 'New'),
-                                  Tab(text: 'Recommended users'),
-                                  Tab(text: 'Subscribed'),
-                                  Tab(text: 'Follows'),
+                                  if (_hasFanboxSession) const Tab(text: 'New'),
+                                  const Tab(text: 'Recommended users'),
+                                  const Tab(text: 'Subscribed'),
+                                  if (_hasFanboxSession)
+                                    const Tab(text: 'Follows'),
                                 ],
                               ),
                               Expanded(
                                 child: TabBarView(
                                   children: [
-                                    _column('New', _newChildren()),
+                                    if (_hasFanboxSession)
+                                      _column('New', _newChildren()),
                                     _column(
                                       'Recommended users',
                                       _recommendedChildren(),
@@ -1259,18 +1273,19 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                                       'Subscribed',
                                       _subscribedChildren(),
                                     ),
-                                    _column(
-                                      'Follows',
-                                      _followsChildren(),
-                                      action: OutlinedButton.icon(
-                                        onPressed: _showManageFollows,
-                                        icon: const Icon(
-                                          Icons.people,
-                                          size: 18,
+                                    if (_hasFanboxSession)
+                                      _column(
+                                        'Follows',
+                                        _followsChildren(),
+                                        action: OutlinedButton.icon(
+                                          onPressed: _showManageFollows,
+                                          icon: const Icon(
+                                            Icons.people,
+                                            size: 18,
+                                          ),
+                                          label: const Text('Manage follows'),
                                         ),
-                                        label: const Text('Manage follows'),
                                       ),
-                                    ),
                                   ],
                                 ),
                               ),
@@ -1354,6 +1369,19 @@ class _FanboxProfileFollowButtonState extends State<FanboxProfileFollowButton> {
 
   @override
   Widget build(BuildContext context) {
+    // §345: no Follow button without a FANBOX session
+    // (test seams count as signed in).
+    if (widget.onFollow == null && widget.onUnfollow == null) {
+      return FutureBuilder<Map<String, String>?>(
+        future: fanboxSessionHeaders(context),
+        builder: (context, snapshot) =>
+            snapshot.data == null ? const SizedBox.shrink() : _button(),
+      );
+    }
+    return _button();
+  }
+
+  Widget _button() {
     return IconButton(
       icon: Icon(_followed ? Icons.how_to_reg : Icons.person_add),
       tooltip: _followed
