@@ -1,6 +1,6 @@
 # JSON source templates
 
-Generic placeholder JSON for adding your own site to FluffyHoof
+Generic placeholder JSON for adding your own site to FluffyHoofs
 (How to use? > JSON templates, Settings > Dev Tools).
 
 Download the file for your section, replace the placeholder

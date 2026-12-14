@@ -110,10 +110,481 @@ class UserClient {
   /// §321: whether this source has a verified real Follow
   /// (watch/follow on the source itself, distinct from the
   /// local Subscribe). Pixiv (website session), Bluesky (AT
-  /// Protocol) and DeviantArt (official OAuth API) only;
-  /// other sources keep Subscribe local and are reported
-  /// pending HAR instead of faking a follow.
-  bool get supportsArtistFollow => _isPixiv || _isBluesky || _isDeviantArt;
+  /// Protocol), DeviantArt (official OAuth API) and
+  /// FurAffinity (watch/unwatch POST with the profile page's
+  /// own nonce, §329/§332 HAR 2026-12-14) only; other sources
+  /// keep Subscribe local and are reported pending HAR
+  /// instead of faking a follow.
+  bool get supportsArtistFollow =>
+      _isPixiv ||
+      _isBluesky ||
+      _isDeviantArt ||
+      _isFurAffinity ||
+      _isWeasyl ||
+      _isItaku ||
+      _isInkbunny ||
+      _isTailspace ||
+      _isBooth ||
+      _isSoFurry ||
+      _isWildDream;
+
+  String get _furAffinityBase =>
+      Uri.parse(normalizeHostUrl(identity.host)).origin;
+
+  /// §329 FurAffinity page read with the same transport as
+  /// profile reads: Dio with the stored session first, hidden
+  /// WebView fallback on a Cloudflare challenge. Signed action
+  /// URLs never go through here (they would be logged).
+  Future<String> _furAffinityHtml(String path) async {
+    Future<String> viaDio() async {
+      try {
+        final Response response = await dio.get(
+          path,
+          options: Options(responseType: ResponseType.plain),
+        );
+        final String html = response.data as String? ?? '';
+        if (isCloudflareChallenge(response) ||
+            isFurAffinityChallengeHtml(html)) {
+          throw FurAffinityChallengeException(
+            requestOptions: response.requestOptions,
+            response: response,
+          );
+        }
+        return html;
+      } on DioException catch (e) {
+        if (e is FurAffinityChallengeException) rethrow;
+        if (isCloudflareChallenge(e.response) ||
+            e.response?.statusCode == 403) {
+          throw FurAffinityChallengeException(
+            requestOptions: e.requestOptions,
+            response: e.response,
+          );
+        }
+        rethrow;
+      }
+    }
+
+    try {
+      return await viaDio();
+    } on FurAffinityChallengeException catch (failure) {
+      final String html;
+      try {
+        html = await FurAffinityWebExecutor.readDocument(
+          host: identity.host,
+          url: '$_furAffinityBase$path',
+        );
+      } on Object {
+        throw failure;
+      }
+      if (isFurAffinityChallengeHtml(html)) throw failure;
+      return html;
+    }
+  }
+
+  void _requireFurAffinitySession() {
+    if (!hasFurAffinitySession(identity.headers)) {
+      throw UnsupportedError(
+        'FurAffinity session expired or missing: sign in again '
+        'in Edit account.',
+      );
+    }
+  }
+
+  Future<String> _weasylHtml(String path) async {
+    final Response response = await dio.get(
+      '$weasylBaseUrl$path',
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: const {'Accept': 'text/html'},
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+    if ((response.statusCode ?? 200) >= 400) {
+      throw WeasylException(
+        'Weasyl could not answer (${response.statusCode}). '
+        'Reconnect the website session in Edit account.',
+      );
+    }
+    return response.data as String? ?? '';
+  }
+
+  void _requireWeasylSession() {
+    if (!hasWeasylSession(identity.headers)) {
+      throw const WeasylException(
+        'Weasyl Follow needs the website session: sign in on '
+        'Weasyl in Edit account (the API key alone cannot follow).',
+      );
+    }
+  }
+
+  /// §330 artists the signed-in user follows on Weasyl
+  /// (`/following/<own username>`).
+  /// §331 one page of artists followed on Pixiv.
+  Future<({List<PixivFollow> users, int total})> pixivFollows({
+    int offset = 0,
+  }) async {
+    if (!hasPixivSession(identity.headers)) {
+      throw const PixivException(
+        'Pixiv Follows needs sign-in. $pixivSessionHelp',
+      );
+    }
+    final int? selfId =
+        pixivUserIdFromSession(identity.headers) ??
+        int.tryParse(identity.username ?? '');
+    if (selfId == null) {
+      throw const PixivException(
+        'Pixiv account id unknown; reconnect in Edit account.',
+      );
+    }
+    final Map<String, dynamic> json = await pixivAjaxGet(
+      dio,
+      '/ajax/user/$selfId/following',
+      queryParameters: {
+        'offset': offset,
+        'limit': 24,
+        'rest': 'show',
+        'tag': '',
+        'acceptingRequests': 0,
+        'lang': 'en',
+      },
+    );
+    return pixivFollowingPage(json);
+  }
+
+  Future<List<WeasylFollow>> weasylFollows() async {
+    _requireWeasylSession();
+    final String own = identity.username ?? '';
+    if (own.isEmpty) {
+      throw const WeasylException('Sign in to Weasyl first.');
+    }
+    final String html = await _weasylHtml(
+      '/following/${Uri.encodeComponent(own)}',
+    );
+    return weasylFollowingHtml(html, exclude: own);
+  }
+
+  void _requireItakuSession() {
+    if (!hasItakuSession(identity.headers)) {
+      throw const ItakuException(
+        'Itaku Follow needs the website session: sign in on '
+        'Itaku in Edit account.',
+      );
+    }
+  }
+
+  /// §333 artists followed / bookmarked on Itaku itself.
+  Future<List<ItakuFollow>> itakuFollowsList() async {
+    _requireItakuSession();
+    final String own = identity.username ?? '';
+    if (own.isEmpty) throw const ItakuException('Sign in to Itaku first.');
+    return itakuFollows(dio, own);
+  }
+
+  Future<List<ItakuFollow>> itakuBookmarkedArtistsList() async {
+    _requireItakuSession();
+    final String own = identity.username ?? '';
+    if (own.isEmpty) throw const ItakuException('Sign in to Itaku first.');
+    return itakuBookmarkedArtists(dio, own);
+  }
+
+  Future<String> _inkbunnyHtml(String path) async {
+    final Response response = await dio.get(
+      '$inkbunnyBaseUrl$path',
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: const {'Accept': 'text/html'},
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+    if ((response.statusCode ?? 200) >= 400) {
+      throw InkbunnyException(
+        'Inkbunny could not answer (${response.statusCode}). '
+        'Reconnect the website session in Edit account.',
+      );
+    }
+    return response.data as String? ?? '';
+  }
+
+  void _requireInkbunnySession() {
+    if (!hasInkbunnySession(identity.headers)) {
+      throw const InkbunnyException(
+        'Inkbunny Follow needs the website session: sign in '
+        'on Inkbunny in Edit account (the API key alone '
+        'cannot follow).',
+      );
+    }
+  }
+
+  /// §335 artists watched on Inkbunny itself: own id from
+  /// the signed profile page, then the watch list
+  /// (`watchlist_process.php?mode=watching&user_id=<own>`,
+  /// which lands on `usersviewall.php?mode=watching`),
+  /// paginated until a page adds nobody new.
+  Future<List<InkbunnyFollow>> inkbunnyFollows() async {
+    _requireInkbunnySession();
+    final String own = identity.username ?? '';
+    if (own.isEmpty) {
+      throw const InkbunnyException('Sign in to Inkbunny first.');
+    }
+    final int? ownId = inkbunnyOwnUserId(await _inkbunnyHtml('/profile.php'));
+    if (ownId == null) {
+      throw const InkbunnyException(
+        'Inkbunny session expired or unreadable; reconnect '
+        'the website session in Edit account.',
+      );
+    }
+    final List<InkbunnyFollow> follows = [];
+    final Set<String> seen = {};
+    for (int page = 1; page <= 20; page++) {
+      final String html = await _inkbunnyHtml(
+        page == 1
+            ? '/watchlist_process.php?mode=watching&user_id=$ownId'
+            : '/usersviewall.php?mode=watching&user_id=$ownId'
+                  '&page=$page&namesonly=',
+      );
+      int added = 0;
+      for (final InkbunnyFollow follow in inkbunnyMembersHtml(
+        html,
+        exclude: own,
+      )) {
+        if (seen.add(follow.username.toLowerCase())) {
+          follows.add(follow);
+          added++;
+        }
+      }
+      if (added == 0) break;
+    }
+    return follows;
+  }
+
+  void _requireTailspaceSession() {
+    if (!hasCustomHostSession(identity.headers)) {
+      throw const TailspaceException(
+        'Tailspace Follow needs the website session: sign '
+        'in on Tailspace in Edit account and save with the '
+        'checkmark.',
+      );
+    }
+  }
+
+  Future<String> _tailspaceData(String path) async {
+    final Response response = await dio.get(
+      '$tailspaceBaseUrl$path',
+      options: Options(
+        responseType: ResponseType.plain,
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+    if ((response.statusCode ?? 200) >= 400) {
+      throw TailspaceException(
+        'Tailspace could not answer (${response.statusCode}). '
+        'Reconnect the website session in Edit account.',
+      );
+    }
+    return response.data as String? ?? '';
+  }
+
+  /// §336 artists followed on Tailspace itself
+  /// (`/user/<own>/liked/following.data`, HAR 2026-12-14).
+  Future<List<TailspaceFollow>> tailspaceFollows() async {
+    _requireTailspaceSession();
+    final String own = identity.username ?? '';
+    if (own.isEmpty) {
+      throw const TailspaceException('Sign in to Tailspace first.');
+    }
+    final String payload = await _tailspaceData(
+      '/user/${Uri.encodeComponent(own)}/liked/following.data',
+    );
+    return tailspaceFollowsFromData(payload, exclude: own);
+  }
+
+  void _requireBoothSession() {
+    if (!hasPixivFamilySession(identity.headers, identity.host)) {
+      throw const BoothException(
+        'BOOTH Follow needs sign-in: connect the BOOTH '
+        'website session (its own link in Edit account).',
+      );
+    }
+  }
+
+  /// §337 shops followed on BOOTH itself
+  /// (`accounts.booth.pm/following`, HAR 2026-12-14).
+  Future<List<BoothFollow>> boothFollows() async {
+    _requireBoothSession();
+    final String html = await boothHtmlGet(
+      dio,
+      'https://accounts.booth.pm/following',
+    );
+    return boothFollowsFromHtml(html);
+  }
+
+  String _requireSoFurryWebsiteCookie() {
+    final String? cookie = soFurryWebsiteCookie(identity.headers);
+    if (cookie == null || cookie.isEmpty) {
+      throw const SoFurryException(
+        'SoFurry Follow needs the website session: sign in '
+        'on SoFurry in Edit account (the PAT/OAuth token '
+        'alone cannot follow).',
+      );
+    }
+    return cookie;
+  }
+
+  /// §338 artists followed on SoFurry itself
+  /// (`/api/followers?handle=<own>&mode=following&page=N`,
+  /// 0-based, HAR 2026-12-14), paginated until hasNextPage
+  /// ends or a page adds nobody new.
+  Future<List<SoFurryFollow>> soFurryFollows() async {
+    final String cookie = _requireSoFurryWebsiteCookie();
+    final String own =
+        identity.username ??
+        soFurrySessionFromHeaders(identity.headers)?.username ??
+        soFurryWebsiteUsername(identity.headers) ??
+        '';
+    if (own.isEmpty) {
+      throw const SoFurryException('Sign in to SoFurry first.');
+    }
+    final List<SoFurryFollow> follows = [];
+    final Set<String> seen = {};
+    for (int page = 0; page < 50; page++) {
+      final Object? payload = await soFurryJsonGet(
+        dio,
+        '$soFurryBaseUrl/api/followers',
+        queryParameters: {'handle': own, 'mode': 'following', 'page': page},
+        websiteCookie: cookie,
+        preferSession: true,
+      );
+      final ({List<SoFurryFollow> users, bool hasNextPage}) parsed =
+          soFurryFollowsPage(payload);
+      int added = 0;
+      for (final SoFurryFollow follow in parsed.users) {
+        if (follow.handle.toLowerCase() == own.toLowerCase()) continue;
+        if (seen.add(follow.handle.toLowerCase())) {
+          follows.add(follow);
+          added++;
+        }
+      }
+      if (!parsed.hasNextPage || added == 0) break;
+    }
+    return follows;
+  }
+
+  String _requireWildDreamCookie() {
+    if (!hasWildDreamSession(identity.headers)) {
+      throw const WildDreamException(
+        'WildDream Follow needs the website session: sign '
+        'in on WildDream in Edit account.',
+      );
+    }
+    return wildDreamCookieHeader(identity.headers)!;
+  }
+
+  /// §339 artists watched on WildDream itself
+  /// (`/art/userpage/watchlist?userpagename=<own>&page=N`,
+  /// HAR 2026-12-14), paginated until no next page or a
+  /// page adds nobody new.
+  Future<List<WildDreamFollow>> wildDreamFollows() async {
+    final String cookie = _requireWildDreamCookie();
+    final String own = identity.username ?? '';
+    if (own.isEmpty) {
+      throw const WildDreamException('Sign in to WildDream first.');
+    }
+    final List<WildDreamFollow> follows = [];
+    final Set<String> seen = {};
+    for (int page = 1; page <= 50; page++) {
+      final String html = await wildDreamHtmlGet(
+        dio,
+        '/art/userpage/watchlist',
+        queryParameters: {'userpagename': own, 'page': page},
+        cookie: cookie,
+      );
+      final ({List<WildDreamFollow> follows, bool hasNextPage}) parsed =
+          wildDreamWatchlistPageFromHtml(html, page: page, exclude: own);
+      int added = 0;
+      for (final WildDreamFollow follow in parsed.follows) {
+        if (seen.add(follow.username.toLowerCase())) {
+          follows.add(follow);
+          added++;
+        }
+      }
+      if (!parsed.hasNextPage || added == 0) break;
+    }
+    return follows;
+  }
+
+  /// §329 one page of the signed-in user's FurAffinity watch
+  /// list (`/controls/buddylist/`, then `/<page>/`; HAR
+  /// 2026-12-14). Artists carry avatar + display name and the
+  /// page's Remove nonce (memory only).
+  Future<({List<FurAffinityWatch> watches, int totalPages})>
+  furAffinityFollows({int page = 1}) async {
+    _requireFurAffinitySession();
+    final String path = page <= 1
+        ? '/controls/buddylist/'
+        : '/controls/buddylist/$page/';
+    final String html = await _furAffinityHtml(path);
+    final doc = furAffinityParseHtml(html);
+    if (furAffinityLoggedInUser(doc) == null) {
+      throw UnsupportedError(
+        'FurAffinity session expired or missing: sign in again '
+        'in Edit account.',
+      );
+    }
+    return furAffinityWatchlistPage(doc, baseUrl: _furAffinityBase);
+  }
+
+  /// §332 FurAffinity watch/unwatch exactly as the site does
+  /// it (HAR 2026-12-14): multipart POST to `/user/<name>`
+  /// with `action=watch|unwatch`, the page-scraped nonce as
+  /// `key`, and `format=json`; the JSON answer
+  /// `{success, is_watched, new_nonce}` is the confirmation.
+  /// The nonce never reaches logs, URLs or persistence.
+  Future<void> _furAffinityWatchPost(
+    String username, {
+    required String key,
+    required bool follow,
+  }) async {
+    final String profile = '$_furAffinityBase/user/$username/';
+    final Response response = await dio.post(
+      '$_furAffinityBase/user/$username',
+      data: FormData.fromMap({
+        'action': follow ? 'watch' : 'unwatch',
+        'key': key,
+        'format': 'json',
+      }),
+      options: Options(
+        headers: {'Referer': profile, 'Origin': _furAffinityBase},
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+    final Object? data = response.data;
+    final bool ok =
+        (response.statusCode ?? 200) < 400 &&
+        data is Map &&
+        data['success'] == true &&
+        data['is_watched'] == follow;
+    if (!ok) {
+      throw UnsupportedError(
+        'FurAffinity did not confirm the watch change '
+        '(HTTP ${response.statusCode}). Reconnect the '
+        'FurAffinity session in Edit account and try again.',
+      );
+    }
+  }
+
+  /// §329/§332 Remove from the Follows list: unwatch POST
+  /// with the nonce that page itself offered for this artist.
+  Future<void> furAffinityUnwatch(FurAffinityWatch watch) async {
+    _requireFurAffinitySession();
+    final String? key = watch.unwatchKey;
+    if (key == null || key.isEmpty) {
+      throw UnsupportedError(
+        'FurAffinity offered no Remove action for '
+        '${watch.username}; reload Follows and try again.',
+      );
+    }
+    await _furAffinityWatchPost(watch.username, key: key, follow: false);
+  }
 
   /// Current real-follow state, or null when unknown (guest /
   /// session missing). Throws only on a real read failure.
@@ -147,13 +618,88 @@ class UserClient {
       if (!api.hasSession) return null;
       return api.isWatchingUser(user.name);
     }
+    if (_isWeasyl) {
+      if (!hasWeasylSession(identity.headers)) return null;
+      final String html = await _weasylHtml(
+        '/~${Uri.encodeComponent(user.name)}',
+      );
+      return weasylFollowForm(html)?.following;
+    }
+    if (_isItaku) {
+      if (!hasItakuSession(identity.headers)) return null;
+      final Object? data = await itakuApi(
+        dio,
+        '/api/user_profiles/${Uri.encodeComponent(user.name)}/',
+      );
+      return data is Map && data['you_follow'] == true;
+    }
+    if (_isInkbunny) {
+      if (!hasInkbunnySession(identity.headers)) return null;
+      final String html = await _inkbunnyHtml(
+        '/${Uri.encodeComponent(user.name)}',
+      );
+      return inkbunnyWatchState(html)?.watching;
+    }
+    if (_isTailspace) {
+      if (!hasCustomHostSession(identity.headers)) return null;
+      final String payload = await _tailspaceData(
+        '/artist/${Uri.encodeComponent(user.name)}.data',
+      );
+      return tailspaceArtistFollowInfo(payload, username: user.name).following;
+    }
+    if (_isBooth) {
+      if (!hasPixivFamilySession(identity.headers, identity.host)) {
+        return null;
+      }
+      final List<BoothFollow> follows = await boothFollows();
+      return follows.any(
+        (follow) => follow.shop.toLowerCase() == user.name.toLowerCase(),
+      );
+    }
+    if (_isSoFurry) {
+      final String? cookie = soFurryWebsiteCookie(identity.headers);
+      if (cookie == null || cookie.isEmpty) return null;
+      final Object? payload = await soFurryJsonGet(
+        dio,
+        '${soFurryUserUrl(user.name)}.data',
+        websiteCookie: cookie,
+        preferSession: true,
+      );
+      return soFurryProfileIsFollowing(payload, handle: user.name);
+    }
+    if (_isWildDream) {
+      if (!hasWildDreamSession(identity.headers)) return null;
+      // §339: no profile watch button was captured; the own
+      // watchlist is the proven state source.
+      final List<WildDreamFollow> follows = await wildDreamFollows();
+      return follows.any(
+        (follow) =>
+            follow.username.toLowerCase() == user.name.toLowerCase() ||
+            (user.id > 0 && follow.id == user.id),
+      );
+    }
+    if (_isFurAffinity) {
+      if (!hasFurAffinitySession(identity.headers)) return null;
+      final String html = await _furAffinityHtml('/user/${user.name}/');
+      return furAffinityWatchAction(
+        furAffinityParseHtml(html),
+        username: user.name,
+        baseUrl: _furAffinityBase,
+      )?.watching;
+    }
     return null;
   }
 
   /// Follow/unfollow on the source itself (§321). The state
   /// only changes after the source answers; session errors
   /// say to sign in (Edit account) instead of faking success.
-  Future<void> setArtistFollow(User user, {required bool follow}) async {
+  /// [privateFollow] is SoFurry-only (§338: POST /api/follow
+  /// with `private:true`); other sources ignore it.
+  Future<void> setArtistFollow(
+    User user, {
+    required bool follow,
+    bool privateFollow = false,
+  }) async {
     if (_isPixiv) {
       if (!hasPixivSession(identity.headers)) {
         throw const PixivException(
@@ -174,16 +720,23 @@ class UserClient {
           'Pixiv session expired or challenged. $pixivSessionHelp',
         );
       }
+      // §331 HAR 2026-12-14: follow = bookmark_add.php
+      // mode=add type=user; unfollow = rpc_group_setting.php
+      // mode=del type=bookuser id=<user> (not bookmark del).
       final Response response = await dio.post(
-        '$pixivBaseUrl/bookmark_add.php',
-        data: {
-          'mode': follow ? 'add' : 'del',
-          'type': 'user',
-          'user_id': user.id.toString(),
-          'tag': '',
-          'restrict': '0',
-          'format': 'json',
-        },
+        follow
+            ? '$pixivBaseUrl/bookmark_add.php'
+            : '$pixivBaseUrl/rpc_group_setting.php',
+        data: follow
+            ? {
+                'mode': 'add',
+                'type': 'user',
+                'user_id': user.id.toString(),
+                'tag': '',
+                'restrict': '0',
+                'format': 'json',
+              }
+            : {'mode': 'del', 'type': 'bookuser', 'id': user.id.toString()},
         options: Options(
           headers: {'Referer': '$pixivBaseUrl/', 'x-csrf-token': token},
           contentType: Headers.formUrlEncodedContentType,
@@ -260,6 +813,344 @@ class UserClient {
         throw const DeviantArtSessionExpiredException();
       }
       await api.setWatchUser(user.name, watch: follow);
+      return;
+    }
+    if (_isWeasyl) {
+      _requireWeasylSession();
+      Future<({int userId, bool following})?> form() async {
+        final String html = await _weasylHtml(
+          '/~${Uri.encodeComponent(user.name)}',
+        );
+        return weasylFollowForm(html);
+      }
+
+      final ({int userId, bool following})? current = await form();
+      if (current == null) {
+        throw const WeasylException(
+          'Weasyl profile offered no Follow button; reconnect '
+          'the website session in Edit account.',
+        );
+      }
+      if (current.following == follow) return;
+      final Response response = await dio.post(
+        '$weasylBaseUrl/followuser',
+        data: {
+          'userid': current.userId.toString(),
+          'action': follow ? 'follow' : 'unfollow',
+        },
+        options: Options(
+          contentType: Headers.formUrlEncodedContentType,
+          headers: {
+            'Referer': '$weasylBaseUrl/~${Uri.encodeComponent(user.name)}',
+          },
+          validateStatus: (status) => status != null && status < 500,
+          followRedirects: false,
+        ),
+      );
+      final int status = response.statusCode ?? 0;
+      if (status >= 400) {
+        throw WeasylException(
+          'Weasyl Follow failed (HTTP $status). Reconnect the '
+          'website session in Edit account.',
+        );
+      }
+      final ({int userId, bool following})? confirmed = await form();
+      if (confirmed == null || confirmed.following != follow) {
+        throw const WeasylException(
+          'Weasyl did not confirm the follow change; check the '
+          'artist profile on Weasyl.',
+        );
+      }
+      return;
+    }
+    if (_isItaku) {
+      _requireItakuSession();
+      final bool? current = await artistFollowState(user);
+      if (current == follow) return;
+      // §333 HAR: GET toggles and answers {you_follow}.
+      final Object? data = await itakuApi(
+        dio,
+        '/api/user_profiles/${Uri.encodeComponent(user.name)}/follow/',
+      );
+      if (data is! Map || data['you_follow'] != follow) {
+        throw const ItakuException(
+          'Itaku did not confirm the follow change; check '
+          'the artist profile on Itaku.',
+        );
+      }
+      return;
+    }
+    if (_isInkbunny) {
+      _requireInkbunnySession();
+      // §335 HAR: artist page watch widget gives user_id +
+      // state, page token authorizes POST watchuser_process
+      // mode=add|remove; {"success":"yes"} confirms.
+      final String profile = '/${Uri.encodeComponent(user.name)}';
+      final String html = await _inkbunnyHtml(profile);
+      final ({int userId, bool watching})? current = inkbunnyWatchState(html);
+      final String? token = inkbunnyPageToken(html);
+      if (current == null || token == null) {
+        throw const InkbunnyException(
+          'Inkbunny profile offered no Watch button; '
+          'reconnect the website session in Edit account.',
+        );
+      }
+      if (current.watching == follow) return;
+      final Response response = await dio.post(
+        '$inkbunnyBaseUrl/watchuser_process.php',
+        data: {
+          'token': token,
+          'mode': follow ? 'add' : 'remove',
+          'user_id': '${current.userId}',
+        },
+        options: Options(
+          contentType: Headers.formUrlEncodedContentType,
+          responseType: ResponseType.plain,
+          headers: {'Referer': '$inkbunnyBaseUrl$profile'},
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      if ((response.statusCode ?? 200) >= 400 ||
+          !inkbunnyWriteConfirmed(response.data as String? ?? '')) {
+        throw InkbunnyException(
+          'Inkbunny did not confirm the watch change '
+          '(HTTP ${response.statusCode}); reconnect in Edit '
+          'account and try again.',
+        );
+      }
+      return;
+    }
+    if (_isTailspace) {
+      _requireTailspaceSession();
+      // §336 HAR: POST /api/follow-artist.data with
+      // creatorUserId + action=follow|unfollow (Tailspace-
+      // only /api/ exception); success confirms.
+      final String payload = await _tailspaceData(
+        '/artist/${Uri.encodeComponent(user.name)}.data',
+      );
+      final ({int? userId, bool? following}) info = tailspaceArtistFollowInfo(
+        payload,
+        username: user.name,
+      );
+      final int? creatorId = info.userId ?? (user.id > 0 ? user.id : null);
+      if (creatorId == null) {
+        throw const TailspaceException(
+          'Tailspace artist page offered no creator id; '
+          'reconnect the website session in Edit account.',
+        );
+      }
+      if (info.following == follow) return;
+      final Response response = await dio.post(
+        '$tailspaceBaseUrl/api/follow-artist.data',
+        data: {
+          'creatorUserId': '$creatorId',
+          'action': follow ? 'follow' : 'unfollow',
+        },
+        options: Options(
+          contentType: Headers.formUrlEncodedContentType,
+          responseType: ResponseType.plain,
+          headers: {
+            'Referer':
+                '$tailspaceBaseUrl/artist/${Uri.encodeComponent(user.name)}',
+          },
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      if ((response.statusCode ?? 200) >= 400 ||
+          tailspaceLikeResult('${response.data ?? ''}').success != true) {
+        throw TailspaceException(
+          'Tailspace did not confirm the follow change '
+          '(HTTP ${response.statusCode}); reconnect in Edit '
+          'account and try again.',
+        );
+      }
+      return;
+    }
+    if (_isBooth) {
+      _requireBoothSession();
+      // §337 HAR: POST https://<shop>.booth.pm/follow/<shop>
+      // (201) / DELETE same (204), x-csrf-token from a BOOTH
+      // page meta. Shop name is the subdomain.
+      final String shop = user.name.trim().toLowerCase();
+      final bool? current = await artistFollowState(user);
+      if (current == follow) return;
+      final String page = await boothHtmlGet(dio, boothShopUrl(shop));
+      final String? csrf = boothCsrfToken(page);
+      if (csrf == null) {
+        throw const BoothException(
+          'BOOTH session expired; reconnect the BOOTH '
+          'website session in Edit account.',
+        );
+      }
+      final String url = 'https://$shop.booth.pm/follow/$shop';
+      final Options options = Options(
+        responseType: ResponseType.plain,
+        headers: {
+          'Accept': 'application/json',
+          'X-CSRF-Token': csrf,
+          'Referer': boothShopUrl(shop),
+          'Origin': 'https://$shop.booth.pm',
+        },
+        validateStatus: (status) => status != null && status < 500,
+      );
+      final Response response = follow
+          ? await dio.post(url, options: options)
+          : await dio.delete(url, options: options);
+      final int status = response.statusCode ?? 0;
+      if (status >= 400) {
+        throw BoothException(
+          'BOOTH did not confirm the follow change '
+          '(HTTP $status); reconnect in Edit account.',
+        );
+      }
+      return;
+    }
+    if (_isSoFurry) {
+      final String cookie = _requireSoFurryWebsiteCookie();
+      // §338 HAR: POST /api/follow {handle, private} /
+      // DELETE /api/follow {handle}, website cookie +
+      // x-csrf-token from the profile page; the JSON
+      // {success, isFollowing} confirms. Switching an
+      // existing follow to private is unfollow + private
+      // refollow, exactly as the site does it.
+      final String profileUrl = soFurryUserUrl(user.name);
+      final bool? current = await artistFollowState(user);
+      if (current == follow && !(follow && privateFollow)) return;
+      String? csrf;
+      try {
+        final Response page = await dio.get(
+          profileUrl,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {'Cookie': cookie},
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        );
+        if (page.data is String) {
+          csrf = soFurryCsrfToken(page.data as String);
+        }
+      } on Object {
+        csrf = null;
+      }
+      if (csrf == null) {
+        final Object? payload = await soFurryJsonGet(
+          dio,
+          '$profileUrl.data',
+          websiteCookie: cookie,
+          preferSession: true,
+        );
+        csrf = soFurryCsrfFromData(payload);
+      }
+      if (csrf == null) {
+        throw const SoFurryException(
+          'SoFurry session expired or unreadable; reconnect '
+          'the website session in Edit account.',
+        );
+      }
+      Future<void> write({required bool follow}) async {
+        final Options options = Options(
+          contentType: Headers.jsonContentType,
+          headers: {
+            'Accept': '*/*',
+            'Origin': soFurryBaseUrl,
+            'Referer': profileUrl,
+            'x-csrf-token': csrf,
+            'Cookie': cookie,
+          },
+          validateStatus: (status) => status != null && status < 500,
+        );
+        final Response response = follow
+            ? await dio.post(
+                '$soFurryBaseUrl/api/follow',
+                data: {'handle': user.name, 'private': privateFollow},
+                options: options,
+              )
+            : await dio.delete(
+                '$soFurryBaseUrl/api/follow',
+                data: {'handle': user.name},
+                options: options,
+              );
+        if ((response.statusCode ?? 200) >= 400 ||
+            soFurryFollowResult(response.data) != follow) {
+          throw SoFurryException(
+            'SoFurry did not confirm the follow change '
+            '(HTTP ${response.statusCode}); reconnect the '
+            'website session in Edit account and try again.',
+          );
+        }
+      }
+
+      if (follow && privateFollow && current == true) {
+        await write(follow: false);
+      }
+      await write(follow: follow);
+      return;
+    }
+    if (_isWildDream) {
+      final String cookie = _requireWildDreamCookie();
+      // §339 HAR: GET addwatch/deletewatch/userid/<id>
+      // answering `1`. State/id from the own watchlist; an
+      // unwatched artist's id comes from their gallery
+      // artwork paths (the profile User id when present).
+      final List<WildDreamFollow> follows = await wildDreamFollows();
+      WildDreamFollow? matched;
+      for (final WildDreamFollow follow in follows) {
+        if (follow.username.toLowerCase() == user.name.toLowerCase() ||
+            (user.id > 0 && follow.id == user.id)) {
+          matched = follow;
+          break;
+        }
+      }
+      final bool current = matched != null;
+      if (current == follow) return;
+      int userId = matched?.id ?? (user.id > 0 ? user.id : 0);
+      if (userId <= 0) {
+        final String html = await wildDreamHtmlGet(
+          dio,
+          '/art/userpage/gallery',
+          queryParameters: {'userpagename': user.name, 'page': 1},
+          cookie: cookie,
+        );
+        final ({List<Post> posts, bool hasNextPage}) page =
+            wildDreamListPageFromHtml(html);
+        if (page.posts.isNotEmpty) userId = page.posts.first.uploaderId;
+      }
+      if (userId <= 0) {
+        throw const WildDreamException(
+          'WildDream artist id unknown; open the artist '
+          'profile and try Follow again.',
+        );
+      }
+      await wildDreamSetWatch(
+        dio,
+        userId: userId,
+        watch: follow,
+        cookie: cookie,
+        username: user.name,
+      );
+      return;
+    }
+    if (_isFurAffinity) {
+      _requireFurAffinitySession();
+      Future<({bool watching, String key})?> action() async {
+        final String html = await _furAffinityHtml('/user/${user.name}/');
+        return furAffinityWatchAction(
+          furAffinityParseHtml(html),
+          username: user.name,
+          baseUrl: _furAffinityBase,
+        );
+      }
+
+      final ({bool watching, String key})? current = await action();
+      if (current == null) {
+        throw UnsupportedError(
+          'FurAffinity profile offered no Watch button; '
+          'reconnect the session in Edit account.',
+        );
+      }
+      if (current.watching == follow) return;
+      // §332: the POST's JSON is_watched is the confirmation.
+      await _furAffinityWatchPost(user.name, key: current.key, follow: follow);
       return;
     }
     throw UnsupportedError(
@@ -1474,10 +2365,28 @@ class UserClient {
       );
     }
     if (_isInkbunny) {
-      throw UnsupportedError(
-        'User lists are not available on Inkbunny as guests: '
-        'search submissions by user: instead.',
+      // §335 HAR members: usersviewall.php username search /
+      // orderby=watches listing, website session reads it.
+      _requireInkbunnySession();
+      final String q = (query?['search[name_matches]'] ?? query?['q'] ?? '')
+          .replaceAll('*', '')
+          .trim();
+      final String html = await _inkbunnyHtml(
+        '/usersviewall.php?mode=&username=${Uri.encodeQueryComponent(q)}'
+        '&orderby=${q.isEmpty ? 'watches' : 'username'}'
+        '&page=${page ?? 1}',
       );
+      final List<PartialUser> result = [
+        for (final InkbunnyFollow member in inkbunnyMembersHtml(html))
+          PartialUser(
+            id: 0,
+            name: member.username,
+            avatarId: null,
+            avatarUrl: member.avatarUrl,
+          ),
+      ];
+      final int max = (limit ?? result.length).clamp(0, result.length);
+      return result.take(max).toList();
     }
     if (_isRule34) {
       throw UnsupportedError(

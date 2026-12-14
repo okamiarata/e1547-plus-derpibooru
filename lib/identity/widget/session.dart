@@ -1812,6 +1812,259 @@ class ItakuWebSessionSection extends StatelessWidget {
   }
 }
 
+/// Weasyl website-session capture (§287): sign in on
+/// weasyl.ee itself; manual checkmark save, guest complete.
+CookieCapturePage weasylWebSessionCapturePage(
+  BuildContext context,
+  Identity identity,
+) {
+  return CookieCapturePage(
+    title: const Text('Sign in on Weasyl'),
+    initialUrl: weasylLoginUrl,
+    captureAllCookies: true,
+    useDefaultUserAgent: true,
+    sessionCookieNames: const {},
+    expectedUsername: identity.username,
+    targetIdentity: identity,
+    instructions: Text(
+      'Sign in on Weasyl itself. When the check button '
+      'lights up, tap it to save the session for '
+      'Follow/Follows. Guest browsing keeps '
+      'working without it; nothing saves itself.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
+class WeasylWebSessionSection extends StatelessWidget {
+  const WeasylWebSessionSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  Future<void> disconnect(BuildContext context, Identity shown) async {
+    final IdentityClient client = context.read<IdentityClient>();
+    final Map<String, String> headers = Map.of(shown.headers ?? {});
+    headers.remove(HttpHeaders.cookieHeader);
+    headers.remove(customHostWebStorageSessionHeader);
+    await client.replace(shown.copyWith(headers: headers));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _StoredIdentityBuilder(
+      identity: identity,
+      builder: (context, shown, refresh) {
+        final bool connected = hasWeasylSession(shown.headers);
+        final bool guest = shown.username == null;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 24),
+            Text(
+              'Website session',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              guest
+                  ? 'Guest browsing reads public content on '
+                        'Weasyl. Sign in above first, then '
+                        'connect the website session for '
+                        'Follow/Follows.'
+                  : 'Weasyl has no API key in the app: '
+                        'Follow/Follows needs a '
+                        'website session. Sign in on the '
+                        'website and the app saves the '
+                        'session; it only ever travels to '
+                        'weasyl.ee. Reading stays read-only.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  connected || guest ? Icons.check_circle : Icons.warning_amber,
+                  size: 18,
+                  color: connected || guest
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    connected
+                        ? 'Website session connected'
+                        : guest
+                        ? 'Guest — public content only'
+                        : 'No website session connected',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (!guest) ...[
+              OutlinedButton(
+                onPressed: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          weasylWebSessionCapturePage(context, shown),
+                    ),
+                  );
+                  await refresh();
+                },
+                child: Text(
+                  connected
+                      ? 'Reconnect website session'
+                      : 'Sign in on the website',
+                ),
+              ),
+              if (connected) ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: () async {
+                    await disconnect(context, shown);
+                    await refresh();
+                  },
+                  child: const Text('Disconnect website session'),
+                ),
+              ],
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Inkbunny website-session capture (§335): sign in on
+/// inkbunny.net itself; manual checkmark save, guest and
+/// API-key reading keep working without it.
+CookieCapturePage inkbunnyWebSessionCapturePage(
+  BuildContext context,
+  Identity identity,
+) {
+  return CookieCapturePage(
+    title: const Text('Sign in on Inkbunny'),
+    initialUrl: inkbunnyLoginUrl,
+    captureAllCookies: true,
+    useDefaultUserAgent: true,
+    sessionCookieNames: const {},
+    expectedUsername: identity.username,
+    targetIdentity: identity,
+    instructions: Text(
+      'Sign in on Inkbunny itself. When the check button '
+      'lights up, tap it to save the session for Follow, '
+      'Follows and favorites. Guest/API-key browsing keeps '
+      'working without it; nothing saves itself.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
+class InkbunnyWebSessionSection extends StatelessWidget {
+  const InkbunnyWebSessionSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  Future<void> disconnect(BuildContext context, Identity shown) async {
+    final IdentityClient client = context.read<IdentityClient>();
+    final Map<String, String> headers = Map.of(shown.headers ?? {});
+    headers.remove(HttpHeaders.cookieHeader);
+    headers.remove(customHostWebStorageSessionHeader);
+    await client.replace(shown.copyWith(headers: headers));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _StoredIdentityBuilder(
+      identity: identity,
+      builder: (context, shown, refresh) {
+        final bool connected = hasInkbunnySession(shown.headers);
+        final bool guest = shown.username == null;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 24),
+            Text(
+              'Website session',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              guest
+                  ? 'Guest browsing reads public content on '
+                        'Inkbunny. Sign in above first, then '
+                        'connect the website session for '
+                        'Follow/Follows/favorites.'
+                  : 'Follow, Follows and favorites are website '
+                        'actions on Inkbunny: sign in on the '
+                        'website and save the session with the '
+                        'checkmark; it only ever travels to '
+                        'inkbunny.net. Post Updates uses your '
+                        'API key sign-in.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  connected || guest ? Icons.check_circle : Icons.warning_amber,
+                  size: 18,
+                  color: connected || guest
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    connected
+                        ? 'Website session connected'
+                        : guest
+                        ? 'Guest — public content only'
+                        : 'No website session connected',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (!guest) ...[
+              OutlinedButton(
+                onPressed: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          inkbunnyWebSessionCapturePage(context, shown),
+                    ),
+                  );
+                  await refresh();
+                },
+                child: Text(
+                  connected
+                      ? 'Reconnect website session'
+                      : 'Sign in on the website',
+                ),
+              ),
+              if (connected) ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: () async {
+                    await disconnect(context, shown);
+                    await refresh();
+                  },
+                  child: const Text('Disconnect website session'),
+                ),
+              ],
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
 /// Bluesky session status on the Edit account page: guest,
 /// connected as a handle, or expired waiting for re-login.
 /// Disconnect is the form's Guest + Save (the logout pattern);

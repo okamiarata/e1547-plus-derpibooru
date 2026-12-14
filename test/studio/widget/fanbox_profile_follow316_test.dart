@@ -7,8 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 /// live-session write as like/Recommended/search. Following
 /// flips only after a real answer and survives rebuilds; a
 /// real session failure offers Sign in, never the generic
-/// "connect the session in Edit account" dead end. Unfollow
-/// has no verified endpoint: already-following opens FANBOX.
+/// "connect the session in Edit account" dead end. §340:
+/// Following tap unfollows for real (`follow.delete`).
 void main() {
   const FanboxCreator creator = FanboxCreator(
     creatorId: 'complextree',
@@ -45,7 +45,7 @@ void main() {
         matching: find.byType(IconButton),
       ),
     );
-    expect(button.tooltip, 'Following on FANBOX — open FANBOX to unfollow');
+    expect(button.tooltip, 'Following on FANBOX — tap to unfollow');
     // State survives a rebuild with the same (stale) creator.
     await tester.pumpWidget(
       MaterialApp(

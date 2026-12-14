@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
@@ -16,6 +17,34 @@ bool _isEs(BuildContext c) {
   } on Object {
     return false;
   }
+}
+
+/// §334: a Downloads post row recorded before a hard
+/// prohibition rule (e.g. Inkbunny cub + mature) never
+/// paints or opens again. Tags/rating/source were recorded
+/// at download time (§300), so the shared rule re-runs here.
+bool _downloadProhibited(StudioDownload d) {
+  if (d.category != DownloadCategory.posts) return false;
+  final Object? rawTags = d.metadata['tags'];
+  final List<String> tags = [
+    if (rawTags is Map)
+      for (final Object? value in rawTags.values)
+        ...'$value'.split(',').map((tag) => tag.trim()),
+    if (rawTags is List)
+      for (final Object? value in rawTags) '$value',
+  ].where((tag) => tag.isNotEmpty).toList();
+  final String ratingName = '${d.metadata['rating'] ?? ''}'.toLowerCase();
+  final Rating rating = switch (ratingName) {
+    'e' || 'explicit' || 'adult' || 'sexual' => Rating.e,
+    'q' || 'questionable' || 'mature' || 'nudity' => Rating.q,
+    _ => d.nsfw ? Rating.q : Rating.s,
+  };
+  return prohibitedSignals(
+    host: d.source,
+    tags: tags,
+    description: d.metadata['description'] as String? ?? '',
+    rating: rating,
+  );
 }
 
 Widget _page(
@@ -2886,6 +2915,18 @@ class DownloadDetailPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final StudioDownload d = download;
+    if (_downloadProhibited(d)) {
+      return _page(
+        context,
+        'Downloads',
+        const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(prohibitedContentMessage),
+          ),
+        ),
+      );
+    }
     final String description = d.metadata['description'] as String? ?? '';
     final Object? tags = d.metadata['tags'];
     final Object? sources = d.metadata['sources'];
@@ -3335,7 +3376,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                 if (!snap.hasData)
                   return const Center(child: HexagonalLoadingIndicator());
                 final items = snap.data!
-                    .where((d) => !hide || !d.nsfw)
+                    .where((d) => !_downloadProhibited(d) && (!hide || !d.nsfw))
                     .toList();
                 if (items.isEmpty)
                   return _empty(

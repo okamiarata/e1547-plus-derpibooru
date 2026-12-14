@@ -771,6 +771,8 @@ class _AccountFormState extends State<AccountForm> {
                             soFurry: isSoFurryHost(hostController.text),
                             rule34: isRule34Host(hostController.text),
                             komga: _komgaMode,
+                            inkbunny: isInkbunnyHost(hostController.text),
+                            weasyl: isWeasylHost(hostController.text),
                           );
                         },
                       ),
@@ -1463,13 +1465,14 @@ class _InkbunnyAddInfoCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Text(
-          'Inkbunny is read-only in the app: browse, keyword '
-          'search, artists and pools through the official '
-          'API as guest, or sign in with your username and '
-          'your own API key (enable API Access in Inkbunny '
-          'account settings — never your account password). '
-          'No cookies, favorites or votes; NSFW filtering is '
-          'local and nothing is changed on any account.',
+          'Browse, keyword search, artists and pools '
+          'through the official API as guest, or sign in '
+          'with your username and your own API key (enable '
+          'API Access in Inkbunny account settings — never '
+          'your account password) for Post Updates and your '
+          'favourites. Follow/Follows/favorites also use a '
+          'website session you save manually in Edit '
+          'account. NSFW filtering is local.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),

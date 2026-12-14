@@ -75,9 +75,8 @@ Dio createDefaultDio(
   }
   headers.remove(weasylApiKeyHeader);
   headers.remove(inkbunnyApiKeyHeader);
-  if (isWeasylHost(identity.host)) {
-    headers.remove(HttpHeaders.cookieHeader);
-  }
+  // §330/§335: Weasyl/Inkbunny website session cookies are
+  // kept, scoped to their hosts by interceptors below.
   if (isRule34Host(identity.host)) {
     headers.remove(HttpHeaders.cookieHeader);
   }
@@ -212,7 +211,11 @@ Dio createDefaultDio(
       // BOOTH may carry the shared Pixiv-family session cookie;
       // Cronet would regenerate the header from its own store.
       isBoothHost(identity.host) ||
-      isFursuitDbHost(identity.host)) {
+      isFursuitDbHost(identity.host) ||
+      // §330 Weasyl Follow carries a manual Cookie header.
+      isWeasylHost(identity.host) ||
+      // §335 Inkbunny watch/fav carry a manual Cookie header.
+      isInkbunnyHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
     dio.httpClientAdapter = NativeAdapter();
@@ -383,6 +386,39 @@ Dio createDefaultDio(
           options.headers.remove(customHostWebStorageSessionHeader);
           final String host = options.uri.host.toLowerCase();
           if (host != 'itaku.ee' && host != 'www.itaku.ee') {
+            options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          handler.next(options);
+        },
+      ),
+    );
+  }
+  if (isWeasylHost(identity.host)) {
+    // §330: Weasyl website session only to weasyl.com/www.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          options.headers.remove(HttpHeaders.authorizationHeader);
+          options.headers.remove(customHostWebStorageSessionHeader);
+          final String host = options.uri.host.toLowerCase();
+          if (host != 'weasyl.com' && host != 'www.weasyl.com') {
+            options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          handler.next(options);
+        },
+      ),
+    );
+  }
+  if (isInkbunnyHost(identity.host)) {
+    // §335: Inkbunny website session only to
+    // inkbunny.net/www, never media/linked hosts.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          options.headers.remove(HttpHeaders.authorizationHeader);
+          options.headers.remove(customHostWebStorageSessionHeader);
+          final String host = options.uri.host.toLowerCase();
+          if (host != 'inkbunny.net' && host != 'www.inkbunny.net') {
             options.headers.remove(HttpHeaders.cookieHeader);
           }
           handler.next(options);

@@ -263,9 +263,11 @@ class NewSubmissionsPage extends StatefulWidget {
   /// source's subscriptions instead of the image grid.
   final bool timeline;
 
-  /// Gallery Favourites (§227, below New Comics in Feeds):
-  /// every liked post of every Gallery source in the same
-  /// grid, instead of subscribed tags.
+  /// Gallery Favourites & Bookmarks (§227/§327, below New
+  /// Comics in Feeds): segmented Favourites / Bookmarks, one
+  /// full-width grid at a time, both across every Gallery
+  /// source — favourites are synced likes, bookmarks are
+  /// the local §323 saves.
   final bool favourites;
 
   /// §230 Comics Timeline (Feeds): the posts of the
@@ -278,7 +280,7 @@ class NewSubmissionsPage extends StatefulWidget {
   final int? activeIdentityId;
 
   String get title => favourites
-      ? 'Gallery Favourites'
+      ? 'Gallery Favourites & Bookmarks'
       : comicsTimeline
       ? 'Comics Timeline'
       : timeline
@@ -344,10 +346,16 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
   /// so parents never fill the Pools section.
   int _comicsTab = 0;
 
+  /// §327 Favourites & Bookmarks tab: 0 Favourites (synced
+  /// likes, every Gallery source), 1 Bookmarks (local §323
+  /// saves, every Gallery source). One grid at a time.
+  int _favTab = 0;
+
   @override
   void initState() {
     super.initState();
     TagSubscriptionRepository.version.addListener(_refresh);
+    if (widget.favourites) LocalPostBookmarks.instance.load();
     unawaited(_refresh());
   }
 
@@ -483,7 +491,10 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
   }
 
   Widget _body(BuildContext context) {
-    if (_loading && _posts.isEmpty && _errors.isEmpty) {
+    if (_loading &&
+        _posts.isEmpty &&
+        _errors.isEmpty &&
+        !(widget.favourites && _favTab == 1)) {
       return const Center(child: HexagonalLoadingIndicator());
     }
     return TileLayout(
@@ -511,6 +522,8 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                           feedsTimelineShowsPost(item.post, item.identity.host),
                     )
                     .toList()
+              : widget.favourites && nsfwHiddenSwitch.value
+              ? allowed.where((item) => item.post.rating == Rating.s).toList()
               : allowed;
           final split = widget.comicsTimeline
               ? comicsTimelineSplit(visible)
@@ -520,7 +533,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
               : _comicsTab == 0
               ? split.pools
               : split.parents;
-          return PullToRefresh(
+          final Widget content = PullToRefresh(
             onRefresh: _refresh,
             child: CustomScrollView(
               primary: true,
@@ -702,6 +715,49 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                     ),
                   ),
               ],
+            ),
+          );
+          if (!widget.favourites) return content;
+          // §327: segmented Favourites / Bookmarks above one
+          // full-width grid; counts after the NSFW filter.
+          return ValueListenableBuilder<int>(
+            valueListenable: LocalPostBookmarks.instance.version,
+            builder: (context, _, _) => ValueListenableBuilder<bool>(
+              valueListenable: context.watch<Settings>().hideNsfwPublished,
+              builder: (context, nsfwHidden, _) {
+                final int bookmarkCount = LocalPostBookmarks.instance
+                    .records(nsfwHidden: nsfwHidden)
+                    .length;
+                return Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                      child: SegmentedButton<int>(
+                        segments: [
+                          ButtonSegment(
+                            value: 0,
+                            label: Text('Favourites (${visible.length})'),
+                            icon: const Icon(Icons.favorite),
+                          ),
+                          ButtonSegment(
+                            value: 1,
+                            label: Text('Bookmarks ($bookmarkCount)'),
+                            icon: const Icon(Icons.bookmark),
+                          ),
+                        ],
+                        selected: {_favTab},
+                        onSelectionChanged: (selection) =>
+                            setState(() => _favTab = selection.first),
+                      ),
+                    ),
+                    Expanded(
+                      child: _favTab == 1
+                          ? const FollowsBookmarkPage(embeddedAllSources: true)
+                          : content,
+                    ),
+                  ],
+                );
+              },
             ),
           );
         },

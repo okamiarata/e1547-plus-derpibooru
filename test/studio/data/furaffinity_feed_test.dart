@@ -132,6 +132,8 @@ $figures$next</body></html>''';
       (id: 95, author: 'alice', title: 'Alice 95'),
       (id: 94, author: 'alice', title: 'Alice 94'),
     ]),
+    // §329 recent journals ride the same refresh; empty here.
+    'https://furaffinity.net/msg/others/': feedPage([]),
   };
 
   FurAffinityFeedSource source(Dio dio, FurAffinityFeedRepository repository) =>
@@ -322,6 +324,7 @@ $figures$next</body></html>''';
         'https://furaffinity.net/msg/submissions/new@72',
         'https://furaffinity.net/msg/submissions/new~100@72',
         'https://furaffinity.net/msg/submissions/new~90@72',
+        'https://furaffinity.net/msg/others/',
       ]);
     });
 
@@ -346,6 +349,7 @@ $figures$next</body></html>''';
       expect(requested, [
         'https://furaffinity.net/msg/submissions/new@72',
         'https://furaffinity.net/msg/submissions/new~100@72',
+        'https://furaffinity.net/msg/others/',
       ]);
     });
 
@@ -383,7 +387,10 @@ $figures$next</body></html>''';
         final List<FeedItem> items = await source(dio, repository).refresh();
         expect(items, isEmpty);
         // Nothing new on page 1, so the walk stops immediately.
-        expect(requested, ['https://furaffinity.net/msg/submissions/new@72']);
+        expect(requested, [
+          'https://furaffinity.net/msg/submissions/new@72',
+          'https://furaffinity.net/msg/others/',
+        ]);
         expect(await repository.cursors(), {'alice': 105, 'bob': 90});
       },
     );
@@ -452,6 +459,7 @@ $figures$next</body></html>''';
       expect(requested, [
         'https://furaffinity.net/msg/submissions/new@72',
         'https://furaffinity.net/msg/submissions/new~100@72',
+        'https://furaffinity.net/msg/others/',
         'https://furaffinity.net/msg/submissions/new~90@72',
         'https://furaffinity.net/msg/submissions/new~90@72',
       ]);

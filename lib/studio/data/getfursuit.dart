@@ -11,7 +11,7 @@ import 'package:html/parser.dart' as html_parser;
 /// getfursu.it is a maker/studio directory, not a photo gallery:
 /// its textual data is CC BY-SA 4.0, while the suit photos it
 /// shows are served by Scritch/FurTrack under agreements with
-/// that site. FluffyHoof therefore reads it as a Wikis source
+/// that site. FluffyHoofs therefore reads it as a Wikis source
 /// (searchable creator fiches with attribution) and deliberately
 /// does not turn creators into Gallery pools or copy their
 /// photos. The same directory can feed Services providers in

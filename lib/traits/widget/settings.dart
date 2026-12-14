@@ -5,7 +5,7 @@ import 'package:e1547/traits/traits.dart';
 import 'package:flutter/material.dart';
 
 /// Local NSFW / AI Content mark sections (Settings →
-/// Blacklist): tags and artists marked in FluffyHoof only.
+/// Blacklist): tags and artists marked in FluffyHoofs only.
 /// Editing here never writes to the source account or its
 /// real blacklist; entries sync with the tag/artist About
 /// mark buttons through [ContentMarks].
@@ -33,7 +33,7 @@ class LocalMarksSections extends StatelessWidget {
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 16),
               child: Text(
-                'Local to FluffyHoof only — never saved to '
+                'Local to FluffyHoofs only — never saved to '
                 'your account.',
               ),
             ),
@@ -119,7 +119,7 @@ class LocalMarksSections extends StatelessWidget {
           autofocus: true,
           decoration: InputDecoration(
             labelText: artist ? 'Artist name' : 'Tag',
-            helperText: 'On $host, local to FluffyHoof only',
+            helperText: 'On $host, local to FluffyHoofs only',
           ),
         ),
         actions: [

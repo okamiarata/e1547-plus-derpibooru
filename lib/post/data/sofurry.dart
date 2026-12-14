@@ -1312,6 +1312,112 @@ bool? _servedHasNextPage(Object? value, int depth) {
   );
 }
 
+/// §338 Post Updates page (`/feed.data?tab=submissions`):
+/// submissions nest as `{submissions: {data, total, perPage,
+/// currentPage, lastPage}}` while the route-level
+/// `hasNextPage` reads false even on page 1 of 6 (HAR
+/// 2026-12-14), so pagination comes from currentPage/lastPage
+/// and `followingPreview` (same rows, preview copy) is never
+/// read as the listing.
+({List<Post> posts, bool hasNextPage, bool foundList}) soFurryFeedPageFromJson(
+  Object? data,
+) {
+  final Object? unpacked = soFurryUnpack(data);
+  Map<String, dynamic>? submissions;
+  void visit(Object? value, int depth) {
+    if (submissions != null || depth > 8) return;
+    if (value is Map) {
+      final Map<String, dynamic> map = _map(value);
+      final Map<String, dynamic> candidate = _map(map['submissions']);
+      if (candidate['data'] is List) {
+        submissions = candidate;
+        return;
+      }
+      for (final Object? item in map.values) {
+        visit(item, depth + 1);
+      }
+    } else if (value is List) {
+      for (final Object? item in value) {
+        visit(item, depth + 1);
+      }
+    }
+  }
+
+  visit(unpacked, 0);
+  if (submissions == null) {
+    return (posts: const [], hasNextPage: false, foundList: false);
+  }
+  final List<Post> posts = [];
+  for (final Object? item in _list(submissions!['data'])) {
+    final Post? post = soFurryPostFromItem(_map(item));
+    if (post != null) posts.add(post);
+  }
+  final int? current = _intOrNull(submissions!['currentPage']);
+  final int? last = _intOrNull(submissions!['lastPage']);
+  return (
+    posts: posts,
+    hasNextPage: current != null && last != null && current < last,
+    foundList: true,
+  );
+}
+
+/// §338 follow state from a profile `.data` payload: the
+/// profile map for [handle] carries `isFollowing` (HAR
+/// 2026-12-14). Null when no such profile/flag is served
+/// (guest, unknown handle) — never guessed. The payload
+/// carries no private-follow flag, so privacy is write-only.
+bool? soFurryProfileIsFollowing(Object? payload, {required String handle}) {
+  bool? found;
+  void visit(Object? value, int depth) {
+    if (found != null || depth > 8) return;
+    if (value is Map) {
+      final Map<String, dynamic> map = _map(value);
+      final String? mapHandle = _string(map['handle']);
+      if (mapHandle != null &&
+          mapHandle.toLowerCase() == handle.toLowerCase() &&
+          map['isFollowing'] is bool) {
+        found = map['isFollowing'] as bool;
+        return;
+      }
+      for (final Object? item in map.values) {
+        visit(item, depth + 1);
+      }
+    } else if (value is List) {
+      for (final Object? item in value) {
+        visit(item, depth + 1);
+      }
+    }
+  }
+
+  visit(soFurryUnpack(payload), 0);
+  return found;
+}
+
+/// CSRF token from a `.data` payload's root data (the same
+/// token the page meta carries), or null. Memory only: never
+/// logged or persisted.
+String? soFurryCsrfFromData(Object? payload) {
+  String? found;
+  void visit(Object? value, int depth) {
+    if (found != null || depth > 6) return;
+    if (value is Map) {
+      final Map<String, dynamic> map = _map(value);
+      found = _string(map['csrfToken']);
+      if (found != null) return;
+      for (final Object? item in map.values) {
+        visit(item, depth + 1);
+      }
+    } else if (value is List) {
+      for (final Object? item in value) {
+        visit(item, depth + 1);
+      }
+    }
+  }
+
+  visit(soFurryUnpack(payload), 0);
+  return found;
+}
+
 /// Parses the server-rendered browse/search HTML: submission
 /// cards link to `/s/<id>` with a thumbnail image. This is the
 /// real browse surface (sofurry.com/browse) — the JSON

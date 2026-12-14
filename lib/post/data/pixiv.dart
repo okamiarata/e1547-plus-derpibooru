@@ -1918,3 +1918,50 @@ List<PixivCollectionEntry> pixivCollectionsFromAjax(Map<String, dynamic> json) {
       ),
   ];
 }
+
+/// §331 one artist followed on Pixiv (HAR 2026-12-14
+/// `/ajax/user/<self>/following?offset=&limit=24&rest=show`).
+class PixivFollow {
+  const PixivFollow({
+    required this.userId,
+    required this.userName,
+    this.pixivId,
+    this.avatarUrl,
+  });
+  final int userId;
+  final String userName;
+  final String? pixivId;
+  final String? avatarUrl;
+}
+
+({List<PixivFollow> users, int total}) pixivFollowingPage(
+  Map<String, dynamic> json,
+) {
+  final Object? body = json['body'];
+  if (body is! Map) return (users: const [], total: 0);
+  final Object? users = body['users'];
+  return (
+    users: [
+      if (users is List)
+        for (final Object? item in users)
+          if (item is Map &&
+              int.tryParse('${item['userId']}') != null &&
+              '${item['userName'] ?? ''}'.trim().isNotEmpty)
+            PixivFollow(
+              userId: int.parse('${item['userId']}'),
+              userName: '${item['userName']}'.trim(),
+              pixivId: '${item['pixivId'] ?? ''}'.trim().isEmpty
+                  ? null
+                  : '${item['pixivId']}'.trim(),
+              avatarUrl:
+                  '${item['profileImageUrl'] ?? item['profileImageSmallUrl'] ?? ''}'
+                      .trim()
+                      .isEmpty
+                  ? null
+                  : '${item['profileImageUrl'] ?? item['profileImageSmallUrl']}'
+                        .trim(),
+            ),
+    ],
+    total: int.tryParse('${body['total']}') ?? 0,
+  );
+}

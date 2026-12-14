@@ -229,6 +229,17 @@ class IdentityPage extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: Rule34WebSessionSection(identity: editedIdentity),
                   ),
+                if (editedIdentity != null && isWeasylHost(editedIdentity.host))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: WeasylWebSessionSection(identity: editedIdentity),
+                  ),
+                if (editedIdentity != null &&
+                    isInkbunnyHost(editedIdentity.host))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: InkbunnyWebSessionSection(identity: editedIdentity),
+                  ),
                 if (editedIdentity != null && isItakuHost(editedIdentity.host))
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),

@@ -168,6 +168,8 @@ class ApikeyFormField extends StatefulWidget {
     this.soFurry = false,
     this.rule34 = false,
     this.komga = false,
+    this.inkbunny = false,
+    this.weasyl = false,
   });
 
   final TextEditingController controller;
@@ -197,6 +199,19 @@ class ApikeyFormField extends StatefulWidget {
   /// Komga (§289): the user's own API key from their
   /// server (Account → API keys) — only non-empty checked.
   final bool komga;
+
+  /// Inkbunny (§343): the user's own API key (API Access
+  /// in account settings). Its real format is not e621's
+  /// 24/32 alphanumeric shape — that generic check blocked
+  /// saving a correct key (Okami screenshot 2026-12-14).
+  /// Only non-empty is checked here; Inkbunny itself
+  /// validates the key at save/use (api_login.php).
+  final bool inkbunny;
+
+  /// Weasyl (§343): own API key from
+  /// weasyl.com/control/apikeys — likewise not e621
+  /// shaped; only non-empty checked, Weasyl validates.
+  final bool weasyl;
 
   @override
   State<ApikeyFormField> createState() => _ApikeyFormFieldState();
@@ -230,6 +245,13 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
                     'Access Tokens. Never use your main password here.'
               : widget.komga
               ? 'Create one in Komga → Account → API keys. '
+                    'Never use your account password here.'
+              : widget.inkbunny
+              ? 'Enable API Access in your Inkbunny account '
+                    'settings and paste that API key. Never '
+                    'use your account password here.'
+              : widget.weasyl
+              ? 'Create one at weasyl.com/control/apikeys. '
                     'Never use your account password here.'
               : widget.rule34
               ? 'Optional: leave empty to sign in on '
@@ -286,7 +308,10 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
             return null;
           }
 
-          if (widget.soFurry || widget.komga) {
+          if (widget.soFurry ||
+              widget.komga ||
+              widget.inkbunny ||
+              widget.weasyl) {
             if (value.trim().length < 4) {
               return 'That key looks too short.';
             }

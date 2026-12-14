@@ -1015,7 +1015,7 @@ typedef DeviantArtArtistStack = ({Map<String, dynamic> deviation, int count});
 /// (the input order), for the Watch "group by artist"
 /// filter (HAR 2026-12-10: the website stacks deviations
 /// with `stacked=true` and saves that as an account
-/// setting). FluffyHoof never writes that setting and never
+/// setting). FluffyHoofs never writes that setting and never
 /// uses the website's session/CSRF route: it groups the
 /// official followed feed locally, so the stack count
 /// only covers the scanned window, unlike the website's

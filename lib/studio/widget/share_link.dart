@@ -3,7 +3,7 @@ import 'package:e1547/settings/settings.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 
-/// Options for a link shared into FluffyHoof from another app:
+/// Options for a link shared into FluffyHoofs from another app:
 /// open it as a post, or import it into Stories, Characters,
 /// Materials or the feeds. An unrecognized link shows the
 /// invalid-link notice instead, with a button to the
@@ -25,7 +25,7 @@ Future<void> showSharedLinkOptions(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Enlace no válido'),
-        content: Text('FluffyHoof no reconoce este enlace:\n$url'),
+        content: Text('FluffyHoofs no reconoce este enlace:\n$url'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
@@ -49,7 +49,7 @@ Future<void> showSharedLinkOptions(
   final String? choice = await showDialog<String>(
     context: context,
     builder: (context) => SimpleDialog(
-      title: const Text('FluffyHoof'),
+      title: const Text('FluffyHoofs'),
       children: [
         if (parsed != null)
           SimpleDialogOption(

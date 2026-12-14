@@ -65,7 +65,7 @@ void main() {
       expect(clientFor('pixiv.net').supportsArtistFollow, isTrue);
       expect(clientFor('bsky.app').supportsArtistFollow, isTrue);
       expect(clientFor('deviantart.com').supportsArtistFollow, isTrue);
-      expect(clientFor('furaffinity.net').supportsArtistFollow, isFalse);
+      expect(clientFor('furaffinity.net').supportsArtistFollow, isTrue); // §329
       expect(clientFor('sofurry.com').supportsArtistFollow, isFalse);
       expect(clientFor('e621.net').supportsArtistFollow, isFalse);
     });

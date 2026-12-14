@@ -171,7 +171,7 @@ void main() {
     await center.log(
       NotificationLogEntry(
         kind: NotifyKind.update,
-        title: 'FluffyHoof update',
+        title: 'FluffyHoofs update',
         body: 'newest',
         createdAt: DateTime(2026, 12, 12),
       ),

@@ -6,8 +6,10 @@
 /// favorites). Guests can browse everything observed live
 /// (2026-12-06/07), so guest is a complete setup; an optional
 /// website session (captured in a WebView, saved manually)
-/// unlocks favorites — reading them and the heart toggle.
-/// Comments, watching and uploading stay out of the app.
+/// unlocks favorites — reading them and the heart toggle —
+/// and watching (§339 HAR 2026-12-14: watchlist,
+/// addwatch/deletewatch, activity Post Updates).
+/// Comments and uploading stay out of the app.
 /// There is no API key.
 ///
 /// Transport is the known risk: `www.wilddream.net` is the
@@ -327,7 +329,7 @@ String wildDreamTagLabel(String tag) {
   return gloss == null ? tag : '$tag · $gloss';
 }
 
-enum WildDreamQueryKind { list, user, post, favorites }
+enum WildDreamQueryKind { list, user, post, favorites, activity }
 
 class WildDreamSearchQuery {
   const WildDreamSearchQuery({
@@ -483,6 +485,7 @@ WildDreamSearchQuery wildDreamSearchQuery(String tags) {
   String? username;
   String? favoriteUsername;
   bool favoriteMe = false;
+  bool activity = false;
   int? postId;
   String? rating;
   String sort = 'newest';
@@ -504,6 +507,9 @@ WildDreamSearchQuery wildDreamSearchQuery(String tags) {
           .replaceFirst('@', '')
           .trim();
       if (name.isNotEmpty && !name.contains('/')) username = name;
+    } else if (lower == 'wilddream:activity' ||
+        lower == 'wilddream:new-from-watches') {
+      activity = true;
     } else if (lower.startsWith('fav:')) {
       final String name = token
           .substring(token.indexOf(':') + 1)
@@ -554,6 +560,13 @@ WildDreamSearchQuery wildDreamSearchQuery(String tags) {
     }
   }
 
+  if (activity) {
+    return WildDreamSearchQuery(
+      kind: WildDreamQueryKind.activity,
+      rating: rating,
+      sort: sort,
+    );
+  }
   if (postId != null && postId > 0) {
     return WildDreamSearchQuery(
       kind: WildDreamQueryKind.post,
@@ -593,4 +606,91 @@ WildDreamSearchQuery wildDreamSearchQuery(String tags) {
     sort: sort,
     typeId: typeId,
   );
+}
+
+/// One artist watched on WildDream (§339 HAR 2026-12-14:
+/// `/art/userpage/watchlist/userpagename/<own>`, paged as
+/// `/art/userpage/watchlist?userpagename=<own>&page=N`).
+/// Rows are `list-group-item` anchors to `/user/<username>`
+/// titled with the display name, carrying the numeric
+/// userid in the avatar path — the id addwatch/deletewatch
+/// need.
+class WildDreamFollow {
+  const WildDreamFollow({
+    required this.id,
+    required this.username,
+    required this.displayName,
+    this.avatarUrl,
+  });
+
+  final int id;
+  final String username;
+  final String displayName;
+  final String? avatarUrl;
+}
+
+/// Watched artists from a watchlist page, deduped by
+/// username, plus honest pagination: a watchlist page link
+/// beyond [page] (the disabled Next link points at `#`).
+({List<WildDreamFollow> follows, bool hasNextPage})
+wildDreamWatchlistPageFromHtml(String html, {int page = 1, String? exclude}) {
+  final List<WildDreamFollow> follows = [];
+  final Set<String> seen = {};
+  final RegExp anchor = RegExp(
+    r'<a\b([^>]*)>(.*?)</a>',
+    caseSensitive: false,
+    dotAll: true,
+  );
+  for (final RegExpMatch match in anchor.allMatches(html)) {
+    final String attrs = match.group(1)!;
+    if (!attrs.toLowerCase().contains('list-group-item')) continue;
+    final RegExpMatch? href = RegExp(
+      r'''href=["']/user/([^"'/?#]+)["']''',
+      caseSensitive: false,
+    ).firstMatch(attrs);
+    if (href == null) continue;
+    final String username = Uri.decodeComponent(href.group(1)!).trim();
+    final String key = username.toLowerCase();
+    if (username.isEmpty || !seen.add(key)) continue;
+    if (exclude != null && key == exclude.toLowerCase()) continue;
+    final String inner = match.group(2)!;
+    final RegExpMatch? avatar = RegExp(
+      r'''src=["']([^"']*/Public/uploads/avatar/(\d+)/[^"']*)["']''',
+      caseSensitive: false,
+    ).firstMatch(inner);
+    final int id = int.tryParse(avatar?.group(2) ?? '') ?? 0;
+    String displayName = inner
+        .replaceAll(RegExp(r'<[^>]+>'), ' ')
+        .replaceAll('&amp;', '&')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (displayName.isEmpty) displayName = username;
+    String? avatarUrl;
+    if (avatar != null) {
+      final String src = avatar.group(1)!;
+      avatarUrl = src.startsWith('http')
+          ? src
+          : '$wildDreamMirrorBaseUrl${src.startsWith('/') ? src : '/$src'}';
+    }
+    follows.add(
+      WildDreamFollow(
+        id: id,
+        username: username,
+        displayName: displayName,
+        avatarUrl: avatarUrl,
+      ),
+    );
+  }
+  bool hasNextPage = false;
+  for (final RegExpMatch link in RegExp(
+    r'''href=["']([^"']*watchlist[^"']*)["']''',
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final String href = link.group(1)!.replaceAll('&amp;', '&');
+    final int? linkedPage = int.tryParse(
+      Uri.tryParse(href)?.queryParameters['page'] ?? '',
+    );
+    if (linkedPage != null && linkedPage > page) hasNextPage = true;
+  }
+  return (follows: follows, hasNextPage: hasNextPage);
 }

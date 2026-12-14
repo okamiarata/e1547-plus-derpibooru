@@ -128,7 +128,7 @@ const String deviantArtShopFeedTitle = 'DeviantArt shop';
 /// Watch grouped by artist (HAR 2026-12-10): the website
 /// stacks deviations (`stacked=true`) and saves that as an
 /// account setting, so its link is the plain Watch link.
-/// FluffyHoof groups the official followed feed locally
+/// FluffyHoofs groups the official followed feed locally
 /// instead — no account setting is written and the
 /// website's session/CSRF route is never used. Stack counts
 /// cover only the scanned window (bounded like group

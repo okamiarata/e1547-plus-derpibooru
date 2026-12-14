@@ -1,10 +1,11 @@
 import 'dart:convert';
 
 import 'package:e1547/post/data/post.dart';
+import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:flutter/foundation.dart';
 import 'package:notified_preferences/notified_preferences.dart';
 
-/// §323: a post saved locally in FluffyHoof — the local
+/// §323: a post saved locally in FluffyHoofs — the local
 /// alternative to the source's like. Distinct from Subscribe
 /// (local tags/pools/artists, FollowType) and from Follow/like
 /// synced with the source. The full post is stored so the
@@ -146,6 +147,9 @@ class LocalPostBookmarks {
     final bool added;
     if (_records.remove(key) != null) {
       added = false;
+    } else if (postIsProhibited(host: host, post: post)) {
+      // §334 hard prohibition: never save it locally.
+      return false;
     } else {
       _records[key] = LocalPostBookmark(
         host: normalizeHost(host),
@@ -167,6 +171,9 @@ class LocalPostBookmarks {
     await load();
     for (final LocalPostBookmark record in records) {
       if (bookmarked) {
+        if (postIsProhibited(host: record.host, post: record.post)) {
+          continue;
+        }
         _records[record.key] = record;
       } else {
         _records.remove(record.key);
@@ -191,6 +198,11 @@ class LocalPostBookmarks {
     final String? scopedHost = host == null ? null : normalizeHost(host);
     final String needle = query.trim().toLowerCase();
     final List<LocalPostBookmark> result = records.where((record) {
+      // §334: hard-prohibited rows saved before the rule
+      // never paint again, NSFW switch on or off.
+      if (postIsProhibited(host: record.host, post: record.post)) {
+        return false;
+      }
       if (scopedHost != null && record.host != scopedHost) return false;
       if (nsfwHidden && record.isNsfw) return false;
       if (needle.isEmpty) return true;

@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:e1547/app/data/drawer_mode.dart';
+import 'package:e1547/client/client.dart';
 import 'package:e1547/follow/follow.dart';
 import 'package:e1547/history/history.dart';
 import 'package:e1547/identity/identity.dart';
@@ -201,6 +202,33 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
       final identity = context.watch<IdentityClient>().identity;
       if (isBlueskyHost(identity.host) && identity.username != null) {
         return _BlueskyFollowsPage(handle: identity.username!);
+      }
+      if (isFurAffinityHost(identity.host)) {
+        return const _FurAffinityFollowsPage();
+      }
+      if (isWeasylHost(identity.host)) {
+        return const _WeasylFollowsPage();
+      }
+      if (isPixivHost(identity.host)) {
+        return const _PixivFollowsPage();
+      }
+      if (isItakuHost(identity.host)) {
+        return const _ItakuFollowsPage();
+      }
+      if (isInkbunnyHost(identity.host)) {
+        return const _InkbunnyFollowsPage();
+      }
+      if (isTailspaceHost(identity.host)) {
+        return const _TailspaceFollowsPage();
+      }
+      if (isBoothHost(identity.host)) {
+        return const _BoothFollowsPage();
+      }
+      if (isSoFurryHost(identity.host)) {
+        return const _SoFurryFollowsPage();
+      }
+      if (isWildDreamHost(identity.host)) {
+        return const _WildDreamFollowsPage();
       }
       return _FollowedPendingPage(
         sourceName: followedSectionForHost(identity.host).sourceName,
@@ -431,7 +459,8 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     name: 'Comics Timeline',
     icon: const Icon(Icons.auto_stories),
     // §230/§234: pools of the subscribed comics, in Feeds
-    // with the timelines, before Gallery Favourites.
+    // with the timelines, before Gallery Favourites &
+    // Bookmarks (§327).
     builder: (context) => const ComicsTimelinePage(),
     unique: true,
     group: _drawerFollowsGroup,
@@ -439,7 +468,7 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
   ),
   NamedRouterDrawerDestination(
     path: '/feeds/gallery-favourites',
-    name: 'Gallery Favourites',
+    name: 'Gallery Favourites & Bookmarks',
     icon: const Icon(Icons.favorite),
     // §227/§234: after the timelines, before FANBOX —
     // every liked post of every
@@ -1336,7 +1365,7 @@ class _FollowedPendingPage extends StatelessWidget {
                 ? 'Sign in to $sourceName (Edit account) to see '
                       'posts from artists you follow there.'
                 : '$sourceName lets you follow artists on its '
-                      'site, but FluffyHoof cannot list '
+                      'site, but FluffyHoofs cannot list '
                       '${artistsList ? 'the artists you follow' : 'their updates'} yet: '
                       'it needs a sanitized HAR of the '
                       '${artistsList ? 'following list' : 'followed feed'} '
@@ -1446,6 +1475,1284 @@ class _BlueskyFollowsPageState extends State<_BlueskyFollowsPage> {
           );
         },
       ),
+    );
+  }
+}
+
+/// §329 FurAffinity Follows: the real watched-artists list
+/// (`/controls/buddylist/`, HAR 2026-12-14: 100 per page,
+/// paginated), avatar + big name, tap opens the profile,
+/// Remove POSTs unwatch with that page's nonce (§332).
+class _FurAffinityFollowsPage extends StatefulWidget {
+  const _FurAffinityFollowsPage();
+
+  @override
+  State<_FurAffinityFollowsPage> createState() =>
+      _FurAffinityFollowsPageState();
+}
+
+class _FurAffinityFollowsPageState extends State<_FurAffinityFollowsPage> {
+  final List<FurAffinityWatch> _watches = [];
+  int _page = 0;
+  int _totalPages = 1;
+  bool _loading = false;
+  String? _error;
+  final Set<String> _removing = {};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_page == 0 && !_loading) _loadMore();
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading || _page >= _totalPages) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final result = await context.read<Client>().users.furAffinityFollows(
+        page: _page + 1,
+      );
+      if (!mounted) return;
+      setState(() {
+        _page++;
+        _totalPages = result.totalPages;
+        final Set<String> seen = {
+          for (final FurAffinityWatch w in _watches) w.username,
+        };
+        _watches.addAll(result.watches.where((w) => seen.add(w.username)));
+      });
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _remove(FurAffinityWatch watch) async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _removing.add(watch.username));
+    try {
+      await context.read<Client>().users.furAffinityUnwatch(watch);
+      if (!mounted) return;
+      setState(() => _watches.removeWhere((w) => w.username == watch.username));
+      messenger.showSnackBar(
+        SnackBar(content: Text('Unwatched ${watch.displayName}')),
+      );
+    } on Object catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 5),
+          content: Text('$e Sign in / reconnect in Edit account.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _removing.remove(watch.username));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AdaptiveScaffold(
+      appBar: const DefaultAppBar(title: Text('Follows')),
+      drawer: const RouterDrawer(),
+      body: _watches.isEmpty && _loading
+          ? const Center(child: HexagonalLoadingIndicator())
+          : _watches.isEmpty && _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton.tonal(
+                      onPressed: _loadMore,
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : _watches.isEmpty
+          ? const Center(child: Text('No follows yet'))
+          : ListView.builder(
+              itemCount: _watches.length + 1,
+              itemBuilder: (context, index) {
+                if (index == _watches.length) {
+                  if (_page >= _totalPages) {
+                    return const SizedBox(height: 24);
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: FilledButton.tonal(
+                      onPressed: _loading ? null : _loadMore,
+                      child: Text(
+                        _loading
+                            ? 'Loading…'
+                            : 'Load more (page ${_page + 1} of $_totalPages)',
+                      ),
+                    ),
+                  );
+                }
+                final FurAffinityWatch watch = _watches[index];
+                return ListTile(
+                  leading: CircleAvatar(
+                    radius: 24,
+                    backgroundImage: watch.avatarUrl == null
+                        ? null
+                        : NetworkImage(watch.avatarUrl!),
+                    child: watch.avatarUrl == null
+                        ? Text(watch.displayName.characters.first.toUpperCase())
+                        : null,
+                  ),
+                  title: Text(
+                    watch.displayName,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  subtitle: Text('@${watch.username}'),
+                  trailing: TextButton(
+                    onPressed: _removing.contains(watch.username)
+                        ? null
+                        : () => _remove(watch),
+                    child: const Text('Remove'),
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => UserLoadingPage.name(watch.username),
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+/// §330 Weasyl Follows: artists followed on Weasyl itself,
+/// avatar + name, tap profile, Remove unfollows for real.
+class _WeasylFollowsPage extends StatefulWidget {
+  const _WeasylFollowsPage();
+
+  @override
+  State<_WeasylFollowsPage> createState() => _WeasylFollowsPageState();
+}
+
+class _WeasylFollowsPageState extends State<_WeasylFollowsPage> {
+  List<WeasylFollow>? _follows;
+  String? _error;
+  final Set<String> _removing = {};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_follows == null && _error == null) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final List<WeasylFollow> follows = await context
+          .read<Client>()
+          .users
+          .weasylFollows();
+      if (mounted) setState(() => _follows = follows);
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  Future<void> _remove(WeasylFollow follow) async {
+    setState(() => _removing.add(follow.username));
+    try {
+      await context.read<Client>().users.setArtistFollow(
+        User(
+          id: 0,
+          name: follow.username,
+          avatarId: null,
+          about: null,
+          stats: null,
+        ),
+        follow: false,
+      );
+      if (!mounted) return;
+      setState(() {
+        _follows?.remove(follow);
+        _removing.remove(follow.username);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unfollowed ${follow.username} on Weasyl')),
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _removing.remove(follow.username));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<WeasylFollow>? follows = _follows;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Follows')),
+      drawer: const RouterDrawer(),
+
+      body: _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () {
+                        setState(() => _error = null);
+                        _load();
+                      },
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : follows == null
+          ? const Center(child: CircularProgressIndicator())
+          : follows.isEmpty
+          ? const Center(child: Text('No followed artists yet'))
+          : ListView.builder(
+              itemCount: follows.length,
+              itemBuilder: (context, index) {
+                final WeasylFollow follow = follows[index];
+                return ListTile(
+                  leading: CircleAvatar(
+                    radius: 24,
+                    foregroundImage: follow.avatarUrl == null
+                        ? null
+                        : NetworkImage(follow.avatarUrl!),
+                    child: Text(follow.username.characters.first.toUpperCase()),
+                  ),
+                  title: Text(
+                    follow.username,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  trailing: _removing.contains(follow.username)
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : TextButton(
+                          onPressed: () => _remove(follow),
+                          child: const Text('Remove'),
+                        ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          UserLoadingPage.name(follow.username),
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+/// §335 Inkbunny Follows: watched artists on Inkbunny
+/// itself, avatar + big name, tap profile, Remove unwatches.
+class _InkbunnyFollowsPage extends StatefulWidget {
+  const _InkbunnyFollowsPage();
+
+  @override
+  State<_InkbunnyFollowsPage> createState() => _InkbunnyFollowsPageState();
+}
+
+class _InkbunnyFollowsPageState extends State<_InkbunnyFollowsPage> {
+  List<InkbunnyFollow>? _follows;
+  String? _error;
+  final Set<String> _removing = {};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_follows == null && _error == null) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final List<InkbunnyFollow> follows = await context
+          .read<Client>()
+          .users
+          .inkbunnyFollows();
+      if (mounted) setState(() => _follows = follows);
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  Future<void> _remove(InkbunnyFollow follow) async {
+    setState(() => _removing.add(follow.username));
+    try {
+      await context.read<Client>().users.setArtistFollow(
+        User(
+          id: 0,
+          name: follow.username,
+          avatarId: null,
+          about: null,
+          stats: null,
+        ),
+        follow: false,
+      );
+      if (!mounted) return;
+      setState(() {
+        _follows?.remove(follow);
+        _removing.remove(follow.username);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unwatched ${follow.username} on Inkbunny')),
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _removing.remove(follow.username));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<InkbunnyFollow>? follows = _follows;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Follows')),
+      drawer: const RouterDrawer(),
+      body: _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () {
+                        setState(() => _error = null);
+                        _load();
+                      },
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : follows == null
+          ? const Center(child: CircularProgressIndicator())
+          : follows.isEmpty
+          ? const Center(child: Text('No watched artists yet'))
+          : ListView.builder(
+              itemCount: follows.length,
+              itemBuilder: (context, index) {
+                final InkbunnyFollow follow = follows[index];
+                return ListTile(
+                  leading: CircleAvatar(
+                    radius: 24,
+                    foregroundImage: follow.avatarUrl == null
+                        ? null
+                        : NetworkImage(follow.avatarUrl!),
+                    child: Text(follow.username.characters.first.toUpperCase()),
+                  ),
+                  title: Text(
+                    follow.username,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  trailing: _removing.contains(follow.username)
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : TextButton(
+                          onPressed: () => _remove(follow),
+                          child: const Text('Remove'),
+                        ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          UserLoadingPage.name(follow.username),
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+/// §336 Tailspace Follows: followed artists on Tailspace
+/// itself (Custom Host, no preset), avatar + big name, tap profile, Remove unwatches.
+class _TailspaceFollowsPage extends StatefulWidget {
+  const _TailspaceFollowsPage();
+
+  @override
+  State<_TailspaceFollowsPage> createState() => _TailspaceFollowsPageState();
+}
+
+class _TailspaceFollowsPageState extends State<_TailspaceFollowsPage> {
+  List<TailspaceFollow>? _follows;
+  String? _error;
+  final Set<String> _removing = {};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_follows == null && _error == null) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final List<TailspaceFollow> follows = await context
+          .read<Client>()
+          .users
+          .tailspaceFollows();
+      if (mounted) setState(() => _follows = follows);
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  Future<void> _remove(TailspaceFollow follow) async {
+    setState(() => _removing.add(follow.username));
+    try {
+      await context.read<Client>().users.setArtistFollow(
+        User(
+          id: 0,
+          name: follow.username,
+          avatarId: null,
+          about: null,
+          stats: null,
+        ),
+        follow: false,
+      );
+      if (!mounted) return;
+      setState(() {
+        _follows?.remove(follow);
+        _removing.remove(follow.username);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unfollowed ${follow.username} on Tailspace')),
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _removing.remove(follow.username));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<TailspaceFollow>? follows = _follows;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Follows')),
+      drawer: const RouterDrawer(),
+      body: _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () {
+                        setState(() => _error = null);
+                        _load();
+                      },
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : follows == null
+          ? const Center(child: CircularProgressIndicator())
+          : follows.isEmpty
+          ? const Center(child: Text('No followed artists yet'))
+          : ListView.builder(
+              itemCount: follows.length,
+              itemBuilder: (context, index) {
+                final TailspaceFollow follow = follows[index];
+                return ListTile(
+                  leading: CircleAvatar(
+                    radius: 24,
+                    foregroundImage: follow.avatarUrl == null
+                        ? null
+                        : NetworkImage(follow.avatarUrl!),
+                    child: Text(follow.username.characters.first.toUpperCase()),
+                  ),
+                  title: Text(
+                    follow.displayName ?? follow.username,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  trailing: _removing.contains(follow.username)
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : TextButton(
+                          onPressed: () => _remove(follow),
+                          child: const Text('Remove'),
+                        ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          UserLoadingPage.name(follow.username),
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+/// §337 BOOTH Follows: followed shops on BOOTH itself, avatar + big name, tap profile, Remove unwatches.
+class _BoothFollowsPage extends StatefulWidget {
+  const _BoothFollowsPage();
+
+  @override
+  State<_BoothFollowsPage> createState() => _BoothFollowsPageState();
+}
+
+class _BoothFollowsPageState extends State<_BoothFollowsPage> {
+  List<BoothFollow>? _follows;
+  String? _error;
+  final Set<String> _removing = {};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_follows == null && _error == null) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final List<BoothFollow> follows = await context
+          .read<Client>()
+          .users
+          .boothFollows();
+      if (mounted) setState(() => _follows = follows);
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  Future<void> _remove(BoothFollow follow) async {
+    setState(() => _removing.add(follow.shop));
+    try {
+      await context.read<Client>().users.setArtistFollow(
+        User(
+          id: 0,
+          name: follow.shop,
+          avatarId: null,
+          about: null,
+          stats: null,
+        ),
+        follow: false,
+      );
+      if (!mounted) return;
+      setState(() {
+        _follows?.remove(follow);
+        _removing.remove(follow.shop);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unfollowed ${follow.shop} on BOOTH')),
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _removing.remove(follow.shop));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<BoothFollow>? follows = _follows;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Follows')),
+      drawer: const RouterDrawer(),
+      body: _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () {
+                        setState(() => _error = null);
+                        _load();
+                      },
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : follows == null
+          ? const Center(child: CircularProgressIndicator())
+          : follows.isEmpty
+          ? const Center(child: Text('No followed artists yet'))
+          : ListView.builder(
+              itemCount: follows.length,
+              itemBuilder: (context, index) {
+                final BoothFollow follow = follows[index];
+                return ListTile(
+                  leading: CircleAvatar(
+                    radius: 24,
+                    foregroundImage: follow.avatarUrl == null
+                        ? null
+                        : NetworkImage(follow.avatarUrl!),
+                    child: Text(follow.shop.characters.first.toUpperCase()),
+                  ),
+                  title: Text(
+                    follow.name ?? follow.shop,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  trailing: _removing.contains(follow.shop)
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : TextButton(
+                          onPressed: () => _remove(follow),
+                          child: const Text('Remove'),
+                        ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => UserLoadingPage.name(follow.shop),
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+/// §338 SoFurry Follows: followed artists on SoFurry
+/// itself, avatar + big name, tap profile, Remove unfollows.
+class _SoFurryFollowsPage extends StatefulWidget {
+  const _SoFurryFollowsPage();
+
+  @override
+  State<_SoFurryFollowsPage> createState() => _SoFurryFollowsPageState();
+}
+
+class _SoFurryFollowsPageState extends State<_SoFurryFollowsPage> {
+  List<SoFurryFollow>? _follows;
+  String? _error;
+  final Set<String> _removing = {};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_follows == null && _error == null) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final List<SoFurryFollow> follows = await context
+          .read<Client>()
+          .users
+          .soFurryFollows();
+      if (mounted) setState(() => _follows = follows);
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  Future<void> _remove(SoFurryFollow follow) async {
+    setState(() => _removing.add(follow.handle));
+    try {
+      await context.read<Client>().users.setArtistFollow(
+        User(
+          id: 0,
+          name: follow.handle,
+          avatarId: null,
+          about: null,
+          stats: null,
+        ),
+        follow: false,
+      );
+      if (!mounted) return;
+      setState(() {
+        _follows?.remove(follow);
+        _removing.remove(follow.handle);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unfollowed ${follow.displayName} on SoFurry')),
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _removing.remove(follow.handle));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<SoFurryFollow>? follows = _follows;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Follows')),
+      drawer: const RouterDrawer(),
+      body: _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () {
+                        setState(() => _error = null);
+                        _load();
+                      },
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : follows == null
+          ? const Center(child: CircularProgressIndicator())
+          : follows.isEmpty
+          ? const Center(child: Text('No followed artists yet'))
+          : ListView.builder(
+              itemCount: follows.length,
+              itemBuilder: (context, index) {
+                final SoFurryFollow follow = follows[index];
+                return ListTile(
+                  leading: CircleAvatar(
+                    radius: 24,
+                    foregroundImage: follow.avatarUrl == null
+                        ? null
+                        : NetworkImage(follow.avatarUrl!),
+                    child: Text(
+                      follow.displayName.characters.first.toUpperCase(),
+                    ),
+                  ),
+                  title: Text(
+                    follow.displayName,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  subtitle: Text(
+                    [
+                      '@${follow.handle}',
+                      if (follow.headline != null &&
+                          follow.headline!.isNotEmpty)
+                        follow.headline!,
+                    ].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: _removing.contains(follow.handle)
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : TextButton(
+                          onPressed: () => _remove(follow),
+                          child: const Text('Remove'),
+                        ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => UserLoadingPage.name(follow.handle),
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+/// §339 WildDream Follows: watched artists on WildDream
+/// itself, avatar + big name, tap profile, Remove unwatches.
+class _WildDreamFollowsPage extends StatefulWidget {
+  const _WildDreamFollowsPage();
+
+  @override
+  State<_WildDreamFollowsPage> createState() => _WildDreamFollowsPageState();
+}
+
+class _WildDreamFollowsPageState extends State<_WildDreamFollowsPage> {
+  List<WildDreamFollow>? _follows;
+  String? _error;
+  final Set<String> _removing = {};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_follows == null && _error == null) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final List<WildDreamFollow> follows = await context
+          .read<Client>()
+          .users
+          .wildDreamFollows();
+      if (mounted) setState(() => _follows = follows);
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  Future<void> _remove(WildDreamFollow follow) async {
+    setState(() => _removing.add(follow.username));
+    try {
+      await context.read<Client>().users.setArtistFollow(
+        User(
+          id: follow.id,
+          name: follow.username,
+          avatarId: null,
+          about: null,
+          stats: null,
+        ),
+        follow: false,
+      );
+      if (!mounted) return;
+      setState(() {
+        _follows?.remove(follow);
+        _removing.remove(follow.username);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Unfollowed ${follow.displayName} on WildDream'),
+        ),
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _removing.remove(follow.username));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<WildDreamFollow>? follows = _follows;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Follows')),
+      drawer: const RouterDrawer(),
+      body: _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () {
+                        setState(() => _error = null);
+                        _load();
+                      },
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : follows == null
+          ? const Center(child: CircularProgressIndicator())
+          : follows.isEmpty
+          ? const Center(child: Text('No followed artists yet'))
+          : ListView.builder(
+              itemCount: follows.length,
+              itemBuilder: (context, index) {
+                final WildDreamFollow follow = follows[index];
+                return ListTile(
+                  leading: CircleAvatar(
+                    radius: 24,
+                    foregroundImage: follow.avatarUrl == null
+                        ? null
+                        : NetworkImage(follow.avatarUrl!),
+                    child: Text(
+                      follow.displayName.characters.first.toUpperCase(),
+                    ),
+                  ),
+                  title: Text(
+                    follow.displayName,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  subtitle: Text('@${follow.username}'),
+                  trailing: _removing.contains(follow.username)
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : TextButton(
+                          onPressed: () => _remove(follow),
+                          child: const Text('Remove'),
+                        ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          UserLoadingPage.name(follow.username),
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+/// §333 Itaku Follows: Following / Bookmarked artists on
+/// Itaku itself, segmented buttons, avatar + big name.
+class _ItakuFollowsPage extends StatefulWidget {
+  const _ItakuFollowsPage();
+
+  @override
+  State<_ItakuFollowsPage> createState() => _ItakuFollowsPageState();
+}
+
+class _ItakuFollowsPageState extends State<_ItakuFollowsPage> {
+  List<ItakuFollow>? _following;
+  List<ItakuFollow>? _bookmarked;
+  bool _showBookmarked = false;
+  String? _error;
+  final Set<String> _removing = {};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_following == null && _error == null) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final users = context.read<Client>().users;
+      final List<ItakuFollow> following = await users.itakuFollowsList();
+      List<ItakuFollow> bookmarked = const [];
+      try {
+        bookmarked = await users.itakuBookmarkedArtistsList();
+      } on Object {
+        // Bookmarked tab stays empty-honest if folders fail.
+      }
+      if (mounted) {
+        setState(() {
+          _following = following;
+          _bookmarked = bookmarked;
+        });
+      }
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  Future<void> _remove(ItakuFollow follow) async {
+    setState(() => _removing.add(follow.username));
+    try {
+      await context.read<Client>().users.setArtistFollow(
+        User(
+          id: 0,
+          name: follow.username,
+          avatarId: null,
+          about: null,
+          stats: null,
+        ),
+        follow: false,
+      );
+      if (!mounted) return;
+      setState(() {
+        _following?.remove(follow);
+        _removing.remove(follow.username);
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _removing.remove(follow.username));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<ItakuFollow>? rows = _showBookmarked ? _bookmarked : _following;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Follows')),
+      drawer: const RouterDrawer(),
+      body: _error != null
+          ? Center(child: Text(_error!, textAlign: TextAlign.center))
+          : rows == null
+          ? const Center(child: CircularProgressIndicator())
+          : Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: SegmentedButton<bool>(
+                    segments: [
+                      ButtonSegment(
+                        value: false,
+                        label: Text('Following (${_following?.length ?? 0})'),
+                      ),
+                      ButtonSegment(
+                        value: true,
+                        label: Text('Bookmarked (${_bookmarked?.length ?? 0})'),
+                      ),
+                    ],
+                    selected: {_showBookmarked},
+                    onSelectionChanged: (value) =>
+                        setState(() => _showBookmarked = value.first),
+                  ),
+                ),
+                Expanded(
+                  child: rows.isEmpty
+                      ? const Center(child: Text('No artists here yet'))
+                      : ListView.builder(
+                          itemCount: rows.length,
+                          itemBuilder: (context, index) {
+                            final ItakuFollow follow = rows[index];
+                            return ListTile(
+                              leading: CircleAvatar(
+                                radius: 24,
+                                foregroundImage: follow.avatarUrl == null
+                                    ? null
+                                    : NetworkImage(follow.avatarUrl!),
+                                child: Text(
+                                  follow.username.characters.first
+                                      .toUpperCase(),
+                                ),
+                              ),
+                              title: Text(
+                                follow.displayName,
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                              subtitle: Text('@${follow.username}'),
+                              trailing: _showBookmarked
+                                  ? null
+                                  : _removing.contains(follow.username)
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : TextButton(
+                                      onPressed: () => _remove(follow),
+                                      child: const Text('Remove'),
+                                    ),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (context) =>
+                                      UserLoadingPage.name(follow.username),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+/// §331 Pixiv Follows: following list (not followers),
+/// avatar + big name, paginated, tap profile, Remove.
+class _PixivFollowsPage extends StatefulWidget {
+  const _PixivFollowsPage();
+
+  @override
+  State<_PixivFollowsPage> createState() => _PixivFollowsPageState();
+}
+
+class _PixivFollowsPageState extends State<_PixivFollowsPage> {
+  final List<PixivFollow> _users = [];
+  int _total = 0;
+  bool _loading = false;
+  bool _started = false;
+  String? _error;
+  final Set<int> _removing = {};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_started) {
+      _started = true;
+      _loadMore();
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final result = await context.read<Client>().users.pixivFollows(
+        offset: _users.length,
+      );
+      if (!mounted) return;
+      setState(() {
+        _users.addAll(result.users);
+        _total = result.total;
+        _loading = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '$error';
+      });
+    }
+  }
+
+  Future<void> _remove(PixivFollow user) async {
+    setState(() => _removing.add(user.userId));
+    try {
+      await context.read<Client>().users.setArtistFollow(
+        User(
+          id: user.userId,
+          name: user.userName,
+          avatarId: null,
+          about: null,
+          stats: null,
+        ),
+        follow: false,
+      );
+      if (!mounted) return;
+      setState(() {
+        _users.remove(user);
+        _total = _total > 0 ? _total - 1 : 0;
+        _removing.remove(user.userId);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unfollowed ${user.userName} on Pixiv')),
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _removing.remove(user.userId));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Follows')),
+      drawer: const RouterDrawer(),
+      body: _users.isEmpty && _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _users.isEmpty && _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: _loadMore,
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : _users.isEmpty
+          ? const Center(child: Text('No followed artists yet'))
+          : ListView.builder(
+              itemCount: _users.length + 1,
+              itemBuilder: (context, index) {
+                if (index == _users.length) {
+                  if (_users.length >= _total) {
+                    return Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        '${_users.length} of $_total followed artists',
+                        textAlign: TextAlign.center,
+                      ),
+                    );
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: FilledButton(
+                      onPressed: _loading ? null : _loadMore,
+                      child: Text(
+                        _loading
+                            ? 'Loading…'
+                            : 'Load more (${_users.length} of $_total)',
+                      ),
+                    ),
+                  );
+                }
+                final PixivFollow user = _users[index];
+                return ListTile(
+                  leading: CircleAvatar(
+                    radius: 24,
+                    foregroundImage: user.avatarUrl == null
+                        ? null
+                        : NetworkImage(user.avatarUrl!),
+                    child: Text(user.userName.characters.first.toUpperCase()),
+                  ),
+                  title: Text(
+                    user.userName,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  subtitle: user.pixivId == null
+                      ? null
+                      : Text('@${user.pixivId}'),
+                  trailing: _removing.contains(user.userId)
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : TextButton(
+                          onPressed: () => _remove(user),
+                          child: const Text('Remove'),
+                        ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => UserLoadingPage(user.userId),
+                    ),
+                  ),
+                );
+              },
+            ),
     );
   }
 }

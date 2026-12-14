@@ -2,7 +2,7 @@
 ///
 /// Same encrypted generation bundles as WebDAV (§290/§291), stored in
 /// Drive's hidden per-app folder. The only OAuth scope requested is
-/// `drive.appdata`: FluffyHoof cannot see the user's other Drive
+/// `drive.appdata`: FluffyHoofs cannot see the user's other Drive
 /// files. Uploads are always passphrase-encrypted; sessions stay out
 /// unless the user opts in, exactly like WebDAV.
 ///
@@ -19,7 +19,7 @@
 ///   storage in the app yet, same limit as the WebDAV app password)
 ///   and is excluded from every backup bundle.
 ///
-/// §293: the official FluffyHoof Google Cloud client IDs are
+/// §293: the official FluffyHoofs Google Cloud client IDs are
 /// embedded below. Client IDs are public identifiers, not secrets.
 /// Android uses the Web client ID as `serverClientId`; the Android
 /// client ID identifies the registered package/signing certificate
@@ -46,7 +46,7 @@ const String googleDriveAppDataScope =
 const String googleDriveLatestFileName = 'latest.json';
 const int googleDriveRetainedGenerations = webDavRetainedGenerations;
 
-/// Official public client IDs from the FluffyHoof Google Cloud
+/// Official public client IDs from the FluffyHoofs Google Cloud
 /// project (§293). A non-empty value here wins over any ID previously
 /// pasted into Settings > Database, so those ID fields stay hidden.
 const String googleDriveOfficialAndroidClientId =
@@ -254,7 +254,7 @@ Future<GoogleOAuthTokens> exchangeGoogleDesktopCode({
   final GoogleOAuthTokens tokens = GoogleOAuthTokens.fromTokenResponse(json);
   if (tokens.refreshToken == null) {
     throw GoogleDriveSyncException(
-      'Google did not issue a refresh token. Disconnect FluffyHoof '
+      'Google did not issue a refresh token. Disconnect FluffyHoofs '
       'in your Google account permissions and sign in again.',
     );
   }
@@ -345,10 +345,10 @@ Future<GoogleOAuthTokens> signInGoogleDesktop({
       ..headers.contentType = ContentType.html
       ..write(
         ok
-            ? '<h1>FluffyHoof is connected to Google.</h1> '
+            ? '<h1>FluffyHoofs is connected to Google.</h1> '
                   '<p>You can close this tab and return to the app.</p>'
             : '<h1>Google sign-in did not finish.</h1> '
-                  '<p>Return to FluffyHoof and try again.</p>',
+                  '<p>Return to FluffyHoofs and try again.</p>',
       );
     await request.response.close();
     if (error != null) {

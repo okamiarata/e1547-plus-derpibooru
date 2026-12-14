@@ -296,15 +296,26 @@ Future<String?> showFanboxSearch(
   List<FanboxCreator> following = const [];
   List<FanboxCreator> recommended = const [];
   final Set<String> followedIds = {};
+  final Set<String> unfollowedIds = {};
   bool discoveryStarted = false;
   final String? picked = await showDialog<String>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
       builder: (dialogContext, setDialogState) {
-        Future<void> follow(FanboxCreator c) async {
+        Future<void> toggleFollow(FanboxCreator c, bool followed) async {
           try {
-            await followFanboxCreator(c, headers: headers);
-            followedIds.add(c.creatorId);
+            await setFanboxCreatorFollow(
+              c,
+              follow: !followed,
+              headers: headers,
+            );
+            if (followed) {
+              followedIds.remove(c.creatorId);
+              unfollowedIds.add(c.creatorId);
+            } else {
+              followedIds.add(c.creatorId);
+              unfollowedIds.remove(c.creatorId);
+            }
             if (dialogContext.mounted) setDialogState(() {});
           } on Object catch (e) {
             error = '$e';
@@ -315,7 +326,8 @@ Future<String?> showFanboxSearch(
 
         Widget creatorTile(FanboxCreator c) {
           final bool followed =
-              c.isFollowed || followedIds.contains(c.creatorId);
+              !unfollowedIds.contains(c.creatorId) &&
+              (c.isFollowed || followedIds.contains(c.creatorId));
           return ListTile(
             leading: c.iconUrl == null
                 ? const Icon(Icons.person)
@@ -324,15 +336,10 @@ Future<String?> showFanboxSearch(
             subtitle: Text(
               '@${c.creatorId}${c.hasAdultContent ? ' · NSFW' : ''}',
             ),
-            trailing: followed
-                ? const Chip(
-                    avatar: Icon(Icons.check, size: 16),
-                    label: Text('Following'),
-                  )
-                : FilledButton.tonal(
-                    onPressed: () => follow(c),
-                    child: const Text('Follow'),
-                  ),
+            trailing: FilledButton.tonal(
+              onPressed: () => toggleFollow(c, followed),
+              child: Text(followed ? 'Following' : 'Follow'),
+            ),
             // A user opens their full profile (Posts/Plan/Shop,
             // Okami 2026-12-11); its + subscribes and closes both.
             onTap: () {
@@ -481,7 +488,7 @@ Future<String?> showFanboxSearch(
 /// search bar on top and four sections in this exact order —
 /// New (the followed home's newest posts, the default tab so
 /// the feed loads first instead of sitting on Loading
-/// follows), Recommended users, Subscribed (local FluffyHoof
+/// follows), Recommended users, Subscribed (local FluffyHoofs
 /// subscriptions, their own section — never mixed into
 /// Follows, phone 2026-12-12) and Follows (real account
 /// follows, with Manage follows). Wide layouts show the
@@ -497,7 +504,7 @@ class FanboxHomeBody extends StatefulWidget {
   });
   final Future<void> Function(String url, String title)? onSubscribe;
 
-  /// Creators subscribed locally in FluffyHoof (the normal
+  /// Creators subscribed locally in FluffyHoofs (the normal
   /// Feeds subscriptions): they get their own Subscribed
   /// section here, never mixed into the account Follows
   /// (phone 2026-12-12).
@@ -530,6 +537,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
   bool _searching = false;
   int _searchGeneration = 0;
   final Set<String> _followedIds = {};
+  final Set<String> _unfollowedIds = {};
   final Set<String> _subscribedIds = {};
 
   @override
@@ -599,6 +607,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       followsLoaded = true;
       try {
         _following = await fetchFanboxFollowing(headers: headers);
+        _unfollowedIds.clear();
         _followedIds
           ..clear()
           ..addAll(_following.map((c) => c.creatorId));
@@ -712,15 +721,25 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
     if (mounted) setState(() => _searching = false);
   }
 
-  Future<void> _follow(FanboxCreator c) async {
+  Future<void> _toggleFollow(FanboxCreator c, bool followed) async {
     try {
-      await followFanboxCreator(
+      await setFanboxCreatorFollow(
         c,
+        follow: !followed,
         headers: await fanboxSessionHeaders(context),
       );
-      _followedIds.add(c.creatorId);
-      if (!_following.any((f) => f.creatorId == c.creatorId)) {
-        _following = [c, ..._following];
+      if (followed) {
+        _followedIds.remove(c.creatorId);
+        _unfollowedIds.add(c.creatorId);
+        _following = _following
+            .where((f) => f.creatorId != c.creatorId)
+            .toList();
+      } else {
+        _followedIds.add(c.creatorId);
+        _unfollowedIds.remove(c.creatorId);
+        if (!_following.any((f) => f.creatorId == c.creatorId)) {
+          _following = [c, ..._following];
+        }
       }
       if (mounted) setState(() {});
     } on Object catch (e) {
@@ -755,15 +774,12 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
   );
 
   Widget _creatorTile(FanboxCreator c, {bool localSubscription = false}) {
-    final bool followed =
-        localSubscription ||
-        _subscribedIds.contains(c.creatorId) ||
-        c.isFollowed ||
-        _followedIds.contains(c.creatorId);
+    final bool realFollowed =
+        !_unfollowedIds.contains(c.creatorId) &&
+        (c.isFollowed || _followedIds.contains(c.creatorId));
     final bool subscribed =
         localSubscription ||
-        (_subscribedIds.contains(c.creatorId) &&
-            !_followedIds.contains(c.creatorId));
+        (_subscribedIds.contains(c.creatorId) && !realFollowed);
     return ListTile(
       leading: c.iconUrl == null
           ? const Icon(Icons.person)
@@ -778,14 +794,14 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
             ),
       title: Text(c.name),
       subtitle: Text('@${c.creatorId}${c.hasAdultContent ? ' · NSFW' : ''}'),
-      trailing: followed
-          ? Chip(
-              avatar: const Icon(Icons.check, size: 16),
-              label: Text(subscribed ? 'Subscribed' : 'Following'),
+      trailing: subscribed
+          ? const Chip(
+              avatar: Icon(Icons.check, size: 16),
+              label: Text('Subscribed'),
             )
           : FilledButton.tonal(
-              onPressed: () => _follow(c),
-              child: const Text('Follow'),
+              onPressed: () => _toggleFollow(c, realFollowed),
+              child: Text(realFollowed ? 'Following' : 'Follow'),
             ),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(
@@ -844,73 +860,80 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       );
 
   /// Manage follows: the followed users in one list, each
-  /// opening their full profile. No unfollow route was
-  /// captured in the HARs, so none is invented here.
+  /// opening their full profile, with Remove unfollowing
+  /// for real (§340 `follow.delete`).
   Future<void> _showManageFollows() async {
     if (_following.isEmpty && !_loading) await refresh();
     if (!mounted) return;
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Manage follows'),
-        content: SizedBox(
-          width: 480,
-          child: _followingError != null && _following.isEmpty
-              ? Text(_followingError!)
-              : _following.isEmpty
-              ? const Text(
-                  'No followed creators yet. Search above or '
-                  'follow someone from Recommended users.',
-                )
-              : ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final FanboxCreator c in _following)
-                      ListTile(
-                        leading: c.iconUrl == null
-                            ? const Icon(Icons.person)
-                            : ClipOval(
-                                child: Image.network(
-                                  c.iconUrl!,
-                                  width: 40,
-                                  height: 40,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, _, _) =>
-                                      const Icon(Icons.person),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Manage follows'),
+          content: SizedBox(
+            width: 480,
+            child: _followingError != null && _following.isEmpty
+                ? Text(_followingError!)
+                : _following.isEmpty
+                ? const Text(
+                    'No followed creators yet. Search above or '
+                    'follow someone from Recommended users.',
+                  )
+                : ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final FanboxCreator c in _following)
+                        ListTile(
+                          leading: c.iconUrl == null
+                              ? const Icon(Icons.person)
+                              : ClipOval(
+                                  child: Image.network(
+                                    c.iconUrl!,
+                                    width: 40,
+                                    height: 40,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) =>
+                                        const Icon(Icons.person),
+                                  ),
                                 ),
-                              ),
-                        title: Text(c.name),
-                        subtitle: Text(
-                          '@${c.creatorId}'
-                          '${c.hasAdultContent ? ' · NSFW' : ''}',
+                          title: Text(c.name),
+                          subtitle: Text(
+                            '@${c.creatorId}'
+                            '${c.hasAdultContent ? ' · NSFW' : ''}',
+                          ),
+                          trailing: TextButton(
+                            onPressed: () async {
+                              await _toggleFollow(c, true);
+                              if (dialogContext.mounted) {
+                                setDialogState(() {});
+                              }
+                            },
+                            child: const Text('Remove'),
+                          ),
+                          onTap: () {
+                            Navigator.of(dialogContext).pop();
+                            _openCreator(c);
+                          },
                         ),
-                        trailing: const Chip(
-                          avatar: Icon(Icons.check, size: 16),
-                          label: Text('Following'),
-                        ),
-                        onTap: () {
-                          Navigator.of(dialogContext).pop();
-                          _openCreator(c);
-                        },
-                      ),
-                  ],
-                ),
-        ),
-        actions: [
-          if (_followingError != null && _following.isEmpty)
-            FilledButton.icon(
-              onPressed: () async {
-                Navigator.of(dialogContext).pop();
-                await _reconnect();
-              },
-              icon: const Icon(Icons.add),
-              label: const Text('Reconnect FANBOX session'),
-            ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Close'),
+                    ],
+                  ),
           ),
-        ],
+          actions: [
+            if (_followingError != null && _following.isEmpty)
+              FilledButton.icon(
+                onPressed: () async {
+                  Navigator.of(dialogContext).pop();
+                  await _reconnect();
+                },
+                icon: const Icon(Icons.add),
+                label: const Text('Reconnect FANBOX session'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1267,9 +1290,9 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
 /// route with a generic "connect the session" notice after
 /// Okami already connected FANBOX via Edit Pixiv → FANBOX.
 /// Following state is widget state (not recreated per build)
-/// and flips only after FANBOX answers. Unfollow has no
-/// verified endpoint: when already following, the button
-/// opens FANBOX, with an honest tooltip. A real session
+/// and flips only after FANBOX answers. §340 HAR verified
+/// `follow.delete`, so Following tap unfollows for real.
+/// A real session
 /// failure offers Sign in straight into the FANBOX capture
 /// via [showFanboxWriteError].
 class FanboxProfileFollowButton extends StatefulWidget {
@@ -1277,13 +1300,15 @@ class FanboxProfileFollowButton extends StatefulWidget {
     super.key,
     required this.creator,
     this.onFollow,
+    this.onUnfollow,
   });
 
   final FanboxCreator creator;
 
-  /// Test seam; production follows through
-  /// [followFanboxCreator] with the session headers.
+  /// Test seams; production writes through
+  /// [setFanboxCreatorFollow] with the session headers.
   final Future<void> Function(FanboxCreator creator)? onFollow;
+  final Future<void> Function(FanboxCreator creator)? onUnfollow;
 
   @override
   State<FanboxProfileFollowButton> createState() =>
@@ -1299,24 +1324,27 @@ class _FanboxProfileFollowButtonState extends State<FanboxProfileFollowButton> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.creator.creatorId != widget.creator.creatorId) {
       _followed = widget.creator.isFollowed;
-    } else if (widget.creator.isFollowed) {
-      _followed = true;
     }
   }
 
-  Future<void> _follow() async {
+  Future<void> _toggle() async {
     if (_busy) return;
+    final bool follow = !_followed;
     setState(() => _busy = true);
     try {
-      if (widget.onFollow != null) {
-        await widget.onFollow!(widget.creator);
+      final Future<void> Function(FanboxCreator)? seam = follow
+          ? widget.onFollow
+          : widget.onUnfollow;
+      if (seam != null) {
+        await seam(widget.creator);
       } else {
-        await followFanboxCreator(
+        await setFanboxCreatorFollow(
           widget.creator,
+          follow: follow,
           headers: await fanboxSessionHeaders(context),
         );
       }
-      if (mounted) setState(() => _followed = true);
+      if (mounted) setState(() => _followed = follow);
     } on Object catch (e) {
       if (mounted) showFanboxWriteError(context, e);
     } finally {
@@ -1329,13 +1357,9 @@ class _FanboxProfileFollowButtonState extends State<FanboxProfileFollowButton> {
     return IconButton(
       icon: Icon(_followed ? Icons.how_to_reg : Icons.person_add),
       tooltip: _followed
-          ? 'Following on FANBOX — open FANBOX to unfollow'
+          ? 'Following on FANBOX — tap to unfollow'
           : 'Follow on FANBOX',
-      onPressed: _busy
-          ? null
-          : _followed
-          ? () => launch(fanboxCreatorUrl(widget.creator.creatorId))
-          : _follow,
+      onPressed: _busy ? null : _toggle,
     );
   }
 }
@@ -4409,9 +4433,21 @@ class _FeedItemActionsState extends State<FeedItemActions>
             favorite ? Icons.favorite : Icons.favorite_border,
             color: favorite ? Colors.pinkAccent : null,
           ),
-          tooltip: favorite ? 'Remove from favorites' : 'Add to favorites',
+          tooltip: favorite && fanboxPostIdFromLink(widget.item.link) != null
+              ? fanboxLikeOneWayMessage
+              : favorite
+              ? 'Remove from favorites'
+              : 'Add to favorites',
           onPressed: () async {
             final String? fanboxPostId = fanboxPostIdFromLink(widget.item.link);
+            if (fanboxPostId != null && favorite) {
+              // §342 FANBOX like is one-way: never attempt
+              // an unlike, say so honestly instead.
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text(fanboxLikeOneWayMessage)),
+              );
+              return;
+            }
             if (fanboxPostId != null && !favorite) {
               // Existing heart = FANBOX like too (post.likePost).
               try {
@@ -5046,7 +5082,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
       setState(
         () => _error =
             '$watchUnsupported has no official-API equivalent, '
-            'so FluffyHoof cannot subscribe to it yet.',
+            'so FluffyHoofs cannot subscribe to it yet.',
       );
       return;
     }

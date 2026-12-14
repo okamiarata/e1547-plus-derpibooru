@@ -9,14 +9,19 @@ import 'package:e1547/studio/data/tag_sync.dart';
 import 'package:e1547/studio/widget/references.dart';
 import 'package:flutter/material.dart';
 
-/// §323: Bookmarks are posts saved locally in FluffyHoof — the
+/// §323: Bookmarks are posts saved locally in FluffyHoofs — the
 /// local alternative to the source's like. Not Subscriptions
 /// (local tags/pools/artists) and not Follow/like synced with
 /// the source. Old tag bookmarks (FollowType.bookmark) are
 /// kept at the bottom with a move-to-Subscriptions action;
 /// they are never converted into fake posts.
 class FollowsBookmarkPage extends StatefulWidget {
-  const FollowsBookmarkPage({super.key});
+  const FollowsBookmarkPage({super.key, this.embeddedAllSources = false});
+
+  /// §327: embedded in Feeds Gallery Favourites & Bookmarks —
+  /// body only (no scaffold/FAB/legacy tags), always every
+  /// Gallery source, reusing this same store/grid/search.
+  final bool embeddedAllSources;
 
   @override
   State<FollowsBookmarkPage> createState() => _FollowsBookmarkPageState();
@@ -25,7 +30,7 @@ class FollowsBookmarkPage extends StatefulWidget {
 class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
   final TextEditingController _search = TextEditingController();
   LocalBookmarkSort _sort = LocalBookmarkSort.newest;
-  bool _allSources = false;
+  late bool _allSources = widget.embeddedAllSources;
 
   @override
   void initState() {
@@ -112,6 +117,131 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
   Widget build(BuildContext context) {
     final Client client = context.watch<Client>();
     final String activeHost = client.identity.host;
+    final Widget body = ValueListenableBuilder<int>(
+      valueListenable: LocalPostBookmarks.instance.version,
+      builder: (context, _, _) => ValueListenableBuilder<bool>(
+        valueListenable: context.watch<Settings>().hideNsfwPublished,
+        builder: (context, nsfwHidden, _) {
+          final List<LocalPostBookmark> records = LocalPostBookmarks.instance
+              .records(
+                host: _allSources ? null : activeHost,
+                nsfwHidden: nsfwHidden,
+                query: _search.text,
+                sort: _sort,
+              );
+          return TileLayout(
+            child: CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Posts saved locally in FluffyHoofs — '
+                          'the local alternative to liking on '
+                          'the source.',
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _search,
+                          decoration: const InputDecoration(
+                            prefixIcon: Icon(Icons.search),
+                            hintText: 'Search title, artist, tag or source',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (!widget.embeddedAllSources)
+                              SegmentedButton<bool>(
+                                segments: const [
+                                  ButtonSegment(
+                                    value: false,
+                                    label: Text('This source'),
+                                  ),
+                                  ButtonSegment(
+                                    value: true,
+                                    label: Text('All sources'),
+                                  ),
+                                ],
+                                selected: {_allSources},
+                                onSelectionChanged: (selection) => setState(
+                                  () => _allSources = selection.first,
+                                ),
+                              ),
+                            SegmentedButton<LocalBookmarkSort>(
+                              segments: const [
+                                ButtonSegment(
+                                  value: LocalBookmarkSort.newest,
+                                  label: Text('Newest'),
+                                ),
+                                ButtonSegment(
+                                  value: LocalBookmarkSort.oldest,
+                                  label: Text('Oldest'),
+                                ),
+                                ButtonSegment(
+                                  value: LocalBookmarkSort.artist,
+                                  label: Text('Artist'),
+                                ),
+                              ],
+                              selected: {_sort},
+                              onSelectionChanged: (selection) =>
+                                  setState(() => _sort = selection.first),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (records.isEmpty)
+                  const SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'No bookmarks\n\n'
+                          'Tap the bookmark icon on any post to '
+                          'save it here locally.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.all(8),
+                    sliver: Builder(
+                      builder: (context) => SliverGrid.builder(
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: TileLayout.of(context).crossAxisCount,
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                          childAspectRatio: 0.72,
+                        ),
+                        itemCount: records.length,
+                        itemBuilder: (context, index) =>
+                            _BookmarkTile(record: records[index]),
+                      ),
+                    ),
+                  ),
+                if (!widget.embeddedAllSources)
+                  const SliverToBoxAdapter(child: _LegacyTagBookmarks()),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (widget.embeddedAllSources) return body;
     return RouterDrawerEntry<FollowsBookmarkPage>(
       child: AdaptiveScaffold(
         appBar: const DefaultAppBar(title: Text('Bookmarks')),
@@ -121,132 +251,7 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
           onPressed: _addByUrl,
           child: const Icon(Icons.add),
         ),
-        body: ValueListenableBuilder<int>(
-          valueListenable: LocalPostBookmarks.instance.version,
-          builder: (context, _, _) => ValueListenableBuilder<bool>(
-            valueListenable: context.watch<Settings>().hideNsfwPublished,
-            builder: (context, nsfwHidden, _) {
-              final List<LocalPostBookmark> records = LocalPostBookmarks
-                  .instance
-                  .records(
-                    host: _allSources ? null : activeHost,
-                    nsfwHidden: nsfwHidden,
-                    query: _search.text,
-                    sort: _sort,
-                  );
-              return TileLayout(
-                child: CustomScrollView(
-                  slivers: [
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Posts saved locally in FluffyHoof — '
-                              'the local alternative to liking on '
-                              'the source.',
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              controller: _search,
-                              decoration: const InputDecoration(
-                                prefixIcon: Icon(Icons.search),
-                                hintText: 'Search title, artist, tag or source',
-                                border: OutlineInputBorder(),
-                              ),
-                              onChanged: (_) => setState(() {}),
-                            ),
-                            const SizedBox(height: 12),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                SegmentedButton<bool>(
-                                  segments: const [
-                                    ButtonSegment(
-                                      value: false,
-                                      label: Text('This source'),
-                                    ),
-                                    ButtonSegment(
-                                      value: true,
-                                      label: Text('All sources'),
-                                    ),
-                                  ],
-                                  selected: {_allSources},
-                                  onSelectionChanged: (selection) => setState(
-                                    () => _allSources = selection.first,
-                                  ),
-                                ),
-                                SegmentedButton<LocalBookmarkSort>(
-                                  segments: const [
-                                    ButtonSegment(
-                                      value: LocalBookmarkSort.newest,
-                                      label: Text('Newest'),
-                                    ),
-                                    ButtonSegment(
-                                      value: LocalBookmarkSort.oldest,
-                                      label: Text('Oldest'),
-                                    ),
-                                    ButtonSegment(
-                                      value: LocalBookmarkSort.artist,
-                                      label: Text('Artist'),
-                                    ),
-                                  ],
-                                  selected: {_sort},
-                                  onSelectionChanged: (selection) =>
-                                      setState(() => _sort = selection.first),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (records.isEmpty)
-                      const SliverFillRemaining(
-                        hasScrollBody: false,
-                        child: Center(
-                          child: Padding(
-                            padding: EdgeInsets.all(24),
-                            child: Text(
-                              'No bookmarks\n\n'
-                              'Tap the bookmark icon on any post to '
-                              'save it here locally.',
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        ),
-                      )
-                    else
-                      SliverPadding(
-                        padding: const EdgeInsets.all(8),
-                        sliver: Builder(
-                          builder: (context) => SliverGrid.builder(
-                            gridDelegate:
-                                SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: TileLayout.of(
-                                    context,
-                                  ).crossAxisCount,
-                                  mainAxisSpacing: 8,
-                                  crossAxisSpacing: 8,
-                                  childAspectRatio: 0.72,
-                                ),
-                            itemCount: records.length,
-                            itemBuilder: (context, index) =>
-                                _BookmarkTile(record: records[index]),
-                          ),
-                        ),
-                      ),
-                    const SliverToBoxAdapter(child: _LegacyTagBookmarks()),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
+        body: body,
       ),
     );
   }

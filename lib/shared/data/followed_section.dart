@@ -6,6 +6,7 @@ import 'package:e1547/shared/data/inkbunny.dart';
 import 'package:e1547/shared/data/itaku.dart';
 import 'package:e1547/shared/data/pixiv.dart';
 import 'package:e1547/shared/data/sofurry.dart';
+import 'package:e1547/shared/data/tailspace.dart';
 import 'package:e1547/shared/data/weasyl.dart';
 import 'package:e1547/shared/data/wilddream.dart';
 
@@ -81,37 +82,59 @@ FollowedSection followedSectionForHost(String host) {
   // Follow/watch exists on the original site; app listing
   // still needs a sanitized HAR per source.
   if (isSoFurryHost(host)) {
+    // §338 HAR: /feed.data?tab=submissions is Post Updates.
     return const FollowedSection(
-      FollowedSectionKind.pendingHar,
+      FollowedSectionKind.listing,
       sourceName: 'SoFurry',
+      tags: 'sofurry:feed',
     );
   }
   if (isWildDreamHost(host)) {
+    // §339 HAR: /art/index/activity is Post Updates from
+    // watched artists.
     return const FollowedSection(
-      FollowedSectionKind.pendingHar,
+      FollowedSectionKind.listing,
       sourceName: 'WildDream',
+      tags: 'wilddream:activity',
     );
   }
   if (isWeasylHost(host)) {
+    // §341: Weasyl has no updates feed; Post Updates
+    // aggregates each followed artist's gallery (§341).
     return const FollowedSection(
-      FollowedSectionKind.pendingHar,
+      FollowedSectionKind.listing,
       sourceName: 'Weasyl',
+      tags: 'weasyl:followed',
     );
   }
   if (isInkbunnyHost(host)) {
+    // §335 HAR: unread submissions from watched artists on
+    // the signed API session.
     return const FollowedSection(
-      FollowedSectionKind.pendingHar,
+      FollowedSectionKind.listing,
       sourceName: 'Inkbunny',
+      tags: 'inkbunny:unread',
     );
   }
   if (isItakuHost(host)) {
+    // §333 HAR: by_following=true on galleries/posts.
     return const FollowedSection(
-      FollowedSectionKind.pendingHar,
+      FollowedSectionKind.listing,
       sourceName: 'Itaku',
+      tags: 'itaku:by-following',
+    );
+  }
+  if (isTailspaceHost(host)) {
+    // §336 HAR: personal feed grid (browse-feed) is Post
+    // Updates; Tailspace stays a Custom Host, no preset.
+    return const FollowedSection(
+      FollowedSectionKind.listing,
+      sourceName: 'Tailspace',
+      tags: 'tailspace:feed',
     );
   }
   // FANBOX follows live in its Feeds section (Follows/New),
-  // Tailspace/Custom Hosts have no verified artist follow,
+  // other Custom Hosts have no verified artist follow,
   // and tag boards have no artist profiles to follow.
   return const FollowedSection(FollowedSectionKind.none);
 }

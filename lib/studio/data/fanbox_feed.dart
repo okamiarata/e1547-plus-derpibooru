@@ -1099,7 +1099,14 @@ Future<void> _fanboxPost(
   }
 }
 
+/// §342 FANBOX likes are one-way (Okami 2026-12-14):
+/// FANBOX lets you like a post but not remove the like,
+/// so no unlike route exists or is invented.
+const String fanboxLikeOneWayMessage =
+    "Liked on FANBOX — FANBOX doesn't allow removing likes";
+
 /// Likes one FANBOX post (`post.likePost`, HAR 2026-12-11).
+/// One-way (§342): there is no unlike.
 Future<void> likeFanboxPost(
   String postId, {
   Dio? dio,
@@ -1114,32 +1121,47 @@ Future<void> likeFanboxPost(
   ),
 );
 
-/// Follows one FANBOX creator for real (`follow.create`
-/// with `creatorUserId`, HAR fanbox_follow-recommended /
-/// fanbox_user_post; Okami 2026-12-11: search and follow
-/// more, not just subscribe locally). No unfollow route was
-/// captured, so none is invented.
-Future<void> followFanboxCreator(
+/// Follow/unfollow one FANBOX creator for real
+/// (`follow.create` / `follow.delete` with
+/// `creatorUserId`; follow HAR fanbox_follow-recommended,
+/// unfollow §340 HAR 2026-12-14 fanbox-follow-unfollow,
+/// both answering 200). Post likes stay one-way (§342).
+Future<void> setFanboxCreatorFollow(
   FanboxCreator creator, {
+  required bool follow,
   Dio? dio,
   Map<String, String>? headers,
 }) {
   if (creator.userId.isEmpty) {
     throw FanboxException(
       'FANBOX served no user id for @${creator.creatorId}, '
-      'so they cannot be followed from here.',
+      'so they cannot be ${follow ? 'followed' : 'unfollowed'} '
+      'from here.',
     );
   }
   return _fanboxGate(
     () => _fanboxPost(
-      '/follow.create',
+      follow ? '/follow.create' : '/follow.delete',
       {'creatorUserId': creator.userId},
       dio: dio,
       headers: headers,
-      action: 'follow creators',
+      action: follow ? 'follow creators' : 'unfollow creators',
     ),
   );
 }
+
+Future<void> followFanboxCreator(
+  FanboxCreator creator, {
+  Dio? dio,
+  Map<String, String>? headers,
+}) => setFanboxCreatorFollow(creator, follow: true, dio: dio, headers: headers);
+
+Future<void> unfollowFanboxCreator(
+  FanboxCreator creator, {
+  Dio? dio,
+  Map<String, String>? headers,
+}) =>
+    setFanboxCreatorFollow(creator, follow: false, dio: dio, headers: headers);
 
 /// General FANBOX post search (Okami 2026-12-11: posts can be
 /// searched in general, even from creators not followed):

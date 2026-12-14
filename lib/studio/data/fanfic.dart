@@ -3295,7 +3295,7 @@ class FanficClient {
       if (sawLocked) {
         throw const FanficException(
           'That Archive of Our Own work is locked to '
-          'registered users. FluffyHoof reads AO3 as guest '
+          'registered users. FluffyHoofs reads AO3 as guest '
           'only, so it cannot import it.',
         );
       }

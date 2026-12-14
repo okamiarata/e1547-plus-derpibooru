@@ -246,15 +246,36 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
         // Own API key (§256), optional: guest keeps public
         // reads; empty/omitted field keeps the stored key,
         // Guest (username null) clears it (logout).
+        // §343: saving the account must not erase the §335
+        // website session cookie; only explicit Guest
+        // sign-out clears it.
         headers.remove(HttpHeaders.authorizationHeader);
-        headers.remove(HttpHeaders.cookieHeader);
         if (username == null) {
+          headers.remove(HttpHeaders.cookieHeader);
           headers.remove(inkbunnyApiKeyHeader);
         } else {
           username = username.trim().replaceFirst('@', '');
           if (apikey != null &&
               apikey.trim().isNotEmpty &&
               apikey != OmittedPasswordTextInputFormatter.passwordOmitted) {
+            // §343: Inkbunny itself validates the key at
+            // save (api_login.php); a refused key is an
+            // honest error, never silently stored.
+            try {
+              await InkbunnySession(
+                Dio(
+                  BaseOptions(
+                    connectTimeout: const Duration(seconds: 30),
+                    sendTimeout: const Duration(seconds: 30),
+                    receiveTimeout: const Duration(seconds: 30),
+                  ),
+                ),
+                username: username,
+                apiKey: apikey.trim(),
+              ).ownUserId();
+            } on InkbunnyException catch (e) {
+              throw StateError(e.message);
+            }
             headers[inkbunnyApiKeyHeader] = apikey.trim();
           }
         }
@@ -262,9 +283,11 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
         // Own API key (§240), optional: guest keeps public
         // reads; empty/omitted field keeps the stored key,
         // Guest (username null) clears it (logout).
+        // §343: preserve the §330 website session cookie
+        // on save, like Inkbunny above.
         headers.remove(HttpHeaders.authorizationHeader);
-        headers.remove(HttpHeaders.cookieHeader);
         if (username == null) {
+          headers.remove(HttpHeaders.cookieHeader);
           headers.remove(weasylApiKeyHeader);
         } else {
           username = username.trim().replaceFirst('@', '');

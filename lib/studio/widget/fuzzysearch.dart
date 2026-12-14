@@ -58,7 +58,7 @@ class _FuzzySearchPageState extends State<FuzzySearchPage> {
       setState(
         () => _error =
             'FuzzySearch needs your own API key: its API has no '
-            'guest search and FluffyHoof ships without a key. '
+            'guest search and FluffyHoofs ships without a key. '
             'Paste your key above — it stays on this device.',
       );
       return null;

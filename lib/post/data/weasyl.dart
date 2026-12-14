@@ -331,3 +331,186 @@ Future<WeasylSearchPage> weasylWebSearch(
   }
   return (posts: posts, nextId: parsed.nextId);
 }
+
+/// §330 the Follow form a Weasyl profile page itself offers
+/// (HAR 2026-12-14): `POST /followuser` with `userid` +
+/// `action` = `follow` (button "Follow") or `unfollow`
+/// (button "Following"). Scraped, never constructed.
+({int userId, bool following})? weasylFollowForm(String html) {
+  final RegExpMatch? form = RegExp(
+    r'<form[^>]+action="/followuser"[^>]*>(.*?)</form>',
+    dotAll: true,
+  ).firstMatch(html);
+  if (form == null) return null;
+  final String body = form.group(1)!;
+  String? input(String name) => RegExp(
+    '<input[^>]+name="$name"[^>]*value="([^"]*)"',
+  ).firstMatch(body)?.group(1);
+  final int? userId = int.tryParse(input('userid') ?? '');
+  final String? action = input('action');
+  if (userId == null || (action != 'follow' && action != 'unfollow')) {
+    return null;
+  }
+  return (userId: userId, following: action == 'unfollow');
+}
+
+/// §330 one artist on a Weasyl following list
+/// (`/following/<user>`, linked from the profile in HAR
+/// 2026-12-14; page structure parsed generically from user
+/// links + avatars, honest empty/error if it differs).
+class WeasylFollow {
+  const WeasylFollow({required this.username, this.avatarUrl});
+  final String username;
+  final String? avatarUrl;
+}
+
+List<WeasylFollow> weasylFollowingHtml(String html, {String? exclude}) {
+  final List<WeasylFollow> follows = [];
+  final Set<String> seen = {};
+  for (final RegExpMatch match in RegExp(
+    r'<a[^>]+href="/~([^/"]+)"[^>]*>(.*?)</a>',
+    dotAll: true,
+  ).allMatches(html)) {
+    final String username = Uri.decodeComponent(match.group(1)!);
+    if (username.isEmpty ||
+        username == exclude ||
+        !seen.add(username.toLowerCase())) {
+      continue;
+    }
+    final String inner = match.group(2)!;
+    final String? avatar = RegExp(
+      r'<img[^>]+src="([^"]+)"',
+    ).firstMatch(inner)?.group(1);
+    follows.add(
+      WeasylFollow(
+        username: username,
+        avatarUrl: avatar == null
+            ? null
+            : avatar.startsWith('http')
+            ? avatar
+            : '$weasylBaseUrl$avatar',
+      ),
+    );
+  }
+  return follows;
+}
+
+/// §330 favorites page ids (`/favorites/<user>`, HAR
+/// 2026-12-14): submission ids from the thumbnail grid,
+/// enriched through the API by the caller like web search.
+List<int> weasylFavoritesHtml(String html) => weasylSearchHtml(html).ids;
+
+/// §341 Weasyl has no followed-artists updates feed
+/// (Okami 2026-12-14), so Post Updates aggregates the
+/// recent gallery of every artist in Follows directly.
+/// Bounded concurrency, per-artist nextid cursors cached
+/// for the walk, merge deduped by id and sorted newest
+/// first; load-more only re-asks artists whose oldest
+/// fetched post can still reach the current page, so
+/// scrolling neither duplicates nor saturates Weasyl.
+/// A failing artist is recorded in failures and skipped
+/// (partial results still paint); only when nothing at
+/// all could load does page() throw honestly.
+typedef WeasylGalleryFetcher =
+    Future<WeasylGalleryPage> Function(String username, int? nextId);
+
+class WeasylFollowedAggregator {
+  WeasylFollowedAggregator({
+    required this.follows,
+    required this.fetchGallery,
+    required this.visible,
+    this.concurrency = 4,
+  });
+
+  final List<String> follows;
+  final WeasylGalleryFetcher fetchGallery;
+  final bool Function(Post post) visible;
+  final int concurrency;
+
+  final List<Post> _buffer = [];
+  final Set<int> _seen = {};
+  final Map<String, int?> _nextId = {};
+  final Set<String> _exhausted = {};
+  final Map<String, DateTime> _oldestFetched = {};
+  final Set<String> failures = {};
+
+  void _sortBuffer() {
+    _buffer.sort((a, b) {
+      final int byDate = b.createdAt.compareTo(a.createdAt);
+      return byDate != 0 ? byDate : b.id.compareTo(a.id);
+    });
+  }
+
+  Future<void> _fetchRound(List<String> artists) async {
+    for (int start = 0; start < artists.length; start += concurrency) {
+      final List<String> chunk = artists.skip(start).take(concurrency).toList();
+      await Future.wait([
+        for (final String artist in chunk)
+          () async {
+            try {
+              final WeasylGalleryPage result = await fetchGallery(
+                artist,
+                _nextId[artist],
+              );
+              final int? previousNext = _nextId[artist];
+              _nextId[artist] = result.nextId;
+              if (result.nextId == null ||
+                  result.posts.isEmpty ||
+                  (previousNext != null &&
+                      result.nextId == previousNext &&
+                      result.posts.every((post) => _seen.contains(post.id)))) {
+                _exhausted.add(artist);
+              }
+              for (final Post post in result.posts) {
+                final DateTime? oldest = _oldestFetched[artist];
+                if (oldest == null || post.createdAt.isBefore(oldest)) {
+                  _oldestFetched[artist] = post.createdAt;
+                }
+                if (visible(post) && _seen.add(post.id)) {
+                  _buffer.add(post);
+                }
+              }
+            } on Object {
+              failures.add(artist);
+              _exhausted.add(artist);
+            }
+          }(),
+      ]);
+    }
+    _sortBuffer();
+  }
+
+  /// One logical page (1-based) of the aggregated updates.
+  Future<List<Post>> page(int pageNumber, int limit) async {
+    final int needed = pageNumber * limit;
+    while (true) {
+      // While the page is short every artist may still
+      // contribute; once it is full, only artists whose
+      // oldest fetched post reaches the page cutoff can
+      // still interleave a newer unseen post into it.
+      final DateTime? cutoff = _buffer.length >= needed
+          ? _buffer[needed - 1].createdAt
+          : null;
+      final List<String> candidates = [
+        for (final String artist in follows)
+          if (!_exhausted.contains(artist) &&
+              (cutoff == null ||
+                  _oldestFetched[artist] == null ||
+                  !_oldestFetched[artist]!.isBefore(cutoff)))
+            artist,
+      ];
+      if (candidates.isEmpty) break;
+      await _fetchRound(candidates);
+    }
+    if (_buffer.isEmpty && failures.isNotEmpty) {
+      throw WeasylException(
+        'Weasyl Post Updates could not load any followed '
+        'artist gallery (${failures.length} failed). '
+        'Reconnect the website session in Edit account.',
+      );
+    }
+    final int start = (pageNumber - 1) * limit;
+    if (start >= _buffer.length) return const [];
+    return _buffer.skip(start).take(limit).toList();
+  }
+}

@@ -598,6 +598,18 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             pageUrl: url,
           );
           ready = _rule34Credentials != null;
+        } else if (isWeasylHost(host)) {
+          ready = weasylCaptureSessionReady(
+            cookies: byName,
+            pageHtml: html,
+            expectedUsername: widget.expectedUsername,
+          );
+        } else if (isInkbunnyHost(host)) {
+          ready = inkbunnyCaptureSessionReady(
+            cookies: byName,
+            pageHtml: html,
+            expectedUsername: widget.expectedUsername,
+          );
         } else if (isWildDreamHost(host)) {
           ready = wildDreamCaptureSessionReady(
             cookies: byName,

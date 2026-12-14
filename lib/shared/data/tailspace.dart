@@ -518,7 +518,15 @@ String tailspaceNormalizeTag(String value) => value
     .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
     .replaceAll(RegExp(r'^_+|_+$'), '');
 
-enum TailspaceQueryKind { browse, home, artist, comic, children, favorites }
+enum TailspaceQueryKind {
+  browse,
+  home,
+  artist,
+  comic,
+  children,
+  favorites,
+  feed,
+}
 
 /// Tag name -> numeric id learned from links Tailspace itself
 /// serves (detail chips, browse links): tag search is
@@ -704,6 +712,8 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
       }
     } else if (lower == 'tailspace:home') {
       home = true;
+    } else if (lower == 'tailspace:feed' || lower == 'following:me') {
+      return const TailspaceSearchQuery(kind: TailspaceQueryKind.feed);
     } else if (lower.startsWith('order:')) {
       final String name = lower.substring('order:'.length);
       sort = switch (name) {
@@ -905,4 +915,128 @@ String tailspaceBrowseUrl(
     }
   }
   return parts.isEmpty ? base : '$base?${parts.join('&')}';
+}
+
+/// §336 one followed Tailspace artist (HAR 2026-12-14
+/// `/user/<own>/liked/following.data`).
+class TailspaceFollow {
+  const TailspaceFollow({
+    required this.username,
+    this.displayName,
+    this.avatarUrl,
+    this.userId,
+  });
+
+  final String username;
+  final String? displayName;
+  final String? avatarUrl;
+  final int? userId;
+}
+
+Object? _tailspaceDecodePayload(Object? payload) {
+  Object? decoded = payload;
+  if (decoded is String) {
+    try {
+      decoded = jsonDecode(decoded);
+    } on Object {
+      return null;
+    }
+  }
+  if (decoded is List) decoded = decodeTailspaceSlots(decoded);
+  return decoded;
+}
+
+String? _tailspaceAvatarUrl(Object? token) {
+  final String text = '${token ?? ''}'.trim();
+  if (text.isEmpty || text == 'null') return null;
+  if (text.startsWith('http')) return text;
+  return 'https://pics.tailspace.com/profile-photos/'
+      '$text${text.contains('.') ? '' : '.jpg'}';
+}
+
+/// Followed artists from the following `.data` payload:
+/// every user map with username + profile picture/display
+/// name, deduped, self excluded. Generic walk because the
+/// HAR body was not captured; only served fields are read.
+List<TailspaceFollow> tailspaceFollowsFromData(
+  Object? payload, {
+  String? exclude,
+}) {
+  final Object? decoded = _tailspaceDecodePayload(payload);
+  final List<TailspaceFollow> follows = [];
+  final Set<String> seen = {};
+  void visit(Object? value) {
+    if (value is Map) {
+      final String username = '${value['username'] ?? ''}'.trim();
+      final bool userShaped =
+          username.isNotEmpty &&
+          (value.containsKey('profilePictureToken') ||
+              value.containsKey('displayName') ||
+              value.containsKey('userId'));
+      if (userShaped &&
+          username.toLowerCase() != (exclude ?? '').toLowerCase() &&
+          seen.add(username.toLowerCase())) {
+        final String display = '${value['displayName'] ?? ''}'.trim();
+        final Object? id = value['userId'] ?? value['id'];
+        follows.add(
+          TailspaceFollow(
+            username: username,
+            displayName: display.isEmpty ? null : display,
+            avatarUrl: _tailspaceAvatarUrl(value['profilePictureToken']),
+            userId: id is num ? id.toInt() : int.tryParse('$id'),
+          ),
+        );
+      }
+      for (final Object? child in value.values) {
+        visit(child);
+      }
+    } else if (value is List) {
+      for (final Object? child in value) {
+        visit(child);
+      }
+    }
+  }
+
+  visit(decoded);
+  return follows;
+}
+
+/// Artist follow info from `/artist/<name>.data` (§336):
+/// creator user id + following flag when served.
+({int? userId, bool? following}) tailspaceArtistFollowInfo(
+  Object? payload, {
+  required String username,
+}) {
+  final Object? decoded = _tailspaceDecodePayload(payload);
+  int? userId;
+  bool? following;
+  void visit(Object? value) {
+    if (value is Map) {
+      final String name = '${value['username'] ?? ''}'.trim();
+      if (name.toLowerCase() == username.toLowerCase()) {
+        final Object? id = value['userId'] ?? value['creatorUserId'];
+        userId ??= id is num ? id.toInt() : int.tryParse('$id');
+      }
+      for (final String key in const [
+        'isFollowing',
+        'following',
+        'youFollow',
+        'isFollowed',
+      ]) {
+        if (following == null && value[key] is bool) {
+          following = value[key] as bool;
+        }
+      }
+      for (final Object? child in value.values) {
+        visit(child);
+      }
+    } else if (value is List) {
+      for (final Object? child in value) {
+        visit(child);
+      }
+    }
+  }
+
+  visit(decoded);
+  return (userId: userId, following: following);
 }

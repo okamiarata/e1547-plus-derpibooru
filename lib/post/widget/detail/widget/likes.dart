@@ -25,7 +25,6 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     !isYerfHost(host) &&
     !isRedditHost(host) &&
     !isAnthroArtHost(host) &&
-    !isInkbunnyHost(host) &&
     !isItakuHost(host) &&
     !isRule34Host(host) &&
     !isFursuitDbHost(host) &&
@@ -415,7 +414,7 @@ class LocalBookmarkButton extends StatelessWidget {
           ),
           tooltip: bookmarked
               ? 'Remove local bookmark'
-              : 'Bookmark locally (only in FluffyHoof)',
+              : 'Bookmark locally (only in FluffyHoofs)',
           onPressed: () async {
             final bool added = await LocalPostBookmarks.instance.toggle(
               post: post,

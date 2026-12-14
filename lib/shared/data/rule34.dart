@@ -1,7 +1,7 @@
 /// Rule34 (r34-react) support (§210, website session §211).
 ///
 /// Okami asked for r34-react (kurozenzen.github.io/r34-react),
-/// the tag-search front-end for rule34.xxx. FluffyHoof keeps
+/// the tag-search front-end for rule34.xxx. FluffyHoofs keeps
 /// that tag-based browsing in Gallery and reads the official
 /// rule34.xxx API directly. Since July 2025 that API requires
 /// the user's own `api_key` + `user_id` (Account options ->

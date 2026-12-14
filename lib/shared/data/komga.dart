@@ -3,7 +3,7 @@
 /// Komga has no fixed host: the identity host is the user's
 /// own server URL (port/subpath included) and the identity
 /// headers carry a source marker plus the user's own API
-/// key. The key is stored under a FluffyHoof header name
+/// key. The key is stored under a FluffyHoofs header name
 /// (never a base HTTP header — see `createDefaultDio`) and
 /// is sent explicitly as `X-API-Key` only to that exact
 /// server origin+base path, for API calls and for the

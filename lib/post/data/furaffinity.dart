@@ -1211,5 +1211,186 @@ String? furAffinitySystemMessage(Document doc) {
   return null;
 }
 
+/// §329 one artist on the signed-in user's FurAffinity watch
+/// list (`/controls/buddylist/`, HAR 2026-12-14: 100 artists
+/// per page, `Pages (9)`, `/controls/buddylist/<page>/`).
+/// [unwatchKey] is the nonce from the page's own signed Remove
+/// link (§332: the action itself is a POST, not that GET link),
+/// kept in memory only — never logged or persisted.
+class FurAffinityWatch {
+  const FurAffinityWatch({
+    required this.username,
+    required this.displayName,
+    this.avatarUrl,
+    this.unwatchKey,
+  });
+
+  final String username;
+  final String displayName;
+  final String? avatarUrl;
+  final String? unwatchKey;
+}
+
+/// §329 parsed watch-list page: artists plus total pages.
+({List<FurAffinityWatch> watches, int totalPages}) furAffinityWatchlistPage(
+  Document doc, {
+  required String baseUrl,
+}) {
+  String? absolutize(String? value) {
+    if (value == null || value.isEmpty) return null;
+    if (value.startsWith('//')) return 'https:$value';
+    if (value.startsWith('/')) return '$baseUrl$value';
+    return value;
+  }
+
+  final List<FurAffinityWatch> watches = [];
+  final Set<String> seen = {};
+  for (final Element item in doc.querySelectorAll('.flex-item-watchlist')) {
+    final Element? userLink = item.querySelector(
+      '.flex-item-watchlist-controls a[href^="/user/"]',
+    );
+    final String href = userLink?.attributes['href'] ?? '';
+    final String username =
+        RegExp(r'/user/([^/]+)/').firstMatch(href)?.group(1) ?? '';
+    if (username.isEmpty || !seen.add(username.toLowerCase())) continue;
+    final String displayName = userLink!.text.trim().isEmpty
+        ? username
+        : userLink.text.trim();
+    final String? avatarSrc = item
+        .querySelector('.flex-item-watchlist-avatar img')
+        ?.attributes['src'];
+    final String? removeHref = item
+        .querySelector('a.remove-link')
+        ?.attributes['href'];
+    watches.add(
+      FurAffinityWatch(
+        username: username,
+        displayName: displayName,
+        avatarUrl: absolutize(avatarSrc) ?? furAffinityAvatarUrl(username),
+        unwatchKey: removeHref == null
+            ? null
+            : Uri.tryParse(removeHref)?.queryParameters['key'],
+      ),
+    );
+  }
+  final RegExpMatch? pages = RegExp(
+    r'Pages \((\d+)\)',
+  ).firstMatch(doc.body?.text ?? '');
+  return (
+    watches: watches,
+    totalPages: int.tryParse(pages?.group(1) ?? '') ?? 1,
+  );
+}
+
+/// §329/§332 the watch state and nonce a FurAffinity profile
+/// page itself offers for [username]: the watch button links
+/// `/unwatch/<name>/?key=<nonce>` when already watching, or
+/// `/watch/<name>/?key=<nonce>` when not. HAR 2026-12-14
+/// (`furaffinity-watch-unwatch.har`) proves clicking it does
+/// NOT GET that link: the site POSTs multipart
+/// `action=watch|unwatch`, `key=<nonce>`, `format=json` to
+/// `/user/<name>` and answers
+/// `{success, is_watched, new_nonce}`. The nonce is scraped,
+/// never constructed, and kept in memory only. Null when the
+/// page offers neither button (signed out).
+({bool watching, String key})? furAffinityWatchAction(
+  Document doc, {
+  required String username,
+  required String baseUrl,
+}) {
+  for (final Element link in doc.querySelectorAll('a')) {
+    final String href = link.attributes['href'] ?? '';
+    final RegExpMatch? match = RegExp(
+      r'^/(unwatch|watch)/([^/?#]+)/\?key=([^&#]+)',
+    ).firstMatch(href);
+    if (match == null) continue;
+    if (Uri.decodeComponent(match.group(2)!).toLowerCase() !=
+        username.toLowerCase()) {
+      continue;
+    }
+    return (
+      watching: match.group(1) == 'unwatch',
+      key: Uri.decodeComponent(match.group(3)!),
+    );
+  }
+  return null;
+}
+
+/// §329 one recent journal from a watched artist, from the
+/// message center (`/msg/others/`, HAR 2026-12-14: 75 rows,
+/// no pagination links — the recent/unread list itself).
+class FurAffinityJournal {
+  const FurAffinityJournal({
+    required this.id,
+    required this.title,
+    required this.username,
+    required this.displayName,
+    this.published,
+    this.rating = 's',
+  });
+
+  final int id;
+  final String title;
+  final String username;
+  final String displayName;
+  final DateTime? published;
+
+  /// Local rating letter (`s`/`q`/`e`) from the row's
+  /// `c-contentRating--general|mature|adult` marker.
+  final String rating;
+}
+
+/// §329 parses the message-center recent-journals list:
+/// each `li` row carries `/journal/<id>/` with
+/// `em.journal_subject`, the author `/user/<name>/` display
+/// name, a rating marker and a `popup_date` epoch. The news
+/// block journal link is not a row and is skipped.
+List<FurAffinityJournal> furAffinityRecentJournalsPage(Document doc) {
+  final List<FurAffinityJournal> journals = [];
+  final Set<int> seen = {};
+  for (final Element row in doc.querySelectorAll('ul.message-stream > li')) {
+    final Element? link = row.querySelector('a[href^="/journal/"]');
+    final String href = link?.attributes['href'] ?? '';
+    final int? id = int.tryParse(
+      RegExp(r'/journal/(\d+)').firstMatch(href)?.group(1) ?? '',
+    );
+    if (id == null || !seen.add(id)) continue;
+    final String title =
+        row.querySelector('em.journal_subject')?.text.trim() ?? '';
+    final Element? authorLink = row.querySelector('a[href^="/user/"]');
+    final String username =
+        RegExp(
+          r'/user/([^/]+)/',
+        ).firstMatch(authorLink?.attributes['href'] ?? '')?.group(1) ??
+        '';
+    if (title.isEmpty || username.isEmpty) continue;
+    final String displayName = authorLink!.text.trim().isEmpty
+        ? username
+        : authorLink.text.trim();
+    final int? epoch = int.tryParse(
+      row.querySelector('.popup_date')?.attributes['data-time'] ?? '',
+    );
+    final String rowHtml = row.outerHtml;
+    final String rating = rowHtml.contains('c-contentRating--adult')
+        ? 'e'
+        : rowHtml.contains('c-contentRating--mature')
+        ? 'q'
+        : 's';
+    journals.add(
+      FurAffinityJournal(
+        id: id,
+        title: title,
+        username: username,
+        displayName: displayName,
+        published: epoch == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(epoch * 1000, isUtc: true),
+        rating: rating,
+      ),
+    );
+  }
+  return journals;
+}
+
 /// Parses HTML text into a [Document]. Separated for tests.
 Document furAffinityParseHtml(String html) => parse(html);

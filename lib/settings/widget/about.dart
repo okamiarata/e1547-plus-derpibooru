@@ -328,7 +328,7 @@ class AboutForkLinks extends StatelessWidget {
   }
 }
 
-/// One repository FluffyHoof was actually built from: the base
+/// One repository FluffyHoofs was actually built from: the base
 /// fork, or a reference whose selectors, fixtures, mechanisms or
 /// design were incorporated/reimplemented. Repositories that
 /// were only evaluated or rejected are not listed.
@@ -343,7 +343,7 @@ class UsedSource {
   /// Repository name (`owner/repo`), shown in the accent color.
   final String name;
 
-  /// What FluffyHoof took from it, briefly.
+  /// What FluffyHoofs took from it, briefly.
   final String role;
 
   /// GitHub `owner/repo` path.
@@ -353,7 +353,7 @@ class UsedSource {
   final String? website;
 }
 
-/// The repositories used to build FluffyHoof, with the record
+/// The repositories used to build FluffyHoofs, with the record
 /// for each: FURAFFINITY.md (FurAffinity references), the upload
 /// data comments (PostyBirb), the Twitter parser comments
 /// (Nitter markup) and the fork base itself.
@@ -409,7 +409,7 @@ const List<UsedSource> usedSources = [
   ),
 ];
 
-/// The repositories FluffyHoof was built from, each with its
+/// The repositories FluffyHoofs was built from, each with its
 /// role and links. The original e1547 project keeps only its
 /// GitHub and Website links here.
 class AboutUsedSources extends StatelessWidget {

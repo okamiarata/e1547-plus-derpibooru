@@ -22,6 +22,26 @@ Future<void> postDownloadingNotification(
   Set<Post> items,
 ) async {
   if (items.isEmpty) return;
+  // §334 hard prohibition: never queue a prohibited post
+  // for download, even from a stale tile/detail.
+  String? downloadHost;
+  try {
+    downloadHost = context.read<IdentityClient>().identity.host;
+  } on Object {
+    downloadHost = null;
+  }
+  final Set<Post> allowed = downloadHost == null
+      ? items
+      : items
+            .where((post) => !postIsProhibited(host: downloadHost!, post: post))
+            .toSet();
+  if (allowed.isEmpty) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text(prohibitedContentMessage)));
+    return;
+  }
+  items = allowed;
   final TasksController controller = context.read<TasksController>();
   await controller.enqueueAll(
     items.map(

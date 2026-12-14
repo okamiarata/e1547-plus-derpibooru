@@ -360,13 +360,16 @@ Future<InkbunnySearchPage> inkbunnySearchPage(
       if (rid != null) 'rid': rid,
       if (rid == null) ...{
         if (query.text.isNotEmpty) 'text': query.text,
-        'string_join_type': 'and',
+        'string_join_type': query.exactPhrase ? 'exact' : 'and',
         'keywords': 'yes',
-        'title': 'no',
-        'description': 'no',
+        // §335 HAR web search matches title+description too.
+        'title': 'yes',
+        'description': 'yes',
         if (query.username != null) 'username': query.username,
         if (query.poolId != null) 'pool_id': query.poolId,
         if (query.favsUserId != null) 'favs_user_id': query.favsUserId,
+        // §335 Post Updates on the signed API session.
+        if (query.unread) 'unread_submissions': 'yes',
         if (query.types.isNotEmpty) 'type': query.types.join(','),
         'orderby': query.orderBy,
         'scraps': query.scraps,

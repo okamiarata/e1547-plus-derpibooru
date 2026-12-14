@@ -12,7 +12,7 @@ import 'package:url_launcher/url_launcher.dart' as urls;
 /// shared-link notice. One guide per mode plus the parts that
 /// are not obvious from the menu alone: mode navigation,
 /// Custom Hosts and their limited compatibility, links shared
-/// into FluffyHoof, and Dev Tools.
+/// into FluffyHoofs, and Dev Tools.
 ///
 /// Strings follow [Settings.interfaceLanguage] (en/es), like
 /// Dev Tools; the rest of the app is not translated yet and
@@ -77,12 +77,12 @@ class _HowToUsePageState extends State<HowToUsePage> {
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                     child: Text(
                       es
-                          ? 'FluffyHoof tiene cuatro modos. El nombre '
+                          ? 'FluffyHoofs tiene cuatro modos. El nombre '
                                 'del modo actual va sobre los iconos del '
                                 'menú, en el color de acento. Esta guía '
                                 'explica cada modo y las partes que no se '
                                 'ven solo con el menú.'
-                          : 'FluffyHoof has four modes. The current '
+                          : 'FluffyHoofs has four modes. The current '
                                 'mode name sits above the menu icons, in '
                                 'the accent color. This guide explains '
                                 'each mode and the parts the menu alone '
@@ -277,7 +277,7 @@ const List<HowToUseSection> howToUseSections = [
       'Commission platforms lists the commission sites as '
           'manual/link entries: open the site, do the request, '
           'bid, message or payment there, and keep the record '
-          'here. FluffyHoof does not automate any platform.',
+          'here. FluffyHoofs does not automate any platform.',
       'Folders organize sections: send items into a folder '
           'from the section tools, and open a folder to see '
           'its items and subfolders.',
@@ -293,7 +293,7 @@ const List<HowToUseSection> howToUseSections = [
       'Commission platforms lista los sitios de comisiones '
           'como entradas manuales/con link: abre el sitio, haz '
           'ahí la request, oferta, mensaje o pago, y guarda el '
-          'registro aquí. FluffyHoof no automatiza ninguna '
+          'registro aquí. FluffyHoofs no automatiza ninguna '
           'plataforma.',
       'Las carpetas organizan las secciones: manda elementos '
           'a una carpeta desde las herramientas de la sección, '
@@ -375,7 +375,7 @@ const List<HowToUseSection> howToUseSections = [
     titleEs: 'Custom Hosts (compatibilidad limitada)',
     bulletsEn: [
       'Custom Hosts are sites you add yourself; they are not '
-          'presets and FluffyHoof does not recommend them. '
+          'presets and FluffyHoofs does not recommend them. '
           'Turn on "Enable custom hosts" in Sources, then add '
           'the host or account there.',
       'Known hosts are detected when you add them and show '
@@ -386,7 +386,7 @@ const List<HowToUseSection> howToUseSections = [
           'browsing, searching and opening posts may work '
           'while likes, follows, comments or uploading do '
           'not, and some hosts are guest read-only.',
-      'Because FluffyHoof reads the site pages, a site '
+      'Because FluffyHoofs reads the site pages, a site '
           'redesign can break a Custom Host until it is '
           'adapted, and sessions can expire and need '
           'reconnecting. If something fails, reconnect the '
@@ -394,7 +394,7 @@ const List<HowToUseSection> howToUseSections = [
     ],
     bulletsEs: [
       'Los Custom Hosts son sitios que añades tú; no son '
-          'presets y FluffyHoof no los recomienda. Enciende '
+          'presets y FluffyHoofs no los recomienda. Enciende '
           '"Enable custom hosts" en Sources y añade ahí el '
           'host o la cuenta.',
       'Los hosts conocidos se detectan al añadirlos y '
@@ -406,7 +406,7 @@ const List<HowToUseSection> howToUseSections = [
           'explorar, buscar y abrir posts puede funcionar '
           'mientras likes, follows, comentarios o subir no, '
           'y algunos hosts son solo lectura como invitado.',
-      'Como FluffyHoof lee las páginas del sitio, un '
+      'Como FluffyHoofs lee las páginas del sitio, un '
           'rediseño puede romper un Custom Host hasta '
           'adaptarlo, y las sesiones pueden vencer y pedir '
           'reconectar. Si algo falla, reconecta el host '
@@ -418,28 +418,28 @@ const List<HowToUseSection> howToUseSections = [
     titleEn: 'Shared links',
     titleEs: 'Links compartidos',
     bulletsEn: [
-      'Share a link to FluffyHoof, or open it with '
-          'FluffyHoof, and choose what to do with it: Abrir '
+      'Share a link to FluffyHoofs, or open it with '
+          'FluffyHoofs, and choose what to do with it: Abrir '
           'post, Importar a Stories, Importar a Characters, '
           'Importar a Materials or Añadir al feed.',
       'A post link opens in the Gallery viewer of its own '
           'source. If that source is not added yet, add the '
           'account or host first (see Custom Hosts above).',
-      'A link FluffyHoof does not recognize shows an '
+      'A link FluffyHoofs does not recognize shows an '
           'invalid-link notice with a button back to this '
           'guide. Check that the link is the post, profile, '
           'story or feed itself, not a search or login page.',
     ],
     bulletsEs: [
-      'Comparte un link a FluffyHoof, o ábrelo con '
-          'FluffyHoof, y elige qué hacer con él: Abrir post, '
+      'Comparte un link a FluffyHoofs, o ábrelo con '
+          'FluffyHoofs, y elige qué hacer con él: Abrir post, '
           'Importar a Stories, Importar a Characters, '
           'Importar a Materials o Añadir al feed.',
       'El link de un post se abre en el visor Gallery de su '
           'propia fuente. Si esa fuente aún no está añadida, '
           'añade primero la cuenta o el host (ver Custom '
           'Hosts arriba).',
-      'Un link que FluffyHoof no reconoce muestra un aviso '
+      'Un link que FluffyHoofs no reconoce muestra un aviso '
           'de enlace no válido con un botón de vuelta a esta '
           'guía. Revisa que el link sea el post, perfil, '
           'historia o feed en sí, no una búsqueda o un login.',

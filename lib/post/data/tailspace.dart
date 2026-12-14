@@ -1857,3 +1857,218 @@ Future<Post?> fetchTailspacePostByLink(
     'longer serves that page).',
   );
 }
+
+/// §336 Post Updates grid posts from the personal feed
+/// payload (`browse-feed.data` page 1, `/api/get-feed-
+/// paginated?page=N` after — Tailspace-only `/api/`
+/// exception, HAR 2026-12-14). Comic updates paint as the
+/// comic parent with the updated page as preview.
+List<Post> tailspaceFeedPostsFromData(Object? payload) {
+  Object? decoded = payload;
+  if (decoded is String) {
+    try {
+      decoded = jsonDecode(decoded);
+    } on Object {
+      return const [];
+    }
+  }
+  if (decoded is List) decoded = decodeTailspaceSlots(decoded);
+  Map<dynamic, dynamic>? feed;
+  void find(Object? value) {
+    if (feed != null) return;
+    if (value is Map) {
+      if (value['posts'] is List &&
+          (value.containsKey('hasMorePosts') ||
+              value.containsKey('hasNextPage'))) {
+        feed = value;
+        return;
+      }
+      for (final Object? child in value.values) {
+        find(child);
+      }
+    } else if (value is List) {
+      for (final Object? child in value) {
+        find(child);
+      }
+    }
+  }
+
+  find(decoded);
+  if (feed == null || feed!['isLoggedIn'] == false) return const [];
+  final List<Post> posts = [];
+  for (final Object? raw in feed!['posts'] as List) {
+    if (raw is! Map) continue;
+    final Map<dynamic, dynamic> post = raw;
+    final Map<dynamic, dynamic> creator = post['creator'] is Map
+        ? post['creator'] as Map
+        : const {};
+    final String username = '${creator['username'] ?? ''}'.trim();
+    final bool explicit = post['rating'] == 'explicit';
+    final DateTime created =
+        DateTime.tryParse('${post['releasedAt'] ?? ''}') ??
+        DateTime.fromMillisecondsSinceEpoch(0);
+    final List<String> tags = [
+      if (post['tags'] is List)
+        for (final Object? tag in post['tags'] as List)
+          if (tag is Map && '${tag['name'] ?? ''}'.trim().isNotEmpty)
+            tailspaceNormalizeTag('${tag['name']}'),
+    ];
+    final String title = '${post['title'] ?? ''}'.trim();
+    final String description = tailspaceDescriptionText(post['description']);
+    final Map<dynamic, dynamic>? update = post['comicUpdate'] is Map
+        ? post['comicUpdate'] as Map
+        : null;
+    if (post['postType'] == 'comic-update' && update != null) {
+      final int? comicId = update['comicId'] is num
+          ? (update['comicId'] as num).toInt()
+          : int.tryParse('${update['comicId'] ?? ''}');
+      final String slug = '${update['comicSlug'] ?? update['comicName'] ?? ''}'
+          .trim();
+      final List<dynamic> pages = update['pages'] is List
+          ? update['pages'] as List
+          : const [];
+      if (comicId == null || slug.isEmpty || pages.isEmpty) continue;
+      final Map<dynamic, dynamic> page = pages.first is Map
+          ? pages.first as Map
+          : const {};
+      final String token = '${page['token'] ?? ''}'.trim();
+      if (token.isEmpty) continue;
+      final bool animated = page['isAnimated'] == true;
+      final String ext = animated
+          ? 'jpg'
+          : ('${page['fileType'] ?? 'jpg'}'.trim().isEmpty
+                ? 'jpg'
+                : '${page['fileType']}');
+      final String image =
+          'https://pics.tailspace.com/comics/$comicId/'
+          '$token${animated ? '-mini' : ''}.$ext';
+      final String link = '${tailspaceComicUrl(slug)}#page-$token';
+      registerTailspaceComicUrl(comicId, tailspaceComicUrl(slug));
+      posts.add(
+        Post(
+          id: comicId,
+          file: image,
+          sample: image,
+          preview: image,
+          width: 800,
+          height: 1000,
+          ext: ext,
+          size: 0,
+          variants: null,
+          tags: {'general': tags},
+          uploaderId: creator['userId'] is num
+              ? (creator['userId'] as num).toInt()
+              : 0,
+          uploaderName: username.isEmpty ? null : username,
+          createdAt: created,
+          updatedAt: created,
+          score: post['viewCount'] is num
+              ? (post['viewCount'] as num).toInt()
+              : 0,
+          vote: null,
+          isDeleted: false,
+          rating: explicit ? Rating.e : Rating.q,
+          favCount: post['likeCount'] is num
+              ? (post['likeCount'] as num).toInt()
+              : 0,
+          isFavorited: post['yourLike'] == true,
+          commentCount: post['commentCount'] is num
+              ? (post['commentCount'] as num).toInt()
+              : 0,
+          description: [
+            if (title.isNotEmpty) title,
+            if (description.isNotEmpty) description,
+          ].join('\n\n'),
+          sources: [link],
+          pools: [comicId],
+          relationships: const Relationships(
+            parentId: null,
+            hasChildren: true,
+            hasActiveChildren: true,
+            children: [],
+          ),
+        ),
+      );
+      continue;
+    }
+    final int? postId = post['id'] is num
+        ? (post['id'] as num).toInt()
+        : int.tryParse('${post['id'] ?? ''}');
+    if (postId == null || username.isEmpty) continue;
+    String? image;
+    int width = 800;
+    int height = 1000;
+    String ext = 'jpg';
+    if (post['media'] is List) {
+      for (final Object? media in post['media'] as List) {
+        if (media is! Map) continue;
+        final String token = '${media['token'] ?? ''}'.trim();
+        if (token.isEmpty) continue;
+        final bool animated = media['isAnimated'] == true;
+        ext = animated
+            ? 'jpg'
+            : ('${media['fileType'] ?? 'jpg'}'.trim().isEmpty
+                  ? 'jpg'
+                  : '${media['fileType']}');
+        image =
+            'https://pics.tailspace.com/post-media/'
+            '$token${animated ? '-mini' : ''}.$ext';
+        if (media['widthPx'] is num) {
+          width = (media['widthPx'] as num).toInt();
+        }
+        if (media['heightPx'] is num) {
+          height = (media['heightPx'] as num).toInt();
+        }
+        break;
+      }
+    }
+    final int synthetic = tailspacePostSyntheticId(postId);
+    registerTailspacePostUrl(synthetic, tailspacePostUrl(username, postId));
+    posts.add(
+      Post(
+        id: synthetic,
+        file: image,
+        sample: image,
+        preview: image,
+        width: width > 0 ? width : 800,
+        height: height > 0 ? height : 1000,
+        ext: ext,
+        size: 0,
+        variants: null,
+        tags: {'general': tags},
+        uploaderId: creator['userId'] is num
+            ? (creator['userId'] as num).toInt()
+            : 0,
+        uploaderName: username,
+        createdAt: created,
+        updatedAt: created,
+        score: post['viewCount'] is num
+            ? (post['viewCount'] as num).toInt()
+            : 0,
+        vote: null,
+        isDeleted: false,
+        rating: explicit ? Rating.e : Rating.q,
+        favCount: post['likeCount'] is num
+            ? (post['likeCount'] as num).toInt()
+            : 0,
+        isFavorited: post['yourLike'] == true,
+        commentCount: post['commentCount'] is num
+            ? (post['commentCount'] as num).toInt()
+            : 0,
+        description: [
+          if (title.isNotEmpty) title,
+          if (description.isNotEmpty) description,
+        ].join('\n\n'),
+        sources: [tailspacePostUrl(username, postId)],
+        pools: const [],
+        relationships: const Relationships(
+          parentId: null,
+          hasChildren: false,
+          hasActiveChildren: false,
+          children: [],
+        ),
+      ),
+    );
+  }
+  return posts;
+}

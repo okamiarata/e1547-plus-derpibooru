@@ -9,23 +9,18 @@ void main() {
       'https://bsky.app',
       'https://www.furaffinity.net',
       'https://booth.pm',
+      'https://itaku.ee', // §333 HAR listing
+      'https://sofurry.com', // §338 HAR listing
+      'https://inkbunny.net', // §335 HAR listing
+      'https://tailspace.com', // §336 HAR listing (Custom Host)
+      'https://www.wilddream.net', // §339 HAR listing
+      'https://www.weasyl.com', // §341 aggregated from Follows
     ]) {
       expect(
         followedSectionForHost(host).kind,
         FollowedSectionKind.listing,
         reason: host,
       );
-    }
-    for (final String host in [
-      'https://sofurry.com',
-      'https://www.wilddream.net',
-      'https://www.weasyl.com',
-      'https://inkbunny.net',
-      'https://itaku.ee',
-    ]) {
-      final FollowedSection section = followedSectionForHost(host);
-      expect(section.kind, FollowedSectionKind.pendingHar, reason: host);
-      expect(section.visible, isTrue, reason: host);
     }
     // Tag boards and watched-tag sources never get Followed.
     for (final String host in [
@@ -38,7 +33,6 @@ void main() {
       'https://rule34.xxx',
       'https://e-hentai.org',
       'https://exhentai.org',
-      'https://tailspace.com',
       'https://www.fanbox.cc',
     ]) {
       expect(
@@ -47,5 +41,9 @@ void main() {
         reason: host,
       );
     }
+    expect(
+      followedSectionForHost('https://www.weasyl.com').tags,
+      'weasyl:followed',
+    );
   });
 }

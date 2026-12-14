@@ -319,7 +319,7 @@ class _MediaLinkPreview extends StatelessWidget {
   }
 }
 
-/// Opens a hyperlink inside the app whenever FluffyHoof knows
+/// Opens a hyperlink inside the app whenever FluffyHoofs knows
 /// the destination: Gallery posts, e621/Philomena tag wikis,
 /// MediaWiki articles, Urban Dictionary terms, getfursu.it
 /// creator fiches and direct media.

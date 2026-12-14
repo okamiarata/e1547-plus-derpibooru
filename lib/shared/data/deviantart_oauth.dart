@@ -45,7 +45,7 @@ import 'package:e1547/shared/data/sha256.dart';
 /// image URLs as far as the account's own DeviantArt settings
 /// allow; the app still maps `is_mature` to a non-safe rating.
 
-/// The public OAuth client id of the registered FluffyHoof
+/// The public OAuth client id of the registered FluffyHoofs
 /// application. A public identifier, not a credential.
 const String deviantArtClientId = '85988';
 

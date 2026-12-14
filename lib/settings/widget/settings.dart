@@ -534,7 +534,7 @@ class SettingsPage extends StatelessWidget {
                   ).notifications;
                   await TaskNotificationService(plugin).showNow(
                     id: 700000001,
-                    title: 'FluffyHoof',
+                    title: 'FluffyHoofs',
                     body: 'Test notification',
                     globalEnabled: true,
                     identity: settings.identity.value,

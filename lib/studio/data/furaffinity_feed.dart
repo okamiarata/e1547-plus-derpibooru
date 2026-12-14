@@ -118,6 +118,26 @@ FeedItem furAffinityPostToFeedItem(Post post) {
   );
 }
 
+/// §329 a recent watched-artist journal as a feed Card: title,
+/// exact journal link, author row with avatar, date and NSFW
+/// mark from the row rating. Opening follows the feed reader
+/// to the exact journal page.
+FeedItem furAffinityJournalToFeedItem(FurAffinityJournal journal) {
+  return FeedItem(
+    title: journal.title,
+    link: 'https://www.furaffinity.net/journal/${journal.id}/',
+    summary: 'Journal by ${journal.displayName}',
+    published: journal.published,
+    tags: const ['journal'],
+    nsfw: journal.rating != 's',
+    feedTitle: furAffinityFeedTitle,
+    feedUrl: furAffinityFeedUrl,
+    authorName: journal.displayName,
+    authorAvatarUrl: furAffinityAvatarUrl(journal.username),
+    authorUrl: 'https://www.furaffinity.net/user/${journal.username}/',
+  );
+}
+
 /// The per-author cursors of the FurAffinity feed (table
 /// `fa_feed_state`, schema v24 — same raw-SQL pattern as
 /// `FeedRepository`): one row per watched author, `last_id` the
@@ -274,7 +294,24 @@ class FurAffinityFeedSource {
     _pageSeenIds.addAll(seen);
     if (advanced.isNotEmpty) await repository.setCursors(advanced);
     fresh.sort((a, b) => b.id.compareTo(a.id));
-    return fresh.map(furAffinityPostToFeedItem).toList();
+    final List<FeedItem> items = fresh.map(furAffinityPostToFeedItem).toList();
+    // §329 recent journals from watched artists ride the same
+    // FurAffinity feed as Cards (message center, HAR
+    // 2026-12-14). A journals failure never sinks the
+    // submissions refresh; the list is the recent/unread set,
+    // returned whole each refresh like other feeds' items.
+    try {
+      final List<FurAffinityJournal> journals = await posts
+          .furAffinityRecentJournals();
+      items.addAll(journals.map(furAffinityJournalToFeedItem));
+    } on Object {
+      // Submissions already loaded; journals retry next refresh.
+    }
+    items.sort(
+      (a, b) => (b.published ?? DateTime.fromMillisecondsSinceEpoch(0))
+          .compareTo(a.published ?? DateTime.fromMillisecondsSinceEpoch(0)),
+    );
+    return items;
   }
 
   /// One page of the feed: page 1 is [refresh] (new items only);

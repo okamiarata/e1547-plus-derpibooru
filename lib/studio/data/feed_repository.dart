@@ -498,7 +498,6 @@ bool galleryFavouritesIncludesHost(
     !isYerfHost(host) &&
     !isRedditHost(host) &&
     !isAnthroArtHost(host) &&
-    !isInkbunnyHost(host) &&
     !isRule34Host(host) &&
     // §240 Weasyl has no favorites-list API endpoint.
     !isWeasylHost(host) &&

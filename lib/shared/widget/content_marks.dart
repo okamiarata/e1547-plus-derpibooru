@@ -2,7 +2,7 @@ import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
 /// Mark/unmark buttons for a tag or artist as NSFW or AI
-/// content (local FluffyHoof marks only — never written to
+/// content (local FluffyHoofs marks only — never written to
 /// the source account). Shown in the tag info prompt and the
 /// artist About/Info.
 class ContentMarkButtons extends StatelessWidget {

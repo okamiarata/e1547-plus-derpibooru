@@ -385,7 +385,7 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
                       children: [
                         Text(
                           'Finish signing in in the window that '
-                          'just opened. When FluffyHoof detects '
+                          'just opened. When FluffyHoofs detects '
                           'the provider sending you back, the '
                           'Confirm button lights up — tap it to '
                           'complete the sign-in. Nothing is saved '

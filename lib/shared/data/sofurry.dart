@@ -98,6 +98,69 @@ String? soFurryCsrfToken(String html) {
   return token == null || token.isEmpty ? null : token;
 }
 
+/// One artist followed on SoFurry itself (§338 HAR
+/// 2026-12-14: `/api/followers?handle=<own>&mode=following`
+/// answers `{users: [{handle, username, avatarUrl, headline,
+/// followerCount, isPrivate}], page, hasNextPage}`; isPrivate
+/// is the account's own privacy, not the follow's).
+class SoFurryFollow {
+  const SoFurryFollow({
+    required this.handle,
+    this.username,
+    this.avatarUrl,
+    this.headline,
+    this.followerCount,
+    this.isPrivateAccount = false,
+  });
+
+  final String handle;
+  final String? username;
+  final String? avatarUrl;
+  final String? headline;
+  final int? followerCount;
+  final bool isPrivateAccount;
+
+  String get displayName =>
+      (username == null || username!.isEmpty) ? handle : username!;
+}
+
+/// One page of the §338 following list.
+({List<SoFurryFollow> users, bool hasNextPage}) soFurryFollowsPage(
+  Object? payload,
+) {
+  if (payload is! Map) return (users: const [], hasNextPage: false);
+  final List<SoFurryFollow> users = [];
+  final Object? raw = payload['users'];
+  if (raw is List) {
+    for (final Object? item in raw) {
+      if (item is! Map) continue;
+      final String? handle = _string(item['handle']);
+      if (handle == null) continue;
+      final Object? count = item['followerCount'];
+      users.add(
+        SoFurryFollow(
+          handle: handle,
+          username: _string(item['username']),
+          avatarUrl: _string(item['avatarUrl']),
+          headline: _string(item['headline']),
+          followerCount: count is num ? count.round() : null,
+          isPrivateAccount: item['isPrivate'] == true,
+        ),
+      );
+    }
+  }
+  return (users: users, hasNextPage: payload['hasNextPage'] == true);
+}
+
+/// Parsed follow/unfollow answer (§338 HAR: POST/DELETE
+/// `/api/follow` answers `{"success":true,"isFollowing":bool}`),
+/// or null when unrecognised / not confirmed.
+bool? soFurryFollowResult(Object? payload) {
+  if (payload is! Map || payload['success'] != true) return null;
+  final Object? following = payload['isFollowing'];
+  return following is bool ? following : null;
+}
+
 /// Parsed like-toggle answer, or null when unrecognised.
 ({bool liked, int? likes})? soFurryLikeResult(Object? payload) {
   if (payload is! Map) return null;
@@ -368,7 +431,7 @@ bool soFurryIsWeb(Object? type, [Object? category]) {
   return matches(type) || matches(category);
 }
 
-enum SoFurryQueryKind { home, search, user, likes, folder, post }
+enum SoFurryQueryKind { home, search, user, likes, folder, post, feed }
 
 class SoFurrySearchQuery {
   const SoFurrySearchQuery({
@@ -420,6 +483,9 @@ class SoFurrySearchQuery {
 ///   (`fav:me` is resolved by the client to the signed-in user)
 /// - `folder:<handle>/<folder-id>` (or `folder:<folder-id>`
 ///   together with `user:<handle>`): one folder
+/// - `sofurry:feed` / `following:me`: Post Updates, the
+///   signed-in feed of followed artists (`/feed.data?
+///   tab=submissions`, §338 HAR 2026-12-14)
 /// - `id:<submission-id>`: one submission detail
 /// - `rating:s|q|e`, `type:writing`: client-side filters
 /// - `order:rank`: Hot = browse `sort_by=popularity`
@@ -432,6 +498,7 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
   String? rating;
   bool writingOnly = false;
   String sortBy = 'latest';
+  bool feed = false;
   List<String> categories = const [];
   final List<String> words = [];
 
@@ -461,6 +528,10 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
         folderId = rest;
       }
       if (folderId.isEmpty) folderId = null;
+    } else if (lower == 'sofurry:feed' ||
+        lower == 'sofurry:following' ||
+        lower == 'following:me') {
+      feed = true;
     } else if (lower.startsWith('id:')) {
       final String id = value();
       if (_isSoFurrySubmissionId(id)) submissionId = id;
@@ -511,6 +582,14 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
     }
   }
 
+  if (feed) {
+    return SoFurrySearchQuery(
+      kind: SoFurryQueryKind.feed,
+      rating: rating,
+      writingOnly: writingOnly,
+      categories: categories,
+    );
+  }
   if (submissionId != null) {
     return SoFurrySearchQuery(
       kind: SoFurryQueryKind.post,

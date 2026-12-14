@@ -254,7 +254,7 @@ Uint8List encryptBundleBytes(
 Uint8List decryptBundleBytes(List<int> bytes, String passphrase) {
   const int headerLength = 4 + 1 + 4 + 16 + 12;
   if (!isEncryptedBundle(bytes) || bytes.length < headerLength + 32) {
-    throw WebDavSyncException('Not an encrypted FluffyHoof backup.');
+    throw WebDavSyncException('Not an encrypted FluffyHoofs backup.');
   }
   if (bytes[4] != _cryptoVersion) {
     throw WebDavSyncException(
@@ -333,7 +333,7 @@ class BackupManifest {
   static BackupManifest fromJson(Map<String, dynamic> json) {
     if (json['format'] != backupFormatName ||
         json['formatVersion'] != backupFormatVersion) {
-      throw WebDavSyncException('Not a FluffyHoof backup manifest.');
+      throw WebDavSyncException('Not a FluffyHoofs backup manifest.');
     }
     final Map<String, Map<String, Object?>> entries = {};
     final Object? rawEntries = json['entries'];

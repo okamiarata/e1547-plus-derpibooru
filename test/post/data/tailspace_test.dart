@@ -1651,6 +1651,68 @@ void main() {
       expect(adapter.requests, isEmpty);
     });
   });
+  group('§336 follow, follows, feed grid', () {
+    test('feed query kind and followed section', () {
+      expect(
+        tailspaceSearchQuery('tailspace:feed').kind,
+        TailspaceQueryKind.feed,
+      );
+      final FollowedSection section = followedSectionForHost(
+        'https://tailspace.com',
+      );
+      expect(section.kind, FollowedSectionKind.listing);
+      expect(section.tags, 'tailspace:feed');
+    });
+
+    test('follows payload parses users, excludes self', () {
+      final List<TailspaceFollow> follows = tailspaceFollowsFromData(
+        '{"data":{"following":['
+        '{"username":"artist_one","displayName":"Artist One",'
+        '"userId":7,"profilePictureToken":"tok1"},'
+        '{"username":"okamiarata","displayName":"Me","userId":1}'
+        ']}}',
+        exclude: 'okamiarata',
+      );
+      expect(follows, hasLength(1));
+      expect(follows.single.displayName, 'Artist One');
+      expect(follows.single.avatarUrl, contains('tok1'));
+      expect(follows.single.userId, 7);
+    });
+
+    test('artist follow info reads id + flag', () {
+      final info = tailspaceArtistFollowInfo(
+        '{"creator":{"username":"Phluks","userId":112388},'
+        '"isFollowing":true}',
+        username: 'Phluks',
+      );
+      expect(info.userId, 112388);
+      expect(info.following, isTrue);
+    });
+
+    test('feed posts become grid posts, comic update parent', () {
+      final List<Post> posts = tailspaceFeedPostsFromData(
+        '{"success":true,"data":{"hasNextPage":true,"posts":['
+        '{"id":413,"postType":"general","title":"T",'
+        '"rating":"explicit","releasedAt":"2026-11-04T16:51:56.000Z",'
+        '"creator":{"userId":9,"username":"artist_one"},'
+        '"tags":[{"id":1,"name":"red panda"}],'
+        '"media":[{"token":"abc","fileType":"jpg","widthPx":100,'
+        '"heightPx":120}],"likeCount":2,"yourLike":true},'
+        '{"id":5,"postType":"comic-update","rating":"safe",'
+        '"creator":{"username":"artist_two"},'
+        '"comicUpdate":{"comicId":6388,"comicSlug":"My Comic",'
+        '"pages":[{"token":"pg1","fileType":"jpg"}]}}'
+        ']}}',
+      );
+      expect(posts, hasLength(2));
+      expect(posts.first.uploaderName, 'artist_one');
+      expect(posts.first.preview, contains('post-media/abc'));
+      expect(posts.first.isFavorited, isTrue);
+      expect(posts.last.id, 6388);
+      expect(posts.last.preview, contains('comics/6388/pg1'));
+      expect(posts.last.sources.single, contains('#page-pg1'));
+    });
+  });
 }
 
 Dio _dio(_FakeAdapter adapter) =>

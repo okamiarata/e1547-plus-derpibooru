@@ -396,6 +396,11 @@ class PostClient {
   _inkbunnyWalks = {};
 
   final Map<String, int?> _weasylGalleryNext = {};
+
+  /// §341 Weasyl Post Updates aggregator walk (follows'
+  /// galleries merged); recreated on page 1 / filter change.
+  WeasylFollowedAggregator? _weasylFollowed;
+  String? _weasylFollowedKey;
   final Map<String, String?> _itakuCursors = {};
   final Map<String, Set<int>> _itakuSeenIds = {};
 
@@ -1022,6 +1027,26 @@ class PostClient {
     );
   }
 
+  /// §329 recent journals from watched artists, from the
+  /// message center (`/msg/others/`, HAR 2026-12-14). No
+  /// pagination: the page is the recent list itself.
+  Future<List<FurAffinityJournal>> furAffinityRecentJournals({
+    CancelToken? cancelToken,
+  }) async {
+    if (!_isFurAffinity) {
+      throw UnsupportedError(
+        'FurAffinity journals are only available on FurAffinity.',
+      );
+    }
+    _throwIfFurAffinityGuest('FurAffinity journals');
+    _throwIfFurAffinityNoSession('FurAffinity journals');
+    final Document doc = await _faGetDocument(
+      '/msg/others/',
+      cancelToken: cancelToken,
+    );
+    return furAffinityRecentJournalsPage(doc);
+  }
+
   /// One FurAffinity folder as a synthetic pool: every page of
   /// the folder (following its Next form, paced like every FA
   /// read, cookies only in the app), reversed from the site's
@@ -1254,7 +1279,7 @@ class PostClient {
         final int figures = furAffinityListFigureCount(doc);
         if (figures > 0) {
           throw UnsupportedError(
-            'FurAffinity returned $figures submissions that FluffyHoof '
+            'FurAffinity returned $figures submissions that FluffyHoofs '
             'could not read. Try again; if it persists, the page '
             'layout may have changed.',
           );
@@ -1401,7 +1426,7 @@ class PostClient {
             : furAffinityListFigureCount(lastDoc);
         if (figures > 0) {
           throw UnsupportedError(
-            'FurAffinity returned $figures submissions that FluffyHoof '
+            'FurAffinity returned $figures submissions that FluffyHoofs '
             'could not read. Try again; if it persists, the page '
             'layout may have changed.',
           );
@@ -3158,7 +3183,22 @@ class PostClient {
     _throwIfYerf('Server-side favorites');
     _throwIfReddit('Server-side favorites');
     _throwIfAnthroArt('Server-side favorites');
-    _throwIfInkbunny('Server-side favorites');
+    if (_isInkbunny) {
+      final String? username = identity.username;
+      if (username == null || username.isEmpty) {
+        throw UnsupportedError(
+          'Inkbunny favourites need sign-in. Sign in with '
+          'your username and API key in Edit account, or '
+          'open fav:<username> for any user.',
+        );
+      }
+      return _searchInkbunny(
+        page: page,
+        limit: limit,
+        query: {'tags': 'fav:$username'},
+        cancelToken: cancelToken,
+      );
+    }
     _throwIfRule34('Server-side favorites');
     _throwIfFursuitDb('Server-side favorites');
     if (_isTailspace) {
@@ -3443,6 +3483,34 @@ class PostClient {
     }
   }
 
+  /// §333 Itaku like toggle (HAR 2026-12-14): GET
+  /// `/api/galleries/images/<id>/like/` toggles and answers
+  /// `{liked_by_you}`. Only toggled when detail state differs.
+  Future<void> _itakuSetLike(int postId, {required bool like}) async {
+    if (postId <= 0) {
+      throw UnsupportedError(
+        'Itaku text-post like is not mapped yet; open it on Itaku.',
+      );
+    }
+    if (!hasItakuSession(identity.headers)) {
+      throw UnsupportedError(
+        'Itaku like needs the website session: sign in on '
+        'Itaku in Edit account.',
+      );
+    }
+    final Post current = await itakuSubmission(dio, postId);
+    if (current.isFavorited == like) return;
+    final Object? data = await itakuApi(
+      dio,
+      '/api/galleries/images/$postId/like/',
+    );
+    if (data is! Map || data['liked_by_you'] != like) {
+      throw UnsupportedError(
+        'Itaku did not confirm the like change; check it on Itaku.',
+      );
+    }
+  }
+
   Future<void> addFavorite(int postId) {
     if (_customHostSource?.id == CustomHostSourceId.userJson) {
       return _jsonGallerySetLike(postId, like: true);
@@ -3456,6 +3524,8 @@ class PostClient {
     if (_isDeviantArt) return _deviantArtSetFavourited(postId, true);
     if (_isBooth) return _boothSetWish(postId);
     if (_isWildDream) return _wildDreamSetFavorite(postId, favorite: true);
+    if (_isItaku) return _itakuSetLike(postId, like: true);
+    if (_isInkbunny) return _inkbunnySetFavorite(postId, favorite: true);
     if (_isWeasyl) {
       return weasylSetFavorite(
         dio,
@@ -3474,7 +3544,6 @@ class PostClient {
     _throwIfYerf('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
     _throwIfAnthroArt('Adding server-side favorites');
-    _throwIfInkbunny('Adding server-side favorites');
     _throwIfRule34('Adding server-side favorites');
     _throwIfFursuitDb('Adding server-side favorites');
     _throwIfTailspace('Adding server-side favorites');
@@ -3511,6 +3580,8 @@ class PostClient {
     if (_isBluesky) return _blueskySetLike(postId, like: false);
     if (_isDeviantArt) return _deviantArtSetFavourited(postId, false);
     if (_isWildDream) return _wildDreamSetFavorite(postId, favorite: false);
+    if (_isItaku) return _itakuSetLike(postId, like: false);
+    if (_isInkbunny) return _inkbunnySetFavorite(postId, favorite: false);
     if (_isWeasyl) {
       return weasylSetFavorite(
         dio,
@@ -3526,7 +3597,6 @@ class PostClient {
     _throwIfYerf('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
     _throwIfAnthroArt('Removing server-side favorites');
-    _throwIfInkbunny('Removing server-side favorites');
     _throwIfRule34('Removing server-side favorites');
     _throwIfFursuitDb('Removing server-side favorites');
     _throwIfTailspace('Removing server-side favorites');
@@ -4305,21 +4375,21 @@ class PostClient {
       throw UnsupportedError(switch (webCategory) {
         'forums' =>
           'DeviantArt Watch Forums has no official-API '
-              'equivalent, so FluffyHoof cannot read forum '
+              'equivalent, so FluffyHoofs cannot read forum '
               'threads from your followed feed yet.',
         'misc' =>
           'DeviantArt Watch Miscellaneous (profile edits '
               'and username changes) has no official-API '
-              'equivalent, so FluffyHoof cannot read it yet.',
+              'equivalent, so FluffyHoofs cannot read it yet.',
         'watch-saved' =>
           'DeviantArt Watch Saved is a message-centre '
               'folder with no official-API equivalent, so '
-              'FluffyHoof cannot read your saved Watch '
+              'FluffyHoofs cannot read your saved Watch '
               'items yet.',
         _ =>
           'DeviantArt Watch Deleted is a message-centre '
               'folder with no official-API equivalent, so '
-              'FluffyHoof cannot read your deleted Watch '
+              'FluffyHoofs cannot read your deleted Watch '
               'items yet.',
       });
     }
@@ -5725,6 +5795,59 @@ class PostClient {
       }
       return pagePosts;
     }
+    if (translated.kind == SoFurryQueryKind.feed) {
+      // §338 Post Updates: the signed-in feed of followed
+      // artists. Website cookie only (never Bearer here);
+      // without it the feed is personal and cannot load.
+      final String? cookie = soFurryWebsiteCookie(identity.headers);
+      if (cookie == null || cookie.isEmpty) {
+        throw const SoFurryException(
+          'SoFurry Post Updates needs the website session: '
+          'sign in on SoFurry in Edit account (the PAT/OAuth '
+          'token alone cannot read your feed).',
+        );
+      }
+      final String key =
+          'feed|${translated.rating}|'
+          '${translated.writingOnly}|${translated.categories.join(',')}';
+      final Set<int> seen = _soFurrySeenIds.putIfAbsent(key, () => {});
+      if (pageNumber <= 1) seen.clear();
+      final Object? payload = await soFurryJsonGet(
+        dio,
+        '$soFurryBaseUrl/feed.data',
+        queryParameters: {
+          'tab': 'submissions',
+          '_routes': 'features/feed/routes/feed',
+          // Same 1-based page= the browse .data scroll uses
+          // (HAR 2026-12-10/14); dedupe below keeps a repeat
+          // page from painting twice if the route ignores it.
+          if (pageNumber > 1) 'page': pageNumber,
+        },
+        session: soFurrySession.session,
+        websiteCookie: cookie,
+        cancelToken: cancelToken,
+        preferSession: true,
+      );
+      final parsed = soFurryFeedPageFromJson(payload);
+      if (!parsed.foundList) {
+        throw const SoFurryException(
+          'SoFurry feed did not answer with submissions; '
+          'reconnect the website session in Edit account.',
+        );
+      }
+      for (final Post post in parsed.posts) {
+        _soFurryPosts[post.id] = post;
+      }
+      return parsed.posts
+          .where(
+            (post) =>
+                translated.rating == null ||
+                post.rating.name == translated.rating,
+          )
+          .where((post) => !translated.writingOnly || post.ext == 'txt')
+          .where((post) => seen.add(post.id))
+          .toList();
+    }
     final String tab = switch (translated.kind) {
       SoFurryQueryKind.likes => 'likes',
       SoFurryQueryKind.folder => 'folder',
@@ -6795,12 +6918,9 @@ class PostClient {
             : boothPostsFromItemListJson(
                 await boothJsonGet(dio, url, cancelToken: cancelToken),
               ),
-      BoothQueryKind.following =>
-        pageNumber > 1
-            ? const <Post>[]
-            : boothPostsFromFollowingHtml(
-                await boothHtmlGet(dio, url, cancelToken: cancelToken),
-              ),
+      BoothQueryKind.following => boothPostsFromHtml(
+        await boothHtmlGet(dio, url, cancelToken: cancelToken),
+      ),
       BoothQueryKind.library =>
         pageNumber > 1
             ? const <Post>[]
@@ -7250,6 +7370,83 @@ class PostClient {
   /// enriched through the API; guest rating limits apply).
   /// `fav:` still fails honestly (no favorites-list API).
   /// Rating/exclusion/prohibited filters apply locally.
+  /// §341 Weasyl Post Updates: Weasyl has no updates
+  /// feed, so aggregate the recent gallery of every
+  /// artist in Follows (website session list), merged
+  /// newest first with bounded concurrency. Partial
+  /// artist failures still paint the rest; the failures
+  /// stay recorded on the aggregator, and a total
+  /// failure throws honestly instead of an empty grid.
+  Future<List<Post>> _weasylFollowedPosts({
+    required int pageNumber,
+    required int limit,
+    required String? rating,
+    required Set<String> excluded,
+    CancelToken? cancelToken,
+  }) async {
+    if (!hasWeasylSession(identity.headers)) {
+      throw const WeasylException(
+        'Weasyl Post Updates needs the website session: '
+        'sign in on Weasyl in Edit account.',
+      );
+    }
+    final String own = identity.username ?? '';
+    if (own.isEmpty) {
+      throw const WeasylException('Sign in to Weasyl first.');
+    }
+    final String key =
+        '${rating ?? ''}|${(excluded.toList()..sort()).join(',')}';
+    if (pageNumber <= 1 ||
+        _weasylFollowed == null ||
+        _weasylFollowedKey != key) {
+      final Response<Object?> response = await dio.request<Object?>(
+        '$weasylBaseUrl/following/${Uri.encodeComponent(own)}',
+        options: Options(
+          method: 'GET',
+          headers: const {'Accept': 'text/html'},
+          validateStatus: (_) => true,
+          responseType: ResponseType.plain,
+        ),
+        cancelToken: cancelToken,
+      );
+      if ((response.statusCode ?? 0) != 200) {
+        throw WeasylException(
+          'Weasyl Follows could not answer '
+          '(${response.statusCode}). Reconnect the website '
+          'session in Edit account.',
+        );
+      }
+      final List<String> follows = [
+        for (final WeasylFollow follow in weasylFollowingHtml(
+          '${response.data ?? ''}',
+          exclude: own,
+        ))
+          follow.username,
+      ];
+      _weasylFollowedKey = key;
+      _weasylFollowed = WeasylFollowedAggregator(
+        follows: follows,
+        fetchGallery: (username, nextId) => weasylGallery(
+          dio,
+          username,
+          apiKey: _weasylApiKey,
+          nextId: nextId,
+          count: 24,
+          cancelToken: cancelToken,
+        ),
+        visible: (post) =>
+            !postIsProhibited(
+              host: identity.host,
+              post: post,
+              headers: identity.headers,
+            ) &&
+            (rating == null || post.rating.name == rating) &&
+            !post.allTags.any(excluded.contains),
+      );
+    }
+    return _weasylFollowed!.page(pageNumber, limit);
+  }
+
   Future<List<Post>> _searchWeasyl({
     int? page,
     int? limit,
@@ -7261,6 +7458,7 @@ class PostClient {
     String? username;
     int? postId;
     String? rating;
+    bool followed = false;
     final List<String> words = [];
     final Set<String> excluded = {};
     for (final String token in tags.split(RegExp(r'\s+'))) {
@@ -7277,6 +7475,8 @@ class PostClient {
           'Weasyl has no favorites list in its official API; '
           'open Favorites on weasyl.com (Browse).',
         );
+      } else if (lower == 'weasyl:followed') {
+        followed = true;
       } else if (lower.startsWith('rating:')) {
         rating = lower.substring(7);
       } else if (token.startsWith('-') && token.length > 1) {
@@ -7291,7 +7491,17 @@ class PostClient {
       }
     }
     List<Post> posts;
-    if (words.isNotEmpty && postId == null && username == null) {
+    if (followed) {
+      posts = await _weasylFollowedPosts(
+        pageNumber: pageNumber,
+        limit: limit ?? 40,
+        rating: rating,
+        excluded: excluded,
+        cancelToken: cancelToken,
+      );
+      // Already filtered/deduped/sorted by the aggregator.
+      return posts;
+    } else if (words.isNotEmpty && postId == null && username == null) {
       final String key = 'search:${words.join(' ').toLowerCase()}';
       if (pageNumber <= 1) _weasylGalleryNext.remove(key);
       final int? nextId = pageNumber <= 1 ? null : _weasylGalleryNext[key];
@@ -7321,6 +7531,43 @@ class PostClient {
               ),
             ]
           : const [];
+    } else if (username != null && username.startsWith('fav:')) {
+      if (pageNumber > 1) {
+        posts = const [];
+      } else {
+        final String favUser = username.substring(4);
+        final Response<Object?> response = await dio.request<Object?>(
+          '$weasylBaseUrl/favorites/${Uri.encodeComponent(favUser)}',
+          options: Options(
+            method: 'GET',
+            headers: const {'Accept': 'text/html'},
+            validateStatus: (_) => true,
+            responseType: ResponseType.plain,
+          ),
+          cancelToken: cancelToken,
+        );
+        if ((response.statusCode ?? 0) != 200) {
+          throw WeasylException(
+            'Weasyl favorites could not answer '
+            '(${response.statusCode}).',
+          );
+        }
+        posts = [];
+        for (final int id in weasylFavoritesHtml('${response.data ?? ''}')) {
+          try {
+            posts.add(
+              await weasylSubmission(
+                dio,
+                id,
+                apiKey: _weasylApiKey,
+                cancelToken: cancelToken,
+              ),
+            );
+          } on WeasylException {
+            continue;
+          }
+        }
+      }
     } else if (username != null && username.isNotEmpty) {
       final String key = username.toLowerCase();
       if (pageNumber <= 1) _weasylGalleryNext.remove(key);
@@ -7408,6 +7655,115 @@ class PostClient {
     return true;
   }
 
+  /// §335 signed website page (artist/submission/profile)
+  /// for watch/fav state + page token. Cookie scoped by dio.
+  Future<String> _inkbunnyHtml(String path) async {
+    final Response response = await dio.get(
+      '$inkbunnyBaseUrl$path',
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: const {'Accept': 'text/html'},
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+    if ((response.statusCode ?? 200) >= 400) {
+      throw InkbunnyException(
+        'Inkbunny could not answer (${response.statusCode}). '
+        'Reconnect the website session in Edit account.',
+      );
+    }
+    return response.data as String? ?? '';
+  }
+
+  void _requireInkbunnyWebSession(String action) {
+    if (!hasInkbunnySession(identity.headers)) {
+      throw InkbunnyException(
+        '$action needs the Inkbunny website session: sign in '
+        'on Inkbunny in Edit account and save with the '
+        'checkmark. The API key alone cannot write.',
+      );
+    }
+  }
+
+  /// §335 fav/unfav exactly as the site does it (HAR
+  /// 2026-12-14): POST `submissionfav_process.php` with the
+  /// submission page's token; `{"success":"yes"}` confirms.
+  Future<void> _inkbunnySetFavorite(
+    int postId, {
+    required bool favorite,
+  }) async {
+    _requireInkbunnyWebSession('Inkbunny favorites');
+    final int submissionId =
+        inkbunnyDecodePagePostId(postId)?.submissionId ?? postId;
+    final String html = await _inkbunnyHtml('/s/$submissionId');
+    final String? token = inkbunnyPageToken(html);
+    if (token == null || inkbunnyFavState(html) == null) {
+      throw const InkbunnyException(
+        'Inkbunny session expired or the submission offered '
+        'no favorite button; reconnect in Edit account.',
+      );
+    }
+    if (inkbunnyFavState(html) == favorite) return;
+    final Response response = await dio.post(
+      '$inkbunnyBaseUrl/submissionfav_process.php',
+      data: {
+        'token': token,
+        'stars': favorite ? '3' : '',
+        'add': favorite ? 'true' : '',
+        'remove': favorite ? '' : 'true',
+        'submission_id': '$submissionId',
+      },
+      options: Options(
+        contentType: Headers.formUrlEncodedContentType,
+        responseType: ResponseType.plain,
+        headers: {'Referer': '$inkbunnyBaseUrl/s/$submissionId'},
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+    if ((response.statusCode ?? 200) >= 400 ||
+        !inkbunnyWriteConfirmed(response.data as String? ?? '')) {
+      throw InkbunnyException(
+        'Inkbunny did not confirm the favorite change '
+        '(HTTP ${response.statusCode}); reconnect in Edit '
+        'account and try again.',
+      );
+    }
+    for (final int id in _inkbunnyPosts.keys.toList()) {
+      if ((inkbunnyDecodePagePostId(id)?.submissionId ?? id) == submissionId) {
+        _inkbunnyPosts[id] = _inkbunnyPosts[id]!.copyWith(
+          isFavorited: favorite,
+        );
+      }
+    }
+  }
+
+  /// §335 resolve `fav:<username>` to the numeric id from
+  /// the artist page watch widget; own favourites prefer the
+  /// API login id, then the signed profile page.
+  Future<int> _inkbunnyResolveUserId(String username) async {
+    if (username.toLowerCase() == (identity.username ?? '').toLowerCase()) {
+      final int? own = await _inkbunny.ownUserId();
+      if (own != null) return own;
+      if (hasInkbunnySession(identity.headers)) {
+        final int? fromProfile = inkbunnyOwnUserId(
+          await _inkbunnyHtml('/profile.php'),
+        );
+        if (fromProfile != null) return fromProfile;
+      }
+    }
+    _requireInkbunnyWebSession('Inkbunny favorites by username');
+    final ({int userId, bool watching})? state = inkbunnyWatchState(
+      await _inkbunnyHtml('/${Uri.encodeComponent(username)}'),
+    );
+    if (state == null) {
+      throw InkbunnyException(
+        'Could not resolve Inkbunny user $username; check '
+        'the name or use fav:<numeric user id>.',
+      );
+    }
+    return state.userId;
+  }
+
   /// Inkbunny search: empty is newest, words are keywords,
   /// `user:` is the artist gallery, `id:`/`parent:` resolve
   /// files, `pool:`/`fav:<id>` use the API filters. Pages use
@@ -7421,11 +7777,36 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     final String tags = query?['tags'] ?? '';
-    final InkbunnySearchQuery translated;
+    InkbunnySearchQuery translated;
     try {
       translated = inkbunnySearchQuery(tags);
     } on InkbunnyException catch (e) {
       throw UnsupportedError(e.message);
+    }
+    if (translated.unread && !_inkbunny.signedIn) {
+      throw UnsupportedError(
+        'Inkbunny Post Updates needs sign-in with your '
+        'username and API key in Edit account.',
+      );
+    }
+    if (translated.favsUsername != null) {
+      final int favsId = await _inkbunnyResolveUserId(translated.favsUsername!);
+      translated = InkbunnySearchQuery(
+        kind: translated.kind,
+        text: translated.text,
+        username: translated.username,
+        postId: translated.postId,
+        poolId: translated.poolId,
+        favsUserId: favsId,
+        unread: translated.unread,
+        exactPhrase: translated.exactPhrase,
+        rating: translated.rating,
+        orderBy: translated.orderBy,
+        types: translated.types,
+        contentTypes: translated.contentTypes,
+        excludedTags: translated.excludedTags,
+        scraps: translated.scraps,
+      );
     }
     final int pageNumber = page ?? 1;
     final int perPage = (limit ?? 30).clamp(1, 100);
@@ -8425,6 +8806,52 @@ class PostClient {
       return children.sublist(start).take(perPage).toList();
     }
 
+    if (translated.kind == TailspaceQueryKind.feed) {
+      // §336 Post Updates grid: browse-feed.data page 1,
+      // /api/get-feed-paginated after (Tailspace-only /api/
+      // exception). Session cookie rides via dio scoping.
+      if (!hasCustomHostSession(identity.headers)) {
+        throw const TailspaceException(
+          'Tailspace Post Updates needs the website session: '
+          'sign in on Tailspace in Edit account and save '
+          'with the checkmark.',
+        );
+      }
+      final String url = pageNumber <= 1
+          ? '$tailspaceBaseUrl/browse-feed.data'
+          : '$tailspaceBaseUrl/api/get-feed-paginated?page=$pageNumber';
+      final Response response = await dio.get(
+        url,
+        options: Options(
+          responseType: ResponseType.plain,
+          validateStatus: (status) => status != null && status < 500,
+        ),
+        cancelToken: cancelToken,
+      );
+      if ((response.statusCode ?? 200) >= 400) {
+        throw TailspaceException(
+          'Tailspace feed answered HTTP ${response.statusCode}; '
+          'reconnect the website session in Edit account.',
+        );
+      }
+      final List<Post> posts =
+          tailspaceFeedPostsFromData('${response.data ?? ''}')
+              .where(
+                (post) => !postIsProhibited(
+                  host: identity.host,
+                  post: post,
+                  headers: identity.headers,
+                ),
+              )
+              .toList();
+      for (final Post post in posts) {
+        final Post? cached = _tailspacePosts[post.id];
+        if (cached == null || isTailspacePartialPost(cached)) {
+          _tailspacePosts[post.id] = post;
+        }
+      }
+      return posts;
+    }
     if (translated.kind == TailspaceQueryKind.home) {
       // Page 1 is the index sections; Home then keeps
       // scrolling into paginated browse (posts + comics),
@@ -9532,6 +9959,19 @@ class PostClient {
     final Map<String, dynamic> queryParameters;
     bool ownFavorites = false;
     switch (translated.kind) {
+      case WildDreamQueryKind.activity:
+        // §339 Post Updates: activity of watched artists,
+        // signed-in only (HAR /art/index/activity/page/N).
+        if (cookie == null) {
+          throw const WildDreamException(
+            'WildDream Post Updates need sign-in: connect the '
+            'website session in Edit account.',
+          );
+        }
+        path = pageNumber <= 1
+            ? '/art/index/activity'
+            : '/art/index/activity/page/$pageNumber';
+        queryParameters = const {};
       case WildDreamQueryKind.favorites:
         final String? username = translated.favoriteMe
             ? identity.username
@@ -9597,11 +10037,13 @@ class PostClient {
       rethrow;
     }
     final ({List<Post> posts, bool hasNextPage}) parsed =
-        wildDreamListPageFromHtml(
-          html,
-          page: pageNumber,
-          favorites: ownFavorites,
-        );
+        translated.kind == WildDreamQueryKind.activity
+        ? wildDreamActivityPageFromHtml(html, page: pageNumber)
+        : wildDreamListPageFromHtml(
+            html,
+            page: pageNumber,
+            favorites: ownFavorites,
+          );
     for (final Post post in parsed.posts) {
       final Post? cached = _wildDreamPosts[post.id];
       if (cached == null || isWildDreamPartialPost(cached)) {

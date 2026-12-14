@@ -387,7 +387,10 @@ String boothListingUrl(BoothSearchQuery query, {required int page}) {
           '?page=$page&sort=$sort$adult$tags',
     BoothQueryKind.favorites =>
       'https://accounts.booth.pm/wish_list_name_items.json?page=$page',
-    BoothQueryKind.following => 'https://accounts.booth.pm/following',
+    // §337 HAR: new items from followed shops live on the
+    // dashboard, paginated; /following is the shop list.
+    BoothQueryKind.following =>
+      'https://accounts.booth.pm/dashboard?page=$page',
     BoothQueryKind.library => 'https://accounts.booth.pm/library',
     BoothQueryKind.history => '$boothBaseUrl/history.json',
     _ => '$boothBaseUrl/en/items?page=$page&sort=$sort$adult$tags',
@@ -860,6 +863,50 @@ List<Post> boothPostsFromFollowingHtml(String html) {
     }
   }
   return posts;
+}
+
+/// §337 one followed BOOTH shop.
+class BoothFollow {
+  const BoothFollow({required this.shop, this.name, this.avatarUrl});
+
+  final String shop;
+  final String? name;
+  final String? avatarUrl;
+}
+
+/// Followed shops from `accounts.booth.pm/following`
+/// (§337 HAR): only `following-shop-card` rows — the
+/// recommended-shops block above them is not followed.
+List<BoothFollow> boothFollowsFromHtml(String html) {
+  final Document document = parse(html);
+  final List<BoothFollow> follows = [];
+  final Set<String> seen = {};
+  for (final Element card in document.querySelectorAll(
+    '.following-shop-card',
+  )) {
+    String? shop;
+    String? name;
+    for (final Element link in card.querySelectorAll('a[href]')) {
+      final BoothLink? parsed = parseBoothLink(link.attributes['href'] ?? '');
+      if (parsed?.kind != 'shop' || parsed?.shop == null) continue;
+      shop ??= parsed!.shop;
+      final String text = link.text.trim();
+      if (name == null && text.isNotEmpty) name = text;
+    }
+    if (shop == null || !seen.add(shop.toLowerCase())) continue;
+    String? avatar;
+    for (final Element el in card.querySelectorAll('[style]')) {
+      final RegExpMatch? match = RegExp(
+        r'background-image:\s*url\(([^)]+)\)',
+      ).firstMatch(el.attributes['style'] ?? '');
+      if (match != null) {
+        avatar = match.group(1)!.replaceAll('"', '').trim();
+        break;
+      }
+    }
+    follows.add(BoothFollow(shop: shop, name: name, avatarUrl: avatar));
+  }
+  return follows;
 }
 
 /// Library (`accounts.booth.pm/library`, HAR my-library):

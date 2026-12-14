@@ -4,7 +4,7 @@
       <img src="assets/icon/app/round.png"/>
     </td>
     <td width="80%">
-      <h1>FluffyHoof</h1>
+      <h1>FluffyHoofs</h1>
       <h4>A sophisticated e621, Derpibooru and Tantabus browser</h4>
       <a href="https://github.com/okamiarata/e1547-plus-derpibooru/commits/master"><img src="https://img.shields.io/github/commit-activity/m/okamiarata/e1547-plus-derpibooru"></a>
       <a href="https://github.com/okamiarata/e1547-plus-derpibooru/commits/master"><img src="https://img.shields.io/github/last-commit/okamiarata/e1547-plus-derpibooru"></a>
@@ -185,7 +185,7 @@ You can compile the app from source:
 
 ## Status
 
-This fork — FluffyHoof — tracks upstream e1547 21.2.1 and adds the Derpibooru and Tantabus support described above. Issues about the fork go to this repository's [issue tracker](https://github.com/okamiarata/e1547-plus-derpibooru/issues); the original project's status is described in the [upstream README](https://github.com/clynamic/e1547#status).
+This fork — FluffyHoofs — tracks upstream e1547 21.2.1 and adds the Derpibooru and Tantabus support described above. Issues about the fork go to this repository's [issue tracker](https://github.com/okamiarata/e1547-plus-derpibooru/issues); the original project's status is described in the [upstream README](https://github.com/clynamic/e1547#status).
 
 <a href="https://github.com/okamiarata/e1547-plus-derpibooru/commits/master"><img src="https://img.shields.io/github/last-commit/okamiarata/e1547-plus-derpibooru"></a>
 

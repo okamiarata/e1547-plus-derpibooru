@@ -8,9 +8,18 @@
 /// account password, which the app never asks for). A
 /// signed-in session's rating mask is never widened: the
 /// account's own settings decide, plus the local NSFW
-/// switch and hard prohibited-content rule. No cookies;
-/// the `sid` lives only in memory (media `private_files`
-/// URLs resolve with it at load time, never persisted).
+/// switch and hard prohibited-content rule. The API `sid`
+/// lives only in memory (media `private_files` URLs resolve
+/// with it at load time, never persisted).
+///
+/// §335 (HAR 2026-12-14): Follow/unfollow and fav/unfav are
+/// website actions (`watchuser_process.php`,
+/// `submissionfav_process.php`, page token), so they need
+/// the captured website session like Weasyl/Itaku. Post
+/// Updates ride the signed API search
+/// (`unread_submissions=yes`); Follows reads the website
+/// watch list. The website cookie only ever travels to
+/// inkbunny.net/www (dio layer).
 library;
 
 import 'package:dio/dio.dart';
@@ -107,6 +116,9 @@ const Set<String> _inkbunnyReservedSegments = {
   'userfavorites_process.php',
   'watchlist_process.php',
   'usersviewall.php',
+  'journals',
+  'j',
+  'profile.php',
 };
 
 bool _isInkbunnyUsername(String value) =>
@@ -130,6 +142,19 @@ InkbunnyLink? parseInkbunnyLink(String link) {
     final int? id = int.tryParse(segments[1]);
     if (id == null || id <= 0) return null;
     return InkbunnyLink(kind: 'post', postId: id);
+  }
+  if (first == 'journals' && segments.length >= 2) {
+    final String username = segments[1];
+    if (!_isInkbunnyUsername(username)) return null;
+    return InkbunnyLink(kind: 'user', username: username);
+  }
+  if (first == 'j' && segments.length >= 2) {
+    // /j/<id>-<username>-<slug>: journal of that artist.
+    final List<String> parts = segments[1].split('-');
+    if (parts.length >= 2 && _isInkbunnyUsername(parts[1])) {
+      return InkbunnyLink(kind: 'user', username: parts[1]);
+    }
+    return null;
   }
   if ((first == 'gallery' || first == 'scraps') && segments.length >= 2) {
     final String username = segments[1];
@@ -182,6 +207,9 @@ class InkbunnySearchQuery {
     this.postId,
     this.poolId,
     this.favsUserId,
+    this.favsUsername,
+    this.unread = false,
+    this.exactPhrase = false,
     this.rating,
     this.orderBy = 'create_datetime',
     this.types = const [],
@@ -198,6 +226,18 @@ class InkbunnySearchQuery {
   final int? postId;
   final int? poolId;
   final int? favsUserId;
+
+  /// `fav:<username>`: resolved to the numeric id from the
+  /// artist page's watch widget (§335 HAR) before searching.
+  final String? favsUsername;
+
+  /// §335 Post Updates: `unread_submissions=yes` on the
+  /// signed API session (new submissions from watched
+  /// artists). Needs username + API key sign-in.
+  final bool unread;
+
+  /// Quoted phrase search (`string_join_type=exact`, §335 HAR).
+  final bool exactPhrase;
 
   /// `s`, `q` or `e`, filtered locally from the detail rating.
   final String? rating;
@@ -233,9 +273,9 @@ List<int> inkbunnyTypesForContentType(String type) => switch (type) {
 /// - `user:`/`uploader:`/`artist:`: that user's submissions
 /// - `id:`: one submission; `parent:`: its extra files/pages
 /// - `pool:<id>`: pool submissions in pool order
-/// - `fav:<numeric user id>`: that user's favorites (a username
-///   cannot be resolved to an id by the guest API, so it errors
-///   honestly instead of guessing)
+/// - `fav:<numeric user id>` / `fav:<username>`: that user's
+///   favorites (username resolved via the artist page, §335)
+/// - `inkbunny:unread`: Post Updates (signed API only)
 /// - `rating:s|q|e`, `-tag`: filtered locally
 /// - `type:image|video|music|reading|web`: submission types
 /// - `order:date|views|favs|score`: API orderby
@@ -245,6 +285,9 @@ InkbunnySearchQuery inkbunnySearchQuery(String tags) {
   int? postId;
   int? poolId;
   int? favsUserId;
+  String? favsUsername;
+  bool unread = false;
+  bool exactPhrase = false;
   String? rating;
   String orderBy = 'create_datetime';
   String scraps = 'both';
@@ -254,6 +297,12 @@ InkbunnySearchQuery inkbunnySearchQuery(String tags) {
   final List<String> words = [];
   final List<String> excluded = [];
 
+  final RegExpMatch? phrase = RegExp(r'"([^"]+)"').firstMatch(tags);
+  if (phrase != null) {
+    exactPhrase = true;
+    words.add(phrase.group(1)!.trim());
+    tags = tags.replaceFirst(phrase.group(0)!, ' ');
+  }
   for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
     if (raw.isEmpty) continue;
     String token = raw.trim();
@@ -278,15 +327,13 @@ InkbunnySearchQuery inkbunnySearchQuery(String tags) {
     } else if (lower.startsWith('pool:')) {
       poolId = int.tryParse(token.substring(5));
       if (poolId != null) orderBy = 'pool_order';
+    } else if (lower == 'inkbunny:unread' || lower == 'unread:me') {
+      unread = true;
     } else if (lower.startsWith('fav:')) {
       final String value = token.substring(4).trim();
       favsUserId = int.tryParse(value);
-      if (favsUserId == null) {
-        throw const InkbunnyException(
-          'Inkbunny favorites by username cannot be resolved '
-          'with the guest API. Use fav:<numeric user id> or '
-          'open the favorites link from Inkbunny instead.',
-        );
+      if (favsUserId == null && _isInkbunnyUsername(value)) {
+        favsUsername = value;
       }
       orderBy = 'fav_datetime';
     } else if (lower == 'rating:s' || lower == '-rating:e') {
@@ -328,7 +375,7 @@ InkbunnySearchQuery inkbunnySearchQuery(String tags) {
       ? InkbunnyQueryKind.post
       : poolId != null
       ? InkbunnyQueryKind.pool
-      : favsUserId != null
+      : favsUserId != null || favsUsername != null
       ? InkbunnyQueryKind.favorites
       : username != null
       ? InkbunnyQueryKind.user
@@ -340,6 +387,9 @@ InkbunnySearchQuery inkbunnySearchQuery(String tags) {
     postId: postId,
     poolId: poolId,
     favsUserId: favsUserId,
+    favsUsername: favsUsername,
+    unread: unread,
+    exactPhrase: exactPhrase,
     rating: rating,
     orderBy: orderBy,
     types: types,
@@ -363,6 +413,16 @@ class InkbunnySession {
       (username ?? '').trim().isNotEmpty && (apiKey ?? '').trim().isNotEmpty;
   String? _sid;
   Future<String>? _loginInFlight;
+
+  /// Numeric id of the signed-in account when `api_login.php`
+  /// reports it; null for guest / older answers.
+  int? userId;
+
+  /// Ensures login ran, then returns [userId] (may stay null).
+  Future<int?> ownUserId({CancelToken? cancelToken}) async {
+    await _login(cancelToken: cancelToken);
+    return userId;
+  }
 
   Future<String> _login({CancelToken? cancelToken}) {
     final String? sid = _sid;
@@ -405,6 +465,8 @@ class InkbunnySession {
       );
     }
     _sid = sid;
+    final Object? rawId = data['user_id'];
+    userId = rawId is num ? rawId.round() : int.tryParse('$rawId');
     registerInkbunnyMediaSid(sid);
     if (signedIn) return sid;
     // Widen only this throwaway guest session so NSFW-on can
@@ -538,3 +600,146 @@ class InkbunnySession {
 
 /// Guest alias kept for existing call sites.
 typedef InkbunnyGuestSession = InkbunnySession;
+
+/// §335 website session: a non-transport cookie is stored;
+/// readiness still needs a signed page proof (below).
+bool hasInkbunnySession(Map<String, String>? headers) {
+  if (headers == null) return false;
+  String? cookie;
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() == 'cookie') cookie = entry.value;
+  }
+  if (cookie == null || cookie.isEmpty) return false;
+  for (final String pair in cookie.split(';')) {
+    final int split = pair.indexOf('=');
+    if (split <= 0) continue;
+    final String name = pair.substring(0, split).trim().toLowerCase();
+    final String value = pair.substring(split + 1).trim();
+    if (value.isEmpty) continue;
+    if (name.contains('csrf') ||
+        name.startsWith('cf_') ||
+        name.contains('preference') ||
+        name.contains('rating')) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+/// Manual-save proof (§335 HAR): cookie plus a signed page —
+/// the unread-submissions link and page token only render
+/// signed in; the account's own profile link confirms who.
+/// Cookie alone never lights the checkmark.
+bool inkbunnyCaptureSessionReady({
+  required Map<String, String> cookies,
+  required String? pageHtml,
+  String? expectedUsername,
+}) {
+  final bool hasCookie = cookies.entries.any(
+    (entry) =>
+        entry.value.isNotEmpty &&
+        !entry.key.toLowerCase().contains('csrf') &&
+        !entry.key.toLowerCase().startsWith('cf_'),
+  );
+  if (!hasCookie || pageHtml == null) return false;
+  if (!pageHtml.contains('submissionsunread_process.php') ||
+      !pageHtml.contains('general-global_token')) {
+    return false;
+  }
+  final String user = (expectedUsername ?? '').trim();
+  return user.isEmpty ||
+      pageHtml.contains('/$user"') ||
+      pageHtml.contains("/$user'") ||
+      pageHtml.contains('inkbunny.net/$user');
+}
+
+const String inkbunnyLoginUrl = 'https://inkbunny.net/login.php';
+
+/// Page token (`general-global_token` hidden input, §335
+/// HAR). Memory only: never logged or persisted.
+String? inkbunnyPageToken(String html) {
+  final RegExpMatch? match = RegExp(
+    r"""id=['"]general-global_token['"][^>]*value=['"]([^'"]+)['"]""",
+  ).firstMatch(html);
+  final String? token = match?.group(1)?.trim();
+  return token == null || token.isEmpty ? null : token;
+}
+
+bool _inkbunnyHidden(String tag) =>
+    RegExp(r'display:\s*none').hasMatch(tag.toLowerCase());
+
+/// Watch widget on artist/post pages (§335 HAR):
+/// `watch_button user_id=<id>` hidden while watching,
+/// `unwatch_button` hidden while not watching.
+({int userId, bool watching})? inkbunnyWatchState(String html) {
+  final RegExpMatch? watch = RegExp(
+    r"""<span[^>]*id=['"]watch_button['"][^>]*>""",
+  ).firstMatch(html);
+  if (watch == null) return null;
+  final String tag = watch.group(0)!;
+  final int? userId = int.tryParse(
+    RegExp(r"""user_id=['"](\d+)['"]""").firstMatch(tag)?.group(1) ?? '',
+  );
+  if (userId == null) return null;
+  return (userId: userId, watching: _inkbunnyHidden(tag));
+}
+
+/// Fav state on a submission page (§335 HAR):
+/// `fav_block_remove` visible = favorited, hidden = not.
+/// Null when the page offers no fav widget (guest).
+bool? inkbunnyFavState(String html) {
+  final RegExpMatch? remove = RegExp(
+    r"""<span[^>]*id=['"]fav_block_remove['"][^>]*>""",
+  ).firstMatch(html);
+  if (remove == null) return null;
+  return !_inkbunnyHidden(remove.group(0)!);
+}
+
+/// Own numeric id from the signed profile page (§335 HAR
+/// `profile.php` carries `user_id` fields).
+int? inkbunnyOwnUserId(String html) {
+  final RegExpMatch? match = RegExp(
+    r"""user_id['"]?(?:\s*[:=]\s*['"]?|\s+value=['"])(\d+)""",
+  ).firstMatch(html);
+  return int.tryParse(match?.group(1) ?? '');
+}
+
+/// One followed artist row (watch list / members pages).
+class InkbunnyFollow {
+  const InkbunnyFollow({required this.username, this.avatarUrl});
+
+  final String username;
+  final String? avatarUrl;
+}
+
+/// Members/watch-list rows (§335 HAR `usersviewall.php`):
+/// `widget_userNameSmall` link + preceding usericon image.
+List<InkbunnyFollow> inkbunnyMembersHtml(String html, {String? exclude}) {
+  final List<InkbunnyFollow> follows = [];
+  final Set<String> seen = {};
+  final RegExp row = RegExp(
+    r"""(?:usericons/(?:tiny|small|large)/[^'"]*?_([A-Za-z0-9_-]+)_[^'"]*?['"][^>]*>.*?)?widget_userNameSmall[^>]*href=['"]/([A-Za-z0-9_-]+)['"][^>]*>([^<]+)</a>""",
+    dotAll: true,
+  );
+  // Avatar by username from any usericon on the page.
+  final Map<String, String> avatars = {};
+  for (final RegExpMatch icon in RegExp(
+    r"""src=['"](https://[^'"]*usericons/[^'"]*?_([A-Za-z0-9_-]+)_[^'"]*)['"]""",
+  ).allMatches(html)) {
+    avatars.putIfAbsent(icon.group(2)!.toLowerCase(), () => icon.group(1)!);
+  }
+  for (final RegExpMatch match in row.allMatches(html)) {
+    final String username = match.group(2)!;
+    final String key = username.toLowerCase();
+    if (!_isInkbunnyUsername(username)) continue;
+    if (exclude != null && key == exclude.toLowerCase()) continue;
+    if (!seen.add(key)) continue;
+    follows.add(InkbunnyFollow(username: username, avatarUrl: avatars[key]));
+  }
+  return follows;
+}
+
+/// §335 write confirmation: `/*-secure- {"success":"yes"} */`.
+bool inkbunnyWriteConfirmed(String body) =>
+    body.contains('"success":"yes"') || body.contains("'success':'yes'");

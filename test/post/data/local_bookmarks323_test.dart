@@ -12,6 +12,7 @@ LocalPostBookmark record({
   Rating rating = Rating.s,
   String artist = 'some_artist',
   DateTime? at,
+  List<String> general = const ['dragon'],
 }) => LocalPostBookmark(
   host: host,
   url: 'https://$host/posts/$id',
@@ -21,7 +22,7 @@ LocalPostBookmark record({
     rating: rating,
     tags: {
       'artist': [artist],
-      'general': ['dragon'],
+      'general': general,
     },
   ).copyWith(description: 'A dragon nap'),
 );
@@ -106,5 +107,38 @@ void main() {
     );
     expect(records.first.title, 'A dragon nap');
     expect(records.first.artist, 'some_artist');
+  });
+
+  test('§334 Inkbunny cub mature bookmark never paints or saves', () async {
+    final LocalPostBookmark blocked = record(
+      host: 'inkbunny.net',
+      id: 9,
+      rating: Rating.q,
+      general: const ['cub', 'mature'],
+    );
+    final LocalPostBookmark safeCub = record(
+      host: 'inkbunny.net',
+      id: 10,
+      general: const ['cub'],
+    );
+    expect(
+      LocalPostBookmarks.filterRecords([
+        blocked,
+        safeCub,
+      ]).map((r) => r.post.id),
+      [10],
+    );
+    SharedPreferences.setMockInitialValues({});
+    final LocalPostBookmarks store = LocalPostBookmarks.instance;
+    store.seedForTest(const []);
+    expect(
+      await store.toggle(
+        post: blocked.post,
+        host: 'https://inkbunny.net',
+        url: blocked.url,
+      ),
+      isFalse,
+    );
+    expect(store.isBookmarked(host: 'inkbunny.net', postId: 9), isFalse);
   });
 }

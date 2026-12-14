@@ -1155,7 +1155,7 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
             const SizedBox(height: 8),
             const Text(
               'Same encrypted generations as WebDAV, stored in '
-              'Drive\'s hidden appDataFolder. FluffyHoof only asks '
+              'Drive\'s hidden appDataFolder. FluffyHoofs only asks '
               'for the drive.appdata scope, so it cannot see your '
               'other Drive files. Uploads are always encrypted '
               'with the backup passphrase below — the same field '
@@ -1204,7 +1204,7 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
                 Padding(
                   padding: EdgeInsets.only(bottom: 12),
                   child: Text(
-                    'The official FluffyHoof Android, Web and '
+                    'The official FluffyHoofs Android, Web and '
                     'Desktop OAuth client IDs are embedded in the '
                     'app, so there is no client ID to paste.\n\n'
                     'Android: tap Sign in with Google, approve '
@@ -1430,9 +1430,9 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
             const Text(
               'Optional, with the same Google account and project as '
               'Drive — no Google Workspace and no extra cost. Events '
-              'go to a dedicated "FluffyHoof" calendar (the app only '
+              'go to a dedicated "FluffyHoofs" calendar (the app only '
               'asks for the calendar.app.created scope, so it cannot '
-              'see your other calendars); tasks go to a "FluffyHoof" '
+              'see your other calendars); tasks go to a "FluffyHoofs" '
               'list in Google Tasks, activities as subtasks. Google '
               'Tasks keeps only the due date, not the hour. '
               'Completions in Google Tasks are read back on sync; '

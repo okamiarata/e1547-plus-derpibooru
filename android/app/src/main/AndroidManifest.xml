@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application
-        android:label="FluffyHoof"
+        android:label="FluffyHoofs"
         android:name="${applicationName}"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher">
@@ -67,7 +67,7 @@
                 <data android:host="sofurry.com" />
                 <data android:host="www.sofurry.com" />
             </intent-filter>
-            <!-- Share target: other apps can share a link to FluffyHoof -->
+            <!-- Share target: other apps can share a link to FluffyHoofs -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

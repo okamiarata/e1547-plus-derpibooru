@@ -261,6 +261,30 @@ void main() {
     );
     expect(boothSearchQuery('fav:me').kind, BoothQueryKind.favorites);
     expect(boothSearchQuery('following:me').kind, BoothQueryKind.following);
+    // §337: Post Updates = dashboard paginated; Follows list
+    // = following-shop-card rows only (not recommended).
+    expect(
+      boothListingUrl(boothSearchQuery('following:me'), page: 2),
+      'https://accounts.booth.pm/dashboard?page=2',
+    );
+    final List<BoothFollow> follows = boothFollowsFromHtml(
+      '<div class="l-recommended-shop">'
+      '<a href="https://recommended.booth.pm/">Rec</a></div>'
+      '<div class="following-shop-card">'
+      '<a href="https://mofumofumotimoti.booth.pm/">'
+      '<div class="user-avatar" style="background-image: '
+      'url(https://booth.pximg.net/users/1/icon.png)"></div></a>'
+      '<a class="text-ui" href="https://mofumofumotimoti.booth.pm/">'
+      'Mofu Shop</a>'
+      '<div class="js-follow-button" '
+      'data-follow-path="/follow/mofumofumotimoti" '
+      'data-is-following="" data-subdomain="mofumofumotimoti"></div>'
+      '</div>',
+    );
+    expect(follows, hasLength(1));
+    expect(follows.single.shop, 'mofumofumotimoti');
+    expect(follows.single.name, 'Mofu Shop');
+    expect(follows.single.avatarUrl, contains('icon.png'));
     expect(boothSearchQuery('library:me').kind, BoothQueryKind.library);
     expect(boothSearchQuery('history:me').kind, BoothQueryKind.history);
   });

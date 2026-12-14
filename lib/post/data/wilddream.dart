@@ -744,6 +744,161 @@ User? wildDreamUserFromGalleryHtml(String html, {required String username}) {
   );
 }
 
+/// Relative activity date (`Posted on 2周前`, HAR §339):
+/// Chinese/English units, approximated from now. Unknown
+/// text stays epoch (partial card, detail fills the date).
+DateTime? _wildDreamRelativeDate(String text) {
+  final String lower = text.toLowerCase();
+  final RegExpMatch? match = RegExp(
+    r'(\d+)\s*(分钟|小时|天|周|个月|月|年|minutes?|hours?|days?|weeks?|months?|years?)',
+  ).firstMatch(lower);
+  if (match == null) return null;
+  final int amount = int.parse(match.group(1)!);
+  final String unit = match.group(2)!;
+  final Duration delta = switch (unit) {
+    '分钟' || 'minute' || 'minutes' => Duration(minutes: amount),
+    '小时' || 'hour' || 'hours' => Duration(hours: amount),
+    '天' || 'day' || 'days' => Duration(days: amount),
+    '周' || 'week' || 'weeks' => Duration(days: amount * 7),
+    '个月' || '月' || 'month' || 'months' => Duration(days: amount * 30),
+    _ => Duration(days: amount * 365),
+  };
+  return DateTime.now().toUtc().subtract(delta);
+}
+
+/// Post Updates from watched artists (`/art/index/activity`,
+/// paged `/page/N`; §339 HAR 2026-12-14). Each work is a
+/// `panel panel-default` card: heading author link/avatar +
+/// relative date, preview image linked to `/Art/view/<id>`,
+/// footer title/description/favorite count. Parsed per card
+/// so the comment form's own avatar never becomes the
+/// author (the generic list parser would take it).
+({List<Post> posts, bool hasNextPage}) wildDreamActivityPageFromHtml(
+  String html, {
+  int page = 1,
+}) {
+  if (!wildDreamHtmlLooksUsable(html)) {
+    throw const WildDreamException(
+      'WildDream answered with a page the app could not read '
+      '(anti-bot wall or error page). Try again later.',
+    );
+  }
+  final Document doc = parse(html);
+  final List<Post> posts = [];
+  final Set<int> seen = {};
+  for (final Element card in doc.querySelectorAll('.panel.panel-default')) {
+    Element? previewImg;
+    RegExpMatch? media;
+    for (final Element img in card.querySelectorAll('img[src]')) {
+      final RegExpMatch? match = _artworkMediaPattern.firstMatch(
+        img.attributes['src'] ?? '',
+      );
+      if (match != null) {
+        previewImg = img;
+        media = match;
+        break;
+      }
+    }
+    if (previewImg == null || media == null) continue;
+    final int id = int.parse(media.group(3)!);
+    if (id <= 0 || !seen.add(id)) continue;
+    final int uploaderId = int.parse(media.group(1)!);
+    final alt = wildDreamParseAlt(previewImg.attributes['alt'] ?? '');
+    String? author;
+    String? authorUsername;
+    final Element? heading = card.querySelector('.panel-heading');
+    if (heading != null) {
+      for (final Element link in heading.querySelectorAll('a[href]')) {
+        final String href = link.attributes['href'] ?? '';
+        final WildDreamLink? parsed = parseWildDreamLink(
+          href.startsWith('http') ? href : '$wildDreamBaseUrl$href',
+        );
+        if (parsed?.kind == 'user' && parsed?.username != null) {
+          authorUsername = parsed!.username;
+          final String text = link.text.trim();
+          author = text.isNotEmpty ? text : authorUsername;
+          break;
+        }
+      }
+    }
+    author ??= alt.author;
+    String title = _isWildDreamGarbageText(alt.title) ? '' : alt.title;
+    String description = '';
+    int favCount = 0;
+    final Element? footer = card.querySelector('.panel-footer');
+    if (footer != null) {
+      for (final Element link in footer.querySelectorAll('a[href]')) {
+        final String href = link.attributes['href'] ?? '';
+        if (href.contains('/Art/view/$id') || href.contains('/art/view/$id')) {
+          final String text = link.text.trim();
+          if (text.isNotEmpty) title = text;
+        }
+      }
+      final String footerText = footer.text
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      favCount =
+          int.tryParse(
+            RegExp(
+                  r'Favorite[（(]\s*(\d+)\s*[）)]',
+                  caseSensitive: false,
+                ).firstMatch(footerText)?.group(1) ??
+                '',
+          ) ??
+          0;
+      description = footerText
+          .replaceFirst(title, '')
+          .replaceAll(
+            RegExp(
+              r'Favorite[（(]\s*\d+\s*[）)]\s*\|?\s*Comment',
+              caseSensitive: false,
+            ),
+            '',
+          )
+          .trim();
+    }
+    if (title.isEmpty) title = 'WildDream artwork $id';
+    final String preview = wildDreamMediaUrl(
+      previewImg.attributes['src']!.trim(),
+    );
+    posts.add(
+      _wildDreamPost(
+        id: id,
+        uploaderId: uploaderId,
+        uploaderName: authorUsername ?? author,
+        title: title,
+        preview: preview.contains('/thumb/')
+            ? preview
+            : wildDreamThumbUrl(preview),
+        file: preview.contains('/preview/')
+            ? preview
+            : wildDreamPreviewUrl(preview),
+        tags: alt.tags,
+        createdAt: _wildDreamRelativeDate(heading?.text ?? ''),
+        favCount: favCount,
+        description: description.isEmpty || description == title
+            ? title
+            : '$title\n\n$description',
+        sourcesOverride: [
+          wildDreamPostUrl(id),
+          if (authorUsername != null) wildDreamUserUrl(authorUsername),
+        ],
+      ),
+    );
+  }
+  bool hasNextPage = false;
+  for (final Element link in doc.querySelectorAll('a[href]')) {
+    final String href = link.attributes['href'] ?? '';
+    final RegExpMatch? match = RegExp(
+      r'/art/index/activity/page/(\d+)',
+      caseSensitive: false,
+    ).firstMatch(href);
+    final int? linkedPage = int.tryParse(match?.group(1) ?? '');
+    if (linkedPage != null && linkedPage > page) hasNextPage = true;
+  }
+  return (posts: posts, hasNextPage: hasNextPage);
+}
+
 /// Host that last answered a WildDream read this run, so a
 /// walled canonical host is not retried first on every page.
 /// The fallback still runs if the preferred host fails.
@@ -774,10 +929,10 @@ Map<String, String> _wildDreamNavHeaders(String host) => {
 
 /// The favorite toggle's own request shape in the HAR: an
 /// ajax GET from the artwork page itself.
-Map<String, String> _wildDreamAjaxHeaders(int id) => {
+Map<String, String> _wildDreamAjaxHeaders(int id, {String? referer}) => {
   'Accept': '*/*',
   'Accept-Language': 'es-MX,es;q=0.9,en;q=0.8',
-  'Referer': wildDreamPostUrl(id),
+  'Referer': referer ?? wildDreamPostUrl(id),
   'sec-fetch-dest': 'empty',
   'sec-fetch-mode': 'cors',
   'sec-fetch-site': 'same-origin',
@@ -928,6 +1083,68 @@ Future<void> wildDreamSetFavorite(
   throw WildDreamException(
     'WildDream did not ${favorite ? 'favorite' : 'unfavorite'} '
     'that post (HTTP $status). The website session may have '
+    'expired — reconnect it in Edit account and try again.',
+    statusCode: status,
+  );
+}
+
+/// Watch/unwatch a WildDream artist through the site's own
+/// toggle (`GET /art/userpage/addwatch/userid/<id>` /
+/// `deletewatch/userid/<id>`, §339 HAR 2026-12-14), answering
+/// the text `1` on success. www only with the website
+/// [cookie]; a walled first try retries once with transport
+/// cookies stripped, like the favorite toggle.
+Future<void> wildDreamSetWatch(
+  Dio dio, {
+  required int userId,
+  required bool watch,
+  required String cookie,
+  String? username,
+  CancelToken? cancelToken,
+}) async {
+  final String action = watch ? 'addwatch' : 'deletewatch';
+  final String stripped = wildDreamSessionOnlyCookie(cookie);
+  final List<String> jars = [
+    cookie,
+    if (stripped.isNotEmpty && stripped != cookie) stripped,
+  ];
+  int status = 0;
+  for (final String jar in jars) {
+    final Response response;
+    try {
+      response = await dio.get(
+        '$wildDreamBaseUrl/art/userpage/$action/userid/$userId',
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.plain,
+          validateStatus: (status) => status != null && status < 500,
+          headers: {
+            ..._wildDreamAjaxHeaders(
+              userId,
+              referer: username == null
+                  ? '$wildDreamBaseUrl/'
+                  : wildDreamUserUrl(username),
+            ),
+            'cookie': jar,
+          },
+        ),
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      throw WildDreamException(
+        'WildDream did not answer the watch toggle '
+        '(${e.message ?? e.type.name}). '
+        'Check your connection and try again.',
+        statusCode: e.response?.statusCode,
+      );
+    }
+    status = response.statusCode ?? 200;
+    final String body = response.data?.toString().trim() ?? '';
+    if (status < 400 && body == '1') return;
+  }
+  throw WildDreamException(
+    'WildDream did not ${watch ? 'watch' : 'unwatch'} that '
+    'artist (HTTP $status). The website session may have '
     'expired — reconnect it in Edit account and try again.',
     statusCode: status,
   );

@@ -130,7 +130,7 @@ Post? itakuPostFromImage(Map<String, dynamic> image) {
     isDeleted: false,
     rating: itakuRating(image['maturity_rating']),
     favCount: _int(image['num_likes']),
-    isFavorited: false,
+    isFavorited: image['liked_by_you'] == true,
     commentCount: _int(image['num_comments']),
     description: [
       if (title.isNotEmpty) title,
@@ -193,7 +193,7 @@ Post? itakuPostFromPost(Map<String, dynamic> post) {
     isDeleted: false,
     rating: itakuRating(post['maturity_rating']),
     favCount: _int(post['num_likes']),
-    isFavorited: false,
+    isFavorited: post['liked_by_you'] == true,
     commentCount: _int(post['num_comments']),
     description: [
       if (title.isNotEmpty) title,
@@ -283,6 +283,7 @@ class ItakuSearchQuery {
     this.contentType,
     this.ordering = '-date_added',
     this.textPosts = false,
+    this.byFollowing = false,
   });
 
   final List<String> requiredTags;
@@ -306,6 +307,10 @@ class ItakuSearchQuery {
 
   /// `type:reading` reads text posts instead of images.
   final bool textPosts;
+
+  /// §333 Post Updates: only artists followed on Itaku
+  /// (`by_following=true`, HAR 2026-12-14).
+  final bool byFollowing;
 }
 
 /// Translates the Gallery tag box to Itaku's public search.
@@ -330,6 +335,7 @@ ItakuSearchQuery itakuSearchQuery(String tags) {
   String? contentType;
   String ordering = '-date_added';
   bool textPosts = false;
+  bool byFollowing = false;
   for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
     if (raw.isEmpty) continue;
     final String lower = raw.toLowerCase();
@@ -352,6 +358,8 @@ ItakuSearchQuery itakuSearchQuery(String tags) {
     } else if (lower.startsWith('type:')) {
       contentType = lower.substring(5);
       textPosts = contentType == 'reading';
+    } else if (lower == 'itaku:by-following') {
+      byFollowing = true;
     } else if (lower.startsWith('order:')) {
       ordering = switch (lower.substring(6)) {
         'score' || 'hot' || 'likes' || 'favs' => '-num_likes',
@@ -382,6 +390,7 @@ ItakuSearchQuery itakuSearchQuery(String tags) {
     contentType: contentType,
     ordering: ordering,
     textPosts: textPosts,
+    byFollowing: byFollowing,
   );
 }
 
@@ -417,6 +426,8 @@ Future<ItakuSearchPage> itakuSearchPage(
         'ordering': query.ordering,
         'page': '1',
         'page_size': '$pageSize',
+        if (query.byFollowing) 'by_following': 'true',
+        if (query.byFollowing) 'use_blacklist': 'true',
         if (cursor != null) 'cursor': cursor,
         if (query.requiredTags.isNotEmpty) 'required_tags': query.requiredTags,
         if (query.negativeTags.isNotEmpty) 'negative_tags': query.negativeTags,
@@ -470,6 +481,8 @@ Future<ItakuSearchPage> itakuSearchPage(
       'page': '1',
       'page_size': '$pageSize',
       'visibility': const ['PUBLIC', 'PROFILE_ONLY'],
+      if (query.byFollowing) 'by_following': 'true',
+      if (query.byFollowing) 'use_blacklist': 'true',
       if (cursor != null) 'cursor': cursor,
       if (query.requiredTags.isNotEmpty) 'required_tags': query.requiredTags,
       if (query.negativeTags.isNotEmpty) 'negative_tags': query.negativeTags,
@@ -510,4 +523,98 @@ Future<Post?> fetchItakuPostByLink(
   final Post post = await itakuSubmission(dio, id, cancelToken: cancelToken);
   if (postIsProhibited(host: itakuBaseUrl, post: post)) return null;
   return post;
+}
+
+/// §333 one artist followed/bookmarked on Itaku itself
+/// (`/api/user_profiles/?followed_by=<own id>` or
+/// `bookmark_folder=<folder id>`, HAR 2026-12-14).
+class ItakuFollow {
+  const ItakuFollow({
+    required this.username,
+    required this.displayName,
+    this.avatarUrl,
+    this.youFollow = false,
+  });
+
+  final String username;
+  final String displayName;
+  final String? avatarUrl;
+  final bool youFollow;
+}
+
+List<ItakuFollow> itakuFollowsFromProfiles(Object? data) => [
+  for (final Map<String, dynamic> row in _maps(_map(data)['results']))
+    if (_string(row['owner_username']) != null)
+      ItakuFollow(
+        username: row['owner_username'] as String,
+        displayName:
+            _string(row['displayname']) ?? row['owner_username'] as String,
+        avatarUrl: _url(
+          row['avatar_md'] ?? row['avatar_sm'] ?? row['owner_avatar'],
+        ),
+        youFollow: row['you_follow'] == true,
+      ),
+];
+
+Future<List<ItakuFollow>> _itakuProfiles(
+  Dio dio,
+  Map<String, Object?> query,
+) async {
+  final List<ItakuFollow> all = [];
+  final Set<String> seen = {};
+  for (int page = 1; page <= 20; page++) {
+    final Object? data = await itakuApi(
+      dio,
+      '/api/user_profiles/',
+      query: {
+        'ordering': '-date_added',
+        'page': '$page',
+        'page_size': '30',
+        ...query,
+      },
+    );
+    final List<ItakuFollow> rows = itakuFollowsFromProfiles(data);
+    all.addAll(rows.where((f) => seen.add(f.username.toLowerCase())));
+    if (_string(_map(_map(data)['links'])['next']) == null || rows.isEmpty) {
+      break;
+    }
+  }
+  return all;
+}
+
+/// Artists [ownUsername] follows on Itaku.
+Future<List<ItakuFollow>> itakuFollows(Dio dio, String ownUsername) async {
+  final int? owner = await itakuUserId(dio, ownUsername);
+  if (owner == null) {
+    throw const ItakuException('Sign in to Itaku first (Edit account).');
+  }
+  return _itakuProfiles(dio, {'followed_by': owner});
+}
+
+/// Artists in [ownUsername]'s Itaku user-bookmark folders
+/// (distinct from local FluffyHoofs Bookmarks).
+Future<List<ItakuFollow>> itakuBookmarkedArtists(
+  Dio dio,
+  String ownUsername,
+) async {
+  final int? owner = await itakuUserId(dio, ownUsername);
+  if (owner == null) {
+    throw const ItakuException('Sign in to Itaku first (Edit account).');
+  }
+  final Object? folders = await itakuApi(
+    dio,
+    '/api/user_bookmark_folders/',
+    query: {'owner': owner},
+  );
+  final List<ItakuFollow> all = [];
+  final Set<String> seen = {};
+  for (final Map<String, dynamic> folder in _maps(folders)) {
+    final int id = _int(folder['id']);
+    if (id <= 0) continue;
+    final List<ItakuFollow> rows = await _itakuProfiles(dio, {
+      'bookmark_folder': id,
+    });
+    all.addAll(rows.where((f) => seen.add(f.username.toLowerCase())));
+  }
+  return all;
 }

@@ -447,7 +447,7 @@ class UserInfo extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   // §321 Follow = on the source itself;
-                  // Subscribe (below) = only FluffyHoof.
+                  // Subscribe (below) = only FluffyHoofs.
                   ArtistFollowButton(user: user),
                   TagListActions(
                     tag: uploaderSearchTag(client.host, user.name),
@@ -478,7 +478,7 @@ class UserInfo extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
               child: Text(
                 'Follow syncs with the source; Subscribe is '
-                'only in FluffyHoof (New Submissions / '
+                'only in FluffyHoofs (New Submissions / '
                 'Timeline).',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
@@ -729,43 +729,59 @@ class _ArtistFollowButtonState extends State<ArtistFollowButton> {
       return const SizedBox.shrink();
     }
     final bool following = _following ?? false;
-    return Tooltip(
+    Future<void> toggle({bool privateFollow = false}) async {
+      final messenger = ScaffoldMessenger.of(context);
+      setState(() => _busy = true);
+      try {
+        await client.users.setArtistFollow(
+          widget.user,
+          follow: !following,
+          privateFollow: privateFollow,
+        );
+        if (mounted) setState(() => _following = !following);
+      } on Object catch (e) {
+        messenger.showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 5),
+            content: Text(
+              '$e Sign in / reconnect in Edit account, '
+              'then try Follow again.',
+            ),
+          ),
+        );
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+    }
+
+    final Widget button = Tooltip(
       message: following
           ? 'Following on the source — tap to unfollow there'
-          : 'Follow on the source itself (not just FluffyHoof)',
+          : 'Follow on the source itself (not just FluffyHoofs)',
       child: FilledButton.tonalIcon(
-        onPressed: _busy
-            ? null
-            : () async {
-                final messenger = ScaffoldMessenger.of(context);
-                setState(() => _busy = true);
-                try {
-                  await client.users.setArtistFollow(
-                    widget.user,
-                    follow: !following,
-                  );
-                  if (mounted) {
-                    setState(() => _following = !following);
-                  }
-                } on Object catch (e) {
-                  messenger.showSnackBar(
-                    SnackBar(
-                      duration: const Duration(seconds: 5),
-                      content: Text(
-                        '$e Sign in / reconnect in Edit account, '
-                        'then try Follow again.',
-                      ),
-                    ),
-                  );
-                } finally {
-                  if (mounted) setState(() => _busy = false);
-                }
-              },
+        onPressed: _busy ? null : () => toggle(),
         icon: Icon(
           following ? Icons.person_remove_alt_1 : Icons.person_add_alt_1,
         ),
         label: Text(following ? 'Following' : 'Follow'),
       ),
     );
+    // §338 SoFurry also offers a private follow (the artist
+    // is not shown who follows them); lock button beside
+    // Follow, only while not following.
+    if (!following && isSoFurryHost(client.identity.host)) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          button,
+          IconButton(
+            tooltip: 'Follow privately on SoFurry',
+            onPressed: _busy ? null : () => toggle(privateFollow: true),
+            icon: const Icon(Icons.lock_outline),
+          ),
+        ],
+      );
+    }
+    return button;
   }
 }

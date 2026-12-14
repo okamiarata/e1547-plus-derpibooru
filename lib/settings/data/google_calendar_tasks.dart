@@ -10,19 +10,19 @@
 ///
 /// Scopes are requested per feature, only when its switch is on:
 /// - Calendar: `calendar.app.created` — the narrowest write scope:
-///   FluffyHoof makes one secondary calendar («FluffyHoof») and can
+///   FluffyHoofs makes one secondary calendar («FluffyHoofs») and can
 ///   only see/change events on calendars it created, never the
 ///   user's other calendars. (Broader `calendar.events` is not
 ///   needed and not requested.)
 /// - Tasks: `auth/tasks` — Google offers no narrower write scope;
-///   the sync only touches the «FluffyHoof» list it creates/finds.
+///   the sync only touches the «FluffyHoofs» list it creates/finds.
 ///
 /// Sync is manual (Sync now in Settings > Database, under the
 /// Drive card). Local Tasks/Events (scope tasks only, never
 /// Fiction Missions/Quests) are pushed: events to the dedicated
 /// calendar, tasks to the dedicated list with activities as
 /// subtasks. Google Tasks stores only the due *date* (the hour
-/// stays in FluffyHoof, and in Calendar for events). Completions
+/// stays in FluffyHoofs, and in Calendar for events). Completions
 /// made in Google Tasks are read back. Deleting locally deletes
 /// the Google copy on the next sync (orphan cleanup via the
 /// stored id mapping); deleting in Google does not delete
@@ -39,8 +39,13 @@ import 'package:e1547/studio/data/studio_task.dart';
 const String googleCalendarAppCreatedScope =
     'https://www.googleapis.com/auth/calendar.app.created';
 const String googleTasksScope = 'https://www.googleapis.com/auth/tasks';
-const String googleSyncCalendarName = 'FluffyHoof';
-const String googleSyncTaskListName = 'FluffyHoof';
+
+/// §328: new calendars/lists are created as FluffyHoofs;
+/// an existing FluffyHoof calendar (stored id) or task list
+/// (legacy title) is reused, never duplicated.
+const String googleSyncCalendarName = 'FluffyHoofs';
+const String googleSyncTaskListName = 'FluffyHoofs';
+const String googleSyncLegacyName = 'FluffyHoof';
 
 abstract final class GoogleSyncPrefs {
   static const String calendarEnabled = 'googleSyncCalendarEnabled';
@@ -147,8 +152,8 @@ Map<String, Object?> googleCalendarEventBody(StudioTask task) {
     if (task.notes.trim().isNotEmpty) task.notes.trim(),
     if (task.attendees.isNotEmpty)
       'Attendees: ${task.attendees.map((a) => a.name).join(', ')}',
-    if (task.effectiveDone) 'Marked done in FluffyHoof.',
-    'Synced from FluffyHoof Tasks / Events.',
+    if (task.effectiveDone) 'Marked done in FluffyHoofs.',
+    'Synced from FluffyHoofs Tasks / Events.',
   ];
   final DateTime? reminder = task.reminderAt;
   final int? reminderMinutes = reminder != null && reminder.isBefore(start)
@@ -184,7 +189,7 @@ Map<String, Object?> googleCalendarEventBody(StudioTask task) {
 
 /// Google Tasks body for one local task or activity. Google
 /// stores only the due date; the time of day is dropped there
-/// (it stays in FluffyHoof).
+/// (it stays in FluffyHoofs).
 Map<String, Object?> googleTaskBody({
   required String title,
   String notes = '',
@@ -282,7 +287,7 @@ class GoogleCalendarTasksClient {
     return decoded is Map ? decoded.cast<String, dynamic>() : {};
   }
 
-  /// The dedicated «FluffyHoof» calendar: reuse the stored id
+  /// The dedicated «FluffyHoofs» calendar: reuse the stored id
   /// when it still answers, otherwise create it (the
   /// `calendar.app.created` scope cannot list other calendars,
   /// so the stored id is the handle; losing it creates a fresh
@@ -304,8 +309,8 @@ class GoogleCalendarTasksClient {
         jsonBody: {
           'summary': googleSyncCalendarName,
           'description':
-              'Events synced from FluffyHoof Tasks / Events. '
-              'Managed by the app; edit events in FluffyHoof.',
+              'Events synced from FluffyHoofs Tasks / Events. '
+              'Managed by the app; edit events in FluffyHoofs.',
         },
       ),
       'Calendar create',
@@ -320,7 +325,7 @@ class GoogleCalendarTasksClient {
     return id;
   }
 
-  /// The «FluffyHoof» task list: stored id, else an existing list
+  /// The «FluffyHoofs» task list: stored id, else an existing list
   /// with that title, else create it.
   Future<String> ensureTaskList(String? storedId) async {
     final Map<String, dynamic> lists = _expectJson(
@@ -338,7 +343,8 @@ class GoogleCalendarTasksClient {
       }
     }
     for (final Map<String, dynamic> item in items) {
-      if (item['title']?.toString() == googleSyncTaskListName) {
+      if (item['title']?.toString() == googleSyncTaskListName ||
+          item['title']?.toString() == googleSyncLegacyName) {
         return item['id'].toString();
       }
     }

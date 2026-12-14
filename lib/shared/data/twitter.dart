@@ -81,7 +81,7 @@ const String twitterNitterInstanceHeader = 'X-Twitter-Nitter-Instance';
 const String twitterNitterCookiesHeader = 'X-Twitter-Nitter-Cookies';
 
 /// Phone-verified instance capabilities (Okami, 2026-12-06,
-/// Nitterium + FluffyHoof). Only these two answer general
+/// Nitterium + FluffyHoofs). Only these two answer general
 /// search/lists at all, and both gate it behind a challenge:
 /// nitter.click behind a click-to-continue link (followed once
 /// by Dio, cookie kept), shitter.thepixora.com behind a human

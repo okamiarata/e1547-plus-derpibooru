@@ -1,6 +1,6 @@
 /// Hard prohibited category (Okami, 2026-12-12, priority):
 /// sexual content indicating a minor is prohibited in
-/// FluffyHoof on Pixiv (general and R-18), F-List and
+/// FluffyHoofs on Pixiv (general and R-18), F-List and
 /// Inkbunny (§209), Rule34 (§210) and E-Hentai/ExHentai
 /// (§213). This
 /// is NOT the NSFW switch and NOT an editable blacklist
@@ -33,6 +33,11 @@
 /// adults is not by itself a minor signal — an explicit
 /// underage/age signal in a sexual context is what blocks.
 ///
+/// §334 (Okami, 2026-12-14): on Inkbunny the `cub` tag
+/// (or `cubs`) with a mature/adult rating is prohibited
+/// outright — mature/nudity (rating q) counts, not only
+/// sexual/adult (rating e). Safe cub stays.
+///
 /// Sexual-context signals: rating e, or a tag/title token
 /// in {r18, r18g, 18禁, 成人向け, explicit, adult, nsfw,
 /// porn, hentai, ero, エロ, sexual, sex, sexo, erotico,
@@ -46,7 +51,7 @@ import 'package:e1547/shared/shared.dart';
 
 /// Sober notice shown instead of prohibited content.
 const String prohibitedContentMessage =
-    'This content is prohibited in FluffyHoof and cannot be '
+    'This content is prohibited in FluffyHoofs and cannot be '
     'shown or imported.';
 
 const Set<String> _minorTagTokens = {
@@ -214,6 +219,22 @@ bool postIsProhibited({
   required String host,
   required PostSummary post,
   Map<String, String>? headers,
+}) => prohibitedSignals(
+  host: host,
+  tags: post.allTags,
+  description: post is Post ? post.description : '',
+  rating: post.rating,
+  headers: headers,
+);
+
+/// Same hard rule from raw signals, for surfaces that store
+/// tags/rating without a full post (Downloads rows, §334).
+bool prohibitedSignals({
+  required String host,
+  required Iterable<String> tags,
+  String description = '',
+  required Rating rating,
+  Map<String, String>? headers,
 }) {
   final bool pixiv = isPixivHost(host);
   final bool fList = isFListHost(host);
@@ -234,17 +255,29 @@ bool postIsProhibited({
       !komga) {
     return false;
   }
-  final List<String> tags = post.allTags.toList();
-  final String description = post is Post ? post.description : '';
+  final List<String> tagList = tags.toList();
   final bool minor =
-      tags.any((tag) => hasMinorSignal(tag)) ||
+      tagList.any((tag) => hasMinorSignal(tag)) ||
       hasMinorSignal(description, prose: true);
   if (!minor) return false;
-  if (post.rating == Rating.e) return true;
+  if (rating == Rating.e) return true;
   if (fList) return true;
   // Rule34 questionable is a sexual context too.
-  if (rule34 && post.rating == Rating.q) return true;
-  return tags.any(hasSexualSignal) || hasSexualSignal(description);
+  if (rule34 && rating == Rating.q) return true;
+  // §334: Inkbunny cub + mature/adult (q or e, or a
+  // mature/adult/nudity rating tag if rating is missing)
+  // is prohibited; safe cub with no sexual context stays.
+  if (inkbunny &&
+      tagList.any((tag) => _tokens(tag).any(const {'cub', 'cubs'}.contains)) &&
+      (rating != Rating.s ||
+          tagList.any(
+            (tag) => _tokens(
+              tag,
+            ).any(const {'mature', 'adult', 'nudity', 'nsfw'}.contains),
+          ))) {
+    return true;
+  }
+  return tagList.any(hasSexualSignal) || hasSexualSignal(description);
 }
 
 /// Whether an F-List character profile (kinks in
