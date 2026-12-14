@@ -10,11 +10,16 @@ class IdentityPage extends StatelessWidget {
     this.identity,
     this.initialHost,
     this.activateOnCreate = true,
+    this.signInOnly = false,
   });
 
   final Identity? identity;
   final String? initialHost;
   final bool activateOnCreate;
+
+  /// §364 direct Sign in from Accounts: title and form
+  /// start in Sign in mode, no Edit detour.
+  final bool signInOnly;
 
   /// After the form is submitted, go back — except when a new
   /// account with a username was just created for a source
@@ -171,7 +176,11 @@ class IdentityPage extends StatelessWidget {
                     vertical: 8,
                   ),
                   child: Text(
-                    identity == null ? 'Add account' : 'Edit account',
+                    signInOnly
+                        ? 'Sign in'
+                        : identity == null
+                        ? 'Add account'
+                        : 'Edit account',
                     style: Theme.of(context).textTheme.titleLarge,
                     textAlign: TextAlign.center,
                   ),
@@ -185,6 +194,7 @@ class IdentityPage extends StatelessWidget {
                         : null,
                     onSubmitted: (created) => _onSubmitted(context, created),
                     activateOnCreate: activateOnCreate,
+                    signInOnly: signInOnly,
                   ),
                 ),
                 if (editedIdentity != null &&
@@ -262,6 +272,13 @@ class IdentityPage extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: DeviantArtSessionSection(identity: editedIdentity),
+                  ),
+                if (editedIdentity != null &&
+                    (jsonGallerySpecForHost(editedIdentity.host)?.authOAuth ??
+                        false))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: JsonGalleryOAuthSection(identity: editedIdentity),
                   ),
                 if (editedIdentity != null &&
                     isSoFurryHost(editedIdentity.host))

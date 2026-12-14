@@ -1,4 +1,5 @@
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
@@ -37,18 +38,71 @@ Future<CharacterProfileSyncResult?> showFListMyCharactersPage(
   BuildContext context,
 ) => _showFListCharactersPage(context, myCharacters: true);
 
+/// §356: import from Favourites or Bookmarks, segmented.
+/// Favourites are the F-List account's bookmarked
+/// characters (getBookmarks.json, website session; on
+/// F-List the heart is the bookmark). Bookmarks are the
+/// local FluffyHoofs post bookmarks (§323) on f-list.net
+/// — a different list, never merged with Favourites.
+/// Both list contacts (avatar + name) and import the
+/// full profile (with its linked pool) on tap.
+enum FListImportTab { favourites, bookmarks }
+
+Future<CharacterProfileSyncResult?> showFListFavouritesBookmarksPage(
+  BuildContext context, {
+  FListImportTab initialTab = FListImportTab.favourites,
+}) => _showFListCharactersPage(context, importTab: initialTab);
+
+/// §356: character names behind local F-List bookmarks:
+/// profile link first, then uploader/artist, deduped.
+List<FListSearchResult> fListLocalBookmarkCharacters(
+  Iterable<LocalPostBookmark> records,
+) {
+  final Map<String, FListSearchResult> byName = {};
+  for (final LocalPostBookmark record in records) {
+    if (LocalPostBookmarks.normalizeHost(record.host) != 'f-list.net') {
+      continue;
+    }
+    String? name = parseFListProfileLink(record.url);
+    name ??= record.post.sources
+        .map(parseFListProfileLink)
+        .whereType<String>()
+        .firstOrNull;
+    name ??= record.artist;
+    if (name == null || name.trim().isEmpty) continue;
+    final String clean = name.trim();
+    byName.putIfAbsent(
+      clean.toLowerCase(),
+      () => FListSearchResult(
+        name: clean,
+        avatarUrl: record.post.preview ?? record.post.sample,
+        subtitle: 'Local bookmark · ${record.title}',
+      ),
+    );
+  }
+  return byName.values.toList();
+}
+
 Future<CharacterProfileSyncResult?> _showFListCharactersPage(
   BuildContext context, {
   FListCharacterFeed? feed,
   bool userProfile = false,
   bool myCharacters = false,
+  FListImportTab? importTab,
 }) async {
   // F-List characters are NSFW by definition: searching or
   // importing them with NSFW off asks first (activate/cancel).
   if (!await passNsfwGate(context)) return null;
   if (!context.mounted) return null;
   return Navigator.of(context).push<CharacterProfileSyncResult>(
-    MaterialPageRoute(builder: (context) => FListSearchPage(feed: feed)),
+    MaterialPageRoute(
+      builder: (context) => FListSearchPage(
+        feed: feed,
+        userProfile: userProfile,
+        myCharacters: myCharacters,
+        importTab: importTab,
+      ),
+    ),
   );
 }
 
@@ -58,6 +112,7 @@ class FListSearchPage extends StatefulWidget {
     this.feed,
     this.userProfile = false,
     this.myCharacters = false,
+    this.importTab,
   });
 
   /// Null = character search; otherwise the created/updated
@@ -70,6 +125,9 @@ class FListSearchPage extends StatefulWidget {
 
   /// True = Your/My Characters, loaded on open.
   final bool myCharacters;
+
+  /// §356 segmented Favourites/Bookmarks import page.
+  final FListImportTab? importTab;
 
   @override
   State<FListSearchPage> createState() => _FListSearchPageState();
@@ -84,11 +142,14 @@ class _FListSearchPageState extends State<FListSearchPage> {
   bool _loading = false;
   bool _searched = false;
   String? _error;
+  late FListImportTab? _tab = widget.importTab;
 
   @override
   void initState() {
     super.initState();
-    if (widget.feed != null || widget.myCharacters) {
+    if (widget.feed != null ||
+        widget.myCharacters ||
+        widget.importTab != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _search());
     }
   }
@@ -120,7 +181,22 @@ class _FListSearchPageState extends State<FListSearchPage> {
     });
     try {
       final Identity? fListIdentity = await _fListIdentity();
-      final FListSearchResultsPage page = widget.myCharacters
+      final FListSearchResultsPage page = _tab == FListImportTab.bookmarks
+          ? FListSearchResultsPage(
+              results: fListLocalBookmarkCharacters(await () async {
+                await LocalPostBookmarks.instance.load();
+                return LocalPostBookmarks.instance.all;
+              }()),
+            )
+          : _tab == FListImportTab.favourites
+          ? await fetchFListCharacterFeed(
+              FListCharacterFeed.bookmarks,
+              nextUrl: more ? _nextUrl : null,
+              cookieHeader: customHostCookieHeader(fListIdentity?.headers),
+              userAgent:
+                  fListIdentity?.headers?[philomenaBrowserUserAgentHeader],
+            )
+          : widget.myCharacters
           ? FListSearchResultsPage(
               results: await fetchFListMyCharacters(
                 cookieHeader: customHostCookieHeader(fListIdentity?.headers),
@@ -231,12 +307,14 @@ class _FListSearchPageState extends State<FListSearchPage> {
       appBar: TransparentAppBar(
         child: DefaultAppBar(
           title: Text(
-            widget.feed?.title ??
-                (widget.myCharacters
-                    ? 'Your characters'
-                    : widget.userProfile
-                    ? 'F-List user'
-                    : 'Search F-List'),
+            _tab != null
+                ? 'Import from F-List'
+                : widget.feed?.title ??
+                      (widget.myCharacters
+                          ? 'Your characters'
+                          : widget.userProfile
+                          ? 'F-List user'
+                          : 'Search F-List'),
           ),
         ),
       ),
@@ -259,7 +337,7 @@ class _FListSearchPageState extends State<FListSearchPage> {
           }
           return Column(
             children: [
-              if (widget.feed == null && !widget.myCharacters)
+              if (widget.feed == null && !widget.myCharacters && _tab == null)
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: Column(
@@ -315,7 +393,49 @@ class _FListSearchPageState extends State<FListSearchPage> {
                     ],
                   ),
                 ),
-              if ((widget.feed != null || widget.myCharacters) &&
+              if (_tab != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SegmentedButton<FListImportTab>(
+                        segments: const [
+                          ButtonSegment(
+                            value: FListImportTab.favourites,
+                            icon: Icon(Icons.favorite),
+                            label: Text('Favourites'),
+                          ),
+                          ButtonSegment(
+                            value: FListImportTab.bookmarks,
+                            icon: Icon(Icons.bookmark),
+                            label: Text('Bookmarks'),
+                          ),
+                        ],
+                        selected: {_tab!},
+                        onSelectionChanged: _loading
+                            ? null
+                            : (selection) {
+                                setState(() => _tab = selection.first);
+                                _search();
+                              },
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        _tab == FListImportTab.favourites
+                            ? 'Characters bookmarked on your '
+                                  'F-List account (its heart). '
+                                  'Needs the website session.'
+                            : 'Your local FluffyHoofs bookmarks '
+                                  'on f-list.net — separate from '
+                                  'F-List Favourites.',
+                      ),
+                    ],
+                  ),
+                ),
+              if ((widget.feed != null ||
+                      widget.myCharacters ||
+                      _tab != null) &&
                   _error != null)
                 Padding(
                   padding: const EdgeInsets.all(16),
@@ -341,7 +461,12 @@ class _FListSearchPageState extends State<FListSearchPage> {
     if (_searched && _results.isEmpty && _error == null) {
       return Center(
         child: Text(
-          widget.feed == FListCharacterFeed.bookmarks
+          _tab == FListImportTab.favourites
+              ? 'No favourite characters on F-List.'
+              : _tab == FListImportTab.bookmarks
+              ? 'No local F-List bookmarks yet. Bookmark an '
+                    'F-List post in Gallery first.'
+              : widget.feed == FListCharacterFeed.bookmarks
               ? 'No bookmarked characters on F-List.'
               : widget.myCharacters
               ? 'No characters on your F-List account.'

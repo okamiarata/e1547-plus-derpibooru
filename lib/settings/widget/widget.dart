@@ -1,3 +1,4 @@
+export 'appearance.dart';
 export 'about.dart';
 export 'database.dart';
 export 'dev_tools.dart';

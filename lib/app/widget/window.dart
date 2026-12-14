@@ -29,9 +29,20 @@ class _WindowFrameState extends State<WindowFrame> with WindowListener {
   /// Whether the frame is currently maximized.
   bool isMaximized = false;
 
+  void _syncWindowIdentity() {
+    final WindowManager? manager = _manager;
+    if (manager == null) return;
+    manager.setTitle(displayAppName.value);
+    if (displayAppIconPath.value.isNotEmpty) {
+      manager.setIcon(displayAppIconPath.value).catchError((_) {});
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    displayAppName.addListener(_syncWindowIdentity);
+    displayAppIconPath.addListener(_syncWindowIdentity);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       _manager = context.read<WindowManager?>();
       await initializeManager();
@@ -42,6 +53,14 @@ class _WindowFrameState extends State<WindowFrame> with WindowListener {
     if (_manager case final manager?) {
       manager.addListener(this);
       await manager.setTitleBarStyle(TitleBarStyle.hidden);
+      await manager.setTitle(displayAppName.value);
+      if (displayAppIconPath.value.isNotEmpty) {
+        try {
+          await manager.setIcon(displayAppIconPath.value);
+        } on Object {
+          // Some desktop environments refuse runtime icons.
+        }
+      }
       isFullscreen = await manager.isFullScreen();
       isFocused = await manager.isFocused();
       isMaximized = await manager.isMaximized();
@@ -62,6 +81,8 @@ class _WindowFrameState extends State<WindowFrame> with WindowListener {
 
   @override
   void dispose() {
+    displayAppName.removeListener(_syncWindowIdentity);
+    displayAppIconPath.removeListener(_syncWindowIdentity);
     _manager?.removeListener(this);
     super.dispose();
   }
@@ -120,7 +141,10 @@ class _WindowFrameState extends State<WindowFrame> with WindowListener {
                                       : dimTextColor(context),
                                 ),
                             duration: defaultAnimationDuration,
-                            child: Text(AppInfo.instance.appName),
+                            child: ValueListenableBuilder<String>(
+                              valueListenable: displayAppName,
+                              builder: (context, name, _) => Text(name),
+                            ),
                           ),
                         ),
                       ],

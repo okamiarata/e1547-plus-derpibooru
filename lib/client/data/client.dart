@@ -81,6 +81,7 @@ class Client with Disposable {
     blueskySession: blueskySession,
     deviantArtSession: deviantArtSession,
     soFurrySession: soFurrySession,
+    ownProfileLoader: (username) => users.getByName(name: username),
   );
   late final UserClient users = UserClient(
     dio: dio,

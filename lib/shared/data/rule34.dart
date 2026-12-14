@@ -15,18 +15,35 @@ const String rule34BaseUrl = 'https://rule34.xxx';
 const String rule34ApiBaseUrl = 'https://api.rule34.xxx';
 const String rule34ReactUrl = 'https://kurozenzen.github.io/r34-react/';
 
-/// Website sign-in (§211, corrected §254): the login lives
-/// on r34-react's own Preferences page, so the capture opens
-/// there — not on rule34.xxx's login page. Account options
-/// stays as a shortcut for getting the API Access
-/// Credentials line; credentials are read from whichever of
-/// the two pages shows them and saved only on the manual
-/// check tap.
+/// Website sign-in (§211, corrected §351): the credentials
+/// live in rule34.xxx Account options, so the capture opens
+/// there (it redirects to the rule34.xxx login when signed
+/// out). r34-react Preferences stays a shortcut, but its
+/// Google sign-in is only Firebase preference sync for
+/// r34-react itself — it never provides a Rule34 user_id or
+/// api_key, and returning from it can leave the SPA grey.
+/// Credentials are read only from a page that itself shows
+/// the complete pair and saved only on the manual check tap.
 const String rule34ReactPreferencesUrl =
     'https://kurozenzen.github.io/r34-react/#/preferences';
-const String rule34LoginUrl = rule34ReactPreferencesUrl;
 const String rule34AccountOptionsUrl =
     '$rule34BaseUrl/index.php?page=account&s=options';
+const String rule34LoginUrl = rule34AccountOptionsUrl;
+
+/// §352: why there is no guest mode. r34-react guest browsing
+/// goes through r34-react's own backend proxy, which must
+/// supply credentials server-side because the official API
+/// has required them since July 2025. That backend is not a
+/// public guest API for other apps, and FluffyHoofs will not
+/// borrow a third party's backend or key — guest stays
+/// disabled and each user signs in with their own pair.
+const String rule34GuestExplanation =
+    'Rule34 has no guest mode in FluffyHoofs: the official '
+    'API requires your own user_id and api_key, and '
+    'r34-react guest browsing only works through '
+    'r34-react\'s own backend, which FluffyHoofs will not '
+    'borrow. Sign in with your own credentials from '
+    'rule34.xxx Account options.';
 
 /// Capture probe for the r34-react Preferences SPA (§254):
 /// outerHTML alone does not serialize typed input values, so
@@ -160,6 +177,34 @@ bool isRule34CapturePageUrl(Uri uri) {
 /// saves or closes by itself.
 bool rule34CaptureSessionReady({String? pageHtml, String? pageUrl}) =>
     parseRule34CredentialsFromPage(pageHtml, pageUrl: pageUrl) != null;
+
+/// §351 anti-grey proof: a finished capture page with almost
+/// no visible text (the grey/blank SPA after the Google
+/// round-trip) or a Google "browser may not be secure" block
+/// needs the honest fallback banner instead of sitting grey
+/// forever. A normal Account options / login page carries
+/// plenty of text and never trips this.
+bool rule34CaptureNeedsFallback({String? pageHtml, String? pageUrl}) {
+  final String html = (pageHtml ?? '').toLowerCase();
+  if (html.contains('this browser or app may not be secure') ||
+      html.contains('disallowed_useragent') ||
+      html.contains('couldn\'t sign you in')) {
+    return true;
+  }
+  if (pageUrl == null) return false;
+  final Uri? uri = Uri.tryParse(pageUrl);
+  if (uri == null || !isRule34CapturePageUrl(uri)) return false;
+  if (parseRule34CredentialsFromPage(pageHtml, pageUrl: pageUrl) != null) {
+    return false;
+  }
+  final String text = html
+      .replaceAll(RegExp(r'<script[\s\S]*?</script>'), ' ')
+      .replaceAll(RegExp(r'<style[\s\S]*?</style>'), ' ')
+      .replaceAll(RegExp(r'<[^>]+>'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  return text.length < 20;
+}
 
 class Rule34Link {
   const Rule34Link({required this.kind, this.postId, this.searchTags});

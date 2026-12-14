@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_sub/flutter_sub.dart';
 
@@ -163,8 +166,9 @@ class IdentityStatusBadgeForIdentity extends StatelessWidget {
   }
 }
 
-/// Overlays an [IdentityStatusDot] on the bottom-right corner of
-/// [child] (usually the identity's site favicon).
+/// Overlays an [IdentityStatusDot] on the top-right corner of
+/// [child] (§361: bottom-right is the DEV badge on account
+/// avatars).
 class IdentityStatusBadge extends StatelessWidget {
   const IdentityStatusBadge({
     super.key,
@@ -183,7 +187,7 @@ class IdentityStatusBadge extends StatelessWidget {
         child,
         Positioned(
           right: -2,
-          bottom: -2,
+          top: -2,
           child: IdentityStatusDot(status: status),
         ),
       ],
@@ -563,6 +567,9 @@ class IdentitySwitcherSheet extends StatelessWidget {
     Set<String> pins,
     List<Identity> identities,
   ) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (context.mounted) IdentityAvatarRefresh.ensure(context, identities);
+    });
     final List<Identity> visible = identities
         .where(
           (identity) =>
@@ -606,17 +613,30 @@ class IdentitySwitcherSheet extends StatelessWidget {
     return SourceMenuTile(
       leading: IdentityStatusBadgeForIdentity(
         identity: identity,
-        child: SiteFavicon(url: identity.host, size: 32),
+        child: IdentityAvatar(identity, radius: 16),
       ),
-      title: identitySwitcherLabel(identity),
+      title: identity.usernameOrAnon,
       subtitleWidget: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            linkToDisplay(identity.host),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SiteFavicon(url: identity.host, size: 16),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  linkToDisplay(identity.host),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (identitySourceKind(identity) case final kind?) ...[
+                const SizedBox(width: 6),
+                DevSourceLabel(kind: kind),
+              ],
+            ],
           ),
           Text(
             sourceDefaultClassLabel(identity.host),
@@ -628,15 +648,24 @@ class IdentitySwitcherSheet extends StatelessWidget {
         ],
       ),
       selected: selected,
-      trailing: IconButton(
-        icon: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined),
-        tooltip: pinned ? 'Unpin' : 'Pin at top',
-        onPressed: () => _togglePin(settings, identity.id),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IdentitySessionWarning(identity: identity),
+          IconButton(
+            icon: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined),
+            tooltip: pinned ? 'Unpin' : 'Pin at top',
+            onPressed: () => _togglePin(settings, identity.id),
+          ),
+        ],
       ),
       onTap: () {
         context.read<IdentityClient>().activate(identity.id);
         Navigator.of(context).pop();
       },
+      // §363: long-press a source to pin a home-screen /
+      // desktop shortcut that opens this exact account.
+      onLongPress: () => createSourceShortcut(parentContext, identity),
     );
   }
 }
@@ -894,4 +923,142 @@ class _AddSubredditDialogState extends State<_AddSubredditDialog> {
       ],
     );
   }
+}
+
+/// §364 vector warning mark, drawn in the app/theme style —
+/// never a literal emoji. Rounded triangle, exclamation,
+/// theme primary outline on a soft amber fill.
+class SessionWarningIcon extends StatelessWidget {
+  const SessionWarningIcon({super.key, this.size = 22});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _SessionWarningPainter(
+        fill: Colors.amber.withValues(alpha: 0.22),
+        stroke: scheme.primary,
+        mark: scheme.onSurface,
+      ),
+    );
+  }
+}
+
+class _SessionWarningPainter extends CustomPainter {
+  const _SessionWarningPainter({
+    required this.fill,
+    required this.stroke,
+    required this.mark,
+  });
+
+  final Color fill;
+  final Color stroke;
+  final Color mark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double w = size.width;
+    final double h = size.height;
+    final Path triangle = Path()
+      ..moveTo(w * 0.5, h * 0.08)
+      ..lineTo(w * 0.94, h * 0.86)
+      ..quadraticBezierTo(w * 0.97, h * 0.94, w * 0.88, h * 0.94)
+      ..lineTo(w * 0.12, h * 0.94)
+      ..quadraticBezierTo(w * 0.03, h * 0.94, w * 0.06, h * 0.86)
+      ..close();
+    canvas.drawPath(triangle, Paint()..color = fill);
+    canvas.drawPath(
+      triangle,
+      Paint()
+        ..color = stroke
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(1.4, w * 0.07)
+        ..strokeJoin = StrokeJoin.round,
+    );
+    final Paint markPaint = Paint()
+      ..color = mark
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = math.max(1.6, w * 0.09);
+    canvas.drawLine(
+      Offset(w * 0.5, h * 0.38),
+      Offset(w * 0.5, h * 0.66),
+      markPaint,
+    );
+    canvas.drawCircle(
+      Offset(w * 0.5, h * 0.80),
+      w * 0.045,
+      Paint()..color = mark,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_SessionWarningPainter old) =>
+      fill != old.fill || stroke != old.stroke || mark != old.mark;
+}
+
+/// §364 warning + direct Sign in for an account whose
+/// session is missing/incomplete. Guest and read-only
+/// sources render nothing (no false alert).
+class IdentitySessionWarning extends StatelessWidget {
+  const IdentitySessionWarning({super.key, required this.identity});
+
+  final Identity identity;
+
+  @override
+  Widget build(BuildContext context) {
+    if (identitySessionIssue(identity) == IdentitySessionIssue.none) {
+      return const SizedBox.shrink();
+    }
+    final String message = identitySessionIssueMessage(identity);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Tooltip(
+          message: message,
+          child: Semantics(label: message, child: const SessionWarningIcon()),
+        ),
+        TextButton(
+          onPressed: () => openIdentitySignIn(context, identity),
+          child: const Text('Sign in'),
+        ),
+      ],
+    );
+  }
+}
+
+/// §364 direct sign-in, without going through Edit:
+/// website-session sources open their capture page right
+/// away; credential sources open the form already in
+/// Sign in mode.
+void openIdentitySignIn(BuildContext context, Identity identity) {
+  final bool webSession =
+      isFurAffinityHost(identity.host) ||
+      isPhilomenaHost(identity.host) ||
+      isPixivHost(identity.host) ||
+      isRedditHost(identity.host) ||
+      isTailspaceHost(identity.host) ||
+      isCustomHostWebsiteSessionHost(identity.host) ||
+      isFListHost(identity.host) ||
+      isRule34Host(identity.host) ||
+      isWildDreamHost(identity.host) ||
+      isItakuHost(identity.host) ||
+      isWeasylHost(identity.host) ||
+      isInkbunnyHost(identity.host);
+  final bool named = identity.username?.trim().isNotEmpty ?? false;
+  if (webSession && (named || isRule34Host(identity.host))) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => hostSessionCapturePage(context, identity),
+      ),
+    );
+    return;
+  }
+  Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (context) => IdentityPage(identity: identity, signInOnly: true),
+    ),
+  );
 }

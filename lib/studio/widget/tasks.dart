@@ -1318,7 +1318,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
     'wiki' => Icons.menu_book_outlined,
     'file' => Icons.attach_file,
     'service' => Icons.subscriptions_outlined,
-    'wishlist' => Icons.favorite_border,
+    'wishlist' => wishlistIconData,
     'shopList' => Icons.shopping_cart_outlined,
     'playlist' => Icons.queue_music,
     'resource' => Icons.inventory_2_outlined,

@@ -205,6 +205,7 @@ NotificationDetails _createNotificationDetails({
     android: AndroidNotificationDetails(
       'follows',
       'Followed Tags',
+      icon: displayAppIcon.value.androidResource,
       channelDescription: 'Notifications for tags you are following',
       largeIcon: thumbnailPath != null
           ? FilePathAndroidBitmap(thumbnailPath)

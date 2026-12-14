@@ -286,27 +286,28 @@ class TailspaceDesktopSessionCapturePage extends DesktopSessionCapturePage {
       );
 }
 
-/// Desktop Rule34 capture (§211, §254): the login lives on
-/// r34-react's Preferences page, which opens in the window;
-/// Confirm lights only when Preferences (or Account options)
-/// shows the complete API credentials.
+/// Desktop Rule34 capture (§211, §351): Account options opens
+/// in the window; Confirm lights only when it shows the
+/// complete API credentials. Google on r34-react Preferences
+/// only syncs r34-react preferences.
 class Rule34DesktopSessionCapturePage extends DesktopSessionCapturePage {
   const Rule34DesktopSessionCapturePage({super.key, required super.identity})
     : super(
         signInUrl: rule34LoginUrl,
         sessionCookieNames: const {},
         instructions:
-            'Sign in on the r34-react Preferences page in the '
+            'Sign in on rule34.xxx Account options in the '
             'browser window that just opened. When your '
-            'user_id and api_key are filled in there, the '
-            'Confirm button lights up and tapping it saves '
-            'them (plus any rule34.xxx session cookies). If '
-            'you need the key first, it is in rule34.xxx '
-            'Account options. Nothing is saved automatically.',
+            'user_id and api_key show there, the Confirm '
+            'button lights up and tapping it saves them '
+            '(plus any rule34.xxx session cookies). Google '
+            'on r34-react Preferences only syncs r34-react '
+            'preferences. Nothing is saved automatically.',
         notSignedInMessage:
-            'No Rule34 credentials found yet — sign in on the '
-            'r34-react Preferences page so your user_id and '
-            'api_key show there, then tap Confirm.',
+            'No Rule34 credentials found yet — sign in on '
+            'rule34.xxx Account options so your user_id and '
+            'api_key show there, then tap Confirm. Or paste '
+            'them manually in Edit account.',
         saveSession: saveRule34DesktopWebSession,
       );
 }
@@ -557,7 +558,10 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       // outerHTML serializes the FANBOX isLoggedIn meta
       // marker with &quot; quotes.
       if (isRule34Host(widget.identity.host)) {
-        // §254: same Preferences SPA probe as mobile.
+        // §351: never probe Google/external auth pages.
+        final Uri? uri = Uri.tryParse(_pageUrl ?? '');
+        if (uri != null && !isRule34CapturePageUrl(uri)) return null;
+        // §254: same credential probe as mobile.
         final Object? probe = await webview.evaluateJavaScript(
           rule34CaptureProbeScript,
         );

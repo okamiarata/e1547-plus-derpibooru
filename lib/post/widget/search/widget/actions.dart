@@ -125,6 +125,7 @@ class TagListActions extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           ActionButton(
+                            compact: compactSubscribe,
                             icon: following
                                 ? const Icon(Icons.person_remove_alt_1)
                                 : const Icon(Icons.person_add_alt_1),

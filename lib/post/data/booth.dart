@@ -917,8 +917,8 @@ List<BoothFollow> boothFollowsFromHtml(String html) {
 List<Post> boothPostsFromLibraryHtml(String html) =>
     boothPostsFromFollowingHtml(html);
 
-/// The shop as a user, from its shop page (name label +
-/// items). Avatar is not carried by User; name only.
+/// The shop as a user, from its shop page (name label,
+/// avatar, items).
 User? boothUserFromShopHtml(String html, {required String shop}) {
   final Document document = parse(html);
   final String name =
@@ -931,10 +931,16 @@ User? boothUserFromShopHtml(String html, {required String shop}) {
       ) !=
       null;
   if (name.isEmpty && !hasItems) return null;
+  String? avatar = document
+      .querySelector('img.user-avatar, img.shop-avatar, .shop-icon img')
+      ?.attributes['src']
+      ?.trim();
+  if (avatar != null && avatar.startsWith('//')) avatar = 'https:$avatar';
   return User(
     id: 0,
     name: shop,
     avatarId: null,
+    avatarUrl: avatar == null || avatar.isEmpty ? null : avatar,
     about: UserAbout(
       bio: [if (name.isNotEmpty) name, boothShopUrl(shop)].join('\n'),
       comission: null,

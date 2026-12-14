@@ -777,6 +777,35 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
   final TextEditingController _specLikeController = TextEditingController();
   final TextEditingController _specUnlikeController = TextEditingController();
   final TextEditingController _specCsrfController = TextEditingController();
+  // §354 auth + account endpoints.
+  String _specAuthMode = 'none';
+  final TextEditingController _specApiKeyHeaderController =
+      TextEditingController(text: 'X-API-Key');
+  final TextEditingController _specApiKeyQueryController =
+      TextEditingController();
+  final TextEditingController _specPatHeaderController = TextEditingController(
+    text: 'Authorization',
+  );
+  final TextEditingController _specPatPrefixController = TextEditingController(
+    text: 'Bearer ',
+  );
+  final TextEditingController _specOAuthAuthorizeController =
+      TextEditingController();
+  final TextEditingController _specOAuthTokenController =
+      TextEditingController();
+  final TextEditingController _specOAuthClientIdController =
+      TextEditingController();
+  final TextEditingController _specOAuthScopesController =
+      TextEditingController();
+  final TextEditingController _specOAuthUserinfoController =
+      TextEditingController();
+  final TextEditingController _specFavouritesController =
+      TextEditingController();
+  final TextEditingController _specFollowsController = TextEditingController();
+  final TextEditingController _specFollowController = TextEditingController();
+  final TextEditingController _specUnfollowController = TextEditingController();
+  final TextEditingController _specPostUpdatesController =
+      TextEditingController();
   List<String> _pageReport = const [];
   List<String> _jsonReport = const [];
   List<String> _specReport = const [];
@@ -821,6 +850,20 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
     _specLikeController.dispose();
     _specUnlikeController.dispose();
     _specCsrfController.dispose();
+    _specApiKeyHeaderController.dispose();
+    _specApiKeyQueryController.dispose();
+    _specPatHeaderController.dispose();
+    _specPatPrefixController.dispose();
+    _specOAuthAuthorizeController.dispose();
+    _specOAuthTokenController.dispose();
+    _specOAuthClientIdController.dispose();
+    _specOAuthScopesController.dispose();
+    _specOAuthUserinfoController.dispose();
+    _specFavouritesController.dispose();
+    _specFollowsController.dispose();
+    _specFollowController.dispose();
+    _specUnfollowController.dispose();
+    _specPostUpdatesController.dispose();
     _sourceNameController.dispose();
     _sourceHostController.dispose();
     _sourceJsonController.dispose();
@@ -923,6 +966,21 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
       likeUrlTemplate: _specLikeController.text.trim(),
       unlikeUrlTemplate: _specUnlikeController.text.trim(),
       csrfUrl: _specCsrfController.text.trim(),
+      authMode: _specAuthMode,
+      apiKeyHeader: _specApiKeyHeaderController.text.trim(),
+      apiKeyQuery: _specApiKeyQueryController.text.trim(),
+      patHeader: _specPatHeaderController.text.trim(),
+      patPrefix: _specPatPrefixController.text,
+      oauthAuthorizeUrl: _specOAuthAuthorizeController.text.trim(),
+      oauthTokenUrl: _specOAuthTokenController.text.trim(),
+      oauthClientId: _specOAuthClientIdController.text.trim(),
+      oauthScopes: _specOAuthScopesController.text.trim(),
+      oauthUserinfoUrl: _specOAuthUserinfoController.text.trim(),
+      favouritesUrlTemplate: _specFavouritesController.text.trim(),
+      followsUrlTemplate: _specFollowsController.text.trim(),
+      followUrlTemplate: _specFollowController.text.trim(),
+      unfollowUrlTemplate: _specUnfollowController.text.trim(),
+      postUpdatesUrlTemplate: _specPostUpdatesController.text.trim(),
     );
   }
 
@@ -1406,8 +1464,8 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                     keyboardType: TextInputType.url,
                     decoration: InputDecoration(
                       labelText: t(
-                        'Login URL (optional, only with likes)',
-                        'URL de login (opcional, solo con likes)',
+                        'Login URL (website session)',
+                        'URL de login (sesión web)',
                       ),
                       hintText: 'https://example.com/login.html',
                     ),
@@ -1451,6 +1509,257 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                       hintText: 'https://example.com/csrf.json',
                     ),
                   ),
+                  // §354: sign-in mode chosen by the user.
+                  DropdownButtonFormField<String>(
+                    key: ValueKey<String>(_specAuthMode),
+                    initialValue: _specAuthMode,
+                    decoration: InputDecoration(
+                      labelText: t(
+                        'Sign-in for this source',
+                        'Inicio de sesión de esta fuente',
+                      ),
+                      helperText: t(
+                        'Secrets are entered later in Edit '
+                            'account, stay on this device and '
+                            'are never exported with the spec.',
+                        'Los secretos se escriben después en '
+                            'Edit account, quedan en este '
+                            'dispositivo y nunca se exportan '
+                            'con la especificación.',
+                      ),
+                      helperMaxLines: 3,
+                    ),
+                    items: [
+                      DropdownMenuItem(
+                        value: 'none',
+                        child: Text(t('None (guest)', 'Ninguno (guest)')),
+                      ),
+                      DropdownMenuItem(
+                        value: 'web',
+                        child: Text(t('Website session', 'Sesión web')),
+                      ),
+                      DropdownMenuItem(
+                        value: 'api-key',
+                        child: Text(t('API key', 'API key')),
+                      ),
+                      DropdownMenuItem(
+                        value: 'pat',
+                        child: Text(
+                          t('Personal Access Token', 'Personal Access Token'),
+                        ),
+                      ),
+                      const DropdownMenuItem(
+                        value: 'oauth',
+                        child: Text('OAuth (PKCE)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'web+api-key',
+                        child: Text(
+                          t(
+                            'Website session + API key',
+                            'Sesión web + API key',
+                          ),
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: 'web+pat',
+                        child: Text(
+                          t('Website session + PAT', 'Sesión web + PAT'),
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: 'web+oauth',
+                        child: Text(
+                          t('Website session + OAuth', 'Sesión web + OAuth'),
+                        ),
+                      ),
+                    ],
+                    onChanged: (value) => setState(() {
+                      if (value != null) _specAuthMode = value;
+                    }),
+                  ),
+                  if (_specAuthMode.contains('api-key')) ...[
+                    TextField(
+                      controller: _specApiKeyHeaderController,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'API key header name',
+                          'Nombre del header de la API key',
+                        ),
+                        hintText: 'X-API-Key',
+                      ),
+                    ),
+                    TextField(
+                      controller: _specApiKeyQueryController,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          '…or API key query parameter (optional)',
+                          '…o parámetro query de la API key '
+                              '(opcional)',
+                        ),
+                        hintText: 'api_key',
+                      ),
+                    ),
+                  ],
+                  if (_specAuthMode.contains('pat')) ...[
+                    TextField(
+                      controller: _specPatHeaderController,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'PAT header name',
+                          'Nombre del header del PAT',
+                        ),
+                        hintText: 'Authorization',
+                      ),
+                    ),
+                    TextField(
+                      controller: _specPatPrefixController,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'PAT value prefix',
+                          'Prefijo del valor del PAT',
+                        ),
+                        hintText: 'Bearer ',
+                      ),
+                    ),
+                  ],
+                  if (_specAuthMode.contains('oauth')) ...[
+                    TextField(
+                      controller: _specOAuthAuthorizeController,
+                      keyboardType: TextInputType.url,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'OAuth authorization URL',
+                          'URL de autorización OAuth',
+                        ),
+                        hintText: 'https://example.com/oauth/authorize',
+                      ),
+                    ),
+                    TextField(
+                      controller: _specOAuthTokenController,
+                      keyboardType: TextInputType.url,
+                      decoration: InputDecoration(
+                        labelText: t('OAuth token URL', 'URL de token OAuth'),
+                        hintText: 'https://example.com/oauth/token',
+                      ),
+                    ),
+                    TextField(
+                      controller: _specOAuthClientIdController,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'OAuth client ID (public client)',
+                          'Client ID OAuth (cliente público)',
+                        ),
+                        helperText: t(
+                          'No client secret: PKCE only. '
+                              'Register redirect '
+                              'fluffyhoof://oauth/custom/<host> '
+                              'on the provider.',
+                          'Sin client secret: solo PKCE. '
+                              'Registra el redirect '
+                              'fluffyhoof://oauth/custom/<host> '
+                              'en el proveedor.',
+                        ),
+                        helperMaxLines: 3,
+                      ),
+                    ),
+                    TextField(
+                      controller: _specOAuthScopesController,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'OAuth scopes (space separated)',
+                          'Scopes OAuth (separados por espacio)',
+                        ),
+                        hintText: 'read follows favourites',
+                      ),
+                    ),
+                    TextField(
+                      controller: _specOAuthUserinfoController,
+                      keyboardType: TextInputType.url,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'OAuth userinfo URL (optional)',
+                          'URL userinfo OAuth (opcional)',
+                        ),
+                        hintText: 'https://example.com/api/me',
+                      ),
+                    ),
+                  ],
+                  if (_specAuthMode != 'none') ...[
+                    TextField(
+                      controller: _specFavouritesController,
+                      keyboardType: TextInputType.url,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'Favourites endpoint {username} '
+                              '(optional; empty = no Favourites)',
+                          'Endpoint de favourites {username} '
+                              '(opcional; vacío = sin Favourites)',
+                        ),
+                        hintText:
+                            'https://example.com/api/favourites'
+                            '?user={username}&page={page}',
+                      ),
+                    ),
+                    TextField(
+                      controller: _specFollowsController,
+                      keyboardType: TextInputType.url,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'Follows endpoint {username} '
+                              '(optional; empty = no Follows)',
+                          'Endpoint de follows {username} '
+                              '(opcional; vacío = sin Follows)',
+                        ),
+                        hintText:
+                            'https://example.com/api/follows'
+                            '?user={username}',
+                      ),
+                    ),
+                    TextField(
+                      controller: _specFollowController,
+                      keyboardType: TextInputType.url,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'Follow endpoint {artist} (optional)',
+                          'Endpoint de follow {artist} '
+                              '(opcional)',
+                        ),
+                        hintText: 'https://example.com/api/follow/{artist}',
+                      ),
+                    ),
+                    TextField(
+                      controller: _specUnfollowController,
+                      keyboardType: TextInputType.url,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'Unfollow endpoint {artist} (optional; '
+                              'default DELETE on follow)',
+                          'Endpoint de unfollow {artist} '
+                              '(opcional; por defecto DELETE '
+                              'al de follow)',
+                        ),
+                        hintText: 'https://example.com/api/unfollow/{artist}',
+                      ),
+                    ),
+                    TextField(
+                      controller: _specPostUpdatesController,
+                      keyboardType: TextInputType.url,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'Post Updates endpoint {username} '
+                              '(optional; empty = no Post/Comic '
+                              'Updates)',
+                          'Endpoint de Post Updates {username} '
+                              '(opcional; vacío = sin Post/Comic '
+                              'Updates)',
+                        ),
+                        hintText:
+                            'https://example.com/api/updates'
+                            '?user={username}&page={page}',
+                      ),
+                    ),
+                  ],
                   DropdownButtonFormField<String>(
                     key: ValueKey<String>(_specDefaultRating),
                     initialValue: _specDefaultRating,

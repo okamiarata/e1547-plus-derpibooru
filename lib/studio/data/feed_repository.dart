@@ -492,22 +492,11 @@ bool galleryFavouritesIncludesHost(
   String host, {
   Map<String, String>? headers,
 }) =>
-    // §289: Komga has no favorites/likes.
-    !isKomgaIdentity(headers) &&
-    !isTwitterHost(host) &&
-    !isYerfHost(host) &&
-    !isRedditHost(host) &&
-    !isAnthroArtHost(host) &&
-    !isRule34Host(host) &&
-    // §240 Weasyl has no favorites-list API endpoint.
-    !isWeasylHost(host) &&
-    // §255 Itaku guest has no own favourites list.
-    !isItakuHost(host) &&
-    !isFursuitDbHost(host) &&
-    !isFurPicHost(host) &&
-    // §286: EH/EX favorites are readable/writable with
-    // the website session, unlike other Custom Hosts.
-    (!isCustomHostGalleryHost(host) || isEhentaiFamilyHost(host));
+    // §355: exactly the sources with a real Favourites
+    // section; read-only sources are never asked, and a
+    // Dev Tools source joins only with an assigned
+    // favourites/like endpoint.
+    sourceHasFavouritesSection(host, headers: headers);
 
 class NewSubmissionsSource {
   NewSubmissionsSource({
@@ -653,6 +642,8 @@ class NewSubmissionsSource {
     int page, {
     void Function(NewSubmissionsLoad load)? onPartial,
     Duration sourceTimeout = const Duration(seconds: 25),
+    bool Function(Identity identity)? includeIdentity,
+    String querySuffix = '',
   }) async {
     final List<Identity> accounts = (await identities.all())
         .where(
@@ -663,7 +654,8 @@ class NewSubmissionsSource {
               galleryFavouritesIncludesHost(
                 identity.host,
                 headers: identity.headers,
-              ),
+              ) &&
+              (includeIdentity?.call(identity) ?? true),
         )
         .toList();
     if (accounts.isEmpty) return const NewSubmissionsLoad(posts: []);
@@ -694,6 +686,7 @@ class NewSubmissionsSource {
           final List<Post> fetched = await _favouritesFetcher(
             identity: identity,
             page: page,
+            querySuffix: querySuffix,
           ).timeout(sourceTimeout);
           for (final Post post in fetched) {
             posts.add((post: post, identity: identity));
@@ -744,6 +737,7 @@ class NewSubmissionsSource {
   Future<List<Post>> _favouritesFetcher({
     required Identity identity,
     required int page,
+    String querySuffix = '',
   }) {
     // The test seam answers favourites too, with the fav query
     // as its single tag; production searches it directly
@@ -751,13 +745,20 @@ class NewSubmissionsSource {
     if (fetcher != null) {
       return fetcher!(
         identity: identity,
-        tags: ['fav:${identity.username}'],
+        tags: [
+          'fav:${identity.username}${querySuffix.isEmpty ? '' : ' $querySuffix'}',
+        ],
         page: page,
       );
     }
-    return _postClientFor(
-      identity,
-    ).page(page: page, query: {'tags': 'fav:${identity.username}'});
+    return _postClientFor(identity).page(
+      page: page,
+      query: {
+        'tags':
+            'fav:${identity.username}'
+            '${querySuffix.isEmpty ? '' : ' $querySuffix'}',
+      },
+    );
   }
 
   /// Whether any subscribed tag has its toggle ON: the main

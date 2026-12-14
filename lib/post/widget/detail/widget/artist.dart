@@ -43,116 +43,122 @@ class ArtistDisplay extends StatelessWidget {
         isWildDreamHost(host) ||
         isBoothHost(host) ||
         isSoFurryHost(host);
+    final bool hasArtistActions =
+        (post.uploaderName ?? '').isNotEmpty ||
+        filterArtists(post.tags['artist'] ?? []).isNotEmpty;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(child: ArtistName(post: post)),
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                InkWell(
-                  borderRadius: BorderRadius.circular(4),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Text('#${post.id}'),
-                  ),
-                  onLongPress: () {
-                    Clipboard.setData(ClipboardData(text: post.id.toString()));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        duration: const Duration(seconds: 1),
-                        content: Text('Copied post id #${post.id}'),
-                      ),
-                    );
-                  },
+            // §350 Follow (real, compatible sources + signed
+            // in only) and Subscribe (local) stay in this same
+            // artist-name row as small icon-above-label
+            // buttons, never on a row below. The name flexes
+            // and the id column is capped, so neither is
+            // crushed or overflows on mobile.
+            if (hasArtistActions) ...[
+              ArtistFollowButton(
+                compact: true,
+                user: User(
+                  id: post.uploaderId,
+                  name: isPixiv
+                      ? '${post.uploaderId}'
+                      : post.uploaderName ?? '',
+                  avatarId: null,
+                  about: null,
+                  stats: null,
                 ),
-                InkWell(
-                  borderRadius: BorderRadius.circular(4),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (context) => Provider<Client>.value(
-                        value: client,
-                        child: yerfSlug != null
-                            ? PostsPage(
-                                params: PostParams(tags: 'user:$yerfSlug'),
-                              )
-                            : byHandle
-                            ? UserLoadingPage.name(post.uploaderName ?? '')
-                            : UserLoadingPage(post.uploaderId),
+              ),
+              TagListActions(
+                tag:
+                    !byHandle &&
+                        !isPixiv &&
+                        filterArtists(post.tags['artist'] ?? []).isNotEmpty
+                    ? filterArtists(post.tags['artist'] ?? []).first
+                    : uploaderSearchTag(
+                        host,
+                        isPixiv
+                            ? '${post.uploaderId}'
+                            : post.uploaderName ?? '',
+                      ),
+                showComicsActions: false,
+                profileMode: true,
+                compactSubscribe: true,
+              ),
+              const SizedBox(width: 2),
+            ],
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 112),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  InkWell(
+                    borderRadius: BorderRadius.circular(4),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Text(
+                        '#${post.id}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.person, size: 14),
-                        const SizedBox(width: 4),
-                        Text(
-                          yerfSlug ??
-                              (byHandle || isPixiv
-                                  ? post.uploaderName ?? ''
-                                  : post.uploaderId.toString()),
+                    onLongPress: () {
+                      Clipboard.setData(
+                        ClipboardData(text: post.id.toString()),
+                      );
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          duration: const Duration(seconds: 1),
+                          content: Text('Copied post id #${post.id}'),
                         ),
-                      ],
+                      );
+                    },
+                  ),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(4),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) => Provider<Client>.value(
+                          value: client,
+                          child: yerfSlug != null
+                              ? PostsPage(
+                                  params: PostParams(tags: 'user:$yerfSlug'),
+                                )
+                              : byHandle
+                              ? UserLoadingPage.name(post.uploaderName ?? '')
+                              : UserLoadingPage(post.uploaderId),
+                        ),
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.person, size: 14),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              yerfSlug ??
+                                  (byHandle || isPixiv
+                                      ? post.uploaderName ?? ''
+                                      : post.uploaderId.toString()),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
-        // §345 Follow (real, source profiles only) and
-        // Subscribe (local, always) compact beside/under
-        // the artist name; Wrap so the name/id column is
-        // never crushed on mobile. Same shared buttons as
-        // the profile, so states stay in sync.
-        if ((post.uploaderName ?? '').isNotEmpty ||
-            filterArtists(post.tags['artist'] ?? []).isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 2, 4, 4),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                ArtistFollowButton(
-                  compact: true,
-                  user: User(
-                    id: post.uploaderId,
-                    name: isPixiv
-                        ? '${post.uploaderId}'
-                        : post.uploaderName ?? '',
-                    avatarId: null,
-                    about: null,
-                    stats: null,
-                  ),
-                ),
-                TagListActions(
-                  tag:
-                      !byHandle &&
-                          !isPixiv &&
-                          filterArtists(post.tags['artist'] ?? []).isNotEmpty
-                      ? filterArtists(post.tags['artist'] ?? []).first
-                      : uploaderSearchTag(
-                          host,
-                          isPixiv
-                              ? '${post.uploaderId}'
-                              : post.uploaderName ?? '',
-                        ),
-                  showComicsActions: false,
-                  profileMode: true,
-                  compactSubscribe: true,
-                ),
-              ],
-            ),
-          ),
         if (isReadOnlyCustomHostGalleryHost(host))
           for (final String line in post.description.split('\n'))
             if (line.startsWith('Fursuiter: ') ||
@@ -401,7 +407,9 @@ class _ArtistNameState extends State<ArtistName> {
                                   const Icon(Icons.account_circle),
                             )
                           : Image.network(
-                              avatarUrl,
+                              // §347 pximg/FA avatars need Referer.
+                              resolveMediaUrl(avatarUrl),
+                              headers: mediaHttpHeaders(avatarUrl),
                               width: 24,
                               height: 24,
                               fit: BoxFit.cover,

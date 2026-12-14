@@ -20,6 +20,48 @@ import 'package:flutter/material.dart';
 /// import from the Characters sources (F-List / D&D Beyond / Kiln), or
 /// import an EPUB/PDF. Shared by the Characters sections and
 /// Characters Home so every create entry point offers import.
+
+/// §356: insert one imported character profile (folder,
+/// download record, detail) — shared by link import,
+/// F-List search and Favourites/Bookmarks import.
+Future<void> _insertImportedCharacter(
+  BuildContext context,
+  CharacterProfileSyncResult result, {
+  CharacterSection? section,
+}) async {
+  final CharacterRepository repository = CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+  final StudioCharacter character = result.applyTo(
+    StudioCharacter(
+      name: result.name,
+      type: section?.defaultType ?? CharacterType.oc,
+    ),
+  );
+  final int id = await repository.insert(character);
+  if (!context.mounted) return;
+  await chooseImportFolder(
+    context,
+    section: 'characters',
+    label: 'Characters',
+    itemId: '$id',
+  );
+  if (!context.mounted) return;
+  final int downloadId = await recordCharacterDownload(context, result, id);
+  if (!context.mounted) return;
+  showDownloadRecordedSnackBar(
+    context,
+    message: 'Imported ${result.name} from ${result.source}.',
+    category: DownloadCategory.characters,
+    downloadId: downloadId,
+  );
+  await Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (context) => CharacterDetailPage(characterId: id),
+    ),
+  );
+}
+
 Future<void> showAddCharacterMenu(
   BuildContext context, {
   CharacterSection? section,
@@ -53,6 +95,17 @@ Future<void> showAddCharacterMenu(
           ),
         ),
         SimpleDialogOption(
+          onPressed: () => Navigator.of(context).pop('flist-saved'),
+          child: const ListTile(
+            leading: Icon(Icons.favorite),
+            title: Text('Import from F-List Favourites / Bookmarks'),
+            subtitle: Text(
+              'Choose a bookmarked character or a local '
+              'bookmark, then import its full profile',
+            ),
+          ),
+        ),
+        SimpleDialogOption(
           onPressed: () => Navigator.of(context).pop('book'),
           child: const ListTile(
             leading: Icon(Icons.book),
@@ -79,73 +132,18 @@ Future<void> showAddCharacterMenu(
       final CharacterProfileSyncResult? result =
           await showCharacterProfileSyncDialog(context);
       if (result == null || !context.mounted) return;
-      final CharacterRepository repository = CharacterRepository(
-        database: context.read<AppStorage>().sqlite,
-      );
-      final StudioCharacter character = result.applyTo(
-        StudioCharacter(
-          name: result.name,
-          type: section?.defaultType ?? CharacterType.oc,
-        ),
-      );
-      final int id = await repository.insert(character);
-      if (!context.mounted) return;
-      await chooseImportFolder(
-        context,
-        section: 'characters',
-        label: 'Characters',
-        itemId: '$id',
-      );
-      if (!context.mounted) return;
-      final int downloadId = await recordCharacterDownload(context, result, id);
-      if (!context.mounted) return;
-      showDownloadRecordedSnackBar(
-        context,
-        message: 'Imported ${result.name} from ${result.source}.',
-        category: DownloadCategory.characters,
-        downloadId: downloadId,
-      );
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => CharacterDetailPage(characterId: id),
-        ),
-      );
+      await _insertImportedCharacter(context, result, section: section);
     case 'flist-search':
       final CharacterProfileSyncResult? result = await showFListSearchPage(
         context,
       );
       if (result == null || !context.mounted) return;
-      final CharacterRepository repository = CharacterRepository(
-        database: context.read<AppStorage>().sqlite,
-      );
-      final StudioCharacter character = result.applyTo(
-        StudioCharacter(
-          name: result.name,
-          type: section?.defaultType ?? CharacterType.oc,
-        ),
-      );
-      final int id = await repository.insert(character);
-      if (!context.mounted) return;
-      await chooseImportFolder(
-        context,
-        section: 'characters',
-        label: 'Characters',
-        itemId: '$id',
-      );
-      if (!context.mounted) return;
-      final int downloadId = await recordCharacterDownload(context, result, id);
-      if (!context.mounted) return;
-      showDownloadRecordedSnackBar(
-        context,
-        message: 'Imported ${result.name} from ${result.source}.',
-        category: DownloadCategory.characters,
-        downloadId: downloadId,
-      );
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => CharacterDetailPage(characterId: id),
-        ),
-      );
+      await _insertImportedCharacter(context, result, section: section);
+    case 'flist-saved':
+      final CharacterProfileSyncResult? result =
+          await showFListFavouritesBookmarksPage(context);
+      if (result == null || !context.mounted) return;
+      await _insertImportedCharacter(context, result, section: section);
     case 'book':
       final int? id = await importBookToCharacters(
         context,

@@ -11,6 +11,7 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -20,9 +21,34 @@ import 'package:path_provider/path_provider.dart';
 /// import and the Playlist backfill; the saved coverPath
 /// then shows in Playlist, Currently Playing and Downloads
 /// Music/Video like a manual cover. Never throws.
-Future<String?> saveEmbeddedAudioCover(String filePath) async {
+const MethodChannel _mediaCoverChannel = MethodChannel(
+  'fluffyhoof/media_cover',
+);
+
+Future<String?> saveEmbeddedAudioCover(String filePath) =>
+    saveEmbeddedMediaCover(filePath, video: false);
+
+/// §365: embedded cover for audio AND video files, plus a
+/// useful first frame for video with no embedded picture
+/// (Android MediaMetadataRetriever fallback for containers
+/// the pure-Dart parser does not know). Persisted like a
+/// manual cover; automatic paths never overwrite one.
+Future<String?> saveEmbeddedMediaCover(
+  String filePath, {
+  required bool video,
+}) async {
   try {
-    final bytes = await extractEmbeddedAudioCover(filePath);
+    Uint8List? bytes = await extractEmbeddedAudioCover(filePath);
+    if ((bytes == null || bytes.isEmpty) && Platform.isAndroid) {
+      try {
+        bytes = await _mediaCoverChannel.invokeMethod<Uint8List>('extract', {
+          'path': filePath,
+          'video': video,
+        });
+      } on Object {
+        bytes = null;
+      }
+    }
     if (bytes == null || bytes.isEmpty) return null;
     final Directory dir = Directory(
       p.join(
@@ -59,6 +85,12 @@ class PlaylistPlayback extends ChangeNotifier {
   PlaylistItem? item;
   String? playerKey;
 
+  /// §368: honest playback failure (radio offline/bad
+  /// stream, dead direct link), shown in the bar and
+  /// Currently Playing instead of pretending it plays.
+  String? error;
+  StreamSubscription<String>? _errorSubscription;
+
   /// §249: Play All / Shuffle queue.
   List<PlaylistItem> queue = const [];
   int queueIndex = -1;
@@ -76,6 +108,7 @@ class PlaylistPlayback extends ChangeNotifier {
     this.playerKey = playerKey;
     this.queue = queue;
     this.queueIndex = queueIndex;
+    error = null;
     notifyListeners();
   }
 
@@ -84,8 +117,103 @@ class PlaylistPlayback extends ChangeNotifier {
     playerKey = null;
     queue = const [];
     queueIndex = -1;
+    error = null;
+    unawaited(_errorSubscription?.cancel());
+    _errorSubscription = null;
     notifyListeners();
   }
+
+  void watchErrors(VideoPlayer player, PlaylistItem playing) {
+    unawaited(_errorSubscription?.cancel());
+    _errorSubscription = player.stream.error.listen((message) {
+      if (item?.id != playing.id || playerKey != playing.playableUrl) return;
+      error = playing.isRadio || playing.isStreaming
+          ? '${playing.isStreaming ? 'Stream' : 'Radio stream'} could not play. Check your '
+                'connection and the stream URL.'
+          : 'This item could not play.';
+      notifyListeners();
+    });
+  }
+}
+
+/// §367: only direct files/URLs can advance through the
+/// Playlist queue. Embeds stay openable from their tile,
+/// but never enter Play/Shuffle and stall the queue.
+/// §368: a radio stream is an http(s) URL; extensions are
+/// optional because live streams often have none.
+bool playlistRadioStreamUrlValid(String value) {
+  final Uri? uri = Uri.tryParse(value.trim());
+  return uri != null &&
+      (uri.scheme == 'http' || uri.scheme == 'https') &&
+      uri.host.isNotEmpty;
+}
+
+bool playlistItemDirectlyPlayable(PlaylistItem item) {
+  final String key = item.playableUrl;
+  final Uri? uri = Uri.tryParse(key);
+  final bool web =
+      uri != null &&
+      (uri.scheme == 'http' || uri.scheme == 'https') &&
+      uri.host.isNotEmpty;
+  return key.isNotEmpty &&
+      (item.sourceKind == PlaylistSourceKind.file ||
+          // §368: radio streams often have no extension.
+          ((item.isRadio || item.isStreaming) && web) ||
+          isDirectAudioUrl(key) ||
+          isDirectVideoUrl(key));
+}
+
+/// §367: queue for the Playlist section/folder/filter on
+/// screen. [visibleItems] are already search/favorites/
+/// sort/NSFW filtered. When [expandFolders] is true (no
+/// search/favorites filter), visible folders contribute
+/// their recursive items too; a filtered view never pulls
+/// unfiltered folder contents back in. [mediaKind] keeps a
+/// root Audio/Video queue inside its section, including
+/// legacy mixed folders. Duplicates and non-direct items
+/// are removed, and the current sort decides Play order.
+List<PlaylistItem> playlistVisibleQueue({
+  required List<PlaylistItem> visibleItems,
+  required List<PlaylistFolder> visibleFolders,
+  required List<PlaylistItem> everyItem,
+  required List<PlaylistFolder> everyFolder,
+  required bool expandFolders,
+  required bool hideNsfw,
+  required PlaylistSort sort,
+  required bool ascending,
+  PlaylistMediaKind? mediaKind,
+}) {
+  final List<PlaylistItem> candidates = [...visibleItems];
+  if (expandFolders && visibleFolders.isNotEmpty) {
+    final Set<int> folderIds = {
+      for (final PlaylistFolder folder in visibleFolders)
+        if (folder.id != null) folder.id!,
+    };
+    for (int i = 0; i < folderIds.length; i++) {
+      for (final PlaylistFolder folder in everyFolder) {
+        if (folder.id != null &&
+            folder.parentId != null &&
+            folderIds.contains(folder.parentId)) {
+          folderIds.add(folder.id!);
+        }
+      }
+    }
+    candidates.addAll(
+      everyItem.where((item) => folderIds.contains(item.folderId)),
+    );
+  }
+  final Set<Object> seen = {};
+  final List<PlaylistItem> queue = [
+    for (final PlaylistItem item in candidates)
+      if (!item.isRadio &&
+          !item.isStreaming &&
+          (mediaKind == null || item.mediaKind == mediaKind) &&
+          (!hideNsfw || !item.nsfw) &&
+          playlistItemDirectlyPlayable(item) &&
+          seen.add(item.id ?? '${item.playableUrl}\n${item.title}'))
+        item,
+  ];
+  return sortPlaylistItems(queue, sort, ascending: ascending);
 }
 
 /// §249: play [item] as part of [queue] (Play All /
@@ -98,18 +226,27 @@ bool playPlaylistQueueItem(
   int queueIndex = -1,
 }) {
   final String key = item.playableUrl;
-  final bool direct =
-      item.sourceKind == PlaylistSourceKind.file ||
-      isDirectAudioUrl(key) ||
-      isDirectVideoUrl(key);
-  if (!direct || key.isEmpty) return false;
+  if (!playlistItemDirectlyPlayable(item)) return false;
+  if (item.id != null) {
+    try {
+      unawaited(
+        PlaylistRepository(
+          database: context.read<AppStorage>().sqlite,
+        ).markPlayed(item.id!),
+      );
+    } on Object {
+      // History never blocks playback.
+    }
+  }
   PlaylistPlayback.instance.start(
     item,
     key,
     queue: queue,
     queueIndex: queueIndex,
   );
-  context.read<VideoService>().getVideo(key).play();
+  final VideoPlayer player = context.read<VideoService>().getVideo(key);
+  PlaylistPlayback.instance.watchErrors(player, item);
+  player.play();
   return true;
 }
 
@@ -154,7 +291,11 @@ class PlaylistPlaybackBar extends StatelessWidget {
                   children: [
                     const SizedBox(width: 12),
                     Icon(
-                      item.isVideo
+                      item.isStreaming
+                          ? Icons.live_tv
+                          : item.isRadio
+                          ? Icons.radio
+                          : item.isVideo
                           ? Icons.play_circle_outline
                           : Icons.music_note,
                     ),
@@ -170,7 +311,17 @@ class PlaylistPlaybackBar extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.titleSmall,
                           ),
-                          if (item.artist.isNotEmpty)
+                          if (PlaylistPlayback.instance.error != null)
+                            Text(
+                              PlaylistPlayback.instance.error!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                            )
+                          else if (item.artist.isNotEmpty)
                             Text(
                               item.artist,
                               maxLines: 1,
@@ -244,19 +395,23 @@ class PlaylistPlaybackBar extends StatelessWidget {
   }
 }
 
-/// §320 add selector: File / URL / Post, one + in the
-/// Playlist app bar (root and inside folders).
+/// §320/§368 add selector: File / URL / Post / Radio,
+/// one + in the Playlist app bar (root and folders).
 class PlaylistAddMenuSheet extends StatelessWidget {
   const PlaylistAddMenuSheet({
     super.key,
     required this.onFile,
     required this.onUrl,
     required this.onPost,
+    required this.onRadio,
+    required this.onStreaming,
   });
 
   final VoidCallback onFile;
   final VoidCallback onUrl;
   final VoidCallback onPost;
+  final VoidCallback onRadio;
+  final VoidCallback onStreaming;
 
   @override
   Widget build(BuildContext context) {
@@ -285,17 +440,112 @@ class PlaylistAddMenuSheet extends StatelessWidget {
             subtitle: const Text('Audio/video post from a Gallery source'),
             onTap: onPost,
           ),
+          ListTile(
+            leading: const Icon(Icons.radio),
+            title: const Text('Radio'),
+            subtitle: const Text(
+              'Live stream URL with your own station name and logo',
+            ),
+            onTap: onRadio,
+          ),
+          ListTile(
+            leading: const Icon(Icons.live_tv),
+            title: const Text('Streaming'),
+            subtitle: const Text(
+              'Video stream URL with your own name and logo',
+            ),
+            onTap: onStreaming,
+          ),
         ],
       ),
     );
   }
 }
 
+/// §367: Play / Shuffle for the section, folder and
+/// filter currently on screen. Disabled when the visible
+/// queue has nothing directly playable.
+class PlaylistPlayShuffleButtons extends StatelessWidget {
+  const PlaylistPlayShuffleButtons({
+    super.key,
+    required this.queue,
+    required this.onPlay,
+  });
+
+  final List<PlaylistItem> queue;
+  final void Function(bool shuffle) onPlay;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool enabled = queue.isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: FilledButton.icon(
+              key: const ValueKey('playlist-play-visible'),
+              icon: const Icon(Icons.play_arrow),
+              label: const Text('Play'),
+              onPressed: enabled ? () => onPlay(false) : null,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: OutlinedButton.icon(
+              key: const ValueKey('playlist-shuffle-visible'),
+              icon: const Icon(Icons.shuffle),
+              label: const Text('Shuffle'),
+              onPressed: enabled ? () => onPlay(true) : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// §368: root Playlist sections. Radio is its own
+/// section, not folded into Audio.
+/// §369: Multimedia categories. Music/Video/Radio/
+/// Streaming are drawer categories in their own mode, not
+/// segmented buttons; Favourites, History and Watch Later
+/// sit beside them like Feeds.
+enum PlaylistSection {
+  audio,
+  video,
+  radio,
+  streaming,
+  favourites,
+  history,
+  watchLater,
+}
+
+extension PlaylistSectionLabel on PlaylistSection {
+  String get label => switch (this) {
+    PlaylistSection.audio => 'Music',
+    PlaylistSection.video => 'Video',
+    PlaylistSection.radio => 'Radio',
+    PlaylistSection.streaming => 'Streaming',
+    PlaylistSection.favourites => 'Favourites',
+    PlaylistSection.history => 'History',
+    PlaylistSection.watchLater => 'Watch Later',
+  };
+}
+
 class PlaylistPage extends StatefulWidget {
-  const PlaylistPage({super.key, this.folderId, this.title = 'Playlist'});
+  const PlaylistPage({
+    super.key,
+    this.folderId,
+    this.title = 'Playlist',
+    this.folderKind = 'mixed',
+    this.initialSection,
+  });
 
   final int? folderId;
   final String title;
+  final String folderKind;
+  final PlaylistSection? initialSection;
 
   @override
   State<PlaylistPage> createState() => _PlaylistPageState();
@@ -322,10 +572,16 @@ class _PlaylistPageState extends State<PlaylistPage> {
   bool _ascending = true;
   bool _favoritesOnly = false;
 
-  // §311: Audio/Video are buttons like Character/Timeline
-  // (§280), not two side-by-side columns. Local state only,
-  // matching those patterns; Audio is the opening section.
-  PlaylistMediaKind _mediaKind = PlaylistMediaKind.audio;
+  // §311/§368: Audio/Video/Radio are buttons like
+  // Character/Timeline (§280), one full-width section at
+  // a time. Audio is the opening section.
+  late PlaylistSection _section =
+      widget.initialSection ?? PlaylistSection.audio;
+
+  PlaylistSection _sectionFor(PlaylistMediaKind kind) =>
+      kind == PlaylistMediaKind.video
+      ? PlaylistSection.video
+      : PlaylistSection.audio;
 
   Future<
     (
@@ -358,7 +614,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     final List<PlaylistItem> pending = [
       for (final PlaylistItem item in items)
         if (item.id != null &&
-            item.mediaKind == PlaylistMediaKind.audio &&
+            true &&
             item.sourceKind == PlaylistSourceKind.file &&
             item.filePath.isNotEmpty &&
             item.coverPath.isEmpty &&
@@ -372,7 +628,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
       bool changed = false;
       for (final PlaylistItem item in pending) {
         _coverBackfillTried.add(item.id!);
-        final String? cover = await saveEmbeddedAudioCover(item.filePath);
+        final String? cover = await saveEmbeddedMediaCover(
+          item.filePath,
+          video: item.mediaKind == PlaylistMediaKind.video,
+        );
         if (cover == null) continue;
         // Manual cover wins: re-check the stored item is
         // still coverless before writing.
@@ -449,7 +708,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
   }
 
   Future<void> _createFolder() async {
-    // §252/§311: folders belong to the Audio or Video section.
+    // §252/§311/§368: folders belong to Audio, Video or Radio.
     final String? kind = await showModalBottomSheet<String>(
       context: context,
       builder: (context) => SafeArea(
@@ -466,6 +725,16 @@ class _PlaylistPageState extends State<PlaylistPage> {
               title: const Text('Video folder'),
               onTap: () => Navigator.of(context).pop('video'),
             ),
+            ListTile(
+              leading: const Icon(Icons.radio),
+              title: const Text('Radio folder'),
+              onTap: () => Navigator.of(context).pop('radio'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.live_tv),
+              title: const Text('Streaming folder'),
+              onTap: () => Navigator.of(context).pop('streaming'),
+            ),
           ],
         ),
       ),
@@ -476,9 +745,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
     await _repository.createFolder(name, parentId: widget.folderId, kind: kind);
     if (mounted && widget.folderId == null) {
       setState(
-        () => _mediaKind = kind == 'video'
-            ? PlaylistMediaKind.video
-            : PlaylistMediaKind.audio,
+        () => _section = switch (kind) {
+          'video' => PlaylistSection.video,
+          'radio' => PlaylistSection.radio,
+          'streaming' => PlaylistSection.streaming,
+          _ => PlaylistSection.audio,
+        },
       );
     }
   }
@@ -538,9 +810,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
       }
       // §319: embedded album art at import (isolate parse,
       // quiet null on failure — the file still imports).
-      final String cover = kind == PlaylistMediaKind.audio
-          ? await saveEmbeddedAudioCover(stored) ?? ''
-          : '';
+      final String cover =
+          await saveEmbeddedMediaCover(
+            stored,
+            video: kind == PlaylistMediaKind.video,
+          ) ??
+          '';
       await _repository.addItem(
         PlaylistItem(
           folderId: widget.folderId,
@@ -555,7 +830,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       addedKinds.add(kind);
     }
     if (mounted && widget.folderId == null && addedKinds.length == 1) {
-      setState(() => _mediaKind = addedKinds.single);
+      setState(() => _section = _sectionFor(addedKinds.single));
     }
     if (mounted && (added > 0 || skipped > 0)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -582,6 +857,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
         onFile: () => Navigator.of(sheetContext).pop('file'),
         onUrl: () => Navigator.of(sheetContext).pop('url'),
         onPost: () => Navigator.of(sheetContext).pop('post'),
+        onRadio: () => Navigator.of(sheetContext).pop('radio'),
+        onStreaming: () => Navigator.of(sheetContext).pop('streaming'),
       ),
     );
     if (!mounted || choice == null) return;
@@ -592,6 +869,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
         await _addLink();
       case 'post':
         await _addPost();
+      case 'radio':
+        await _addRadio();
+      case 'streaming':
+        await _addRadio(streaming: true);
     }
   }
 
@@ -688,7 +969,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
           ),
         );
         if (mounted && widget.folderId == null) {
-          setState(() => _mediaKind = kind);
+          setState(() => _section = _sectionFor(kind));
         }
         snack('Added to Playlist');
     }
@@ -794,8 +1075,209 @@ class _PlaylistPageState extends State<PlaylistPage> {
       ),
     );
     if (mounted && widget.folderId == null) {
-      setState(() => _mediaKind = kind);
+      setState(() => _section = _sectionFor(kind));
     }
+  }
+
+  /// §368: add a live radio station by stream URL, with a
+  /// manual station name and logo (URL or file copied into
+  /// the app). It files in Audio/current folder, likes and
+  /// folders work like any item, and playback needs internet:
+  /// offline failure is shown, never faked.
+  Future<void> _addRadio({bool streaming = false}) async {
+    final TextEditingController stream = TextEditingController();
+    final TextEditingController name = TextEditingController();
+    final TextEditingController logoUrl = TextEditingController();
+    String logoPath = '';
+    String? error;
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(streaming ? 'Add streaming source' : 'Add radio station'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: stream,
+                  autofocus: true,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'Stream URL',
+                    hintText: 'https://…/stream',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: name,
+                  decoration: InputDecoration(
+                    labelText: streaming
+                        ? 'Source name (optional)'
+                        : 'Station name (optional)',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: logoUrl,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'Logo URL (optional)',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        logoPath.isEmpty
+                            ? 'No logo file'
+                            : 'Logo file: ${p.basename(logoPath)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.image_outlined),
+                      label: const Text('Logo file'),
+                      onPressed: () async {
+                        try {
+                          final FilePickerResult? result = await FilePicker
+                              .platform
+                              .pickFiles(
+                                type: FileType.custom,
+                                allowedExtensions: studioImagePickerExtensions,
+                                withData: true,
+                              );
+                          final PlatformFile? file = result?.files.firstOrNull;
+                          if (file == null) return;
+                          final Directory dir = Directory(
+                            p.join(
+                              (await getApplicationSupportDirectory()).path,
+                              'studio_playlist_covers',
+                            ),
+                          );
+                          if (!dir.existsSync()) {
+                            await dir.create(recursive: true);
+                          }
+                          final String safe = file.name.replaceAll(
+                            RegExp(r'[^A-Za-z0-9._-]'),
+                            '_',
+                          );
+                          final String stored = p.join(
+                            dir.path,
+                            '${streaming ? 'streaming' : 'radio'}_${DateTime.now().microsecondsSinceEpoch}_$safe',
+                          );
+                          if (file.bytes != null) {
+                            await File(stored).writeAsBytes(file.bytes!);
+                          } else if (file.path != null) {
+                            await File(file.path!).copy(stored);
+                          } else {
+                            throw StateError('No logo file data');
+                          }
+                          setDialogState(() {
+                            logoPath = stored;
+                            error = null;
+                          });
+                        } on Object catch (e) {
+                          setDialogState(
+                            () => error = 'Could not use that logo: $e',
+                          );
+                        }
+                      },
+                    ),
+                    if (logoPath.isNotEmpty)
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        tooltip: 'Remove logo file',
+                        onPressed: () => setDialogState(() => logoPath = ''),
+                      ),
+                  ],
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (!playlistRadioStreamUrlValid(stream.text)) {
+                  setDialogState(
+                    () => error = 'Enter a valid http(s) stream URL.',
+                  );
+                  return;
+                }
+                if (logoUrl.text.trim().isNotEmpty &&
+                    !playlistRadioStreamUrlValid(logoUrl.text)) {
+                  setDialogState(
+                    () => error = 'Logo URL must be http(s), or empty.',
+                  );
+                  return;
+                }
+                Navigator.of(context).pop(true);
+              },
+              child: Text(streaming ? 'Add streaming' : 'Add radio'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final String url = streaming
+        ? streamingResolvedUrl(stream.text.trim())
+        : stream.text.trim();
+    final String host = Uri.parse(url).host;
+    await _repository.addItem(
+      PlaylistItem(
+        folderId: widget.folderId,
+        title: name.text.trim().isEmpty ? host : name.text.trim(),
+        mediaKind: streaming
+            ? PlaylistMediaKind.video
+            : PlaylistMediaKind.audio,
+        sourceKind: streaming
+            ? PlaylistSourceKind.streaming
+            : PlaylistSourceKind.radio,
+        artist: host,
+        sourceHost: host,
+        url: url,
+        thumbnailUrl: logoUrl.text.trim(),
+        coverPath: logoPath,
+        nsfw: streaming && streamingUrlIsNsfwService(url),
+        tags: [streaming ? 'streaming' : 'radio'],
+      ),
+    );
+    if (!mounted) return;
+    if (widget.folderId == null) {
+      setState(
+        () => _section = streaming
+            ? PlaylistSection.streaming
+            : PlaylistSection.radio,
+      );
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          streaming
+              ? 'Streaming added. It needs internet to play.'
+              : 'Radio added. It needs internet to play.',
+        ),
+      ),
+    );
   }
 
   Future<({String title, String author, String thumbnail})?> _oEmbed(
@@ -899,6 +1381,17 @@ class _PlaylistPageState extends State<PlaylistPage> {
               onTap: () => Navigator.of(context).pop('like'),
             ),
             ListTile(
+              leading: Icon(
+                item.watchLater
+                    ? Icons.watch_later
+                    : Icons.watch_later_outlined,
+              ),
+              title: Text(
+                item.watchLater ? 'Remove from Watch Later' : 'Watch Later',
+              ),
+              onTap: () => Navigator.of(context).pop('watchLater'),
+            ),
+            ListTile(
               leading: const Icon(Icons.edit_outlined),
               title: const Text('Edit info / metadata / tags'),
               onTap: () => Navigator.of(context).pop('edit'),
@@ -929,6 +1422,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
         _play(item);
       case 'like':
         await _repository.setLiked(item.id!, !item.liked);
+      case 'watchLater':
+        await _repository.setWatchLater(item.id!, !item.watchLater);
       case 'edit':
         await _editItem(item);
       case 'open':
@@ -941,6 +1436,15 @@ class _PlaylistPageState extends State<PlaylistPage> {
     }
   }
 
+  /// §367: start the visible queue in order, or shuffled.
+  /// The queue was already filtered/deduped when built.
+  void _playVisibleQueue(List<PlaylistItem> visibleQueue, bool shuffle) {
+    if (visibleQueue.isEmpty) return;
+    final List<PlaylistItem> queue = [...visibleQueue];
+    if (shuffle) queue.shuffle(Random());
+    playPlaylistQueueItem(context, queue.first, queue: queue, queueIndex: 0);
+  }
+
   Future<void> _playFolder(
     PlaylistFolder folder, {
     required bool shuffle,
@@ -949,21 +1453,25 @@ class _PlaylistPageState extends State<PlaylistPage> {
       folder.id,
     );
     if (!mounted) return;
-    final List<PlaylistItem> queue = [...items];
-    if (shuffle) queue.shuffle(Random());
-    for (int i = 0; i < queue.length; i++) {
-      if (playPlaylistQueueItem(
-        context,
-        queue[i],
-        queue: queue,
-        queueIndex: i,
-      )) {
-        return;
-      }
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Nothing directly playable in this folder')),
+    final List<PlaylistItem> queue = playlistVisibleQueue(
+      visibleItems: items,
+      visibleFolders: const [],
+      everyItem: items,
+      everyFolder: const [],
+      expandFolders: false,
+      hideNsfw: context.read<Settings>().hideNsfwPublished.value,
+      sort: _sort,
+      ascending: _ascending,
     );
+    if (queue.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Nothing directly playable in this folder'),
+        ),
+      );
+      return;
+    }
+    _playVisibleQueue(queue, shuffle);
   }
 
   /// §249: edit metadata — title, artist, tags, NSFW and a
@@ -979,24 +1487,50 @@ class _PlaylistPageState extends State<PlaylistPage> {
     final TextEditingController coverUrl = TextEditingController(
       text: item.thumbnailUrl,
     );
+    final TextEditingController streamUrl = TextEditingController(
+      text: item.url,
+    );
+    final bool isRadio = item.isRadio || item.isStreaming;
+    String? editError;
     String coverPath = item.coverPath;
     bool nsfw = item.nsfw;
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Edit info'),
+          title: Text(
+            item.isStreaming
+                ? 'Edit streaming source'
+                : isRadio
+                ? 'Edit radio station'
+                : 'Edit info',
+          ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
                   controller: title,
-                  decoration: const InputDecoration(
-                    labelText: 'Title',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: item.isStreaming
+                        ? 'Source name'
+                        : isRadio
+                        ? 'Station name'
+                        : 'Title',
+                    border: const OutlineInputBorder(),
                   ),
                 ),
+                if (isRadio) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: streamUrl,
+                    keyboardType: TextInputType.url,
+                    decoration: const InputDecoration(
+                      labelText: 'Stream URL',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 TextField(
                   controller: artist,
@@ -1017,9 +1551,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 TextField(
                   controller: coverUrl,
                   keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(
-                    labelText: 'Cover URL',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: isRadio ? 'Logo URL' : 'Cover URL',
+                    border: const OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -1028,15 +1562,18 @@ class _PlaylistPageState extends State<PlaylistPage> {
                     Expanded(
                       child: Text(
                         coverPath.isEmpty
-                            ? 'No cover file'
-                            : 'Cover file: ${p.basename(coverPath)}',
+                            ? isRadio
+                                  ? 'No logo file'
+                                  : 'No cover file'
+                            : '${isRadio ? 'Logo' : 'Cover'} file: '
+                                  '${p.basename(coverPath)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     TextButton.icon(
                       icon: const Icon(Icons.image_outlined),
-                      label: const Text('Cover file'),
+                      label: Text(isRadio ? 'Logo file' : 'Cover file'),
                       onPressed: () async {
                         final FilePickerResult? result = await FilePicker
                             .platform
@@ -1058,6 +1595,47 @@ class _PlaylistPageState extends State<PlaylistPage> {
                       ),
                   ],
                 ),
+                if (item.sourceKind == PlaylistSourceKind.file &&
+                    item.filePath.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.refresh),
+                      label: Text(
+                        item.isVideo
+                            ? 'Refresh embedded cover / frame'
+                            : 'Refresh embedded cover',
+                      ),
+                      onPressed: () async {
+                        final String? cover = await saveEmbeddedMediaCover(
+                          item.filePath,
+                          video: item.isVideo,
+                        );
+                        if (!context.mounted) return;
+                        if (cover == null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'No embedded cover found in this file.',
+                              ),
+                            ),
+                          );
+                        } else {
+                          setDialogState(() => coverPath = cover);
+                        }
+                      },
+                    ),
+                  ),
+                if (editError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      editError!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('NSFW'),
@@ -1073,7 +1651,23 @@ class _PlaylistPageState extends State<PlaylistPage> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
+              onPressed: () {
+                if (isRadio && !playlistRadioStreamUrlValid(streamUrl.text)) {
+                  setDialogState(
+                    () => editError = 'Enter a valid http(s) stream URL.',
+                  );
+                  return;
+                }
+                if (isRadio &&
+                    coverUrl.text.trim().isNotEmpty &&
+                    !playlistRadioStreamUrlValid(coverUrl.text)) {
+                  setDialogState(
+                    () => editError = 'Logo URL must be http(s), or empty.',
+                  );
+                  return;
+                }
+                Navigator.of(context).pop(true);
+              },
               child: const Text('Save'),
             ),
           ],
@@ -1090,6 +1684,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
             .map((tag) => tag.trim())
             .where((tag) => tag.isNotEmpty)
             .toList(),
+        url: isRadio ? streamUrl.text.trim() : item.url,
         thumbnailUrl: coverUrl.text.trim(),
         coverPath: coverPath,
         nsfw: nsfw,
@@ -1098,19 +1693,16 @@ class _PlaylistPageState extends State<PlaylistPage> {
   }
 
   void _play(PlaylistItem item) {
+    if (item.id != null && !playlistItemDirectlyPlayable(item)) {
+      unawaited(_repository.markPlayed(item.id!));
+    }
     // §247: direct media plays under the bottom playback
     // bar. Audio stays in Playlist (the bar controls it);
     // video also opens the viewer, with the bar below.
     // Embed/link items without a direct file keep the
     // viewer-only path (nothing local to control).
-    final String key = item.playableUrl;
-    final bool direct =
-        item.sourceKind == PlaylistSourceKind.file ||
-        isDirectAudioUrl(key) ||
-        isDirectVideoUrl(key);
-    if (direct && key.isNotEmpty) {
-      PlaylistPlayback.instance.start(item, key);
-      context.read<VideoService>().getVideo(key).play();
+    if (playlistItemDirectlyPlayable(item)) {
+      playPlaylistQueueItem(context, item);
       if (!item.isVideo) return;
     }
     if (item.sourceKind == PlaylistSourceKind.file) {
@@ -1161,6 +1753,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
         children: [
           // §248: Currently Playing at the top of Playlist.
           const _CurrentlyPlayingSection(),
+          if (_section == PlaylistSection.streaming && widget.folderId == null)
+            const StreamingSourcesPanel(),
           // §249: search (name/tag/folder), sort, favorites.
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
@@ -1285,21 +1879,6 @@ class _PlaylistPageState extends State<PlaylistPage> {
                       _sort,
                       ascending: _ascending,
                     );
-                    if (widget.folderId != null &&
-                        folders.isEmpty &&
-                        items.isEmpty) {
-                      return const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Text(
-                            'No playlists yet. Create a folder, add an '
-                            'audio/video file, import a link, or send a '
-                            'song or video from Gallery with its "+" menu.',
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      );
-                    }
                     Widget folderTile(PlaylistFolder folder) => _PlaylistTile(
                       icon: Icons.folder,
                       title: folder.name,
@@ -1312,6 +1891,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                           builder: (_) => PlaylistPage(
                             folderId: folder.id,
                             title: folder.name,
+                            folderKind: folder.kind,
                           ),
                         ),
                       ),
@@ -1324,7 +1904,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         playing:
                             PlaylistPlayback.instance.item?.id != null &&
                             PlaylistPlayback.instance.item?.id == item.id,
-                        icon: item.isVideo
+                        icon: item.isStreaming
+                            ? Icons.live_tv
+                            : item.isRadio
+                            ? Icons.radio
+                            : item.isVideo
                             ? Icons.play_circle_outline
                             : Icons.music_note,
                         title: item.title,
@@ -1338,6 +1922,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
                             PlaylistSourceKind.gallery => item.sourceHost,
                             PlaylistSourceKind.file => 'File',
                             PlaylistSourceKind.link => 'Link',
+                            PlaylistSourceKind.radio => 'Radio',
+                            PlaylistSourceKind.streaming => 'Streaming',
                           },
                         ].where((part) => part.isNotEmpty).join(' • '),
                         thumbnailUrl: item.thumbnailUrl,
@@ -1368,67 +1954,147 @@ class _PlaylistPageState extends State<PlaylistPage> {
                           ? folderTile(gridFolders[index])
                           : itemTile(gridItems[index - gridFolders.length]),
                     );
-                    // §311: root Playlist uses Audio/Video
-                    // buttons like Character and Timeline §280:
-                    // only the chosen section shows, full width,
-                    // never both side by side. Search, sort and
-                    // Favorites above keep applying, and the
-                    // counts follow those filters. Legacy mixed
-                    // folders belong to both sections (§252).
-                    // Inside a folder, one grid as before.
+                    // §369: Multimedia categories live in
+                    // the mode drawer, not segmented buttons.
+                    // This page is one category (Music by
+                    // default for legacy Playlist links), over
+                    // the same folders/items/covers. Play and
+                    // Shuffle stay Music/Video; Radio and
+                    // Streaming play directly from their tile.
                     if (widget.folderId == null) {
-                      final List<PlaylistFolder> audioFolders = folders
-                          .where((folder) => folder.isAudio)
+                      Set<int> folderIdsFor(bool Function(PlaylistItem) test) {
+                        final Set<int> ids = {
+                          for (final PlaylistItem item in everyItem)
+                            if (test(item) && item.folderId != null)
+                              item.folderId!,
+                        };
+                        for (int i = 0; i < ids.length; i++) {
+                          for (final PlaylistFolder folder in everyFolder) {
+                            if (folder.id != null &&
+                                ids.contains(folder.id) &&
+                                folder.parentId != null) {
+                              ids.add(folder.parentId!);
+                            }
+                          }
+                        }
+                        return ids;
+                      }
+
+                      final Set<int> radioFolderIds = folderIdsFor(
+                        (item) => item.isRadio,
+                      );
+                      final Set<int> streamingFolderIds = folderIdsFor(
+                        (item) => item.isStreaming,
+                      );
+                      // Favourites/History/Watch Later span
+                      // every folder, like Feeds marks.
+                      final List<PlaylistItem> markedItems = everyItem
+                          .where(
+                            (item) =>
+                                (!hideNsfw || !item.nsfw) &&
+                                playlistItemMatches(
+                                  item,
+                                  _query,
+                                  folderName: folderNames[item.folderId] ?? '',
+                                ),
+                          )
                           .toList();
-                      final List<PlaylistItem> audioItems = items
-                          .where((item) => !item.isVideo)
-                          .toList();
-                      final List<PlaylistFolder> videoFolders = folders
-                          .where((folder) => folder.isVideo)
-                          .toList();
-                      final List<PlaylistItem> videoItems = items
-                          .where((item) => item.isVideo)
-                          .toList();
-                      final bool audioSelected =
-                          _mediaKind == PlaylistMediaKind.audio;
-                      final List<PlaylistFolder> selectedFolders = audioSelected
-                          ? audioFolders
-                          : videoFolders;
-                      final List<PlaylistItem> selectedItems = audioSelected
-                          ? audioItems
-                          : videoItems;
-                      final String selectedLabel = audioSelected
-                          ? 'Audio'
-                          : 'Video';
+                      final List<PlaylistItem> historyItems =
+                          markedItems
+                              .where((item) => item.lastPlayedAt != null)
+                              .toList()
+                            ..sort(
+                              (a, b) =>
+                                  b.lastPlayedAt!.compareTo(a.lastPlayedAt!),
+                            );
+                      final (
+                        selectedFolders,
+                        selectedItems,
+                      ) = switch (_section) {
+                        PlaylistSection.audio => (
+                          folders.where((f) => f.isAudio).toList(),
+                          items
+                              .where(
+                                (i) =>
+                                    !i.isVideo && !i.isRadio && !i.isStreaming,
+                              )
+                              .toList(),
+                        ),
+                        PlaylistSection.video => (
+                          folders.where((f) => f.isVideo).toList(),
+                          items
+                              .where((i) => i.isVideo && !i.isStreaming)
+                              .toList(),
+                        ),
+                        PlaylistSection.radio => (
+                          folders
+                              .where(
+                                (f) =>
+                                    f.isRadio || radioFolderIds.contains(f.id),
+                              )
+                              .toList(),
+                          items.where((i) => i.isRadio).toList(),
+                        ),
+                        PlaylistSection.streaming => (
+                          folders
+                              .where(
+                                (f) =>
+                                    f.isStreaming ||
+                                    streamingFolderIds.contains(f.id),
+                              )
+                              .toList(),
+                          items.where((i) => i.isStreaming).toList(),
+                        ),
+                        PlaylistSection.favourites => (
+                          const <PlaylistFolder>[],
+                          sortPlaylistItems(
+                            markedItems.where((i) => i.liked).toList(),
+                            _sort,
+                            ascending: _ascending,
+                          ),
+                        ),
+                        PlaylistSection.history => (
+                          const <PlaylistFolder>[],
+                          historyItems,
+                        ),
+                        PlaylistSection.watchLater => (
+                          const <PlaylistFolder>[],
+                          sortPlaylistItems(
+                            markedItems.where((i) => i.watchLater).toList(),
+                            _sort,
+                            ascending: _ascending,
+                          ),
+                        ),
+                      };
+                      final bool queueSection =
+                          _section == PlaylistSection.audio ||
+                          _section == PlaylistSection.video;
+                      final List<PlaylistItem> visibleQueue = !queueSection
+                          ? const []
+                          : playlistVisibleQueue(
+                              visibleItems: selectedItems,
+                              visibleFolders: selectedFolders,
+                              everyItem: everyItem,
+                              everyFolder: everyFolder,
+                              expandFolders: !searching,
+                              hideNsfw: hideNsfw,
+                              sort: _sort,
+                              ascending: _ascending,
+                              mediaKind: _section == PlaylistSection.video
+                                  ? PlaylistMediaKind.video
+                                  : PlaylistMediaKind.audio,
+                            );
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-                            child: SegmentedButton<PlaylistMediaKind>(
-                              segments: [
-                                ButtonSegment<PlaylistMediaKind>(
-                                  value: PlaylistMediaKind.audio,
-                                  icon: const Icon(Icons.music_note),
-                                  label: Text(
-                                    'Audio '
-                                    '${audioFolders.length + audioItems.length}',
-                                  ),
-                                ),
-                                ButtonSegment<PlaylistMediaKind>(
-                                  value: PlaylistMediaKind.video,
-                                  icon: const Icon(Icons.play_circle_outline),
-                                  label: Text(
-                                    'Video '
-                                    '${videoFolders.length + videoItems.length}',
-                                  ),
-                                ),
-                              ],
-                              selected: {_mediaKind},
-                              onSelectionChanged: (selection) =>
-                                  setState(() => _mediaKind = selection.single),
+                          if (queueSection) ...[
+                            const SizedBox(height: 8),
+                            PlaylistPlayShuffleButtons(
+                              queue: visibleQueue,
+                              onPlay: (shuffle) =>
+                                  _playVisibleQueue(visibleQueue, shuffle),
                             ),
-                          ),
+                          ],
                           const Divider(height: 1),
                           Expanded(
                             child:
@@ -1437,17 +2103,28 @@ class _PlaylistPageState extends State<PlaylistPage> {
                                     child: Padding(
                                       padding: const EdgeInsets.all(24),
                                       child: Text(
-                                        folders.isEmpty && items.isEmpty
-                                            ? 'No playlists yet. Create a '
-                                                  'folder, add an audio/video '
-                                                  'file, import a link, or send '
-                                                  'a song or video from Gallery '
-                                                  'with its "+" menu.'
-                                            : searching
-                                            ? 'No $selectedLabel matches this '
-                                                  'search.'
-                                            : 'No $selectedLabel folders or '
-                                                  'items yet.',
+                                        searching
+                                            ? 'No ${_section.label} matches '
+                                                  'this search.'
+                                            : switch (_section) {
+                                                PlaylistSection.favourites =>
+                                                  'No favourites yet. Tap '
+                                                      'the heart on a song, '
+                                                      'video, radio or stream.',
+                                                PlaylistSection.history =>
+                                                  'Nothing played yet. '
+                                                      'What you play in '
+                                                      'Multimedia appears here.',
+                                                PlaylistSection.watchLater =>
+                                                  'Nothing in Watch Later. '
+                                                      'Use a tile menu to '
+                                                      'save it for later.',
+                                                _ =>
+                                                  'No ${_section.label} '
+                                                      'folders or items yet. '
+                                                      'Add one with the "+" '
+                                                      'menu.',
+                                              },
                                         textAlign: TextAlign.center,
                                       ),
                                     ),
@@ -1457,7 +2134,52 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         ],
                       );
                     }
-                    return grid(folders, items);
+                    final List<PlaylistItem> folderQueue = playlistVisibleQueue(
+                      visibleItems: items,
+                      visibleFolders: folders,
+                      everyItem: everyItem,
+                      everyFolder: everyFolder,
+                      expandFolders: !searching,
+                      hideNsfw: hideNsfw,
+                      sort: _sort,
+                      ascending: _ascending,
+                    );
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (widget.folderKind != 'radio' &&
+                            widget.folderKind != 'streaming' &&
+                            !(folderQueue.isEmpty &&
+                                items.isNotEmpty &&
+                                items.every(
+                                  (item) => item.isRadio || item.isStreaming,
+                                ))) ...[
+                          const SizedBox(height: 8),
+                          PlaylistPlayShuffleButtons(
+                            queue: folderQueue,
+                            onPlay: (shuffle) =>
+                                _playVisibleQueue(folderQueue, shuffle),
+                          ),
+                        ],
+                        const Divider(height: 1),
+                        Expanded(
+                          child: folders.isEmpty && items.isEmpty
+                              ? const Center(
+                                  child: Padding(
+                                    padding: EdgeInsets.all(24),
+                                    child: Text(
+                                      'This folder is empty. Add an '
+                                      'audio/video file, a link, a '
+                                      'Gallery post or a radio station '
+                                      'with the "+" menu.',
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ),
+                                )
+                              : grid(folders, items),
+                        ),
+                      ],
+                    );
                   },
                 ),
           ),
@@ -1494,7 +2216,11 @@ class _CurrentlyPlayingSection extends StatelessWidget {
                 Row(
                   children: [
                     Icon(
-                      item.isVideo
+                      item.isStreaming
+                          ? Icons.live_tv
+                          : item.isRadio
+                          ? Icons.radio
+                          : item.isVideo
                           ? Icons.play_circle_outline
                           : Icons.music_note,
                       color: Theme.of(context).colorScheme.primary,
@@ -1513,7 +2239,14 @@ class _CurrentlyPlayingSection extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  subtitle: item.artist.isEmpty
+                  subtitle: PlaylistPlayback.instance.error != null
+                      ? Text(
+                          PlaylistPlayback.instance.error!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        )
+                      : item.artist.isEmpty
                       ? null
                       : Text(
                           item.artist,
@@ -1646,12 +2379,16 @@ class _PlaylistTile extends StatelessWidget {
                             children: [
                               Icon(Icons.graphic_eq, size: 16, color: accent),
                               const SizedBox(width: 4),
-                              Text(
-                                'Playing',
-                                style: TextStyle(
-                                  color: accent,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
+                              Flexible(
+                                child: Text(
+                                  'Playing',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: accent,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12,
+                                  ),
                                 ),
                               ),
                             ],
@@ -1674,6 +2411,12 @@ class _PlaylistTile extends StatelessWidget {
                   ),
                   if (onLike != null)
                     IconButton(
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 36,
+                        height: 36,
+                      ),
                       icon: Icon(
                         liked ? Icons.favorite : Icons.favorite_border,
                         color: liked
@@ -1684,6 +2427,12 @@ class _PlaylistTile extends StatelessWidget {
                       onPressed: onLike,
                     ),
                   IconButton(
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 36,
+                      height: 36,
+                    ),
                     icon: const Icon(Icons.more_vert),
                     tooltip: 'Options',
                     onPressed: onMenu,

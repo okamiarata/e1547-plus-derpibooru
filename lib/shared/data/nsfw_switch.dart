@@ -17,3 +17,13 @@ final ValueNotifier<bool> aiHiddenSwitch = ValueNotifier<bool>(false);
 /// Turns the global NSFW switch on (local setting only), set
 /// by Settings so gate dialogs can offer Activate.
 void Function()? enableNsfwContent;
+
+/// §359: collapsed menu rail, mirrored the same way.
+/// `Settings.drawerCollapsed` is the stored setting; when
+/// true the menu stays as an icon-only rail beside the
+/// content instead of only opening as a full drawer.
+final ValueNotifier<bool> drawerCollapsedSwitch = ValueNotifier<bool>(false);
+
+/// Sets the stored collapsed-menu setting, assigned by
+/// Settings so shared chrome can toggle it.
+void Function(bool collapsed)? setDrawerCollapsed;

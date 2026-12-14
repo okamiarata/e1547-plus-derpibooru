@@ -63,16 +63,18 @@ void main() {
 
     await tester.pumpWidget(
       env.app(
-        const PlaylistPage(),
+        PlaylistPage(
+          key: UniqueKey(),
+          title: 'Music',
+          initialSection: PlaylistSection.audio,
+        ),
         providers: [Provider<AppStorage>.value(value: storage)],
       ),
     );
     await env.settle(tester, animating: true);
 
-    expect(find.byType(SegmentedButton<PlaylistMediaKind>), findsOneWidget);
+    expect(find.byType(SegmentedButton<PlaylistSection>), findsNothing);
     expect(find.byType(VerticalDivider), findsNothing);
-    expect(find.text('Audio 3'), findsOneWidget);
-    expect(find.text('Video 3'), findsOneWidget);
 
     // Audio opens first: its folder/item and the legacy
     // mixed folder show; Video content does not.
@@ -82,8 +84,17 @@ void main() {
     expect(find.text('Video folder'), findsNothing);
     expect(find.text('Video clip'), findsNothing);
 
-    await tester.tap(find.text('Video 3'));
-    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpWidget(
+      env.app(
+        PlaylistPage(
+          key: UniqueKey(),
+          title: 'Video',
+          initialSection: PlaylistSection.video,
+        ),
+        providers: [Provider<AppStorage>.value(value: storage)],
+      ),
+    );
+    await env.settle(tester, animating: true);
 
     expect(find.text('Video folder'), findsOneWidget);
     expect(find.text('Video clip'), findsOneWidget);
@@ -95,12 +106,21 @@ void main() {
     // counts follow it.
     await tester.enterText(find.byType(TextField), 'Audio son');
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('Audio 1'), findsOneWidget);
-    expect(find.text('Video 0'), findsOneWidget);
     expect(find.text('No Video matches this search.'), findsOneWidget);
     expect(find.text('Audio song'), findsNothing);
 
-    await tester.tap(find.text('Audio 1'));
+    await tester.pumpWidget(
+      env.app(
+        PlaylistPage(
+          key: UniqueKey(),
+          title: 'Music',
+          initialSection: PlaylistSection.audio,
+        ),
+        providers: [Provider<AppStorage>.value(value: storage)],
+      ),
+    );
+    await env.settle(tester, animating: true);
+    await tester.enterText(find.byType(TextField), 'Audio son');
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Audio song'), findsOneWidget);
     expect(find.text('Video clip'), findsNothing);

@@ -17,6 +17,7 @@ class CategorySegmentedButton<T> extends StatelessWidget {
     required this.selected,
     required this.onChanged,
     this.scrollable = true,
+    this.counts,
   });
 
   final List<CategorySegment<T>> segments;
@@ -26,17 +27,23 @@ class CategorySegmentedButton<T> extends StatelessWidget {
   /// False when already inside a sideways-scrolling row.
   final bool scrollable;
 
+  /// §366 optional per-segment counts, aligned with
+  /// [segments]; shown as circular badges, never bare text.
+  final List<int?>? counts;
+
   @override
   Widget build(BuildContext context) {
     final Widget button = SegmentedButton<T>(
       segments: [
-        for (final CategorySegment<T> segment in segments)
+        for (final (int index, CategorySegment<T> segment) in segments.indexed)
           ButtonSegment<T>(
             value: segment.value,
             icon: segment.icon == null
                 ? null
                 : CharacterGlyphIcon(segment.icon!),
-            label: Text(segment.label),
+            label: counts?[index] == null
+                ? Text(segment.label)
+                : SegmentCountLabel(segment.label, counts![index]!),
           ),
       ],
       selected: {selected},

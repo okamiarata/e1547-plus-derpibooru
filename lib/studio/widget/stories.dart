@@ -214,8 +214,11 @@ class _StoriesPageState extends State<StoriesPage> {
     }
   }
 
-  Future<void> _importFanfic() async {
-    final int? storyId = await showFanficImportDialog(context);
+  Future<void> _importFanfic({bool saved = false}) async {
+    final int? storyId = await showFanficImportDialog(
+      context,
+      initialSaved: saved,
+    );
     if (storyId == null || !mounted) return;
     await chooseImportFolder(
       context,
@@ -256,6 +259,17 @@ class _StoriesPageState extends State<StoriesPage> {
             ),
           ),
           SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('saved'),
+            child: const ListTile(
+              leading: Icon(Icons.favorite),
+              title: Text('Import from Favourites / Bookmarks'),
+              subtitle: Text(
+                'Writing liked or bookmarked on DeviantArt, '
+                'SoFurry, FurAffinity, Pixiv or WildDream',
+              ),
+            ),
+          ),
+          SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop('book'),
             child: const ListTile(
               leading: Icon(Icons.book),
@@ -275,6 +289,8 @@ class _StoriesPageState extends State<StoriesPage> {
         await _editStory();
       case 'import':
         await _importFanfic();
+      case 'saved':
+        await _importFanfic(saved: true);
       case 'book':
         final int? storyId = await importBookToStories(context);
         if (storyId != null && mounted) {

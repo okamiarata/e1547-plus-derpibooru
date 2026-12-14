@@ -101,6 +101,7 @@ class AccountClient with Disposable {
     BlueskySessionStore? blueskySession,
     DeviantArtSessionStore? deviantArtSession,
     SoFurrySessionStore? soFurrySession,
+    this.ownProfileLoader,
   }) : blueskySession =
            blueskySession ?? BlueskySessionStore(headers: identity.headers),
        deviantArtSession =
@@ -113,6 +114,11 @@ class AccountClient with Disposable {
   final Identity identity;
   final ValueNotifier<Traits> traits;
   final PostClient postsService;
+
+  /// §361 own-profile loader (UserClient.getByName) for hosts
+  /// with no e621-shaped account endpoint: its avatarUrl is
+  /// persisted in traits so Accounts paints it instantly.
+  final Future<User> Function(String username)? ownProfileLoader;
 
   /// Test hooks for Twitter failover/retry pacing and instances.
   final TwitterRetryDelay? twitterRetryDelay;
@@ -1038,7 +1044,30 @@ class AccountClient with Disposable {
         // list). The denylist is local-only, like push.
         isFListHost(identity.host) ||
         isSoFurryHost(identity.host)) {
-      return null;
+      // §361: no account endpoint, but the own profile still
+      // carries the avatar for most of these sources.
+      final Future<User> Function(String username)? loader = ownProfileLoader;
+      if (loader == null) return null;
+      try {
+        final User user = await loader(identity.username!);
+        final String? avatar = resolvedAuthorAvatar(
+          host: identity.host,
+          username: identity.username,
+          avatarUrl: user.avatarUrl,
+        );
+        if (avatar != null && avatar.trim().isNotEmpty) {
+          traits.value = traits.value.copyWith(avatar: avatar);
+        }
+        return Account(
+          id: user.id,
+          name: user.name,
+          avatarId: user.avatarId,
+          blacklistedTags: null,
+          perPage: null,
+        );
+      } on Object {
+        return null;
+      }
     }
     if (isPixivHost(identity.host)) {
       final int? id =
@@ -1182,7 +1211,7 @@ class AccountClient with Disposable {
       denylist: result.blacklistedTags?.split('\n').trim() ?? [],
       // TODO: also store "perPage"
       // TODO: this shouldn't be file but sample
-      avatar: avatarUrl,
+      avatar: avatarUrl ?? traits.value.avatar,
     );
 
     return result;

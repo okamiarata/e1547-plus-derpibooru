@@ -2354,6 +2354,7 @@ Future<String> customHostHtmlGet(
   CustomHostSource source,
   String url, {
   Map<String, String>? identityHeaders,
+  Map<String, String>? authHeaders,
   CancelToken? cancelToken,
   Future<void> Function(Duration)? delay,
 }) {
@@ -2421,6 +2422,9 @@ Future<String> customHostHtmlGet(
             // the session only ever goes to its own host.
             HttpHeaders.cookieHeader: sendCookie ? cookie : '',
             HttpHeaders.authorizationHeader: '',
+            // §354 spec auth (api-key/PAT/OAuth/web cookie),
+            // already scoped to this exact host by caller.
+            ...?authHeaders,
           },
         ),
       );
@@ -2524,7 +2528,11 @@ List<Post> jsonGalleryPosts(
   registerAuthorAvatar(
     host: source.host,
     username: spec.profileArtist,
-    avatarUrl: spec.artistAvatar,
+    // §353: a relative spec image resolves against the
+    // section JSON, like item/root avatars already do.
+    avatarUrl: spec.artistAvatar.isEmpty
+        ? null
+        : Uri.parse(section.jsonUrl).resolve(spec.artistAvatar).toString(),
   );
   try {
     final meta = jsonGalleryRootMeta(
@@ -2691,6 +2699,10 @@ List<Post> jsonGalleryPosts(
 
 /// §261: every section of a user JSON gallery, read
 /// sequentially through the paced Custom Host getter.
+/// §354: the spec's configured auth (web cookie / API
+/// key / PAT / OAuth) rides along only to the declared
+/// host, so personalized JSON (liked/following) works;
+/// guest specs send nothing.
 Future<List<Post>> fetchJsonGalleryPosts(
   Dio dio,
   CustomHostSource source, {
@@ -2706,14 +2718,16 @@ Future<List<Post>> fetchJsonGalleryPosts(
       'Build one in Settings > Dev Tools first.',
     );
   }
+  final JsonGalleryAuth auth = jsonGalleryAuthFor(spec, identityHeaders);
   final List<Post> posts = [];
   final Set<String> seen = {};
   for (final JsonGallerySection section in spec.sections) {
     final String body = await customHostHtmlGet(
       dio,
       source,
-      section.jsonUrl,
+      auth.applyToUrl(section.jsonUrl),
       identityHeaders: identityHeaders,
+      authHeaders: auth.headers,
       cancelToken: cancelToken,
     );
     for (final Post post in jsonGalleryPosts(source, spec, section, body)) {
@@ -2721,4 +2735,102 @@ Future<List<Post>> fetchJsonGalleryPosts(
     }
   }
   return posts;
+}
+
+/// §354: one configured account endpoint that returns
+/// gallery items (favourites / post updates), same JSON
+/// shape as the sections. Requires the configured
+/// credential; without it the error says exactly what to
+/// connect in Edit account — never fake data.
+Future<List<Post>> fetchJsonGalleryEndpointPosts(
+  Dio dio,
+  CustomHostSource source, {
+  required String template,
+  required String username,
+  Map<String, String>? identityHeaders,
+  CancelToken? cancelToken,
+}) async {
+  await JsonGallerySpecs.instance.load();
+  await loadAuthorAvatarOverrides();
+  final JsonGallerySpec? spec = JsonGallerySpecs.instance.forHost(source.host);
+  if (spec == null || template.trim().isEmpty) {
+    throw CustomHostException(
+      '${source.name} declares no such endpoint in its '
+      'Dev Tools spec.',
+    );
+  }
+  final JsonGalleryAuth auth = jsonGalleryAuthFor(spec, identityHeaders);
+  if (!auth.signedIn) {
+    throw CustomHostException(
+      '${source.name} needs your ${auth.missing} first: '
+      'open Edit account and connect it, then retry.',
+    );
+  }
+  final String url = auth.applyToUrl(
+    template
+        .replaceAll('{username}', Uri.encodeComponent(username))
+        .replaceAll('{page}', '1'),
+  );
+  final String body = await customHostHtmlGet(
+    dio,
+    source,
+    url,
+    identityHeaders: identityHeaders,
+    authHeaders: auth.headers,
+    cancelToken: cancelToken,
+  );
+  final JsonGallerySection section = JsonGallerySection(
+    label: '',
+    jsonUrl: url,
+    detailTemplate: spec.sections.first.detailTemplate,
+  );
+  return jsonGalleryPosts(source, spec, section, body);
+}
+
+/// §354: followed artists from the configured follows
+/// endpoint (avatar + name), signed-in only.
+Future<List<JsonGalleryArtist>> fetchJsonGalleryFollows(
+  Dio dio,
+  CustomHostSource source, {
+  required String username,
+  Map<String, String>? identityHeaders,
+  CancelToken? cancelToken,
+}) async {
+  await JsonGallerySpecs.instance.load();
+  final JsonGallerySpec? spec = JsonGallerySpecs.instance.forHost(source.host);
+  if (spec == null || !spec.hasFollows) {
+    throw CustomHostException(
+      '${source.name} declares no follows endpoint in its '
+      'Dev Tools spec.',
+    );
+  }
+  final JsonGalleryAuth auth = jsonGalleryAuthFor(spec, identityHeaders);
+  if (!auth.signedIn) {
+    throw CustomHostException(
+      '${source.name} needs your ${auth.missing} first: '
+      'open Edit account and connect it, then retry.',
+    );
+  }
+  final String url = auth.applyToUrl(
+    spec.followsUrlTemplate
+        .replaceAll('{username}', Uri.encodeComponent(username))
+        .replaceAll('{page}', '1'),
+  );
+  final String body = await customHostHtmlGet(
+    dio,
+    source,
+    url,
+    identityHeaders: identityHeaders,
+    authHeaders: auth.headers,
+    cancelToken: cancelToken,
+  );
+  Object? decoded;
+  try {
+    decoded = jsonDecode(body);
+  } on Object {
+    throw CustomHostException(
+      '${source.name} follows endpoint did not answer JSON.',
+    );
+  }
+  return jsonGalleryFollowsOf(decoded, base: Uri.parse(url));
 }

@@ -321,11 +321,21 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
             ))
             .getSingleOrNull();
     if (conflict != null) {
+      Identity updated = conflict.copyWith(headers: item.headers);
+      if (identityAvatarInvalidated(conflict, updated)) {
+        updated = identityWithoutAvatarCheck(updated);
+      }
       await (update(identitiesTable)
             ..where((tbl) => tbl.id.equals(conflict.id)))
-          .write(conflict.copyWith(headers: item.headers).toInsertable());
+          .write(updated.toInsertable());
       await _syncPixivSession(item);
       return;
+    }
+    final Identity? stored = await (select(
+      identitiesTable,
+    )..where((tbl) => tbl.id.equals(item.id))).getSingleOrNull();
+    if (stored != null && identityAvatarInvalidated(stored, item)) {
+      item = identityWithoutAvatarCheck(item);
     }
     await (update(
       identitiesTable,

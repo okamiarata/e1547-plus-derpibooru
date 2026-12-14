@@ -4,6 +4,9 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 
 import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
@@ -336,6 +339,7 @@ Future<int?> showFanficImportDialog(
   FanficClient? client,
   String initialInput = '',
   bool initialSearch = false,
+  bool initialSaved = false,
 }) {
   return showDialog<int>(
     context: context,
@@ -343,27 +347,36 @@ Future<int?> showFanficImportDialog(
       client: client,
       initialInput: initialInput,
       initialSearch: initialSearch,
+      initialSaved: initialSaved,
     ),
   );
 }
+
+enum _FanficImportMode { link, search, saved }
 
 class _FanficImportDialog extends StatefulWidget {
   const _FanficImportDialog({
     this.client,
     this.initialInput = '',
     this.initialSearch = false,
+    this.initialSaved = false,
   });
 
   final FanficClient? client;
   final String initialInput;
   final bool initialSearch;
+  final bool initialSaved;
 
   @override
   State<_FanficImportDialog> createState() => _FanficImportDialogState();
 }
 
 class _FanficImportDialogState extends State<_FanficImportDialog> {
-  late bool _searchMode = widget.initialSearch;
+  late _FanficImportMode _mode = widget.initialSaved
+      ? _FanficImportMode.saved
+      : widget.initialSearch
+      ? _FanficImportMode.search
+      : _FanficImportMode.link;
 
   @override
   Widget build(BuildContext context) {
@@ -376,37 +389,47 @@ class _FanficImportDialogState extends State<_FanficImportDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SegmentedButton<bool>(
+              SegmentedButton<_FanficImportMode>(
                 segments: const [
                   ButtonSegment(
-                    value: false,
+                    value: _FanficImportMode.link,
                     icon: Icon(Icons.link),
                     label: Text('Link'),
                   ),
                   ButtonSegment(
-                    value: true,
+                    value: _FanficImportMode.search,
                     icon: Icon(Icons.search),
                     label: Text('Search'),
                   ),
+                  ButtonSegment(
+                    value: _FanficImportMode.saved,
+                    icon: Icon(Icons.favorite),
+                    label: Text('Saved'),
+                  ),
                 ],
-                selected: {_searchMode},
+                selected: {_mode},
                 onSelectionChanged: (value) =>
-                    setState(() => _searchMode = value.single),
+                    setState(() => _mode = value.single),
               ),
               const SizedBox(height: 16),
-              if (_searchMode)
-                FanficSearchPanel(
+              switch (_mode) {
+                _FanficImportMode.search => FanficSearchPanel(
                   client: widget.client,
                   onImported: (storyId, result) =>
                       Navigator.of(context).pop(storyId),
-                )
-              else
-                FanficImportForm(
+                ),
+                _FanficImportMode.saved => FanficSavedWritingPanel(
+                  client: widget.client,
+                  onImported: (storyId, result) =>
+                      Navigator.of(context).pop(storyId),
+                ),
+                _FanficImportMode.link => FanficImportForm(
                   client: widget.client,
                   initialInput: widget.initialInput,
                   onImported: (storyId, result) =>
                       Navigator.of(context).pop(storyId),
                 ),
+              },
             ],
           ),
         ),
@@ -416,6 +439,337 @@ class _FanficImportDialogState extends State<_FanficImportDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
+      ],
+    );
+  }
+}
+
+/// §357: import writing from Favourites or Bookmarks.
+/// Favourites are the synced likes of the Gallery sources
+/// whose writing Stories imports exactly (DeviantArt,
+/// SoFurry, FurAffinity, Pixiv novels, WildDream articles),
+/// read with each saved session; Bookmarks are the local
+/// FluffyHoofs post bookmarks (§323) on those sources.
+/// Segmented Favourites/Bookmarks, one Cards list at a
+/// time (Stories style); tapping a Card opens the exact
+/// preview/import flow for that writing. NSFW hides while
+/// the switch is off and prohibited content never paints.
+enum FanficSavedTab { favourites, bookmarks }
+
+class FanficSavedWritingPanel extends StatefulWidget {
+  const FanficSavedWritingPanel({
+    super.key,
+    this.client,
+    required this.onImported,
+  });
+
+  final FanficClient? client;
+  final void Function(int storyId, FanficImportResult result) onImported;
+
+  @override
+  State<FanficSavedWritingPanel> createState() =>
+      _FanficSavedWritingPanelState();
+}
+
+class _FanficSavedWritingPanelState extends State<FanficSavedWritingPanel> {
+  FanficSavedTab _tab = FanficSavedTab.favourites;
+  List<WritingGalleryCandidate> _candidates = const [];
+  Map<String, String> _errors = const {};
+  bool _loading = false;
+  bool _loaded = false;
+  int _page = 0;
+  bool _hasMore = false;
+  NewSubmissionsSource? _source;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    nsfwHiddenSwitch.addListener(_reloadForNsfw);
+  }
+
+  @override
+  void dispose() {
+    nsfwHiddenSwitch.removeListener(_reloadForNsfw);
+    _source?.dispose();
+    super.dispose();
+  }
+
+  void _reloadForNsfw() {
+    if (mounted && _loaded) _load();
+  }
+
+  Client? get _activeClient {
+    try {
+      return context.read<Client>();
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<void> _load({bool more = false}) async {
+    setState(() {
+      _loading = true;
+      if (!more) {
+        _candidates = const [];
+        _errors = const {};
+        _page = 0;
+        _hasMore = false;
+      }
+    });
+    try {
+      if (_tab == FanficSavedTab.bookmarks) {
+        await LocalPostBookmarks.instance.load();
+        if (!mounted) return;
+        setState(() {
+          _candidates = writingCandidatesFromBookmarks(
+            LocalPostBookmarks.instance.all,
+            nsfwHidden: nsfwHiddenSwitch.value,
+          );
+          _loaded = true;
+        });
+        return;
+      }
+      final AppStorage storage = context.read<AppStorage>();
+      _source ??= NewSubmissionsSource(
+        storage: storage,
+        subscriptions: TagSubscriptionRepository(database: storage.sqlite),
+        identities: IdentityRepository(storage.sqlite),
+        activeClient: _activeClient,
+      );
+      final int page = more ? _page + 1 : 1;
+      final NewSubmissionsLoad load = await _source!.fetchFavouritesPage(
+        page,
+        includeIdentity: (identity) =>
+            isWritingGalleryImportHost(identity.host),
+        querySuffix: 'type:reading',
+        onPartial: more
+            ? null
+            : (partial) {
+                if (!mounted) return;
+                setState(() {
+                  _candidates = writingCandidatesFromFavourites(
+                    partial.posts.map(
+                      (item) => (host: item.identity.host, post: item.post),
+                    ),
+                    nsfwHidden: nsfwHiddenSwitch.value,
+                  );
+                  _errors = partial.errors;
+                });
+              },
+      );
+      if (!mounted) return;
+      final List<WritingGalleryCandidate> fetched =
+          writingCandidatesFromFavourites(
+            load.posts.map(
+              (item) => (host: item.identity.host, post: item.post),
+            ),
+            nsfwHidden: nsfwHiddenSwitch.value,
+          );
+      setState(() {
+        _page = page;
+        _hasMore = load.posts.isNotEmpty;
+        _errors = load.errors;
+        _loaded = true;
+        if (more) {
+          final Set<String> seen = _candidates.map((c) => c.key).toSet();
+          _candidates = [
+            ..._candidates,
+            ...fetched.where((c) => seen.add(c.key)),
+          ];
+        } else {
+          _candidates = fetched;
+        }
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errors = {'Saved writing': error.toString()};
+        _loaded = true;
+      });
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _import(WritingGalleryCandidate candidate) async {
+    if (candidate.nsfw && !await passNsfwGate(context)) return;
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Import writing'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: FanficImportForm(
+              client: widget.client,
+              initialInput: candidate.url,
+              onImported: (storyId, result) {
+                Navigator.of(dialogContext).pop();
+                widget.onImported(storyId, result);
+              },
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool favourites = _tab == FanficSavedTab.favourites;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SegmentedButton<FanficSavedTab>(
+          segments: const [
+            ButtonSegment(
+              value: FanficSavedTab.favourites,
+              icon: Icon(Icons.favorite),
+              label: Text('Favourites'),
+            ),
+            ButtonSegment(
+              value: FanficSavedTab.bookmarks,
+              icon: Icon(Icons.bookmark),
+              label: Text('Bookmarks'),
+            ),
+          ],
+          selected: {_tab},
+          onSelectionChanged: (value) {
+            setState(() => _tab = value.single);
+            _load();
+          },
+        ),
+        const SizedBox(height: 8),
+        Text(
+          favourites
+              ? 'Writing you liked on DeviantArt, SoFurry, '
+                    'FurAffinity, Pixiv (novels) or WildDream, '
+                    'read with your saved session on each source.'
+              : 'Writing posts you bookmarked locally in '
+                    'FluffyHoofs on those sources. Bookmarks '
+                    'stay local; Favourites sync with the source.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 12),
+        if (_loading && _candidates.isEmpty)
+          const Center(child: HexagonalLoadingIndicator())
+        else ...[
+          for (final MapEntry<String, String> error in _errors.entries) ...[
+            Card(
+              color: Theme.of(context).colorScheme.errorContainer,
+              child: ListTile(
+                leading: const Icon(Icons.warning_amber),
+                title: Text(error.key),
+                subtitle: Text(error.value),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          if (_loaded && _candidates.isEmpty)
+            Card(
+              child: ListTile(
+                leading: Icon(
+                  favourites ? Icons.favorite_border : Icons.bookmark_border,
+                ),
+                title: Text(
+                  favourites
+                      ? 'No writing in Favourites'
+                      : 'No writing in Bookmarks',
+                ),
+                subtitle: Text(
+                  favourites
+                      ? 'Like a story, novel or article on '
+                            'DeviantArt, SoFurry, FurAffinity, '
+                            'Pixiv or WildDream with your session '
+                            'connected, then come back.'
+                      : 'Bookmark a writing post in Gallery '
+                            'and it will be offered here.',
+                ),
+              ),
+            ),
+          for (final WritingGalleryCandidate candidate in _candidates)
+            Card(
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => _import(candidate),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (candidate.coverUrl != null &&
+                        candidate.coverUrl!.isNotEmpty)
+                      SizedBox(
+                        width: 72,
+                        height: 96,
+                        child: CoverImage(
+                          image: NoteImage.url(candidate.coverUrl!),
+                          interactive: false,
+                        ),
+                      )
+                    else
+                      const SizedBox(
+                        width: 72,
+                        height: 96,
+                        child: Center(child: Icon(Icons.menu_book, size: 32)),
+                      ),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              candidate.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                            if (candidate.author.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text('by ${candidate.author}'),
+                            ],
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                Chip(label: Text(candidate.sourceLabel)),
+                                if (candidate.nsfw)
+                                  const Chip(label: Text('NSFW')),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: FilledButton.tonalIcon(
+                        onPressed: () => _import(candidate),
+                        icon: const Icon(Icons.download),
+                        label: const Text('Import'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (favourites && _hasMore) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: _loading ? null : () => _load(more: true),
+              child: Text(_loading ? 'Loading…' : 'Load more'),
+            ),
+          ],
+        ],
       ],
     );
   }
@@ -444,7 +798,7 @@ class _FanficsTabState extends State<FanficsTab> {
 
   late Future<List<CharacterStory>> _importedFuture = _loadImported();
 
-  bool _searchMode = false;
+  _FanficImportMode _mode = _FanficImportMode.link;
 
   @override
   void initState() {
@@ -506,25 +860,35 @@ class _FanficsTabState extends State<FanficsTab> {
           'SoFurry reuse your saved Gallery session.',
         ),
         const SizedBox(height: 16),
-        SegmentedButton<bool>(
+        SegmentedButton<_FanficImportMode>(
           segments: const [
             ButtonSegment(
-              value: false,
+              value: _FanficImportMode.link,
               icon: Icon(Icons.link),
               label: Text('Link'),
             ),
             ButtonSegment(
-              value: true,
+              value: _FanficImportMode.search,
               icon: Icon(Icons.search),
               label: Text('Search'),
             ),
+            ButtonSegment(
+              value: _FanficImportMode.saved,
+              icon: Icon(Icons.favorite),
+              label: Text('Saved'),
+            ),
           ],
-          selected: {_searchMode},
-          onSelectionChanged: (value) =>
-              setState(() => _searchMode = value.single),
+          selected: {_mode},
+          onSelectionChanged: (value) => setState(() => _mode = value.single),
         ),
         const SizedBox(height: 16),
-        if (_searchMode && !isFanficImportInput(widget.query))
+        if (_mode == _FanficImportMode.saved)
+          FanficSavedWritingPanel(
+            client: widget.client,
+            onImported: _onImported,
+          )
+        else if (_mode == _FanficImportMode.search &&
+            !isFanficImportInput(widget.query))
           FanficSearchPanel(
             client: widget.client,
             initialQuery: widget.query,

@@ -16,9 +16,12 @@ import 'dart:typed_data';
 /// never blocks the UI, and every failure is a quiet null:
 /// import/backfill continue with the generic icon.
 ///
-/// Limits, honestly: Ogg picture comments split across Ogg
-/// pages (very large art) are not reassembled, and MP4
-/// `moov` boxes beyond the scanned head/tail are missed.
+/// §365: Ogg picture comments split across Ogg pages are
+/// reassembled packet by packet, MP4 `moov` is found by
+/// seeking top-level boxes anywhere in a large file, ID3v2.2
+/// PIC and unsynchronised ID3 tags are handled, and Android
+/// adds a MediaMetadataRetriever fallback (embedded picture
+/// or a useful video frame) in the Playlist layer.
 
 /// Largest embedded image accepted (bytes).
 const int maxEmbeddedCoverBytes = 16 * 1024 * 1024;
@@ -43,6 +46,37 @@ Uint8List? _extractFromFile(String path) {
   if (length == 0) return null;
   final RandomAccessFile raf = file.openSync();
   try {
+    // §365 seek-based passes first: a large MP4/MKV-era file
+    // keeps `moov` wherever the muxer put it, an Ogg comment
+    // packet can span many pages, and an ID3 tag declares
+    // its exact size. None of these need the whole file.
+    final Uint8List magic = raf.readSync(length < 16 ? length : 16);
+    raf.setPositionSync(0);
+    if (_startsWith(magic, 0, 'OggS')) {
+      final Uint8List? image = _fromOggFile(raf, length);
+      if (image != null) return image;
+      raf.setPositionSync(0);
+    }
+    if (_startsWith(magic, 4, 'ftyp') || _startsWith(magic, 4, 'moov')) {
+      final Uint8List? image = _fromMp4File(raf, length);
+      if (image != null) return image;
+      raf.setPositionSync(0);
+    }
+    if (_startsWith(magic, 0, 'ID3') && length >= 10) {
+      final Uint8List header = raf.readSync(10);
+      final int tagSize =
+          ((header[6] & 0x7F) << 21) |
+          ((header[7] & 0x7F) << 14) |
+          ((header[8] & 0x7F) << 7) |
+          (header[9] & 0x7F);
+      final int want = (10 + tagSize).clamp(0, length);
+      if (want <= 64 * 1024 * 1024) {
+        raf.setPositionSync(0);
+        final Uint8List? image = _fromId3(raf.readSync(want));
+        if (image != null) return image;
+      }
+      raf.setPositionSync(0);
+    }
     if (length <= _scanBytes * 2) {
       return extractEmbeddedAudioCoverFromBytes(raf.readSync(length));
     }
@@ -54,6 +88,121 @@ Uint8List? _extractFromFile(String path) {
   } finally {
     raf.closeSync();
   }
+}
+
+/// §365 MP4: walk top-level boxes by seeking (mdat can be
+/// gigabytes), read only `moov` (bounded) and parse covr.
+Uint8List? _fromMp4File(RandomAccessFile raf, int length) {
+  int offset = 0;
+  while (offset + 8 <= length) {
+    raf.setPositionSync(offset);
+    final Uint8List header = raf.readSync(16);
+    if (header.length < 8) return null;
+    int size = _u32be(header, 0);
+    final String type = latin1.decode(header.sublist(4, 8));
+    int headerSize = 8;
+    if (size == 1 && header.length >= 16) {
+      size = (_u32be(header, 8) << 32) | _u32be(header, 12);
+      headerSize = 16;
+    } else if (size == 0) {
+      size = length - offset;
+    }
+    if (size < headerSize) return null;
+    if (type == 'moov') {
+      final int want = size.clamp(0, 64 * 1024 * 1024);
+      raf.setPositionSync(offset);
+      return _mp4Boxes(raf.readSync(want), 0, want, 0);
+    }
+    offset += size;
+  }
+  return null;
+}
+
+/// §365 Ogg: reassemble packets across pages (continued
+/// flag + segment lacing) until the Vorbis/Opus comment
+/// packet is complete, then read its picture field. Bounded
+/// to the first 96 MB / 64 MB packet.
+Uint8List? _fromOggFile(RandomAccessFile raf, int length) {
+  final BytesBuilder packet = BytesBuilder();
+  bool inPacket = false;
+  int offset = 0;
+  final int limit = length < 96 * 1024 * 1024 ? length : 96 * 1024 * 1024;
+  while (offset + 27 <= limit) {
+    raf.setPositionSync(offset);
+    final Uint8List header = raf.readSync(27);
+    if (header.length < 27 || !_startsWith(header, 0, 'OggS')) return null;
+    final int segments = header[26];
+    final Uint8List table = raf.readSync(segments);
+    if (table.length < segments) return null;
+    int payload = 0;
+    for (final int n in table) {
+      payload += n;
+    }
+    final Uint8List body = raf.readSync(payload);
+    if (body.length < payload) return null;
+    int at = 0;
+    for (final int n in table) {
+      if (!inPacket) {
+        packet.clear();
+        inPacket = true;
+      }
+      packet.add(body.sublist(at, at + n));
+      at += n;
+      if (packet.length > 64 * 1024 * 1024) return null;
+      if (n < 255) {
+        final Uint8List done = packet.takeBytes();
+        inPacket = false;
+        final Uint8List? image = _oggCommentPicture(done);
+        if (image != null) return image;
+        // Identification + comment are the first packets;
+        // after a few non-comment packets there is no art.
+        if (offset > 8 * 1024 * 1024) return null;
+      }
+    }
+    offset += 27 + segments + payload;
+  }
+  return null;
+}
+
+/// Picture from one reassembled Vorbis/Opus comment packet.
+Uint8List? _oggCommentPicture(Uint8List packet) {
+  int start = -1;
+  if (_startsWith(packet, 0, '\x03vorbis')) {
+    start = 7;
+  } else if (_startsWith(packet, 0, 'OpusTags')) {
+    start = 8;
+  } else {
+    return null;
+  }
+  int o = start;
+  bool fits(int n) => o + n <= packet.length;
+  if (!fits(4)) return null;
+  final int vendorLength = _u32le(packet, o);
+  o += 4 + vendorLength;
+  if (!fits(4)) return null;
+  final int count = _u32le(packet, o);
+  o += 4;
+  for (int i = 0; i < count && fits(4); i++) {
+    final int fieldLength = _u32le(packet, o);
+    o += 4;
+    if (!fits(fieldLength)) return null;
+    final String field = latin1.decode(
+      packet.sublist(o, o + fieldLength),
+      allowInvalid: true,
+    );
+    o += fieldLength;
+    final int eq = field.indexOf('=');
+    if (eq > 0 &&
+        field.substring(0, eq).toUpperCase() == 'METADATA_BLOCK_PICTURE') {
+      try {
+        final Uint8List decoded = base64Decode(field.substring(eq + 1));
+        return _flacPicture(decoded, 0, decoded.length);
+      } on Object {
+        return null;
+      }
+    }
+  }
+  return null;
 }
 
 /// Parser over raw bytes (test seam). Format is detected
@@ -154,7 +303,45 @@ Uint8List? _fromFlac(Uint8List b) {
 
 Uint8List? _fromOgg(Uint8List b) {
   if (!_startsWith(b, 0, 'OggS')) return null;
+  // §365 reassemble packets across pages first (large art
+  // splits the base64 across page headers, which used to
+  // truncate it and lose the cover entirely).
+  {
+    final BytesBuilder packet = BytesBuilder();
+    bool inPacket = false;
+    int offset = 0;
+    while (offset + 27 <= b.length) {
+      if (!_startsWith(b, offset, 'OggS')) break;
+      final int segments = b[offset + 26];
+      final int tableAt = offset + 27;
+      if (tableAt + segments > b.length) break;
+      int payload = 0;
+      for (int i = 0; i < segments; i++) {
+        payload += b[tableAt + i];
+      }
+      final int bodyAt = tableAt + segments;
+      if (bodyAt + payload > b.length) break;
+      int at = bodyAt;
+      for (int i = 0; i < segments; i++) {
+        final int n = b[tableAt + i];
+        if (!inPacket) {
+          packet.clear();
+          inPacket = true;
+        }
+        packet.add(b.sublist(at, at + n));
+        at += n;
+        if (n < 255) {
+          final Uint8List done = packet.takeBytes();
+          inPacket = false;
+          final Uint8List? image = _oggCommentPicture(done);
+          if (image != null) return image;
+        }
+      }
+      offset = bodyAt + payload;
+    }
+  }
   const String marker = 'METADATA_BLOCK_PICTURE=';
+  // Legacy single-page fallback (lowercase field names).
   final String text = latin1.decode(b, allowInvalid: true);
   final int at = text.indexOf(marker);
   if (at < 0) return null;
@@ -206,6 +393,21 @@ Uint8List? _id3Tag(Uint8List b, int at) {
       ((b[at + 7] & 0x7F) << 14) |
       ((b[at + 8] & 0x7F) << 7) |
       (b[at + 9] & 0x7F);
+  // §365 unsynchronisation: 0xFF 0x00 escapes in the tag
+  // body must be undone or the APIC image bytes corrupt.
+  if (b[at + 5] & 0x80 != 0) {
+    final int tagEnd = (at + 10 + tagSize).clamp(0, b.length);
+    final BytesBuilder clean = BytesBuilder()..add(b.sublist(0, at + 10));
+    for (int i = at + 10; i < tagEnd; i++) {
+      clean.addByte(b[i]);
+      if (b[i] == 0xFF && i + 1 < tagEnd && b[i + 1] == 0) i++;
+    }
+    clean.add(b.sublist(tagEnd));
+    final Uint8List decoded = clean.takeBytes();
+    // Re-enter with the flag cleared.
+    decoded[at + 5] &= ~0x80;
+    return _id3Tag(decoded, at);
+  }
   int o = at + 10;
   final int end = (at + 10 + tagSize).clamp(0, b.length);
   // Extended header (v2.3/v2.4 flag 0x40): skip it.
@@ -217,6 +419,36 @@ Uint8List? _id3Tag(Uint8List b, int at) {
               (b[o + 3] & 0x7F))
         : _u32be(b, o) + 4;
     o += ext;
+  }
+  if (major == 2) {
+    // ID3v2.2: 3-char frame ids, 3-byte sizes, PIC frame
+    // (encoding + 3-char format + type + description).
+    while (o + 6 <= end) {
+      final String id = latin1.decode(b.sublist(o, o + 3), allowInvalid: true);
+      if (id.trim().isEmpty || b[o] == 0) break;
+      final int size = (b[o + 3] << 16) | (b[o + 4] << 8) | b[o + 5];
+      final int body = o + 6;
+      if (size < 0 || body + size > b.length) break;
+      if (id == 'PIC' && size > 5) {
+        final int encoding = b[body];
+        int at2 = body + 5;
+        if (encoding == 1 || encoding == 2) {
+          while (at2 + 1 < body + size && !(b[at2] == 0 && b[at2 + 1] == 0)) {
+            at2 += 2;
+          }
+          at2 += 2;
+        } else {
+          while (at2 < body + size && b[at2] != 0) {
+            at2++;
+          }
+          at2++;
+        }
+        final Uint8List? image = _imageSlice(b, at2, body + size - at2);
+        if (image != null) return image;
+      }
+      o = body + size;
+    }
+    return null;
   }
   while (o + 10 <= end) {
     final String id = latin1.decode(b.sublist(o, o + 4), allowInvalid: true);

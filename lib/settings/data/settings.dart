@@ -23,6 +23,21 @@ class Settings extends NotifiedSettings {
     JsonGallerySpecs.instance.load();
     JsonSourceSpecs.instance.load();
     enableNsfwContent = () => hideNsfwPublished.value = false;
+    void syncDrawerCollapsed() =>
+        drawerCollapsedSwitch.value = drawerCollapsed.value;
+    drawerCollapsed.addListener(syncDrawerCollapsed);
+    syncDrawerCollapsed();
+    setDrawerCollapsed = (collapsed) => drawerCollapsed.value = collapsed;
+    void syncAppearance() {
+      displayAppName.value = effectiveAppName(customAppName.value);
+      displayAppIcon.value = AppIconChoice.fromName(appIconChoice.value);
+      displayAppIconPath.value = customAppIconPath.value;
+    }
+
+    customAppName.addListener(syncAppearance);
+    appIconChoice.addListener(syncAppearance);
+    customAppIconPath.addListener(syncAppearance);
+    syncAppearance();
     // Task 13: the current mode must always be an enabled one,
     // however the disabled set changed (Settings switch, restored
     // preferences, ...). Enforcing it here, once, keeps the
@@ -56,6 +71,15 @@ class Settings extends NotifiedSettings {
   /// a saved value. Modes change the drawer menu and which page
   /// the `/` (Home) and `/search` routes open; they never change
   /// the active source.
+  /// §359: collapse the menu to an icon-only rail beside
+  /// the content (no text), persistent across restarts.
+  /// Expanding returns to the full drawer; the ☰ button
+  /// always opens the full drawer either way.
+  late final ValueNotifier<bool> drawerCollapsed = createSetting<bool>(
+    key: 'drawerCollapsed',
+    initialValue: false,
+  );
+
   late final ValueNotifier<DrawerMode> drawerMode = createEnumSetting(
     key: 'drawerMode',
     initialValue: DrawerMode.viewer,
@@ -159,6 +183,59 @@ class Settings extends NotifiedSettings {
     if (!enabled.contains(drawerMode.value)) {
       drawerMode.value = enabled.first;
     }
+  }
+
+  /// §362 custom themes (JSON specs), selected custom theme
+  /// by name (empty = built-in [theme]), custom visible app
+  /// name and launcher/in-app icon choice. Package, data and
+  /// deep links never change.
+  late final ValueNotifier<List<String>> customThemes =
+      createSetting<List<String>>(key: 'customThemes', initialValue: const []);
+  late final ValueNotifier<String> selectedCustomTheme = createSetting<String>(
+    key: 'selectedCustomTheme',
+    initialValue: '',
+  );
+  late final ValueNotifier<String> customAppName = createSetting<String>(
+    key: 'customAppName',
+    initialValue: '',
+  );
+  late final ValueNotifier<String> appIconChoice = createSetting<String>(
+    key: 'appIconChoice',
+    initialValue: 'default',
+  );
+  late final ValueNotifier<String> customAppIconPath = createSetting<String>(
+    key: 'customAppIconPath',
+    initialValue: '',
+  );
+
+  List<CustomThemeSpec> get customThemeSpecs => [
+    for (final String encoded in customThemes.value)
+      if (CustomThemeSpec.tryDecode(encoded) case final spec?) spec,
+  ];
+
+  CustomThemeSpec? get activeCustomTheme {
+    for (final CustomThemeSpec spec in customThemeSpecs) {
+      if (spec.name == selectedCustomTheme.value) return spec;
+    }
+    return null;
+  }
+
+  void saveCustomTheme(CustomThemeSpec spec, {bool select = true}) {
+    final List<String> themes = [
+      for (final CustomThemeSpec old in customThemeSpecs)
+        if (old.name != spec.name) old.encode(),
+      spec.encode(),
+    ];
+    customThemes.value = themes;
+    if (select) selectedCustomTheme.value = spec.name;
+  }
+
+  void deleteCustomTheme(String name) {
+    customThemes.value = [
+      for (final CustomThemeSpec old in customThemeSpecs)
+        if (old.name != name) old.encode(),
+    ];
+    if (selectedCustomTheme.value == name) selectedCustomTheme.value = '';
   }
 
   late final ValueNotifier<Handedness> handedness = createEnumSetting(

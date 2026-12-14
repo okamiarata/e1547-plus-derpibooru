@@ -1169,7 +1169,7 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
               formatCurrencyAmount(item.price, item.currency),
               item.wishlistStatusLabel,
             ].join(' · '),
-            icon: Icons.favorite_border,
+            icon: wishlistIconData,
             cover: item.effectiveImages.isEmpty
                 ? null
                 : CoverImage(

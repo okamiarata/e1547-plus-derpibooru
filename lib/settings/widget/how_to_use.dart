@@ -1003,8 +1003,8 @@ const List<HowToUseSection> devToolsRequirementSections = [
   ),
   HowToUseSection(
     icon: Icons.favorite_border,
-    titleEn: 'Optional likes and sign-in (not read-only)',
-    titleEs: 'Likes e inicio de sesión opcionales (no solo lectura)',
+    titleEn: 'Sign-in, likes, Follows and Favourites (Dev Tools)',
+    titleEs: 'Inicio de sesión, likes, Follows y Favourites (Dev Tools)',
     bulletsEn: [
       'Optional: a personal page with no accounts or likes '
           'declares nothing and stays guest read-only. Likes '
@@ -1034,6 +1034,39 @@ const List<HowToUseSection> devToolsRequirementSections = [
           'and "likes": count. Guest JSON omits liked. A '
           'favorites listing (your JSON filtered to liked '
           'items) is recommended so favorites sync.',
+      'Choose the sign-in in Dev Tools: none (guest), '
+          'website session, API key, Personal Access Token '
+          '(PAT) or OAuth — website session may combine '
+          'with one of the others. Secrets are entered in '
+          'Edit account, stay on this device, go only to '
+          'your host and are never exported with the spec.',
+      'API key: declare the header name (default '
+          'X-API-Key) or a query parameter instead. PAT: '
+          'declare header + prefix (default Authorization: '
+          'Bearer <pat>). The user pastes their own key/token '
+          'in Edit account; never their password.',
+      'OAuth: authorization-code + PKCE (S256), public '
+          'client only — there is no client-secret field. '
+          'Declare authorization/token URLs (https, your '
+          'host), client ID and scopes, and register redirect '
+          'fluffyhoof://oauth/custom/<your-host> on the '
+          'provider. Optional userinfo URL returns '
+          'username/name/login/handle.',
+      'Account sections exist only when you assign them: '
+          'Favourites endpoint, Follows endpoint, Follow/'
+          'Unfollow endpoints and Post Updates endpoint are '
+          'optional templates with {username}, {page} and '
+          '{artist}. Empty = that section/button does not '
+          'exist. Read-only sources show no Profile, '
+          'Favourites or Follows/Post/Comic Updates block.',
+      'Favourites and Post Updates endpoints return GET '
+          'JSON in the same item shape as the gallery. The '
+          'Follows endpoint returns a list of names or '
+          '{name, avatar} objects (or {follows: [...]}). '
+          'Follow is POST, unfollow DELETE (or POST its own '
+          'endpoint), JSON body {"artist": ..., '
+          '"following": true|false}; reply {"following": ...} '
+          'to confirm.',
       'Safety: rate-limit the endpoint, check the session '
           'owns the like (one row per user+item), and keep '
           'writes same-host https. Without all of this the '
@@ -1071,6 +1104,40 @@ const List<HowToUseSection> devToolsRequirementSections = [
           'conteo por item. El JSON guest omite liked. Se '
           'recomienda un listado de favoritos (tu JSON '
           'filtrado a items con like) para sincronizar.',
+      'Escoge el inicio de sesión en Dev Tools: ninguno '
+          '(guest), sesión web, API key, Personal Access '
+          'Token (PAT) u OAuth — la sesión web puede '
+          'combinarse con uno de los otros. Los secretos se '
+          'escriben en Edit account, quedan en este '
+          'dispositivo, van solo a tu host y nunca se '
+          'exportan con la especificación.',
+      'API key: declara el nombre del header (por '
+          'defecto X-API-Key) o un parámetro query. PAT: '
+          'declara header + prefijo (por defecto '
+          'Authorization: Bearer <pat>). El usuario pega su '
+          'propia key/token en Edit account; nunca su '
+          'contraseña.',
+      'OAuth: authorization-code + PKCE (S256), solo '
+          'cliente público — no hay campo de client secret. '
+          'Declara URLs de autorización/token (https, tu '
+          'host), client ID y scopes, y registra el redirect '
+          'fluffyhoof://oauth/custom/<tu-host> en el '
+          'proveedor. La URL userinfo opcional devuelve '
+          'username/name/login/handle.',
+      'Las secciones de cuenta existen solo si las '
+          'asignas: endpoints de Favourites, Follows, '
+          'Follow/Unfollow y Post Updates son plantillas '
+          'opcionales con {username}, {page} y {artist}. '
+          'Vacío = esa sección/botón no existe. Las fuentes '
+          'de solo lectura no muestran Profile, Favourites '
+          'ni el bloque Follows/Post/Comic Updates.',
+      'Favourites y Post Updates devuelven JSON GET con '
+          'la misma forma de item que la galería. Follows '
+          'devuelve lista de nombres u objetos {name, '
+          'avatar} (o {follows: [...]}). Follow es POST, '
+          'unfollow DELETE (o POST a su endpoint), cuerpo '
+          'JSON {"artist": ..., "following": true|false}; '
+          'responde {"following": ...} para confirmar.',
       'Seguridad: limita la tasa del endpoint, verifica '
           'que la sesión sea dueña del like (una fila por '
           'usuario+item) y mantén las escrituras https en '

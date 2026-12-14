@@ -70,23 +70,30 @@ class App extends StatelessWidget {
                   // promises a full translation.
                   listenable: Listenable.merge([
                     context.watch<Settings>().theme,
+                    context.watch<Settings>().customThemes,
+                    context.watch<Settings>().selectedCustomTheme,
+                    context.watch<Settings>().customAppName,
+                    context.watch<Settings>().appIconChoice,
+                    context.watch<Settings>().customAppIconPath,
                     context.watch<Settings>().interfaceLanguage,
                   ]),
                   builder: (context, child) {
-                    final AppTheme value = context
-                        .watch<Settings>()
-                        .theme
-                        .value;
+                    final Settings appearanceSettings = context
+                        .watch<Settings>();
+                    final AppTheme value = appearanceSettings.theme.value;
+                    final ThemeData themeData =
+                        appearanceSettings.activeCustomTheme?.data ??
+                        value.data;
                     return ExcludeSemantics(
                       child: AnnotatedRegion<SystemUiOverlayStyle>(
                         value:
-                            value.data.appBarTheme.systemOverlayStyle ??
+                            themeData.appBarTheme.systemOverlayStyle ??
                             const SystemUiOverlayStyle(),
                         child: SubValue<GlobalKey<NavigatorState>>(
                           create: () => GlobalKey<NavigatorState>(),
                           builder: (context, navigatorKey) => MaterialApp(
-                            title: AppInfo.instance.appName,
-                            theme: value.data,
+                            title: displayAppName.value,
+                            theme: themeData,
                             scrollBehavior: AndroidStretchScrollBehaviour(),
                             locale: Locale(
                               context
@@ -143,21 +150,70 @@ class App extends StatelessWidget {
                                                               navigatorKey:
                                                                   navigatorKey,
                                                               child: PhilomenaWebViewHost(
-                                                                child: Stack(
-                                                                  children: [
-                                                                    child!,
-                                                                    // §247: Playlist
-                                                                    // playback bar,
-                                                                    // bottom, while
-                                                                    // navigating.
-                                                                    const Positioned(
-                                                                      left: 0,
-                                                                      right: 0,
-                                                                      bottom: 0,
-                                                                      child:
-                                                                          PlaylistPlaybackBar(),
-                                                                    ),
-                                                                  ],
+                                                                // §359/§360: collapsed
+                                                                // menu = icon rail beside
+                                                                // the content, never over
+                                                                // it. The rail width is
+                                                                // reserved in the Row and
+                                                                // the content MediaQuery
+                                                                // only sees the remaining
+                                                                // width, so pages, grids
+                                                                // and the FAB adapt to the
+                                                                // space left beside it.
+                                                                child: ValueListenableBuilder<bool>(
+                                                                  valueListenable:
+                                                                      drawerCollapsedSwitch,
+                                                                  builder:
+                                                                      (
+                                                                        context,
+                                                                        collapsed,
+                                                                        _,
+                                                                      ) {
+                                                                        final MediaQueryData
+                                                                        media = MediaQuery.of(
+                                                                          context,
+                                                                        );
+                                                                        final double
+                                                                        railWidth =
+                                                                            collapsed
+                                                                            ? RouterDrawerRail.widthForWidth(
+                                                                                media.size.width,
+                                                                              )
+                                                                            : 0;
+                                                                        return Row(
+                                                                          children: [
+                                                                            if (collapsed)
+                                                                              RouterDrawerRail(
+                                                                                navigatorKey: navigatorKey,
+                                                                              ),
+                                                                            Expanded(
+                                                                              child: MediaQuery(
+                                                                                data: media.copyWith(
+                                                                                  size: Size(
+                                                                                    media.size.width >
+                                                                                            railWidth
+                                                                                        ? media.size.width -
+                                                                                              railWidth
+                                                                                        : 0,
+                                                                                    media.size.height,
+                                                                                  ),
+                                                                                ),
+                                                                                child: Stack(
+                                                                                  children: [
+                                                                                    child!,
+                                                                                    const Positioned(
+                                                                                      left: 0,
+                                                                                      right: 0,
+                                                                                      bottom: 0,
+                                                                                      child: PlaylistPlaybackBar(),
+                                                                                    ),
+                                                                                  ],
+                                                                                ),
+                                                                              ),
+                                                                            ),
+                                                                          ],
+                                                                        );
+                                                                      },
                                                                 ),
                                                               ),
                                                             ),

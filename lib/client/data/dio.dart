@@ -32,6 +32,9 @@ Dio createDefaultDio(
   void Function(Map<String, String> headers)? onHeadersChanged,
 }) {
   final Map<String, String> headers = Map.of(identity.headers ?? {});
+  // §361 internal avatar-refresh timestamp: local config,
+  // never an HTTP header.
+  headers.remove(identityAvatarCheckedAtHeader);
   // A Philomena API key is stored in the identity's headers map, but it
   // must not be sent as an HTTP header: Philomena only reads the `key`
   // query parameter, and a header would leak the key into logs. The key
@@ -74,6 +77,12 @@ Dio createDefaultDio(
     );
   }
   headers.remove(weasylApiKeyHeader);
+  // §354 Dev Tools secrets are per-identity config, never
+  // base headers; explicit spec requests add them only
+  // for the declared host.
+  for (final String key in jsonGallerySecretHeaders) {
+    headers.remove(key);
+  }
   headers.remove(inkbunnyApiKeyHeader);
   // §330/§335: Weasyl/Inkbunny website session cookies are
   // kept, scoped to their hosts by interceptors below.

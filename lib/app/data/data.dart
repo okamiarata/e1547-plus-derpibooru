@@ -1,3 +1,4 @@
+export 'appearance.dart';
 export 'background.dart';
 export 'capabilities.dart';
 export 'drawer_mode.dart';

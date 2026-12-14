@@ -171,6 +171,8 @@ class ApikeyFormField extends StatefulWidget {
     this.inkbunny = false,
     this.weasyl = false,
     this.e621Like = false,
+    this.customLabel,
+    this.customHelper,
   });
 
   final TextEditingController controller;
@@ -223,6 +225,12 @@ class ApikeyFormField extends StatefulWidget {
   /// length/alphabet block.
   final bool e621Like;
 
+  /// §354 Dev Tools source: field label/helper come from
+  /// the spec's auth mode (API key vs PAT); only
+  /// non-empty is checked, the source validates.
+  final String? customLabel;
+  final String? customHelper;
+
   @override
   State<ApikeyFormField> createState() => _ApikeyFormFieldState();
 }
@@ -242,33 +250,37 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
         autocorrect: false,
         controller: widget.controller,
         decoration: InputDecoration(
-          labelText: widget.bluesky
-              ? 'App password'
-              : widget.soFurry
-              ? 'Personal Access Token'
-              : 'API key',
-          helperText: widget.bluesky
-              ? 'Create one in Bluesky Settings → App passwords. '
-                    'Never use your main password here.'
-              : widget.soFurry
-              ? 'Create one in SoFurry Settings → Personal '
-                    'Access Tokens. Never use your main password here.'
-              : widget.komga
-              ? 'Create one in Komga → Account → API keys. '
-                    'Never use your account password here.'
-              : widget.inkbunny
-              ? 'Enable API Access in your Inkbunny account '
-                    'settings and paste that API key. Never '
-                    'use your account password here.'
-              : widget.weasyl
-              ? 'Create one at weasyl.com/control/apikeys. '
-                    'Never use your account password here.'
-              : widget.rule34
-              ? 'Optional: leave empty to sign in on '
-                    'r34-react Preferences right after adding, '
-                    'or paste the whole '
-                    '&api_key=...&user_id=... line.'
-              : null,
+          labelText:
+              widget.customLabel ??
+              (widget.bluesky
+                  ? 'App password'
+                  : widget.soFurry
+                  ? 'Personal Access Token'
+                  : 'API key'),
+          helperText:
+              widget.customHelper ??
+              (widget.bluesky
+                  ? 'Create one in Bluesky Settings → App passwords. '
+                        'Never use your main password here.'
+                  : widget.soFurry
+                  ? 'Create one in SoFurry Settings → Personal '
+                        'Access Tokens. Never use your main password here.'
+                  : widget.komga
+                  ? 'Create one in Komga → Account → API keys. '
+                        'Never use your account password here.'
+                  : widget.inkbunny
+                  ? 'Enable API Access in your Inkbunny account '
+                        'settings and paste that API key. Never '
+                        'use your account password here.'
+                  : widget.weasyl
+                  ? 'Create one at weasyl.com/control/apikeys. '
+                        'Never use your account password here.'
+                  : widget.rule34
+                  ? 'Optional: leave empty to sign in on '
+                        'r34-react Preferences right after adding, '
+                        'or paste the whole '
+                        '&api_key=...&user_id=... line.'
+                  : null),
           helperMaxLines: 3,
           border: const OutlineInputBorder(),
           prefixIcon: const Icon(Icons.key),
@@ -321,7 +333,8 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
           if (widget.soFurry ||
               widget.komga ||
               widget.inkbunny ||
-              widget.weasyl) {
+              widget.weasyl ||
+              widget.customLabel != null) {
             if (value.trim().length < 4) {
               return 'That key looks too short.';
             }

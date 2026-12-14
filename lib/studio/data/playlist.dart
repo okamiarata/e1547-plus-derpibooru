@@ -11,7 +11,7 @@ import 'package:flutter/foundation.dart';
 /// like the rest of the studio tables (schema v43).
 enum PlaylistMediaKind { audio, video }
 
-enum PlaylistSourceKind { gallery, file, link }
+enum PlaylistSourceKind { gallery, file, link, radio, streaming }
 
 @immutable
 class PlaylistFolder {
@@ -39,11 +39,14 @@ class PlaylistFolder {
   final int itemCount;
   final int folderCount;
 
-  /// §252: 'audio', 'video' or legacy 'mixed' (both columns).
+  /// §252/§368: 'audio', 'video', 'radio' or legacy
+  /// 'mixed' (every section).
   final String kind;
 
   bool get isAudio => kind == 'audio' || kind == 'mixed';
   bool get isVideo => kind == 'video' || kind == 'mixed';
+  bool get isRadio => kind == 'radio' || kind == 'mixed';
+  bool get isStreaming => kind == 'streaming' || kind == 'mixed';
 }
 
 @immutable
@@ -64,6 +67,8 @@ class PlaylistItem {
     this.liked = false,
     this.tags = const [],
     this.coverPath = '',
+    this.watchLater = false,
+    this.lastPlayedAt,
     this.createdAt,
   });
 
@@ -77,6 +82,8 @@ class PlaylistItem {
     sourceKind: switch (row['source_kind']) {
       'file' => PlaylistSourceKind.file,
       'link' => PlaylistSourceKind.link,
+      'radio' => PlaylistSourceKind.radio,
+      'streaming' => PlaylistSourceKind.streaming,
       _ => PlaylistSourceKind.gallery,
     },
     artist: row['artist'] as String? ?? '',
@@ -89,6 +96,8 @@ class PlaylistItem {
     liked: (row['liked'] as int? ?? 0) != 0,
     tags: _tagsFromRow(row['tags']),
     coverPath: row['cover_path'] as String? ?? '',
+    watchLater: (row['watch_later'] as int? ?? 0) != 0,
+    lastPlayedAt: DateTime.tryParse(row['last_played_at'] as String? ?? ''),
     createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
   );
 
@@ -133,9 +142,17 @@ class PlaylistItem {
 
   /// Manual cover image file (§249); wins over [thumbnailUrl].
   final String coverPath;
+
+  /// §369: Watch Later mark, like Feeds.
+  final bool watchLater;
+
+  /// §369: last playback, for Multimedia History.
+  final DateTime? lastPlayedAt;
   final DateTime? createdAt;
 
   bool get isVideo => mediaKind == PlaylistMediaKind.video;
+  bool get isRadio => sourceKind == PlaylistSourceKind.radio;
+  bool get isStreaming => sourceKind == PlaylistSourceKind.streaming;
 
   /// What the shared media viewer should play, if anything
   /// direct is known. Link items without a direct file fall
@@ -147,11 +164,14 @@ class PlaylistItem {
     bool clearFolder = false,
     String? title,
     String? artist,
+    String? url,
     String? thumbnailUrl,
     bool? nsfw,
     bool? liked,
     List<String>? tags,
     String? coverPath,
+    bool? watchLater,
+    DateTime? lastPlayedAt,
   }) => PlaylistItem(
     id: id,
     folderId: clearFolder ? null : folderId ?? this.folderId,
@@ -161,13 +181,15 @@ class PlaylistItem {
     artist: artist ?? this.artist,
     sourceHost: sourceHost,
     sourcePostId: sourcePostId,
-    url: url,
+    url: url ?? this.url,
     filePath: filePath,
     thumbnailUrl: thumbnailUrl ?? this.thumbnailUrl,
     nsfw: nsfw ?? this.nsfw,
     liked: liked ?? this.liked,
     tags: tags ?? this.tags,
     coverPath: coverPath ?? this.coverPath,
+    watchLater: watchLater ?? this.watchLater,
+    lastPlayedAt: lastPlayedAt ?? this.lastPlayedAt,
     createdAt: createdAt,
   );
 }
@@ -360,8 +382,8 @@ class PlaylistRepository {
       'INSERT INTO studio_playlist_items_table (folder_id, title, '
       'media_kind, source_kind, artist, source_host, source_post_id, '
       'url, file_path, thumbnail_url, nsfw, liked, tags, '
-      'cover_path, created_at, updated_at) '
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'cover_path, watch_later, last_played_at, created_at, updated_at) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         item.folderId,
         item.title,
@@ -377,6 +399,8 @@ class PlaylistRepository {
         if (item.liked) 1 else 0,
         jsonEncode(item.tags),
         item.coverPath,
+        if (item.watchLater) 1 else 0,
+        item.lastPlayedAt?.toIso8601String() ?? '',
         now,
         now,
       ],
@@ -432,7 +456,7 @@ class PlaylistRepository {
     await database.customStatement(
       'UPDATE studio_playlist_items_table SET title = ?, '
       'artist = ?, thumbnail_url = ?, nsfw = ?, liked = ?, '
-      'tags = ?, cover_path = ?, updated_at = ? WHERE id = ?',
+      'tags = ?, cover_path = ?, watch_later = ?, url = ?, updated_at = ? WHERE id = ?',
       [
         item.title,
         item.artist,
@@ -441,6 +465,8 @@ class PlaylistRepository {
         if (item.liked) 1 else 0,
         jsonEncode(item.tags),
         item.coverPath,
+        if (item.watchLater) 1 else 0,
+        item.url,
         DateTime.now().toIso8601String(),
         item.id,
       ],
@@ -453,6 +479,26 @@ class PlaylistRepository {
       'UPDATE studio_playlist_items_table SET liked = ?, '
       'updated_at = ? WHERE id = ?',
       [if (liked) 1 else 0, DateTime.now().toIso8601String(), itemId],
+    );
+    version.value++;
+  }
+
+  /// §369: Watch Later toggle from a tile menu.
+  Future<void> setWatchLater(int itemId, bool watchLater) async {
+    await database.customStatement(
+      'UPDATE studio_playlist_items_table SET watch_later = ?, '
+      'updated_at = ? WHERE id = ?',
+      [if (watchLater) 1 else 0, DateTime.now().toIso8601String(), itemId],
+    );
+    version.value++;
+  }
+
+  /// §369: playback History, newest first in the page.
+  Future<void> markPlayed(int itemId) async {
+    await database.customStatement(
+      'UPDATE studio_playlist_items_table SET last_played_at = ? '
+      'WHERE id = ?',
+      [DateTime.now().toIso8601String(), itemId],
     );
     version.value++;
   }

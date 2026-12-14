@@ -44,6 +44,7 @@ export 'medium.dart';
 export 'note.dart';
 export 'offline_feed.dart';
 export 'playlist.dart';
+export 'streaming_sources.dart';
 export 'overdue.dart';
 export 'post_link.dart';
 export 'product_link.dart';

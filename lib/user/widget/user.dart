@@ -230,6 +230,13 @@ class UserSliverAppBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final UserSummary header = summary ?? user;
     final bool known = header is! Ghost;
+    // §353: a summary/profile without its own avatar reuses
+    // the exact URL the post detail showed for this artist.
+    final String? headerAvatarUrl = resolvedAuthorAvatar(
+      host: context.read<Client>().identity.host,
+      username: header.name,
+      avatarUrl: header.avatarUrl ?? user.avatarUrl,
+    );
     return DefaultSliverAppBar(
       scrollController: scrollController,
       pinned: true,
@@ -272,7 +279,7 @@ class UserSliverAppBar extends StatelessWidget {
                         id: header.avatarId,
                         userId: header.id,
                         hasCroppedAvatar: header.hasCroppedAvatar,
-                        avatarUrl: header.avatarUrl,
+                        avatarUrl: headerAvatarUrl,
                       ),
                     ),
                   ),
@@ -466,7 +473,11 @@ class UserInfo extends StatelessWidget {
                           ? soFurryUserUrl(user.name)
                           : client.withHost(user.link),
                       artistTag: uploaderSearchTag(client.host, user.name),
-                      avatarUrl: user.avatarUrl,
+                      avatarUrl: resolvedAuthorAvatar(
+                        host: client.identity.host,
+                        username: user.name,
+                        avatarUrl: user.avatarUrl,
+                      ),
                     ),
                     icon: const Icon(Icons.person_add_alt),
                     label: const Text('Send to Contacts'),
@@ -768,19 +779,46 @@ class _ArtistFollowButtonState extends State<ArtistFollowButton> {
       message: following
           ? 'Following on the source — tap to unfollow there'
           : 'Follow on the source itself (not just FluffyHoofs)',
-      child: FilledButton.tonalIcon(
-        style: widget.compact
-            ? FilledButton.styleFrom(
+      // §350 post detail only: icon above the label, small
+      // enough to share the artist-name row. The profile
+      // button keeps its regular horizontal shape.
+      child: widget.compact
+          ? FilledButton.tonal(
+              style: FilledButton.styleFrom(
                 visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-              )
-            : null,
-        onPressed: _busy ? null : () => toggle(),
-        icon: Icon(
-          following ? Icons.person_remove_alt_1 : Icons.person_add_alt_1,
-        ),
-        label: Text(following ? 'Following' : 'Follow'),
-      ),
+                minimumSize: const Size(54, 44),
+                maximumSize: const Size(54, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: _busy ? null : () => toggle(),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    following
+                        ? Icons.person_remove_alt_1
+                        : Icons.person_add_alt_1,
+                    size: 18,
+                  ),
+                  Text(
+                    following ? 'Following' : 'Follow',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.fade,
+                    style: const TextStyle(fontSize: 10, height: 1.1),
+                  ),
+                ],
+              ),
+            )
+          : FilledButton.tonalIcon(
+              onPressed: _busy ? null : () => toggle(),
+              icon: Icon(
+                following ? Icons.person_remove_alt_1 : Icons.person_add_alt_1,
+              ),
+              label: Text(following ? 'Following' : 'Follow'),
+            ),
     );
     // §338 SoFurry also offers a private follow (the artist
     // is not shown who follows them); lock button beside
@@ -792,8 +830,12 @@ class _ArtistFollowButtonState extends State<ArtistFollowButton> {
           button,
           IconButton(
             tooltip: 'Follow privately on SoFurry',
+            constraints: widget.compact
+                ? const BoxConstraints.tightFor(width: 28, height: 44)
+                : null,
+            padding: widget.compact ? EdgeInsets.zero : null,
             onPressed: _busy ? null : () => toggle(privateFollow: true),
-            icon: const Icon(Icons.lock_outline),
+            icon: Icon(Icons.lock_outline, size: widget.compact ? 18 : null),
           ),
         ],
       );

@@ -4,7 +4,9 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
+import 'package:e1547/post/data/actions.dart';
 import 'package:e1547/post/data/furaffinity.dart';
+import 'package:e1547/post/data/local_bookmarks.dart';
 import 'package:e1547/post/data/pixiv.dart';
 import 'package:e1547/post/data/post.dart';
 import 'package:e1547/post/data/prohibited_content.dart';
@@ -2064,7 +2066,148 @@ GalleryWritingImportIdentity? galleryWritingImportIdentityForUrl(String input) {
       sourceUrl: 'https://www.furaffinity.net/view/$furAffinityId/',
     );
   }
+  final String? wildDreamId = parseWildDreamArticleId(input);
+  if (wildDreamId != null) {
+    return (
+      source: wildDreamSource,
+      externalId: wildDreamId,
+      sourceUrl: 'https://www.wilddream.net/journal/view/$wildDreamId',
+    );
+  }
   return null;
+}
+
+/// §357: Gallery sources whose writing Stories can import
+/// exactly (the same sources the story importer reads by link)
+/// and that hold real favourites: DeviantArt literature/
+/// journals, SoFurry Writing, FurAffinity story/poetry,
+/// Pixiv novels and WildDream articles. Writing sources
+/// without an exact Stories importer (Inkbunny, Weasyl,
+/// Itaku…) are never offered here — no fake import.
+bool isWritingGalleryImportHost(String host) =>
+    isDeviantArtHost(host) ||
+    isSoFurryHost(host) ||
+    isFurAffinityHost(host) ||
+    isPixivHost(host) ||
+    isWildDreamHost(host);
+
+/// §357: one writing post offered for Stories import from
+/// Favourites or Bookmarks: the exact source URL imports
+/// through the normal preview flow.
+class WritingGalleryCandidate {
+  const WritingGalleryCandidate({
+    required this.host,
+    required this.url,
+    required this.title,
+    required this.author,
+    required this.sourceLabel,
+    this.coverUrl,
+    this.nsfw = false,
+  });
+
+  final String host;
+  final String url;
+  final String title;
+  final String author;
+  final String sourceLabel;
+  final String? coverUrl;
+  final bool nsfw;
+
+  String get key => url;
+}
+
+/// §357: the exact importable writing URL of a Gallery
+/// [post] from [host], or null when the post is not a
+/// writing this source imports exactly. A favourited image
+/// on a writing source never qualifies: the post itself
+/// must be reading content and carry its canonical link.
+String? writingGalleryImportUrlForPost(String host, Post post) {
+  if (!isWritingGalleryImportHost(host)) return null;
+  if (post.contentType != GalleryContentType.reading) return null;
+  for (final String source in post.sources) {
+    final GalleryWritingImportIdentity? identity =
+        galleryWritingImportIdentityForUrl(source);
+    if (identity != null) return identity.sourceUrl;
+  }
+  return null;
+}
+
+WritingGalleryCandidate? _writingCandidate({
+  required String host,
+  required Post post,
+  required String? url,
+  required bool nsfwHidden,
+}) {
+  if (url == null) return null;
+  if (postIsProhibited(host: host, post: post)) return null;
+  final bool nsfw = post.rating != Rating.s;
+  if (nsfwHidden && nsfw) return null;
+  final String title = post.description
+      .split('\n')
+      .map((line) => line.trim())
+      .firstWhere((line) => line.isNotEmpty, orElse: () => '');
+  final List<String>? artists = post.tags['artist'];
+  final String author = (artists != null && artists.isNotEmpty)
+      ? artists.first
+      : (post.uploaderName?.trim() ?? '');
+  final GalleryWritingImportIdentity? identity =
+      galleryWritingImportIdentityForUrl(url);
+  return WritingGalleryCandidate(
+    host: host,
+    url: url,
+    title: title.isEmpty ? 'Writing #${post.id}' : title,
+    author: author,
+    sourceLabel: fanficSourceLabel(identity?.source),
+    coverUrl: post.preview ?? post.sample,
+    nsfw: nsfw,
+  );
+}
+
+/// §357: writing candidates from synced Favourites posts
+/// (host + post pairs), deduped by exact URL, prohibited
+/// dropped always and NSFW dropped while hidden.
+List<WritingGalleryCandidate> writingCandidatesFromFavourites(
+  Iterable<({String host, Post post})> items, {
+  bool nsfwHidden = false,
+}) {
+  final Map<String, WritingGalleryCandidate> byUrl = {};
+  for (final ({String host, Post post}) item in items) {
+    final WritingGalleryCandidate? candidate = _writingCandidate(
+      host: item.host,
+      post: item.post,
+      url: writingGalleryImportUrlForPost(item.host, item.post),
+      nsfwHidden: nsfwHidden,
+    );
+    if (candidate != null) byUrl.putIfAbsent(candidate.key, () => candidate);
+  }
+  return byUrl.values.toList();
+}
+
+/// §357: writing candidates from local Bookmarks (§323).
+/// Only bookmarks on writing-import hosts whose saved post
+/// is reading content with an exact link; the bookmark URL
+/// itself wins when it is the exact writing link.
+List<WritingGalleryCandidate> writingCandidatesFromBookmarks(
+  Iterable<LocalPostBookmark> records, {
+  bool nsfwHidden = false,
+}) {
+  final Map<String, WritingGalleryCandidate> byUrl = {};
+  for (final LocalPostBookmark record in records) {
+    if (!isWritingGalleryImportHost(record.host)) continue;
+    if (record.post.contentType != GalleryContentType.reading) continue;
+    final GalleryWritingImportIdentity? own =
+        galleryWritingImportIdentityForUrl(record.url);
+    final WritingGalleryCandidate? candidate = _writingCandidate(
+      host: record.host,
+      post: record.post,
+      url:
+          own?.sourceUrl ??
+          writingGalleryImportUrlForPost(record.host, record.post),
+      nsfwHidden: nsfwHidden,
+    );
+    if (candidate != null) byUrl.putIfAbsent(candidate.key, () => candidate);
+  }
+  return byUrl.values.toList();
 }
 
 const List<String> _mlpCategories = [
@@ -3696,7 +3839,7 @@ class FanficClient {
       }
       diagnostics.add(uuid == null ? 'uuid=no' : 'uuid=yes');
       if (uuid == null) {
-        return _deviantArtHtmlFallback(
+        return await _deviantArtHtmlFallback(
           story,
           url,
           'The saved DeviantArt session could not locate '
@@ -3757,7 +3900,7 @@ class FanficClient {
         }
       }
       if (blocks.isEmpty) {
-        return _deviantArtHtmlFallback(
+        return await _deviantArtHtmlFallback(
           story,
           url,
           'DeviantArt served no literature text for this '

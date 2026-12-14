@@ -35,7 +35,6 @@ void main() {
       'https://artistalley.org',
       'https://commissions.gg',
       'https://ych.commishes.com',
-      'https://inkbunny.net',
       'https://rule34.xxx',
     ]) {
       await identities.add(IdentityRequest(host: host, username: 'okami'));
@@ -51,7 +50,8 @@ void main() {
     expect(galleryFavouritesIncludesHost('https://artistalley.org'), isFalse);
     expect(galleryFavouritesIncludesHost('https://commissions.gg'), isFalse);
     expect(galleryFavouritesIncludesHost('https://ych.commishes.com'), isFalse);
-    expect(galleryFavouritesIncludesHost('https://inkbunny.net'), isFalse);
+    // §335/§355: Inkbunny favourites are real now.
+    expect(galleryFavouritesIncludesHost('https://inkbunny.net'), isTrue);
     expect(galleryFavouritesIncludesHost('https://rule34.xxx'), isFalse);
 
     final NewSubmissionsSource src = NewSubmissionsSource(

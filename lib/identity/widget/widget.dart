@@ -1,3 +1,4 @@
+export 'avatar_refresh.dart';
 export 'desktop_session.dart';
 export 'form.dart';
 export 'identities.dart';
@@ -6,5 +7,6 @@ export 'input.dart';
 export 'loading.dart';
 export 'oauth_webview.dart';
 export 'session.dart';
+export 'source_shortcut.dart';
 export 'switcher.dart';
 export 'tile.dart';

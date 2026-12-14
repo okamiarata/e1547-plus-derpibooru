@@ -571,6 +571,16 @@ Future<Uint8List> snapshotDatabase({
           'Database snapshot failed integrity_check: $result',
         );
       }
+      // §370: streaming credentials never leave the device,
+      // even in a sessions-included snapshot.
+      try {
+        await runStatement(
+          "UPDATE fh_backup.multimedia_streaming_sources_table "
+          "SET secret = ''",
+        );
+      } on Object catch (_) {
+        // Older database without the table: nothing to strip.
+      }
       if (!includeSessions) {
         final List<Map<String, Object?>> rows = await runSelect(
           'SELECT id, headers FROM fh_backup.identities_table',

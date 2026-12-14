@@ -13,7 +13,11 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
 
+import 'package:dio/dio.dart';
+import 'package:e1547/shared/data/sha256.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -304,6 +308,24 @@ class JsonGalleryFields {
   }
 }
 
+/// §354: per-identity secret storage keys. These live only
+/// in the account's headers map on this device; they are
+/// never part of a spec, never exported and never sent as
+/// headers of their own (createDefaultDio strips them).
+const String jsonGalleryApiKeyHeader = 'x-fluffyhoof-json-api-key';
+const String jsonGalleryPatHeader = 'x-fluffyhoof-json-pat';
+const String jsonGalleryOAuthAccessHeader = 'x-fluffyhoof-json-oauth-access';
+const String jsonGalleryOAuthRefreshHeader = 'x-fluffyhoof-json-oauth-refresh';
+const String jsonGalleryOAuthExpiryHeader = 'x-fluffyhoof-json-oauth-expiry';
+
+const List<String> jsonGallerySecretHeaders = [
+  jsonGalleryApiKeyHeader,
+  jsonGalleryPatHeader,
+  jsonGalleryOAuthAccessHeader,
+  jsonGalleryOAuthRefreshHeader,
+  jsonGalleryOAuthExpiryHeader,
+];
+
 class JsonGallerySpec {
   const JsonGallerySpec({
     required this.name,
@@ -317,10 +339,25 @@ class JsonGallerySpec {
     this.artistAvatar = '',
     this.ownerArtist = '',
     this.faviconUrl = '',
+    this.authMode = '',
     this.loginUrl = '',
     this.likeUrlTemplate = '',
     this.unlikeUrlTemplate = '',
     this.csrfUrl = '',
+    this.apiKeyHeader = 'X-API-Key',
+    this.apiKeyQuery = '',
+    this.patHeader = 'Authorization',
+    this.patPrefix = 'Bearer ',
+    this.oauthAuthorizeUrl = '',
+    this.oauthTokenUrl = '',
+    this.oauthClientId = '',
+    this.oauthScopes = '',
+    this.oauthUserinfoUrl = '',
+    this.favouritesUrlTemplate = '',
+    this.followsUrlTemplate = '',
+    this.followUrlTemplate = '',
+    this.unfollowUrlTemplate = '',
+    this.postUpdatesUrlTemplate = '',
     this.nsfwTags = const ['nsfw', 'adult', 'explicit', 'r18', '18+'],
   });
 
@@ -369,9 +406,88 @@ class JsonGallerySpec {
   /// `{"csrfToken": "..."}` for the signed-in session;
   /// sent back as `X-CSRF-Token` on the like write.
   final String csrfUrl;
+
+  /// §354: how this source signs in, chosen by the user in
+  /// Dev Tools: `none`, `web`, `api-key`, `pat`, `oauth`,
+  /// or a `web+...` combination. Empty = legacy spec:
+  /// web when a like/login endpoint was declared (§278),
+  /// otherwise none. Secrets themselves never live here.
+  final String authMode;
+
+  /// §354 API key placement: header name (default
+  /// X-API-Key) or, when [apiKeyQuery] is set, that query
+  /// parameter instead. The key value is per-account local.
+  final String apiKeyHeader;
+  final String apiKeyQuery;
+
+  /// §354 Personal Access Token placement: header name and
+  /// value prefix (default `Authorization: Bearer <pat>`).
+  final String patHeader;
+  final String patPrefix;
+
+  /// §354 OAuth (authorization code + PKCE S256, public
+  /// client): endpoints, client id and scopes are config;
+  /// there is deliberately no client-secret field, so a
+  /// secret can neither be embedded nor exported. The
+  /// redirect is [oauthRedirectUri].
+  final String oauthAuthorizeUrl;
+  final String oauthTokenUrl;
+  final String oauthClientId;
+  final String oauthScopes;
+  final String oauthUserinfoUrl;
+
+  /// §354 optional account endpoints, https on [host].
+  /// Favourites/follows/post-updates are GET JSON in the
+  /// same item/artist shape as the gallery JSON, with
+  /// `{username}` and `{page}` placeholders. Follow is
+  /// POST and unfollow DELETE (or POST to its own
+  /// template), `{artist}`/`{id}` = the artist name/id.
+  /// Empty = that section/button simply does not exist.
+  final String favouritesUrlTemplate;
+  final String followsUrlTemplate;
+  final String followUrlTemplate;
+  final String unfollowUrlTemplate;
+  final String postUpdatesUrlTemplate;
   final List<String> nsfwTags;
 
   bool get hasLikes => likeUrlTemplate.trim().isNotEmpty;
+
+  /// Normalized §354 auth modes (legacy specs infer web
+  /// from a declared login/like endpoint).
+  Set<String> get authModes {
+    final Set<String> modes = authMode
+        .toLowerCase()
+        .split('+')
+        .map((m) => m.trim())
+        .where((m) => m.isNotEmpty && m != 'none')
+        .toSet();
+    if (modes.isNotEmpty) return modes;
+    if (authMode.trim().toLowerCase() == 'none') return const {};
+    return (loginUrl.trim().isNotEmpty || hasLikes) ? const {'web'} : const {};
+  }
+
+  bool get authWeb => authModes.contains('web');
+  bool get authApiKey => authModes.contains('api-key');
+  bool get authPat => authModes.contains('pat');
+  bool get authOAuth => authModes.contains('oauth');
+  bool get needsSignIn => authModes.isNotEmpty;
+  bool get hasFavourites => favouritesUrlTemplate.trim().isNotEmpty;
+  bool get hasFollows => followsUrlTemplate.trim().isNotEmpty;
+  bool get hasFollow => followUrlTemplate.trim().isNotEmpty;
+  bool get hasPostUpdates => postUpdatesUrlTemplate.trim().isNotEmpty;
+
+  /// §354 OAuth redirect the owner registers on the
+  /// provider: fluffyhoof://oauth/custom/<host>.
+  String get oauthRedirectUri => 'fluffyhoof://oauth/custom/$host';
+
+  String get authModeLabel => authModes.isEmpty
+      ? 'Guest (JSON gallery spec from Dev Tools)'
+      : [
+          if (authWeb) 'Website session',
+          if (authApiKey) 'API key',
+          if (authPat) 'Personal Access Token',
+          if (authOAuth) 'OAuth',
+        ].join(' + ');
 
   /// The artist Profile belongs to: the declared owner in
   /// a multi-artist JSON, else the whole-gallery artist.
@@ -423,9 +539,16 @@ class JsonGallerySpec {
       errors.add('Feed entry template needs {id}.');
     }
     if (artistAvatar.isNotEmpty) {
+      // §353: absolute https or a relative path resolved
+      // against the section JSON at read time.
       final Uri? avatar = Uri.tryParse(artistAvatar);
-      if (avatar == null || avatar.scheme != 'https' || avatar.host.isEmpty) {
-        errors.add('Artist profile image must be an https URL.');
+      if (avatar == null ||
+          (avatar.hasScheme &&
+              (avatar.scheme != 'https' || avatar.host.isEmpty))) {
+        errors.add(
+          'Artist profile image must be an https URL or a '
+          'relative path.',
+        );
       }
     }
     if (faviconUrl.isNotEmpty) {
@@ -460,6 +583,97 @@ class JsonGallerySpec {
     if (unlikeUrlTemplate.isNotEmpty && !hasLikes) {
       errors.add('Unlike URL needs a like URL template.');
     }
+    // §354 auth config.
+    const Set<String> knownModes = {'web', 'api-key', 'pat', 'oauth'};
+    if (authModes.any((m) => !knownModes.contains(m))) {
+      errors.add(
+        'Auth mode must be none, web, api-key, pat, oauth '
+        'or a web+ combination.',
+      );
+    }
+    if ([authApiKey, authPat, authOAuth].where((b) => b).length > 1) {
+      errors.add(
+        'Pick one of api-key, pat or oauth (web may '
+        'combine with one of them).',
+      );
+    }
+    if ((hasFavourites ||
+            hasFollows ||
+            hasFollow ||
+            hasPostUpdates ||
+            hasLikes) &&
+        !needsSignIn) {
+      errors.add(
+        'Favourites/Follows/Follow/Post Updates/like '
+        'endpoints need an auth mode (web, api-key, pat '
+        'or oauth); without one they would be fake.',
+      );
+    }
+    if (authApiKey &&
+        apiKeyQuery.trim().isEmpty &&
+        !RegExp(r'^[A-Za-z0-9-]+$').hasMatch(apiKeyHeader.trim())) {
+      errors.add('API key header must be a header name like X-API-Key.');
+    }
+    if (authApiKey &&
+        apiKeyQuery.trim().isNotEmpty &&
+        !RegExp(r'^[A-Za-z0-9_.-]+$').hasMatch(apiKeyQuery.trim())) {
+      errors.add('API key query parameter name is not valid.');
+    }
+    if (authPat && !RegExp(r'^[A-Za-z0-9-]+$').hasMatch(patHeader.trim())) {
+      errors.add('PAT header must be a header name like Authorization.');
+    }
+    bool sameOrSubdomain(String value) {
+      final Uri? uri = Uri.tryParse(value);
+      if (uri == null || uri.scheme != 'https') return false;
+      final String h = _bare(uri.host);
+      return h == host || h.endsWith('.$host');
+    }
+
+    if (authOAuth) {
+      if (!sameOrSubdomain(oauthAuthorizeUrl)) {
+        errors.add('OAuth authorization URL must be https on $host.');
+      }
+      if (!sameOrSubdomain(oauthTokenUrl)) {
+        errors.add('OAuth token URL must be https on $host.');
+      }
+      if (oauthClientId.trim().isEmpty) {
+        errors.add('OAuth needs a client ID (public client, PKCE).');
+      }
+      if (oauthUserinfoUrl.isNotEmpty && !sameOrSubdomain(oauthUserinfoUrl)) {
+        errors.add('OAuth userinfo URL must be https on $host.');
+      }
+    }
+    for (final (String label, String value) in [
+      ('Favourites URL template', favouritesUrlTemplate),
+      ('Follows URL template', followsUrlTemplate),
+      ('Post Updates URL template', postUpdatesUrlTemplate),
+    ]) {
+      if (value.isEmpty) continue;
+      final Uri? uri = Uri.tryParse(
+        value.replaceAll('{username}', 'x').replaceAll('{page}', '1'),
+      );
+      if (uri == null || uri.scheme != 'https' || _bare(uri.host) != host) {
+        errors.add('$label must be https on $host.');
+      }
+    }
+    for (final (String label, String value) in [
+      ('Follow URL template', followUrlTemplate),
+      ('Unfollow URL template', unfollowUrlTemplate),
+    ]) {
+      if (value.isEmpty) continue;
+      final Uri? uri = Uri.tryParse(
+        value.replaceAll('{artist}', 'x').replaceAll('{id}', 'x'),
+      );
+      if ((!value.contains('{artist}') && !value.contains('{id}')) ||
+          uri == null ||
+          uri.scheme != 'https' ||
+          _bare(uri.host) != host) {
+        errors.add('$label must be https on $host with {artist}.');
+      }
+    }
+    if (unfollowUrlTemplate.isNotEmpty && !hasFollow) {
+      errors.add('Unfollow URL needs a follow URL template.');
+    }
     if (!const {'s', 'q', 'e'}.contains(defaultRating)) {
       errors.add('Default rating must be s, q or e.');
     }
@@ -482,6 +696,27 @@ class JsonGallerySpec {
     if (likeUrlTemplate.isNotEmpty) 'likeUrlTemplate': likeUrlTemplate,
     if (unlikeUrlTemplate.isNotEmpty) 'unlikeUrlTemplate': unlikeUrlTemplate,
     if (csrfUrl.isNotEmpty) 'csrfUrl': csrfUrl,
+    // §354 config only: secrets (API key, PAT, OAuth
+    // tokens, cookies, client secret) are never exported.
+    if (authMode.isNotEmpty) 'authMode': authMode,
+    if (authApiKey) 'apiKeyHeader': apiKeyHeader,
+    if (authApiKey && apiKeyQuery.isNotEmpty) 'apiKeyQuery': apiKeyQuery,
+    if (authPat) 'patHeader': patHeader,
+    if (authPat) 'patPrefix': patPrefix,
+    if (authOAuth) 'oauthAuthorizeUrl': oauthAuthorizeUrl,
+    if (authOAuth) 'oauthTokenUrl': oauthTokenUrl,
+    if (authOAuth) 'oauthClientId': oauthClientId,
+    if (authOAuth && oauthScopes.isNotEmpty) 'oauthScopes': oauthScopes,
+    if (authOAuth && oauthUserinfoUrl.isNotEmpty)
+      'oauthUserinfoUrl': oauthUserinfoUrl,
+    if (favouritesUrlTemplate.isNotEmpty)
+      'favouritesUrlTemplate': favouritesUrlTemplate,
+    if (followsUrlTemplate.isNotEmpty) 'followsUrlTemplate': followsUrlTemplate,
+    if (followUrlTemplate.isNotEmpty) 'followUrlTemplate': followUrlTemplate,
+    if (unfollowUrlTemplate.isNotEmpty)
+      'unfollowUrlTemplate': unfollowUrlTemplate,
+    if (postUpdatesUrlTemplate.isNotEmpty)
+      'postUpdatesUrlTemplate': postUpdatesUrlTemplate,
     'nsfwTags': nsfwTags,
     'fields': fields.toJson(),
     'sections': [for (final s in sections) s.toJson()],
@@ -515,12 +750,353 @@ class JsonGallerySpec {
       likeUrlTemplate: '${value['likeUrlTemplate'] ?? ''}'.trim(),
       unlikeUrlTemplate: '${value['unlikeUrlTemplate'] ?? ''}'.trim(),
       csrfUrl: '${value['csrfUrl'] ?? ''}'.trim(),
+      // §354: secret-looking keys in an imported spec are
+      // ignored on purpose (apiKey/pat/token/clientSecret
+      // are never read from a spec).
+      authMode: '${value['authMode'] ?? ''}'.trim().toLowerCase(),
+      apiKeyHeader: '${value['apiKeyHeader'] ?? 'X-API-Key'}'.trim(),
+      apiKeyQuery: '${value['apiKeyQuery'] ?? ''}'.trim(),
+      patHeader: '${value['patHeader'] ?? 'Authorization'}'.trim(),
+      patPrefix: '${value['patPrefix'] ?? 'Bearer '}',
+      oauthAuthorizeUrl: '${value['oauthAuthorizeUrl'] ?? ''}'.trim(),
+      oauthTokenUrl: '${value['oauthTokenUrl'] ?? ''}'.trim(),
+      oauthClientId: '${value['oauthClientId'] ?? ''}'.trim(),
+      oauthScopes: '${value['oauthScopes'] ?? ''}'.trim(),
+      oauthUserinfoUrl: '${value['oauthUserinfoUrl'] ?? ''}'.trim(),
+      favouritesUrlTemplate: '${value['favouritesUrlTemplate'] ?? ''}'.trim(),
+      followsUrlTemplate: '${value['followsUrlTemplate'] ?? ''}'.trim(),
+      followUrlTemplate: '${value['followUrlTemplate'] ?? ''}'.trim(),
+      unfollowUrlTemplate: '${value['unfollowUrlTemplate'] ?? ''}'.trim(),
+      postUpdatesUrlTemplate: '${value['postUpdatesUrlTemplate'] ?? ''}'.trim(),
       nsfwTags: [
         for (final Object? t in (value['nsfwTags'] as List? ?? const []))
           '$t'.trim().toLowerCase(),
       ].where((t) => t.isNotEmpty).toList(),
     );
   }
+}
+
+/// §354: resolved auth for one request to a spec host.
+/// Headers/query carry secrets; callers must only send
+/// them to [JsonGallerySpec.host] and never log them.
+class JsonGalleryAuth {
+  const JsonGalleryAuth({
+    this.headers = const {},
+    this.query = const {},
+    this.signedIn = false,
+    this.missing = '',
+  });
+  final Map<String, String> headers;
+  final Map<String, String> query;
+  final bool signedIn;
+
+  /// Human reason when a configured mode has no stored
+  /// credential yet (empty when signed in or guest).
+  final String missing;
+
+  String applyToUrl(String url) {
+    if (query.isEmpty) return url;
+    final Uri uri = Uri.parse(url);
+    return uri
+        .replace(queryParameters: {...uri.queryParameters, ...query})
+        .toString();
+  }
+}
+
+String? _headerValue(Map<String, String>? headers, String name) {
+  if (headers == null) return null;
+  for (final MapEntry<String, String> e in headers.entries) {
+    if (e.key.toLowerCase() == name.toLowerCase() &&
+        e.value.trim().isNotEmpty) {
+      return e.value.trim();
+    }
+  }
+  return null;
+}
+
+/// §354: whether the stored account actually carries the
+/// credential(s) the spec's auth mode needs. Web needs a
+/// session cookie; api-key/pat/oauth need their stored
+/// secret. Guest (no modes) is complete as guest.
+bool jsonGallerySignedIn(
+  JsonGallerySpec spec,
+  Map<String, String>? identityHeaders,
+) {
+  if (!spec.needsSignIn) return false;
+  bool ok = true;
+  if (spec.authWeb) {
+    ok = ok && _headerValue(identityHeaders, 'cookie') != null;
+  }
+  if (spec.authApiKey) {
+    ok = ok && _headerValue(identityHeaders, jsonGalleryApiKeyHeader) != null;
+  }
+  if (spec.authPat) {
+    ok = ok && _headerValue(identityHeaders, jsonGalleryPatHeader) != null;
+  }
+  if (spec.authOAuth) {
+    ok =
+        ok &&
+        _headerValue(identityHeaders, jsonGalleryOAuthAccessHeader) != null;
+  }
+  return ok;
+}
+
+JsonGalleryAuth jsonGalleryAuthFor(
+  JsonGallerySpec spec,
+  Map<String, String>? identityHeaders,
+) {
+  final Map<String, String> headers = {};
+  final Map<String, String> query = {};
+  final List<String> missing = [];
+  if (spec.authWeb) {
+    final String? cookie = _headerValue(identityHeaders, 'cookie');
+    if (cookie == null) {
+      missing.add('website session');
+    } else {
+      headers[HttpHeaders.cookieHeader] = cookie;
+    }
+  }
+  if (spec.authApiKey) {
+    final String? key = _headerValue(identityHeaders, jsonGalleryApiKeyHeader);
+    if (key == null) {
+      missing.add('API key');
+    } else if (spec.apiKeyQuery.trim().isNotEmpty) {
+      query[spec.apiKeyQuery.trim()] = key;
+    } else {
+      headers[spec.apiKeyHeader.trim()] = key;
+    }
+  }
+  if (spec.authPat) {
+    final String? pat = _headerValue(identityHeaders, jsonGalleryPatHeader);
+    if (pat == null) {
+      missing.add('Personal Access Token');
+    } else {
+      headers[spec.patHeader.trim()] = '${spec.patPrefix}$pat';
+    }
+  }
+  if (spec.authOAuth) {
+    final String? token = _headerValue(
+      identityHeaders,
+      jsonGalleryOAuthAccessHeader,
+    );
+    if (token == null) {
+      missing.add('OAuth sign-in');
+    } else {
+      headers[HttpHeaders.authorizationHeader] = 'Bearer $token';
+    }
+  }
+  return JsonGalleryAuth(
+    headers: headers,
+    query: query,
+    signedIn: spec.needsSignIn && missing.isEmpty,
+    missing: missing.join(' + '),
+  );
+}
+
+/// §354 OAuth PKCE pair + state (public client only).
+({String verifier, String challenge, String state}) jsonGalleryOAuthPkce([
+  Random? random,
+]) {
+  final Random rng = random ?? Random.secure();
+  String token(int bytes) => base64UrlEncode(
+    List.generate(bytes, (_) => rng.nextInt(256)),
+  ).replaceAll('=', '');
+  final String verifier = token(48);
+  return (
+    verifier: verifier,
+    challenge: base64UrlEncode(
+      sha256Digest(utf8.encode(verifier)),
+    ).replaceAll('=', ''),
+    state: token(24),
+  );
+}
+
+Uri jsonGalleryOAuthAuthorizeUri(
+  JsonGallerySpec spec, {
+  required String state,
+  required String challenge,
+}) {
+  final Uri base = Uri.parse(spec.oauthAuthorizeUrl);
+  return base.replace(
+    queryParameters: {
+      ...base.queryParameters,
+      'response_type': 'code',
+      'client_id': spec.oauthClientId.trim(),
+      'redirect_uri': spec.oauthRedirectUri,
+      if (spec.oauthScopes.trim().isNotEmpty) 'scope': spec.oauthScopes.trim(),
+      'state': state,
+      'code_challenge': challenge,
+      'code_challenge_method': 'S256',
+    },
+  );
+}
+
+bool isJsonGalleryOAuthCallback(JsonGallerySpec spec, Uri uri) =>
+    uri.scheme == 'fluffyhoof' &&
+    uri.host == 'oauth' &&
+    uri.path == '/custom/${spec.host}';
+
+/// §354 token exchange / refresh. No client secret is
+/// ever sent: public client + PKCE (refresh uses the
+/// stored refresh token only). Returns headers to store
+/// on the identity plus an optional username the provider
+/// volunteered. Throws [StateError] with a readable,
+/// secret-free message.
+Future<({Map<String, String> headers, String? username})>
+jsonGalleryOAuthExchange(
+  Dio dio,
+  JsonGallerySpec spec, {
+  String? code,
+  String? verifier,
+  String? refreshToken,
+}) async {
+  final Response response;
+  try {
+    response = await dio.post(
+      spec.oauthTokenUrl,
+      data: {
+        'grant_type': refreshToken != null
+            ? 'refresh_token'
+            : 'authorization_code',
+        'client_id': spec.oauthClientId.trim(),
+        if (code != null) 'code': code,
+        if (code != null) 'redirect_uri': spec.oauthRedirectUri,
+        if (verifier != null) 'code_verifier': verifier,
+        if (refreshToken != null) 'refresh_token': refreshToken,
+      },
+      options: Options(
+        responseType: ResponseType.plain,
+        contentType: Headers.formUrlEncodedContentType,
+        headers: const {'Accept': 'application/json'},
+        validateStatus: (s) => s != null && s < 500,
+      ),
+    );
+  } on DioException {
+    throw StateError('${spec.name} OAuth token endpoint could not be reached.');
+  }
+  Object? decoded;
+  try {
+    decoded = jsonDecode('${response.data ?? ''}');
+  } on Object {
+    decoded = null;
+  }
+  final Map map = decoded is Map ? decoded : const {};
+  final String access = '${map['access_token'] ?? ''}'.trim();
+  if ((response.statusCode ?? 200) >= 400 || access.isEmpty) {
+    throw StateError(
+      '${spec.name} refused the OAuth sign-in '
+      '(${response.statusCode ?? 'no answer'}). Check the '
+      'client ID, scopes and redirect '
+      '${spec.oauthRedirectUri} on the provider.',
+    );
+  }
+  final int expiresIn = int.tryParse('${map['expires_in'] ?? ''}') ?? 0;
+  final String refresh = '${map['refresh_token'] ?? ''}'.trim();
+  String? username;
+  for (final String key in const ['username', 'name', 'login', 'handle']) {
+    final String value = '${map[key] ?? ''}'.trim();
+    if (value.isNotEmpty) {
+      username = value;
+      break;
+    }
+  }
+  return (
+    headers: {
+      jsonGalleryOAuthAccessHeader: access,
+      if (refresh.isNotEmpty) jsonGalleryOAuthRefreshHeader: refresh,
+      if (expiresIn > 0)
+        jsonGalleryOAuthExpiryHeader:
+            '${DateTime.now().millisecondsSinceEpoch + expiresIn * 1000}',
+    },
+    username: username,
+  );
+}
+
+/// §354: refresh an expired OAuth access token when a
+/// refresh token is stored. Returns updated identity
+/// headers, or the original map when no refresh is due /
+/// possible. Callers persist the result when it changed.
+Future<Map<String, String>?> jsonGalleryOAuthRefreshedHeaders(
+  Dio dio,
+  JsonGallerySpec spec,
+  Map<String, String>? identityHeaders,
+) async {
+  if (!spec.authOAuth || identityHeaders == null) return null;
+  final String? refresh = _headerValue(
+    identityHeaders,
+    jsonGalleryOAuthRefreshHeader,
+  );
+  final int expiry =
+      int.tryParse(
+        _headerValue(identityHeaders, jsonGalleryOAuthExpiryHeader) ?? '',
+      ) ??
+      0;
+  if (refresh == null || expiry == 0) return null;
+  if (DateTime.now().millisecondsSinceEpoch < expiry - 60000) return null;
+  final result = await jsonGalleryOAuthExchange(
+    dio,
+    spec,
+    refreshToken: refresh,
+  );
+  return {...identityHeaders, ...result.headers};
+}
+
+/// §354: artists from a follows endpoint payload: a list
+/// (or {follows|artists|users: [...]}) of names or
+/// {name|username|handle, avatar|profileImage, id}.
+List<JsonGalleryArtist> jsonGalleryFollowsOf(Object? decoded, {Uri? base}) {
+  List<Object?> list = const [];
+  if (decoded is List) {
+    list = decoded;
+  } else if (decoded is Map) {
+    for (final String key in const ['follows', 'artists', 'users', 'items']) {
+      if (decoded[key] is List) {
+        list = decoded[key] as List<Object?>;
+        break;
+      }
+    }
+    if (list.isEmpty) list = jsonGalleryItemsOf(decoded).cast<Object?>();
+  }
+  final List<JsonGalleryArtist> out = [];
+  final Set<String> seen = {};
+  for (final Object? entry in list) {
+    String name = '';
+    String? avatar;
+    if (entry is String) {
+      name = entry.trim();
+    } else if (entry is Map) {
+      for (final String key in const [
+        'name',
+        'username',
+        'handle',
+        'artist',
+        'id',
+      ]) {
+        final String value = '${entry[key] ?? ''}'.trim();
+        if (value.isNotEmpty) {
+          name = value;
+          break;
+        }
+      }
+      for (final String key in const [
+        'avatar',
+        'artistAvatar',
+        'profileImage',
+        'profile_image',
+        'avatarUrl',
+        'image',
+      ]) {
+        final String value = '${entry[key] ?? ''}'.trim();
+        if (value.isNotEmpty) {
+          avatar = base?.resolve(value).toString() ?? value;
+          break;
+        }
+      }
+    }
+    if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
+    out.add(JsonGalleryArtist(name: name, avatar: avatar));
+  }
+  return out;
 }
 
 String _bare(String host) {

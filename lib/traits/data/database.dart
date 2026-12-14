@@ -41,7 +41,10 @@ class TraitsRepository extends DatabaseAccessor<GeneratedDatabase>
     final Traits inserted = await into(traitsTable).insertReturning(
       TraitsCompanion(
         id: Value(value.identity),
+        userId: Value(value.userId),
         denylist: Value(value.denylist),
+        avatar: Value(value.avatar),
+        perPage: Value(value.perPage),
         homeTags: Value(value.homeTags),
         writeHistory: Value(value.writeHistory),
         trimHistory: Value(value.trimHistory),

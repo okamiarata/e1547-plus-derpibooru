@@ -28,7 +28,20 @@ class LoggingDioInterceptor extends Interceptor {
     final String rendered = query.entries
         // The Philomena API key travels as the `key` query parameter,
         // and request paths are logged — never log its value.
-        .map((e) => e.key == 'key' ? 'key=***' : '${e.key}=${e.value}')
+        .map(
+          (e) =>
+              const {
+                'key',
+                'api_key',
+                'apikey',
+                'api-key',
+                'token',
+                'access_token',
+                'refresh_token',
+              }.contains(e.key.toLowerCase())
+              ? '${e.key}=***'
+              : '${e.key}=${e.value}',
+        )
         .join('&');
     return '${uri.path}?$rendered';
   }
@@ -58,7 +71,21 @@ class LoggingDioInterceptor extends Interceptor {
       final Logger scope = _scope(options);
       scope.debug('{method} {path}');
       if (_verbose) {
-        scope.trace('Sent {method} {path}', {'headers': options.headers});
+        scope.trace('Sent {method} {path}', {
+          'headers': {
+            for (final MapEntry<String, dynamic> e in options.headers.entries)
+              e.key:
+                  const {
+                        'cookie',
+                        'authorization',
+                        'x-api-key',
+                      }.contains(e.key.toLowerCase()) ||
+                      e.key.toLowerCase().contains('api-key') ||
+                      e.key.toLowerCase().contains('token')
+                  ? '***'
+                  : e.value,
+          },
+        });
       }
     }
 

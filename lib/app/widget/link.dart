@@ -86,7 +86,41 @@ class _AppLinkHandlerState extends State<AppLinkHandler> {
     return true;
   }
 
+  /// §363: fluffyhoof://source/<id> selects that exact
+  /// account (host fallback if the id moved) and lands on
+  /// Gallery home.
+  Future<bool> _handleSourceShortcut(Uri url) async {
+    if (!isSourceShortcutUri(url)) return false;
+    final BuildContext? context = widget.navigatorKey.currentContext;
+    final IdentityClient? identities = context?.read<IdentityClient?>();
+    if (identities == null) return true;
+    final int? id = sourceShortcutIdentityId(url);
+    final List<Identity> all = await identities.page(page: 1, limit: 9999);
+    Identity? target;
+    for (final Identity identity in all) {
+      if (identity.id == id) target = identity;
+    }
+    if (target == null) {
+      final String? host = url.queryParameters['host'];
+      for (final Identity identity in all) {
+        if (host != null &&
+            normalizeHostUrl(identity.host) == normalizeHostUrl(host)) {
+          target = identity;
+          break;
+        }
+      }
+    }
+    if (target != null) {
+      await identities.activate(target.id);
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    final NavigatorState? navigator = widget.navigatorKey.currentState;
+    if (navigator != null) resetNavigatorTo(navigator, '/');
+    return true;
+  }
+
   Future<void> onInitialLink(Uri? url) async {
+    if (url != null && await _handleSourceShortcut(url)) return;
     if (url != null &&
         philomenaDesktopWebView &&
         notifyDesktopOAuthCallback(url)) {
@@ -119,6 +153,7 @@ class _AppLinkHandlerState extends State<AppLinkHandler> {
   }
 
   Future<void> onLink(Uri? url) async {
+    if (url != null && await _handleSourceShortcut(url)) return;
     if (url != null &&
         philomenaDesktopWebView &&
         notifyDesktopOAuthCallback(url)) {

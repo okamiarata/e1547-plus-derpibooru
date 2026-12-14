@@ -76,6 +76,7 @@ class SourceMenuTile extends StatelessWidget {
     this.trailing,
     this.selected = false,
     this.onTap,
+    this.onLongPress,
   });
 
   final Widget leading;
@@ -85,6 +86,7 @@ class SourceMenuTile extends StatelessWidget {
   final Widget? trailing;
   final bool selected;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -106,6 +108,7 @@ class SourceMenuTile extends StatelessWidget {
       ),
       selected: selected,
       onTap: onTap,
+      onLongPress: onLongPress,
     );
   }
 }

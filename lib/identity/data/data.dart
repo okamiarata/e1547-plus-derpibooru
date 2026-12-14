@@ -1,4 +1,5 @@
 export 'actions.dart';
+export 'avatar.dart';
 export 'client.dart';
 export 'database.dart';
 export 'database.drift.dart';

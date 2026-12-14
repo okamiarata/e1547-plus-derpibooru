@@ -46,6 +46,7 @@ export 'placeholder.dart';
 export 'dice.dart';
 export 'fuzzysearch.dart';
 export 'playlist.dart';
+export 'streaming_sources.dart';
 export 'profile_sync.dart';
 export 'published.dart';
 export 'references.dart';

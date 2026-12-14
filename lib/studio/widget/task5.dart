@@ -2536,9 +2536,7 @@ class _ServicesPageState extends State<ServicesPage> {
                     .toList();
                 if (items.isEmpty)
                   return _empty(
-                    _wishlist
-                        ? Icons.favorite_border
-                        : Icons.subscriptions_outlined,
+                    _wishlist ? wishlistIconData : Icons.subscriptions_outlined,
                     _wishlist ? 'Wishlist is empty' : 'No services yet',
                     _wishlist
                         ? 'Things you want, from any shop or post.'
@@ -2566,11 +2564,13 @@ class _ServicesPageState extends State<ServicesPage> {
                                   ? () => _edit(s)
                                   : () => openInlineLink(context, s.link),
                               child: s.effectiveImages.isEmpty
-                                  ? Icon(
-                                      _wishlist
-                                          ? Icons.favorite_border
-                                          : Icons.subscriptions,
-                                      size: 48,
+                                  ? Center(
+                                      child: _wishlist
+                                          ? const WishlistIcon(size: 48)
+                                          : const Icon(
+                                              Icons.subscriptions,
+                                              size: 48,
+                                            ),
                                     )
                                   : CoverImage(
                                       image: s.effectiveImages.first,
@@ -3514,6 +3514,7 @@ Future<void> showAddToWishlistServices(
                           : selected.remove(ServiceScope.wishlist),
                     ),
                     title: const Text('Wishlist'),
+                    secondary: const WishlistIcon(),
                   ),
                   CheckboxListTile(
                     value: selected.contains(ServiceScope.service),
@@ -3523,6 +3524,7 @@ Future<void> showAddToWishlistServices(
                           : selected.remove(ServiceScope.service),
                     ),
                     title: const Text('Services'),
+                    secondary: const Icon(Icons.subscriptions_outlined),
                   ),
                 ],
               ),

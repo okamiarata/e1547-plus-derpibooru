@@ -26,90 +26,132 @@ class IdentitiesPage extends StatelessWidget {
           ),
           Expanded(
             child: ListTile(
-              leading: IdentityAvatar(identity.id),
+              leading: IdentityAvatar(identity),
               title: Text(identity.usernameOrAnon),
+              subtitle: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SiteFavicon(url: identity.host, size: 16),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      linkToDisplay(identity.host),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (identitySourceKind(identity) case final kind?) ...[
+                    const SizedBox(width: 6),
+                    DevSourceLabel(kind: kind),
+                  ],
+                ],
+              ),
               onTap: () {
                 context.read<IdentityClient>().activate(identity.id);
                 Navigator.of(context).maybePop();
               },
-              trailing: PopupMenuButton<VoidCallback>(
-                icon: const Dimmed(child: Icon(Icons.more_vert)),
-                onSelected: (value) => value(),
-                itemBuilder: (context) => [
-                  // §273: Pin at top puts the source in the
-                  // Pinned section above the categories, in
-                  // Manage accounts and the source selector.
-                  PopupMenuTile(
-                    title:
-                        context.read<Settings>().isIdentityPinned(identity.id)
-                        ? 'Unpin'
-                        : 'Pin at top',
-                    icon: Icons.push_pin_outlined,
-                    value: () => context.read<Settings>().toggleIdentityPinned(
-                      identity.id,
-                    ),
-                  ),
-                  PopupMenuTile(
-                    title: 'Edit',
-                    icon: Icons.edit,
-                    value: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (context) => IdentityPage(identity: identity),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IdentitySessionWarning(identity: identity),
+                  PopupMenuButton<VoidCallback>(
+                    icon: const Dimmed(child: Icon(Icons.more_vert)),
+                    onSelected: (value) => value(),
+                    itemBuilder: (context) => [
+                      // §273: Pin at top puts the source in the
+                      // Pinned section above the categories, in
+                      // Manage accounts and the source selector.
+                      PopupMenuTile(
+                        title:
+                            context.read<Settings>().isIdentityPinned(
+                              identity.id,
+                            )
+                            ? 'Unpin'
+                            : 'Pin at top',
+                        icon: Icons.push_pin_outlined,
+                        value: () => context
+                            .read<Settings>()
+                            .toggleIdentityPinned(identity.id),
                       ),
-                    ),
-                  ),
-                  // The two source checkboxes (§119): NSFW
-                  // and AI, defaults by source, either one
-                  // switchable by hand.
-                  CheckedPopupMenuItem<VoidCallback>(
-                    checked: sourceNsfwChecked(identity.host),
-                    value: () => ContentMarks.instance.setSourceMark(
-                      identity.host,
-                      ai: false,
-                      marked: !sourceNsfwChecked(identity.host),
-                    ),
-                    child: const Text('NSFW'),
-                  ),
-                  CheckedPopupMenuItem<VoidCallback>(
-                    checked: sourceAiChecked(identity.host),
-                    value: () => ContentMarks.instance.setSourceMark(
-                      identity.host,
-                      ai: true,
-                      marked: !sourceAiChecked(identity.host),
-                    ),
-                    child: const Text('AI'),
-                  ),
-                  PopupMenuTile(
-                    title: 'Remove',
-                    icon: Icons.delete,
-                    value: () => showDialog(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                        title: const Text('Remove account?'),
-                        content: const Text(
-                          'All its data will be permanently removed, including history and follows.',
+                      if (!identityIsGuest(identity))
+                        PopupMenuTile(
+                          title: 'Refresh profile image',
+                          icon: Icons.refresh,
+                          value: () => IdentityAvatarRefresh.ensure(context, [
+                            identity,
+                          ], force: true),
                         ),
-                        actions: [
-                          TextButton(
-                            onPressed: Navigator.of(context).maybePop,
-                            child: const Text('CANCEL'),
-                          ),
-                          ElevatedButton(
-                            child: const Text('REMOVE'),
-                            onPressed: () {
-                              Navigator.of(context).maybePop();
-                              final storage = context.read<AppStorage>();
-                              context.read<IdentityClient>().remove(identity);
-                              removeIdentityQueries(
-                                cache: storage.queryCache,
-                                database: storage.sqlite,
-                                identity: identity.id,
-                              );
-                            },
-                          ),
-                        ],
+                      PopupMenuTile(
+                        title: 'Add shortcut to home screen / desktop',
+                        icon: Icons.add_to_home_screen,
+                        value: () => createSourceShortcut(context, identity),
                       ),
-                    ),
+                      PopupMenuTile(
+                        title: 'Edit',
+                        icon: Icons.edit,
+                        value: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (context) =>
+                                IdentityPage(identity: identity),
+                          ),
+                        ),
+                      ),
+                      // The two source checkboxes (§119): NSFW
+                      // and AI, defaults by source, either one
+                      // switchable by hand.
+                      CheckedPopupMenuItem<VoidCallback>(
+                        checked: sourceNsfwChecked(identity.host),
+                        value: () => ContentMarks.instance.setSourceMark(
+                          identity.host,
+                          ai: false,
+                          marked: !sourceNsfwChecked(identity.host),
+                        ),
+                        child: const Text('NSFW'),
+                      ),
+                      CheckedPopupMenuItem<VoidCallback>(
+                        checked: sourceAiChecked(identity.host),
+                        value: () => ContentMarks.instance.setSourceMark(
+                          identity.host,
+                          ai: true,
+                          marked: !sourceAiChecked(identity.host),
+                        ),
+                        child: const Text('AI'),
+                      ),
+                      PopupMenuTile(
+                        title: 'Remove',
+                        icon: Icons.delete,
+                        value: () => showDialog(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            title: const Text('Remove account?'),
+                            content: const Text(
+                              'All its data will be permanently removed, including history and follows.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: Navigator.of(context).maybePop,
+                                child: const Text('CANCEL'),
+                              ),
+                              ElevatedButton(
+                                child: const Text('REMOVE'),
+                                onPressed: () {
+                                  Navigator.of(context).maybePop();
+                                  final storage = context.read<AppStorage>();
+                                  context.read<IdentityClient>().remove(
+                                    identity,
+                                  );
+                                  removeIdentityQueries(
+                                    cache: storage.queryCache,
+                                    database: storage.sqlite,
+                                    identity: identity.id,
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -121,6 +163,11 @@ class IdentitiesPage extends StatelessWidget {
   }
 
   Widget form(BuildContext context, List<Identity> identities) {
+    // §361: persisted avatars paint instantly; missing/stale
+    // ones refresh in the background without blocking.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (context.mounted) IdentityAvatarRefresh.ensure(context, identities);
+    });
     final Settings settings = context.read<Settings>();
     return ValueListenableBuilder<bool>(
       valueListenable: settings.hideNsfwPublished,
@@ -271,11 +318,33 @@ class AccountsCategoryList extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        linkToDisplay(host),
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SiteFavicon(url: host, size: 20),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              linkToDisplay(host),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleSmall
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.primary,
+                                  ),
+                            ),
+                          ),
+                          if (group
+                                  .map(identitySourceKind)
+                                  .whereType<IdentitySourceKind>()
+                                  .firstOrNull
+                              case final kind?) ...[
+                            const SizedBox(width: 6),
+                            DevSourceLabel(kind: kind),
+                          ],
+                        ],
                       ),
                       Text(
                         sourceMarksLabel(host),

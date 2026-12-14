@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
@@ -126,7 +128,10 @@ class UserClient {
       _isTailspace ||
       _isBooth ||
       _isSoFurry ||
-      _isWildDream;
+      _isWildDream ||
+      // §354: only when the Dev Tools spec declared a
+      // follow endpoint (never faked without one).
+      (jsonGallerySpecForHost(identity.host)?.hasFollow ?? false);
 
   String get _furAffinityBase =>
       Uri.parse(normalizeHostUrl(identity.host)).origin;
@@ -249,6 +254,22 @@ class UserClient {
       },
     );
     return pixivFollowingPage(json);
+  }
+
+  /// §348 suggested Pixiv artists (`/ajax/discovery/users`,
+  /// HAR pixiv-discovery-users); signed-in only.
+  Future<List<PixivFollow>> pixivSuggestedArtists() async {
+    if (!hasPixivSession(identity.headers)) {
+      throw const PixivException(
+        'Pixiv Suggested Artists needs sign-in. $pixivSessionHelp',
+      );
+    }
+    final Map<String, dynamic> json = await pixivAjaxGet(
+      dio,
+      '/ajax/discovery/users',
+      queryParameters: {'limit': 20, 'lang': 'en'},
+    );
+    return pixivSuggestedUsers(json);
   }
 
   Future<List<WeasylFollow>> weasylFollows() async {
@@ -586,6 +607,107 @@ class UserClient {
     await _furAffinityWatchPost(watch.username, key: key, follow: false);
   }
 
+  /// §354 followed artists of a Dev Tools JSON source.
+  Future<List<JsonGalleryArtist>> jsonGalleryFollows() async {
+    final CustomHostSource? source = _customHostSource;
+    if (source == null) return const [];
+    return fetchJsonGalleryFollows(
+      dio,
+      source,
+      username: identity.username ?? '',
+      identityHeaders: identity.headers,
+    );
+  }
+
+  Future<void> _jsonGallerySetFollow(
+    JsonGallerySpec spec,
+    User user, {
+    required bool follow,
+  }) async {
+    final JsonGalleryAuth auth = jsonGalleryAuthFor(spec, identity.headers);
+    if (identity.username == null || !auth.signedIn) {
+      throw UnsupportedError(
+        'Follow on ${spec.name} needs your ${auth.missing}: '
+        'open Edit account and connect it first.',
+      );
+    }
+    final String template = follow
+        ? spec.followUrlTemplate
+        : (spec.unfollowUrlTemplate.isNotEmpty
+              ? spec.unfollowUrlTemplate
+              : spec.followUrlTemplate);
+    final String url = auth.applyToUrl(
+      template
+          .replaceAll('{artist}', Uri.encodeComponent(user.name))
+          .replaceAll('{id}', Uri.encodeComponent(user.name)),
+    );
+    final Map<String, String> headers = {
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+      ...auth.headers,
+    };
+    if (spec.csrfUrl.isNotEmpty && spec.authWeb) {
+      final Response csrf = await dio.get(
+        auth.applyToUrl(spec.csrfUrl),
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: headers,
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      );
+      Object? decoded;
+      try {
+        decoded = jsonDecode('${csrf.data ?? ''}');
+      } on Object {
+        decoded = null;
+      }
+      final String token = decoded is Map
+          ? '${decoded['csrfToken'] ?? decoded['csrf_token'] ?? ''}'.trim()
+          : '';
+      if ((csrf.statusCode ?? 200) >= 400 || token.isEmpty) {
+        throw UnsupportedError(
+          '${spec.name} did not give a CSRF token for Follow; '
+          'reconnect the website session and retry.',
+        );
+      }
+      headers['X-CSRF-Token'] = token;
+    }
+    final Options options = Options(
+      responseType: ResponseType.plain,
+      headers: headers,
+      validateStatus: (s) => s != null && s < 500,
+    );
+    final Map<String, Object?> body = {
+      'artist': user.name,
+      'following': follow,
+    };
+    final Response response = follow || spec.unfollowUrlTemplate.isNotEmpty
+        ? await dio.post(url, data: jsonEncode(body), options: options)
+        : await dio.delete(url, data: jsonEncode(body), options: options);
+    final int status = response.statusCode ?? 200;
+    if (status >= 400) {
+      throw UnsupportedError(
+        '${spec.name} refused the Follow change (HTTP '
+        '$status); reconnect your sign-in in Edit account '
+        'and try again.',
+      );
+    }
+    Object? decoded;
+    try {
+      decoded = jsonDecode('${response.data ?? ''}');
+    } on Object {
+      decoded = null;
+    }
+    if (decoded is Map &&
+        decoded['following'] is bool &&
+        decoded['following'] != follow) {
+      throw UnsupportedError(
+        '${spec.name} answered but did not confirm the '
+        'Follow state; check it on the website.',
+      );
+    }
+  }
+
   /// Current real-follow state, or null when unknown (guest /
   /// session missing). Throws only on a real read failure.
   Future<bool?> artistFollowState(User user) async {
@@ -678,6 +800,13 @@ class UserClient {
             (user.id > 0 && follow.id == user.id),
       );
     }
+    final JsonGallerySpec? jsonSpec = jsonGallerySpecForHost(identity.host);
+    if (jsonSpec != null && jsonSpec.hasFollow) {
+      if (!jsonGallerySignedIn(jsonSpec, identity.headers)) return null;
+      if (!jsonSpec.hasFollows) return null;
+      final List<JsonGalleryArtist> follows = await jsonGalleryFollows();
+      return follows.any((f) => jsonGallerySameArtist(f.name, user.name));
+    }
     if (_isFurAffinity) {
       if (!hasFurAffinitySession(identity.headers)) return null;
       final String html = await _furAffinityHtml('/user/${user.name}/');
@@ -700,6 +829,11 @@ class UserClient {
     required bool follow,
     bool privateFollow = false,
   }) async {
+    final JsonGallerySpec? jsonSpec = jsonGallerySpecForHost(identity.host);
+    if (jsonSpec != null && jsonSpec.hasFollow) {
+      await _jsonGallerySetFollow(jsonSpec, user, follow: follow);
+      return;
+    }
     if (_isPixiv) {
       if (!hasPixivSession(identity.headers)) {
         throw const PixivException(
@@ -1477,10 +1611,25 @@ class UserClient {
         );
       }
       final Post post = result.posts.first;
+      String? avatar;
+      try {
+        final String html = await _inkbunnyHtml(
+          '/${Uri.encodeComponent(username)}',
+        );
+        for (final InkbunnyFollow member in inkbunnyMembersHtml(html)) {
+          if (member.username.toLowerCase() == username.toLowerCase()) {
+            avatar = member.avatarUrl;
+            break;
+          }
+        }
+      } on Object {
+        // Avatar is best-effort; the profile still loads.
+      }
       return User(
         id: post.uploaderId,
         name: post.uploaderName ?? username,
         avatarId: null,
+        avatarUrl: avatar,
         about: null,
         stats: null,
       );
@@ -1503,10 +1652,43 @@ class UserClient {
           final String login =
               (map['login_name'] ?? map['username'] ?? username).toString();
           final Object? userid = map['userid'] ?? map['user_id'];
+          String? avatar;
+          for (final String key in const [
+            'avatar',
+            'avatar_url',
+            'user_avatar',
+            'icon',
+            'icon_url',
+            'profile_image',
+          ]) {
+            final String? value = map[key]?.toString().trim();
+            if (value != null && value.isNotEmpty) {
+              avatar = value.startsWith('http')
+                  ? value
+                  : '$weasylBaseUrl$value';
+              break;
+            }
+          }
+          if (avatar == null) {
+            try {
+              final String html = await _weasylHtml(
+                '/~${Uri.encodeComponent(login)}',
+              );
+              for (final WeasylFollow row in weasylFollowingHtml(html)) {
+                if (row.username.toLowerCase() == login.toLowerCase()) {
+                  avatar = row.avatarUrl;
+                  break;
+                }
+              }
+            } on Object {
+              // Avatar is best-effort; the profile still loads.
+            }
+          }
           return User(
             id: userid is int ? userid : int.tryParse('$userid') ?? 0,
             name: login,
             avatarId: null,
+            avatarUrl: avatar,
             about: UserAbout(
               bio: map['profile_text']?.toString(),
               comission: null,
@@ -1556,22 +1738,22 @@ class UserClient {
     }
     if (_isItaku) {
       final String username = name.trim().replaceFirst('@', '');
-      final int? ownerId;
-      try {
-        ownerId = await itakuUserId(dio, username, cancelToken: cancelToken);
-      } on ItakuException catch (e) {
-        throw UnsupportedError(e.message);
-      }
-      if (ownerId == null) {
+      final profile = await itakuUserProfile(
+        dio,
+        username,
+        cancelToken: cancelToken,
+      );
+      if (profile == null) {
         throw UnsupportedError(
           'Could not load user $name on Itaku: no public '
           'profile with that name.',
         );
       }
       return User(
-        id: ownerId,
+        id: profile.id,
         name: username,
         avatarId: null,
+        avatarUrl: profile.avatarUrl,
         about: null,
         stats: null,
       );
@@ -1773,10 +1955,20 @@ class UserClient {
           neutralFeedbackCount: null,
           negativeFeedbackCount: null,
         ),
+        // §353: same URL the detail row showed — registry
+        // first, then the spec image (resolved against the
+        // section JSON when relative) for the declared
+        // artist, not only the declared owner.
         avatarUrl:
             authorAvatarFor(host: source.host, username: username) ??
-            (declaredOwner && (spec?.artistAvatar.isNotEmpty ?? false)
-                ? spec!.artistAvatar
+            ((spec != null &&
+                    spec.artistAvatar.isNotEmpty &&
+                    (declaredOwner ||
+                        jsonGallerySameArtist(spec.artist, username) ||
+                        jsonGallerySameArtist(spec.profileArtist, username)))
+                ? Uri.parse(
+                    spec.sections.first.jsonUrl,
+                  ).resolve(spec.artistAvatar).toString()
                 : null),
       );
     }
@@ -1810,7 +2002,15 @@ class UserClient {
           'account does not exist.',
         );
       }
-      return user;
+      // §353: profile HTML without an avatar still reuses
+      // the detail row's registered image.
+      return user.copyWith(
+        avatarUrl: resolvedAuthorAvatar(
+          host: source.host,
+          username: username,
+          avatarUrl: user.avatarUrl,
+        ),
+      );
     }
     if (_isFurPic) {
       final String username = name.trim().replaceFirst('@', '');

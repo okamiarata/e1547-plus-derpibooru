@@ -174,6 +174,11 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   bool _sawExternalAuth = false;
   bool _reloadedAfterAuth = false;
 
+  // §351: consecutive finished Rule34 capture polls that
+  // looked blank/grey or came back from Google without
+  // credentials; two in a row raise the fallback banner.
+  int _rule34BlankPolls = 0;
+
   // §253: blank-WebView guard — load progress and the last
   // main-frame error, with a Reload that re-runs the load.
   int _loadProgress = 0;
@@ -252,6 +257,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
           },
           onPageStarted: (String url) {
             _pageFinished = false;
+            _rule34BlankPolls = 0;
             if (mounted) {
               setState(() {
                 _loadError = null;
@@ -328,7 +334,14 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   /// The HTML of the page the capture WebView currently shows, or
   /// null when it cannot be read. `outerHTML` comes back
   /// JSON-encoded on Android (see [_decodeJavaScriptString]).
-  Future<String?> _readCapturePageHtml() async {
+  Future<String?> _readCapturePageHtml([String? pageUrl]) async {
+    // §351: never probe an external auth page (Google/Apple)
+    // for Rule34 — no password, cookie or storage reading
+    // there at all; only rule34.xxx / r34-react pages.
+    if (isRule34Host(_targetHost) && pageUrl != null) {
+      final Uri? uri = Uri.tryParse(pageUrl);
+      if (uri == null || !isRule34CapturePageUrl(uri)) return null;
+    }
     // Pixiv family: small marker probe first — the SPA
     // outerHTML is heavy and serializes the FANBOX
     // isLoggedIn meta marker with &quot; quotes, which kept
@@ -527,7 +540,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
           _webStorage = probe.webStorage;
         }
       } else {
-        html = await _readCapturePageHtml();
+        html = await _readCapturePageHtml(url);
         if (!mounted) return;
       }
 
@@ -590,14 +603,48 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             pageUrl: url,
           );
         } else if (isRule34Host(host)) {
-          // §211/§254: ready only when Preferences or
-          // Account options shows the complete credentials;
-          // signing in alone keeps the check opaque.
+          // §211/§351: ready only when Account options (or a
+          // Preferences page where the user typed them) shows
+          // the complete credentials; Google sign-in alone
+          // never lights the check.
           _rule34Credentials = parseRule34CredentialsFromPage(
             html,
             pageUrl: url,
           );
           ready = _rule34Credentials != null;
+          // §351 anti-grey: blank/grey return from Google, a
+          // Google WebView block, or landing back on
+          // Preferences after Google (which syncs r34-react
+          // preferences only, no credentials) raises an
+          // honest banner with Retry / Account options /
+          // Preferences and the manual fallback — never a
+          // grey page forever.
+          final bool returnedToPreferences =
+              _sawExternalAuth &&
+              url != null &&
+              url.contains('kurozenzen.github.io/r34-react');
+          if (ready) {
+            _rule34BlankPolls = 0;
+          } else if (_pageFinished &&
+              (returnedToPreferences ||
+                  rule34CaptureNeedsFallback(pageHtml: html, pageUrl: url))) {
+            _rule34BlankPolls++;
+            if (_rule34BlankPolls >= 2 && mounted && _loadError == null) {
+              setState(
+                () => _loadError =
+                    'This page is blank or Google sign-in did '
+                    'not provide Rule34 credentials — Google '
+                    'only syncs r34-react preferences. Tap '
+                    'Account options to sign in on rule34.xxx '
+                    'and show your user_id and api_key, tap '
+                    'Reload to retry, or go back and paste '
+                    'user_id + api_key manually in Edit '
+                    'account. Nothing was saved.',
+              );
+            }
+          } else {
+            _rule34BlankPolls = 0;
+          }
         } else if (isWeasylHost(host)) {
           ready = weasylCaptureSessionReady(
             cookies: byName,
@@ -847,6 +894,24 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             MaterialBanner(
               content: Text(_loadError!),
               actions: [
+                if (isRule34Host(_targetHost)) ...[
+                  TextButton(
+                    onPressed: () => unawaited(
+                      controller.loadRequest(
+                        Uri.parse(rule34AccountOptionsUrl),
+                      ),
+                    ),
+                    child: const Text('Account options'),
+                  ),
+                  TextButton(
+                    onPressed: () => unawaited(
+                      controller.loadRequest(
+                        Uri.parse(rule34ReactPreferencesUrl),
+                      ),
+                    ),
+                    child: const Text('Preferences'),
+                  ),
+                ],
                 TextButton(
                   onPressed: () => unawaited(_clearThenLoad(controller)),
                   child: const Text('Reload'),

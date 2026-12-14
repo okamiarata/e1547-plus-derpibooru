@@ -246,6 +246,10 @@ class NewSubmissionsPage extends StatefulWidget {
     this.activeSourceOnly = false,
     this.timeline = false,
     this.favourites = false,
+    this.multimediaFavourites = false,
+    this.multimediaNewSubmissions = false,
+    this.multimediaTimeline = false,
+    this.scopedIdentityId,
     this.comicsTimeline = false,
     this.activeIdentityId,
   });
@@ -270,6 +274,30 @@ class NewSubmissionsPage extends StatefulWidget {
   /// the local §323 saves.
   final bool favourites;
 
+  /// §369 Multimedia Gallery Favourites: synced likes from
+  /// compatible Gallery sources, only music/video, with
+  /// Music/Video buttons. Session, NSFW and prohibited
+  /// rules match Gallery Favourites; tiles can play, import
+  /// to Playlist or save to Watch Later.
+  final bool multimediaFavourites;
+
+  bool get _anyFavourites => favourites || multimediaFavourites;
+
+  /// §369 Multimedia New Submissions / Timeline: the
+  /// Gallery/Feeds subscription logic, filtered to
+  /// music/video only, Music/Video buttons, same session,
+  /// NSFW and prohibited rules.
+  final bool multimediaNewSubmissions;
+  final bool multimediaTimeline;
+
+  /// §370: one Gallery account's audio/video (Streaming
+  /// source tile), reusing its stored session.
+  final int? scopedIdentityId;
+
+  bool get _multimediaMedia =>
+      multimediaFavourites || multimediaNewSubmissions || multimediaTimeline;
+  bool get _timelineLayout => timeline || multimediaTimeline;
+
   /// §230 Comics Timeline (Feeds): the posts of the
   /// subscribed pools/comics behind New Comics, as a
   /// Timeline stream instead of the deduped pool grid.
@@ -279,7 +307,11 @@ class NewSubmissionsPage extends StatefulWidget {
   /// reads it from the active client, tests pass it directly.
   final int? activeIdentityId;
 
-  String get title => favourites
+  String get title => multimediaTimeline
+      ? 'Timeline'
+      : multimediaFavourites
+      ? 'Gallery Favourites'
+      : favourites
       ? 'Gallery Favourites & Bookmarks'
       : comicsTimeline
       ? 'Comics Timeline'
@@ -322,7 +354,9 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
   /// The identity [NewSubmissionsPage.activeSourceOnly]
   /// narrows to, or null in the all-sources modes (and when
   /// no client is provided — then nothing can be shown).
-  int? get _onlyIdentityId => !widget.activeSourceOnly
+  int? get _onlyIdentityId => widget.scopedIdentityId != null
+      ? widget.scopedIdentityId
+      : !widget.activeSourceOnly
       ? null
       : widget.activeIdentityId ??
             _NewSubmissionsPageState._maybeClient(context)?.identity.id;
@@ -351,6 +385,9 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
   /// saves, every Gallery source). One grid at a time.
   int _favTab = 0;
 
+  /// §369: 0 Music, 1 Video.
+  int _multimediaTab = 0;
+
   @override
   void initState() {
     super.initState();
@@ -377,7 +414,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
     });
     try {
       final int? onlyIdentityId = _onlyIdentityId;
-      final bool hasSubscriptions = widget.favourites
+      final bool hasSubscriptions = widget._anyFavourites
           ? await _source.hasFavouriteAccounts()
           : (await _tagRepository.all()).any(
               (s) => onlyIdentityId == null || s.identityId == onlyIdentityId,
@@ -386,9 +423,12 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
       // §153: paint each source as it lands; a hung source
       // times out into its error card instead of holding the
       // spinner over everything.
-      final NewSubmissionsLoad load = widget.favourites
+      final NewSubmissionsLoad load = widget._anyFavourites
           ? await _source.fetchFavouritesPage(
               1,
+              includeIdentity: onlyIdentityId == null
+                  ? null
+                  : (identity) => identity.id == onlyIdentityId,
               onPartial: (partial) {
                 if (!mounted) return;
                 setState(() {
@@ -431,10 +471,14 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
     setState(() => _loadingMore = true);
     final NewSubmissionsLoad load;
     try {
-      load = await _source.fetchPage(
-        _page + 1,
-        onlyIdentityId: _onlyIdentityId,
-      );
+      load = widget._anyFavourites
+          ? await _source.fetchFavouritesPage(
+              _page + 1,
+              includeIdentity: _onlyIdentityId == null
+                  ? null
+                  : (identity) => identity.id == _onlyIdentityId,
+            )
+          : await _source.fetchPage(_page + 1, onlyIdentityId: _onlyIdentityId);
     } on Object catch (error) {
       if (mounted) {
         setState(() {
@@ -515,6 +559,20 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
               ? allowed
                     .where((item) => comicKeyForPost(item.post) != null)
                     .toList()
+              : widget._multimediaMedia
+              ? allowed
+                    .where(
+                      (item) =>
+                          (item.post.type == PostType.audio ||
+                              item.post.type == PostType.video) &&
+                          !postIsProhibited(
+                            host: item.identity.host,
+                            post: item.post,
+                          ) &&
+                          (!nsfwHiddenSwitch.value ||
+                              item.post.rating == Rating.s),
+                    )
+                    .toList()
               : widget.timeline
               ? allowed
                     .where(
@@ -522,9 +580,47 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                           feedsTimelineShowsPost(item.post, item.identity.host),
                     )
                     .toList()
-              : widget.favourites && nsfwHiddenSwitch.value
+              : widget._anyFavourites && nsfwHiddenSwitch.value
               ? allowed.where((item) => item.post.rating == Rating.s).toList()
               : allowed;
+          final List<SourcedPost> multimediaVisible = widget._multimediaMedia
+              ? visible
+                    .where(
+                      (item) =>
+                          !postIsProhibited(
+                            host: item.identity.host,
+                            post: item.post,
+                          ) &&
+                          (_multimediaTab == 0
+                              ? item.post.type == PostType.audio
+                              : item.post.type == PostType.video),
+                    )
+                    .toList()
+              : visible;
+          final int multimediaMusicCount = widget._multimediaMedia
+              ? visible
+                    .where(
+                      (item) =>
+                          item.post.type == PostType.audio &&
+                          !postIsProhibited(
+                            host: item.identity.host,
+                            post: item.post,
+                          ),
+                    )
+                    .length
+              : 0;
+          final int multimediaVideoCount = widget._multimediaMedia
+              ? visible
+                    .where(
+                      (item) =>
+                          item.post.type == PostType.video &&
+                          !postIsProhibited(
+                            host: item.identity.host,
+                            post: item.post,
+                          ),
+                    )
+                    .length
+              : 0;
           final split = widget.comicsTimeline
               ? comicsTimelineSplit(visible)
               : null;
@@ -543,7 +639,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                 // subscription exists.
                 if (_loading)
                   const SliverToBoxAdapter(child: LinearProgressIndicator()),
-                if (_hasSubscriptions && !widget.favourites)
+                if (_hasSubscriptions && !widget._anyFavourites)
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -562,12 +658,18 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                         segments: [
                           ButtonSegment(
                             value: 0,
-                            label: Text('Pools (${split!.pools.length})'),
+                            label: SegmentCountLabel(
+                              'Pools',
+                              split!.pools.length,
+                            ),
                             icon: const Icon(Icons.auto_stories),
                           ),
                           ButtonSegment(
                             value: 1,
-                            label: Text('Parents (${split.parents.length})'),
+                            label: SegmentCountLabel(
+                              'Parents',
+                              split.parents.length,
+                            ),
                             icon: const Icon(Icons.account_tree),
                           ),
                         ],
@@ -583,14 +685,14 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                   SliverToBoxAdapter(child: _emptySubscriptions(context))
                 else if ((widget.comicsTimeline
                         ? selectedGroups.isEmpty
-                        : visible.isEmpty) &&
+                        : multimediaVisible.isEmpty) &&
                     _errors.isEmpty)
                   SliverToBoxAdapter(
                     child: Card(
                       child: ListTile(
                         leading: const Icon(Icons.inbox),
                         title: Text(
-                          widget.favourites
+                          widget._anyFavourites
                               ? 'No favourites yet'
                               : widget.comicsTimeline
                               ? _comicsTab == 0
@@ -601,7 +703,10 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                               : 'No new submissions',
                         ),
                         subtitle: Text(
-                          widget.favourites
+                          widget.multimediaFavourites
+                              ? 'Music and video you like on compatible '
+                                    'Gallery sources will show up here.'
+                              : widget.favourites
                               ? 'Posts you like on any Gallery source '
                                     'will show up here.'
                               : widget.comicsTimeline
@@ -662,13 +767,15 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                       },
                     ),
                   )
-                else if (widget.timeline)
+                else if (widget._timelineLayout)
                   SliverPadding(
                     padding: defaultActionListPadding,
                     sliver: SliverList.builder(
-                      itemCount: visible.length,
-                      itemBuilder: (context, index) =>
-                          _FeedsTimelineTile(item: visible[index]),
+                      itemCount: multimediaVisible.length,
+                      itemBuilder: (context, index) => _FeedsTimelineTile(
+                        item: multimediaVisible[index],
+                        multimediaActions: widget.multimediaTimeline,
+                      ),
                     ),
                   )
                 else
@@ -683,9 +790,11 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                         crossAxisSpacing: 4,
                       ),
                       delegate: SliverChildBuilderDelegate(
-                        (context, index) =>
-                            _NewSubmissionTile(item: visible[index]),
-                        childCount: visible.length,
+                        (context, index) => _NewSubmissionTile(
+                          item: multimediaVisible[index],
+                          multimediaActions: widget._multimediaMedia,
+                        ),
+                        childCount: multimediaVisible.length,
                       ),
                     ),
                   ),
@@ -707,7 +816,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                       ),
                     ),
                   )
-                else if (visible.isNotEmpty)
+                else if (multimediaVisible.isNotEmpty)
                   const SliverToBoxAdapter(
                     child: Padding(
                       padding: EdgeInsets.all(16),
@@ -717,6 +826,33 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
               ],
             ),
           );
+          if (widget._multimediaMedia) {
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: SegmentedButton<int>(
+                    segments: [
+                      ButtonSegment(
+                        value: 0,
+                        label: SegmentCountLabel('Music', multimediaMusicCount),
+                        icon: const Icon(Icons.music_note),
+                      ),
+                      ButtonSegment(
+                        value: 1,
+                        label: SegmentCountLabel('Video', multimediaVideoCount),
+                        icon: const Icon(Icons.play_circle_outline),
+                      ),
+                    ],
+                    selected: {_multimediaTab},
+                    onSelectionChanged: (selection) =>
+                        setState(() => _multimediaTab = selection.first),
+                  ),
+                ),
+                Expanded(child: content),
+              ],
+            );
+          }
           if (!widget.favourites) return content;
           // §327: segmented Favourites / Bookmarks above one
           // full-width grid; counts after the NSFW filter.
@@ -736,12 +872,18 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                         segments: [
                           ButtonSegment(
                             value: 0,
-                            label: Text('Favourites (${visible.length})'),
+                            label: SegmentCountLabel(
+                              'Favourites',
+                              visible.length,
+                            ),
                             icon: const Icon(Icons.favorite),
                           ),
                           ButtonSegment(
                             value: 1,
-                            label: Text('Bookmarks ($bookmarkCount)'),
+                            label: SegmentCountLabel(
+                              'Bookmarks',
+                              bookmarkCount,
+                            ),
                             icon: const Icon(Icons.bookmark),
                           ),
                         ],
@@ -826,12 +968,12 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              widget.favourites ? Icons.favorite : Icons.fiber_new,
+              widget._anyFavourites ? Icons.favorite : Icons.fiber_new,
               size: 48,
             ),
             const SizedBox(height: 16),
             Text(
-              widget.favourites
+              widget._anyFavourites
                   ? 'No Gallery accounts yet'
                   : 'No subscriptions yet',
               style: const TextStyle(fontSize: 20),
@@ -839,7 +981,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
             ),
             const SizedBox(height: 8),
             Text(
-              widget.favourites
+              widget._anyFavourites
                   ? 'Sign in on a Gallery source and the posts '
                         'you like there will show up here, '
                         'together with every other source.'
@@ -855,7 +997,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
-            if (!widget.favourites)
+            if (!widget._anyFavourites)
               FilledButton.icon(
                 onPressed: _openManage,
                 icon: const Icon(Icons.add),
@@ -874,9 +1016,80 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
 /// correction: only the text is gray, and it stays readable).
 /// Tapping the tile opens the in-app gallery detail.
 class _NewSubmissionTile extends StatelessWidget {
-  const _NewSubmissionTile({required this.item});
+  const _NewSubmissionTile({
+    required this.item,
+    this.multimediaActions = false,
+  });
 
   final SourcedPost item;
+  final bool multimediaActions;
+
+  PlaylistItem _playlistItem({bool watchLater = false}) {
+    final Post post = item.post;
+    final String host = item.identity.host;
+    final String description = post.description.split('\n').first.trim();
+    return PlaylistItem(
+      title: description.isEmpty ? 'Post ${post.id}' : description,
+      mediaKind: post.type == PostType.video
+          ? PlaylistMediaKind.video
+          : PlaylistMediaKind.audio,
+      sourceKind: PlaylistSourceKind.gallery,
+      artist: (post.tags['artist'] ?? const <String>[]).firstOrNull ?? '',
+      sourceHost: host,
+      sourcePostId: post.id,
+      url: postPageUrl(post: post, host: host),
+      filePath: post.file ?? '',
+      thumbnailUrl: post.preview ?? post.sample ?? '',
+      nsfw: post.rating != Rating.s,
+      liked: true,
+      watchLater: watchLater,
+    );
+  }
+
+  Future<void> _action(BuildContext context, String action) async {
+    final PlaylistItem playlistItem = _playlistItem(
+      watchLater: action == 'watchLater',
+    );
+    switch (action) {
+      case 'play':
+        if (!playPlaylistQueueItem(context, playlistItem)) {
+          pushResolvedPostDetail(
+            context,
+            item.post,
+            clientOverride: clientForIdentity(context, item.identity),
+          );
+        }
+      case 'playlist':
+        final bool added = await showAddToPlaylist(context, item: playlistItem);
+        if (added && context.mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('Added to Playlist')));
+        }
+      case 'watchLater':
+        final PlaylistRepository repository = PlaylistRepository(
+          database: context.read<AppStorage>().sqlite,
+        );
+        final List<PlaylistItem> existing = await repository.allItems();
+        final PlaylistItem? found = existing
+            .where(
+              (entry) =>
+                  entry.sourceHost == playlistItem.sourceHost &&
+                  entry.sourcePostId == playlistItem.sourcePostId,
+            )
+            .firstOrNull;
+        if (found?.id != null) {
+          await repository.setWatchLater(found!.id!, true);
+        } else {
+          await repository.addItem(playlistItem);
+        }
+        if (context.mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('Added to Watch Later')));
+        }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -900,6 +1113,35 @@ class _NewSubmissionTile extends StatelessWidget {
                   ),
                 ),
               ),
+              if (multimediaActions)
+                PopupMenuButton<String>(
+                  tooltip: 'Multimedia actions',
+                  icon: const Icon(Icons.more_vert, size: 20),
+                  onSelected: (action) => _action(context, action),
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(
+                      value: 'play',
+                      child: ListTile(
+                        leading: Icon(Icons.play_arrow),
+                        title: Text('Play'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'playlist',
+                      child: ListTile(
+                        leading: Icon(Icons.queue_music),
+                        title: Text('Add to Playlist'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'watchLater',
+                      child: ListTile(
+                        leading: Icon(Icons.watch_later_outlined),
+                        title: Text('Watch Later'),
+                      ),
+                    ),
+                  ],
+                ),
             ],
           ),
         ),
@@ -1386,9 +1628,13 @@ class _ComicGroupGridTile extends StatelessWidget {
 /// client, never the active one: detail, comments (Threads),
 /// votes and favorites belong to that source.
 class _FeedsTimelineTile extends StatelessWidget {
-  const _FeedsTimelineTile({required this.item});
+  const _FeedsTimelineTile({
+    required this.item,
+    this.multimediaActions = false,
+  });
 
   final SourcedPost item;
+  final bool multimediaActions;
 
   @override
   Widget build(BuildContext context) {
@@ -1433,6 +1679,38 @@ class _FeedsTimelineTile extends StatelessWidget {
                   ),
                 ),
               ),
+              if (multimediaActions)
+                PopupMenuButton<String>(
+                  tooltip: 'Multimedia actions',
+                  icon: const Icon(Icons.more_vert, size: 20),
+                  onSelected: (action) => _NewSubmissionTile(
+                    item: item,
+                    multimediaActions: true,
+                  )._action(context, action),
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(
+                      value: 'play',
+                      child: ListTile(
+                        leading: Icon(Icons.play_arrow),
+                        title: Text('Play'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'playlist',
+                      child: ListTile(
+                        leading: Icon(Icons.queue_music),
+                        title: Text('Add to Playlist'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'watchLater',
+                      child: ListTile(
+                        leading: Icon(Icons.watch_later_outlined),
+                        title: Text('Watch Later'),
+                      ),
+                    ),
+                  ],
+                ),
             ],
           ),
         ),
@@ -2394,12 +2672,12 @@ class _NewComicsPageState extends State<NewComicsPage> {
                       segments: [
                         ButtonSegment(
                           value: 0,
-                          label: Text('Pools ($poolsCount)'),
+                          label: SegmentCountLabel('Pools', poolsCount),
                           icon: const Icon(Icons.auto_stories),
                         ),
                         ButtonSegment(
                           value: 1,
-                          label: Text('Parents (${parents.length})'),
+                          label: SegmentCountLabel('Parents', parents.length),
                           icon: const Icon(Icons.account_tree),
                         ),
                       ],
@@ -2845,115 +3123,152 @@ class _FollowedComicUpdatesPageState extends State<FollowedComicUpdatesPage> {
         child: AdaptiveScaffold(
           appBar: const DefaultAppBar(title: Text('Comic Updates')),
           drawer: const RouterDrawer(),
-          body: ValueListenableBuilder<bool>(
-            valueListenable: nsfwHiddenSwitch,
-            builder: (context, _, _) {
-              final query = isFurAffinityHost(client.identity.host)
-                  ? client.posts.useFurAffinityWatched()
-                  : isBlueskyHost(client.identity.host)
-                  ? client.posts.useTimeline()
-                  : client.posts.useByTags(tags: [widget.tags]);
-              return PagedQueryBuilder(
-                query: query,
-                getItem: (id) => client.posts.useGet(id: id, vendored: true),
-                builder: (context, state) => QueryFilter(
-                  state: state,
-                  builder: (context, state) {
-                    final List<Post> posts = [
-                      for (final page in state.paging.pages ?? const [])
-                        ...page,
-                    ];
-                    final split = comicsTimelineSplit([
-                      for (final Post post in posts)
-                        if (comicKeyForPost(post) != null)
-                          (post: post, identity: client.identity),
-                    ]);
-                    final groups = _tab == 0 ? split.pools : split.parents;
-                    return PullToRefresh(
-                      onRefresh: query.invalidate,
-                      child: CustomScrollView(
-                        primary: true,
-                        slivers: [
-                          SliverToBoxAdapter(
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                              child: SegmentedButton<int>(
-                                segments: [
-                                  ButtonSegment(
-                                    value: 0,
-                                    label: Text(
-                                      'Pools (${split.pools.length})',
-                                    ),
-                                    icon: const Icon(Icons.auto_stories),
-                                  ),
-                                  ButtonSegment(
-                                    value: 1,
-                                    label: Text(
-                                      'Parents (${split.parents.length})',
-                                    ),
-                                    icon: const Icon(Icons.account_tree),
-                                  ),
-                                ],
-                                selected: {_tab},
-                                onSelectionChanged: (selection) =>
-                                    setState(() => _tab = selection.first),
-                              ),
-                            ),
-                          ),
-                          if (groups.isEmpty)
+          // §349 the grid reads TileLayout.of(context); without
+          // this ancestor selecting Parents (non-empty grid)
+          // crashed to a grey screen while empty Pools painted.
+          body: TileLayout(
+            child: ValueListenableBuilder<bool>(
+              valueListenable: nsfwHiddenSwitch,
+              builder: (context, _, _) {
+                final query = isFurAffinityHost(client.identity.host)
+                    ? client.posts.useFurAffinityWatched()
+                    : isBlueskyHost(client.identity.host)
+                    ? client.posts.useTimeline()
+                    : client.posts.useByTags(tags: [widget.tags]);
+                return PagedQueryBuilder(
+                  query: query,
+                  getItem: (id) => client.posts.useGet(id: id, vendored: true),
+                  builder: (context, state) => QueryFilter(
+                    state: state,
+                    builder: (context, state) {
+                      final List<Post> posts = [
+                        for (final page in state.paging.pages ?? const [])
+                          ...page,
+                      ];
+                      final split = comicsTimelineSplit([
+                        for (final Post post in posts)
+                          if (comicKeyForPost(post) != null)
+                            (post: post, identity: client.identity),
+                      ]);
+                      final groups = _tab == 0 ? split.pools : split.parents;
+                      return PullToRefresh(
+                        onRefresh: query.invalidate,
+                        child: CustomScrollView(
+                          primary: true,
+                          slivers: [
                             SliverToBoxAdapter(
                               child: Padding(
-                                padding: const EdgeInsets.all(24),
-                                child: Text(
-                                  state.paging.isLoading
-                                      ? 'Loading comic updates…'
-                                      : _tab == 0
-                                      ? 'No pool updates from artists '
-                                            'you follow yet.'
-                                      : 'No parent/children comic '
-                                            'updates from artists you '
-                                            'follow yet.',
-                                  textAlign: TextAlign.center,
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  12,
+                                  16,
+                                  4,
+                                ),
+                                child: SegmentedButton<int>(
+                                  segments: [
+                                    ButtonSegment(
+                                      value: 0,
+                                      label: SegmentCountLabel(
+                                        'Pools',
+                                        split.pools.length,
+                                      ),
+                                      icon: const Icon(Icons.auto_stories),
+                                    ),
+                                    ButtonSegment(
+                                      value: 1,
+                                      label: SegmentCountLabel(
+                                        'Parents',
+                                        split.parents.length,
+                                      ),
+                                      icon: const Icon(Icons.account_tree),
+                                    ),
+                                  ],
+                                  selected: {_tab},
+                                  onSelectionChanged: (selection) =>
+                                      setState(() => _tab = selection.first),
                                 ),
                               ),
-                            )
-                          else
-                            SliverPadding(
-                              padding: defaultActionListPadding,
-                              sliver: SliverGrid(
-                                gridDelegate:
-                                    SliverGridDelegateWithFixedCrossAxisCount(
-                                      crossAxisCount: TileLayout.of(
-                                        context,
-                                      ).crossAxisCount,
-                                      childAspectRatio:
-                                          1 /
-                                          TileLayout.of(
-                                            context,
-                                          ).tileHeightFactor,
-                                      mainAxisSpacing: 4,
-                                      crossAxisSpacing: 4,
-                                    ),
-                                delegate: SliverChildBuilderDelegate((
-                                  context,
-                                  index,
-                                ) {
-                                  final group = groups[index];
-                                  return _ComicGroupGridTile(
-                                    item: group.item,
-                                    poolKey: group.key,
-                                    newPages: group.newPages,
-                                  );
-                                }, childCount: groups.length),
-                              ),
                             ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              );
-            },
+                            if (state.paging.isLoading)
+                              const SliverToBoxAdapter(
+                                child: LinearProgressIndicator(),
+                              ),
+                            if (state.paging.error != null && groups.isEmpty)
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(24),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'Could not load comic updates: '
+                                        '${state.paging.error}',
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      const SizedBox(height: 12),
+                                      FilledButton(
+                                        onPressed: query.invalidate,
+                                        child: const Text('Retry'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            else if (groups.isEmpty)
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(24),
+                                  child: Text(
+                                    state.paging.isLoading
+                                        ? 'Loading comic updates…'
+                                        : _tab == 0
+                                        ? 'No pool updates from artists '
+                                              'you follow yet.'
+                                        : 'No parent/children comic '
+                                              'updates from artists you '
+                                              'follow yet.',
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              )
+                            else
+                              SliverPadding(
+                                padding: defaultActionListPadding,
+                                sliver: SliverGrid(
+                                  gridDelegate:
+                                      SliverGridDelegateWithFixedCrossAxisCount(
+                                        crossAxisCount: TileLayout.of(
+                                          context,
+                                        ).crossAxisCount,
+                                        childAspectRatio:
+                                            1 /
+                                            TileLayout.of(
+                                              context,
+                                            ).tileHeightFactor,
+                                        mainAxisSpacing: 4,
+                                        crossAxisSpacing: 4,
+                                      ),
+                                  delegate: SliverChildBuilderDelegate((
+                                    context,
+                                    index,
+                                  ) {
+                                    final group = groups[index];
+                                    return _ComicGroupGridTile(
+                                      item: group.item,
+                                      poolKey: group.key,
+                                      newPages: group.newPages,
+                                    );
+                                  }, childCount: groups.length),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                );
+              },
+            ),
           ),
         ),
       ),

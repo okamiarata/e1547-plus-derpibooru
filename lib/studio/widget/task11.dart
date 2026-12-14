@@ -312,7 +312,7 @@ class _NotificationsCenterPageState extends State<NotificationsCenterPage> {
     await _center(context).log(
       NotificationLogEntry(
         kind: kind,
-        title: 'FluffyHoofs update',
+        title: '${displayAppName.value} update',
         body: message,
         createdAt: DateTime.now(),
       ),
@@ -321,7 +321,7 @@ class _NotificationsCenterPageState extends State<NotificationsCenterPage> {
       final plugin = await NotificationHandler.of(context).notifications;
       await TaskNotificationService(plugin).showNow(
         id: 700000002,
-        title: 'FluffyHoofs update',
+        title: '${displayAppName.value} update',
         body: message,
         globalEnabled: true,
         identity: settings.identity.value,

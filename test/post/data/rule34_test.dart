@@ -103,7 +103,47 @@ void main() {
       ),
       isNull,
     );
-    expect(rule34LoginUrl, rule34ReactPreferencesUrl);
+    expect(rule34LoginUrl, rule34AccountOptionsUrl);
+  });
+
+  test('§351 blank/grey capture needs fallback, real page does not', () {
+    expect(
+      rule34CaptureNeedsFallback(
+        pageHtml: '<html><body><div id="root"></div></body></html>',
+        pageUrl: rule34ReactPreferencesUrl,
+      ),
+      isTrue,
+    );
+    expect(
+      rule34CaptureNeedsFallback(
+        pageHtml: 'This browser or app may not be secure',
+        pageUrl: 'https://accounts.google.com/signin',
+      ),
+      isTrue,
+    );
+    expect(
+      rule34CaptureNeedsFallback(
+        pageHtml:
+            '<body>Account options API Access Credentials '
+            'Generate a new key for your account here</body>',
+        pageUrl: rule34AccountOptionsUrl,
+      ),
+      isFalse,
+    );
+    // Complete credentials never need the fallback.
+    expect(
+      rule34CaptureNeedsFallback(
+        pageHtml: '&api_key=<redacted>&user_id=42',
+        pageUrl: rule34AccountOptionsUrl,
+      ),
+      isFalse,
+    );
+  });
+
+  test('§352 guest explanation names own credentials, no borrowed backend', () {
+    expect(rule34GuestExplanation, contains('no guest mode'));
+    expect(rule34GuestExplanation, contains('your own user_id and api_key'));
+    expect(rule34GuestExplanation, contains('will not borrow'));
   });
 
   test('§211 cookies harvest only from rule34.xxx, never Google', () {

@@ -31,7 +31,11 @@ enum DrawerMode {
   /// Subscribed feeds: items from the user's feeds, and search
   /// within them plus the wikis (see `FeedsPage` and
   /// `FeedsSearchPage`).
-  feeds;
+  feeds,
+
+  /// §369: Music, Video, Radio and Streaming categories,
+  /// with Favourites, playback History and Watch Later.
+  multimedia;
 
   /// The filled icon shown when this mode is active.
   IconData get icon => switch (this) {
@@ -39,6 +43,7 @@ enum DrawerMode {
     DrawerMode.creator => Icons.brush,
     DrawerMode.characters => Icons.pets,
     DrawerMode.feeds => Icons.rss_feed,
+    DrawerMode.multimedia => Icons.library_music,
   };
 
   /// The outlined icon shown when this mode is inactive.
@@ -47,6 +52,7 @@ enum DrawerMode {
     DrawerMode.creator => Icons.brush_outlined,
     DrawerMode.characters => Icons.pets_outlined,
     DrawerMode.feeds => Icons.rss_feed_outlined,
+    DrawerMode.multimedia => Icons.library_music_outlined,
   };
 
   /// The tooltip / label for the mode switcher.
@@ -55,5 +61,6 @@ enum DrawerMode {
     DrawerMode.creator => 'Creator',
     DrawerMode.characters => 'Fiction',
     DrawerMode.feeds => 'Feeds',
+    DrawerMode.multimedia => 'Multimedia',
   };
 }

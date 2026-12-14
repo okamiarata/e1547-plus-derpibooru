@@ -92,12 +92,7 @@ Future<List<Post>> rule34Search({
       userId.trim().isEmpty ||
       apiKey == null ||
       apiKey.trim().isEmpty) {
-    throw const Rule34Exception(
-      'Rule34 needs your own API key: sign in with your '
-      'user_id and api_key from rule34.xxx Account options '
-      '(API Access Credentials). Guest API access ended in '
-      'July 2025.',
-    );
+    throw const Rule34Exception(rule34GuestExplanation);
   }
   final Response response;
   try {

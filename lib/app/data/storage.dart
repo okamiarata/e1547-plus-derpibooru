@@ -890,7 +890,21 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 51;
+  int get schemaVersion => 53;
+
+  /// §370 (schema v53): Streaming sources (Jellyfin,
+  /// Nextcloud/WebDAV, FTP, external embeds, Custom/Dev).
+  /// Secret column is local only and blanked in snapshots.
+  Future<void> _applyStreamingSources() async {
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS multimedia_streaming_sources_table ('
+      'id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, '
+      "kind TEXT NOT NULL DEFAULT 'custom', base_url TEXT NOT NULL DEFAULT '', "
+      "username TEXT NOT NULL DEFAULT '', secret TEXT NOT NULL DEFAULT '', "
+      "auth_kind TEXT NOT NULL DEFAULT 'none', nsfw INTEGER NOT NULL DEFAULT 0, "
+      'created_at TEXT NOT NULL, updated_at TEXT NOT NULL)',
+    );
+  }
 
   Future<void> _applyTask11() async {
     await customStatement(task11V38Sql);
@@ -1133,6 +1147,31 @@ class AppDatabase extends $AppDatabase {
     }
   }
 
+  /// §369 (schema v52): Multimedia Watch Later + playback
+  /// History on the existing Playlist items. Guarded ALTERs,
+  /// so folders, covers and items migrate in place.
+  Future<void> _applyMultimediaMarks() async {
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_playlist_items_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    final Set<String> names = {
+      for (final QueryRow r in columns) r.read<String>('name'),
+    };
+    const Map<String, String> additions = {
+      'watch_later': 'INTEGER NOT NULL DEFAULT 0',
+      'last_played_at': "TEXT NOT NULL DEFAULT ''",
+    };
+    for (final MapEntry<String, String> e in additions.entries) {
+      if (!names.contains(e.key)) {
+        await customStatement(
+          'ALTER TABLE studio_playlist_items_table ADD COLUMN '
+          '${e.key} ${e.value}',
+        );
+      }
+    }
+  }
+
   /// §188–§192 (schema v43): attendees, Playlist tables and
   /// Wishlist product type columns.
   Future<void> _applyAttendeesPlaylist() async {
@@ -1262,6 +1301,8 @@ class AppDatabase extends $AppDatabase {
         await _applyMissionScope();
         await _applyPlaylistMetadata();
         await _applyPlaylistFolderKind();
+        await _applyMultimediaMarks();
+        await _applyStreamingSources();
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -1432,6 +1473,12 @@ CREATE TABLE IF NOT EXISTS feeds (
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
         }
+      }
+      if (from < 53) {
+        await _applyStreamingSources();
+      }
+      if (from < 52) {
+        await _applyMultimediaMarks();
       }
       if (from < 51) {
         await _applyPlaylistFolderKind();

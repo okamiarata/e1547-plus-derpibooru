@@ -3379,19 +3379,13 @@ class PostClient {
         'gallery spec declares no like endpoint.',
       );
     }
-    String? cookie;
-    for (final MapEntry<String, String> e
-        in (identity.headers ?? const {}).entries) {
-      if (e.key.toLowerCase() == 'cookie') cookie = e.value;
-    }
-    if (identity.username == null ||
-        cookie == null ||
-        cookie.isEmpty ||
-        !hasCustomHostSession(identity.headers)) {
+    // §354: any configured auth mode can like (web
+    // cookie / API key / PAT / OAuth), not only web.
+    final JsonGalleryAuth auth = jsonGalleryAuthFor(spec, identity.headers);
+    if (identity.username == null || !auth.signedIn) {
       throw CustomHostException(
-        'Likes on ${source.name} need your website session: '
-        'open the account, sign in on the website and save '
-        'manually with the checkmark, then like again. '
+        'Likes on ${source.name} need your ${auth.missing}: '
+        'open Edit account, connect it, then like again. '
         'Guest browsing keeps working without it.',
       );
     }
@@ -3410,14 +3404,15 @@ class PostClient {
       );
     }
     final Map<String, String> headers = {
-      HttpHeaders.cookieHeader: cookie,
+      HttpHeaders.cookieHeader: '',
       HttpHeaders.authorizationHeader: '',
+      ...auth.headers,
       'Accept': 'application/json',
       'Content-Type': 'application/json',
     };
     if (spec.csrfUrl.isNotEmpty) {
       final Response csrf = await dio.get(
-        spec.csrfUrl,
+        auth.applyToUrl(spec.csrfUrl),
         options: Options(
           responseType: ResponseType.plain,
           headers: headers,
@@ -3446,7 +3441,9 @@ class PostClient {
         : (spec.unlikeUrlTemplate.isNotEmpty
               ? spec.unlikeUrlTemplate
               : spec.likeUrlTemplate);
-    final String url = template.replaceAll('{id}', Uri.encodeComponent(itemId));
+    final String url = auth.applyToUrl(
+      template.replaceAll('{id}', Uri.encodeComponent(itemId)),
+    );
     final Options options = Options(
       responseType: ResponseType.plain,
       headers: headers,
@@ -3460,7 +3457,7 @@ class PostClient {
     if (status == 401 || status == 403) {
       throw CustomHostException(
         '${source.name} refused the like (session expired '
-        'or CSRF): reconnect the website session in Edit '
+        'or CSRF): reconnect your sign-in in Edit '
         'account and try again.',
       );
     }
@@ -9369,6 +9366,43 @@ class PostClient {
       // is the item artist or the declared spec artist).
       // One honest page.
       if (pageNumber > 1) return [];
+      // §354 configured account endpoints: Favourites
+      // (fav:<username>) and Post Updates
+      // (json:post-updates) read their own JSON instead
+      // of filtering the sections.
+      final String rawTags = (query?['tags'] ?? '').trim();
+      final JsonGallerySpec? spec = JsonGallerySpecs.instance.forHost(
+        source.host,
+      );
+      if (spec != null && rawTags == 'json:post-updates') {
+        if (!spec.hasPostUpdates) return const [];
+        final List<Post> updates = await fetchJsonGalleryEndpointPosts(
+          dio,
+          source,
+          template: spec.postUpdatesUrlTemplate,
+          username: identity.username ?? '',
+          identityHeaders: identity.headers,
+          cancelToken: cancelToken,
+        );
+        for (final Post post in updates) {
+          _customHostPosts[post.id] = post;
+        }
+        return updates;
+      }
+      if (spec != null && rawTags.startsWith('fav:') && spec.hasFavourites) {
+        final List<Post> favourites = await fetchJsonGalleryEndpointPosts(
+          dio,
+          source,
+          template: spec.favouritesUrlTemplate,
+          username: rawTags.substring(4),
+          identityHeaders: identity.headers,
+          cancelToken: cancelToken,
+        );
+        for (final Post post in favourites) {
+          _customHostPosts[post.id] = post;
+        }
+        return favourites;
+      }
       final List<Post> all = await fetchJsonGalleryPosts(
         dio,
         source,
@@ -9407,7 +9441,12 @@ class PostClient {
       return all.where((post) {
         for (final String raw in terms) {
           final String token = raw.toLowerCase();
-          if (token.startsWith('rating:')) {
+          if (token.startsWith('fav:')) {
+            // §354: no favourites endpoint declared, but a
+            // like endpoint + personalized JSON means the
+            // liked flag is real; filter on it.
+            if (!post.isFavorited) return false;
+          } else if (token.startsWith('rating:')) {
             if (post.rating.name != token.substring(7)) return false;
           } else if (token.startsWith('user:') ||
               token.startsWith('artist:') ||

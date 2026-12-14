@@ -1,14 +1,25 @@
+import 'package:e1547/shared/data/anthroart.dart';
 import 'package:e1547/shared/data/bluesky.dart';
 import 'package:e1547/shared/data/booth.dart';
+import 'package:e1547/shared/data/custom_hosts.dart';
 import 'package:e1547/shared/data/deviantart.dart';
+import 'package:e1547/shared/data/ehentai.dart';
 import 'package:e1547/shared/data/furaffinity.dart';
+import 'package:e1547/shared/data/furpic.dart';
+import 'package:e1547/shared/data/fursuitdb.dart';
 import 'package:e1547/shared/data/inkbunny.dart';
 import 'package:e1547/shared/data/itaku.dart';
+import 'package:e1547/shared/data/json_gallery.dart';
+import 'package:e1547/shared/data/komga.dart';
 import 'package:e1547/shared/data/pixiv.dart';
+import 'package:e1547/shared/data/reddit.dart';
+import 'package:e1547/shared/data/rule34.dart';
 import 'package:e1547/shared/data/sofurry.dart';
 import 'package:e1547/shared/data/tailspace.dart';
+import 'package:e1547/shared/data/twitter.dart';
 import 'package:e1547/shared/data/weasyl.dart';
 import 'package:e1547/shared/data/wilddream.dart';
+import 'package:e1547/shared/data/yerf.dart';
 
 /// §324: which Gallery sources get a Followed section.
 /// Only sources whose original site has artist/creator
@@ -133,8 +144,76 @@ FollowedSection followedSectionForHost(String host) {
       tags: 'tailspace:feed',
     );
   }
+  // §354: a Dev Tools JSON source that declared follows
+  // and/or post-updates endpoints gets the sections;
+  // without endpoints there is nothing honest to show.
+  final JsonGallerySpec? jsonSpec = jsonGallerySpecForHost(host);
+  if (jsonSpec != null && (jsonSpec.hasFollows || jsonSpec.hasPostUpdates)) {
+    return FollowedSection(
+      FollowedSectionKind.listing,
+      sourceName: jsonSpec.name,
+      tags: jsonSpec.hasPostUpdates ? 'json:post-updates' : '',
+    );
+  }
   // FANBOX follows live in its Feeds section (Follows/New),
   // other Custom Hosts have no verified artist follow,
   // and tag boards have no artist profiles to follow.
   return const FollowedSection(FollowedSectionKind.none);
+}
+
+/// §355: account-section capabilities. A read-only source
+/// (no real profile/favourites/follow on the original, or
+/// none wired in the app) shows none of Profile /
+/// Favourites / Follows / Post Updates / Comic Updates,
+/// even if the user typed a username for its website
+/// session. Dev Tools JSON sources are the exception the
+/// user controls: each section exists only when they
+/// explicitly assigned it (profile artist, favourites or
+/// like endpoint, follows / post-updates endpoint).
+bool sourceHasProfileSection(String host, {Map<String, String>? headers}) {
+  final JsonGallerySpec? spec = jsonGallerySpecForHost(host);
+  if (spec != null) return spec.profileArtist.isNotEmpty;
+  if (isKomgaIdentity(headers)) return false;
+  if (isCustomHostGalleryHost(host) && !isEhentaiFamilyHost(host)) {
+    return false;
+  }
+  return !isTwitterHost(host) &&
+      !isYerfHost(host) &&
+      !isAnthroArtHost(host) &&
+      !isFursuitDbHost(host) &&
+      !isFurPicHost(host) &&
+      !isRule34Host(host) &&
+      !isRedditHost(host);
+}
+
+bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
+  final JsonGallerySpec? spec = jsonGallerySpecForHost(host);
+  if (spec != null) return spec.hasFavourites || spec.hasLikes;
+  if (isKomgaIdentity(headers)) return false;
+  if (isCustomHostGalleryHost(host) && !isEhentaiFamilyHost(host)) {
+    return false;
+  }
+  return !isTwitterHost(host) &&
+      !isYerfHost(host) &&
+      !isAnthroArtHost(host) &&
+      !isFursuitDbHost(host) &&
+      !isFurPicHost(host) &&
+      !isRule34Host(host) &&
+      !isRedditHost(host);
+}
+
+/// §355: Follows list exists only with a real follows
+/// listing (or, for Dev Tools, an assigned endpoint).
+bool sourceHasFollowsSection(String host) {
+  final JsonGallerySpec? spec = jsonGallerySpecForHost(host);
+  if (spec != null) return spec.hasFollows;
+  return followedSectionForHost(host).visible;
+}
+
+/// §355: Post/Comic Updates exist only with a real
+/// followed-posts listing (Dev Tools: assigned endpoint).
+bool sourceHasPostUpdatesSection(String host) {
+  final JsonGallerySpec? spec = jsonGallerySpecForHost(host);
+  if (spec != null) return spec.hasPostUpdates;
+  return followedSectionForHost(host).visible;
 }

@@ -211,10 +211,11 @@ CustomHostSource? customHostGallerySourceForHost(String input) {
       name: spec.name,
       host: spec.host,
       baseUrl: spec.baseUrl,
-      signInMethod: spec.hasLikes
-          ? 'Website session (optional, for likes)'
+      signInMethod: spec.needsSignIn
+          ? '${spec.authModeLabel} (optional, for '
+                'favourites/follows/likes)'
           : 'Guest (JSON gallery spec from Dev Tools)',
-      websiteSession: spec.hasLikes,
+      websiteSession: spec.authWeb,
       defaultRating: spec.defaultRating,
     );
   }
@@ -230,6 +231,10 @@ bool isCustomHostGalleryHost(String input) =>
 bool jsonGalleryLikesEnabled(String input) =>
     JsonGallerySpecs.instance.forHost(bareCustomHostName(input))?.hasLikes ??
     false;
+
+/// §354: the Dev Tools spec for a host, if any.
+JsonGallerySpec? jsonGallerySpecForHost(String input) =>
+    JsonGallerySpecs.instance.forHost(bareCustomHostName(input));
 
 bool isCustomHostWebsiteSessionHost(String input) =>
     bareCustomHostName(input) == 'tailspace.com' ||

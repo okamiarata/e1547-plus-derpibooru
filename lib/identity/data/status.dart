@@ -113,6 +113,15 @@ IdentityStatus identityStatus(Identity identity) {
         ? IdentityStatus.ok
         : IdentityStatus.warning;
   }
+  final JsonGallerySpec? jsonSpec = jsonGallerySpecForHost(identity.host);
+  if (jsonSpec != null && jsonSpec.needsSignIn) {
+    // §354: guest is complete; a named identity is
+    // complete only with its configured credential(s).
+    if (identity.username == null) return IdentityStatus.ok;
+    return jsonGallerySignedIn(jsonSpec, identity.headers)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
+  }
   if (isCustomHostWebsiteSessionHost(identity.host)) {
     // Guest is a complete setup; a named identity is complete
     // while its website session is stored, otherwise warning.
@@ -235,4 +244,81 @@ IdentityStatus identityStatus(Identity identity) {
     return IdentityStatus.error;
   }
   return IdentityStatus.ok;
+}
+
+/// §364 session problem shown in Accounts / source selector.
+///
+/// Honest local classification only: a stored session that
+/// expired server-side cannot be known without asking the
+/// source (the active identity's availability check covers
+/// that where wired). Guest identities and guest-only /
+/// read-only sources never warn: Anonymous is a complete
+/// setup there, not a problem.
+enum IdentitySessionIssue { none, missing, incomplete }
+
+bool identityIsGuestOnlySource(Identity identity) =>
+    isTwitterHost(identity.host) ||
+    isYerfHost(identity.host) ||
+    isAnthroArtHost(identity.host) ||
+    isFursuitDbHost(identity.host) ||
+    isFurPicHost(identity.host) ||
+    isBoothHost(identity.host);
+
+bool identityLoginRequired(Identity identity) =>
+    isFurAffinityHost(identity.host) ||
+    isRule34Host(identity.host) ||
+    isKomgaIdentity(identity.headers);
+
+IdentitySessionIssue identitySessionIssue(Identity identity) {
+  if (identityIsGuestOnlySource(identity)) {
+    return IdentitySessionIssue.none;
+  }
+  final JsonGallerySpec? spec = jsonGallerySpecForHost(identity.host);
+  if (spec != null && !spec.needsSignIn) return IdentitySessionIssue.none;
+  if (spec == null &&
+      isCustomHostGalleryHost(identity.host) &&
+      !isCustomHostWebsiteSessionHost(identity.host) &&
+      !isEhentaiFamilyHost(identity.host)) {
+    // Read-only Custom Host with no session to connect.
+    return IdentitySessionIssue.none;
+  }
+  final String? username = identity.username?.trim();
+  if (username == null || username.isEmpty) {
+    // Guest is intentional everywhere except login-only
+    // sources, where Anonymous cannot read at all.
+    return identityLoginRequired(identity)
+        ? IdentitySessionIssue.missing
+        : IdentitySessionIssue.none;
+  }
+  if (isWeasylHost(identity.host) &&
+      (hasWeasylSession(identity.headers) ||
+          identity.headers?[HttpHeaders.authorizationHeader] != null)) {
+    return IdentitySessionIssue.none;
+  }
+  if (isFanboxHost(identity.host)) return IdentitySessionIssue.none;
+  final IdentityStatus status = identityStatus(identity);
+  if (status == IdentityStatus.ok) return IdentitySessionIssue.none;
+  if (isPhilomenaHost(identity.host) &&
+      philomenaApiKey(identity.headers) != null) {
+    return IdentitySessionIssue.incomplete;
+  }
+  return IdentitySessionIssue.missing;
+}
+
+String identitySessionIssueMessage(Identity identity) {
+  switch (identitySessionIssue(identity)) {
+    case IdentitySessionIssue.none:
+      return '';
+    case IdentitySessionIssue.incomplete:
+      return 'Session incomplete: the website session is not '
+          'connected, so likes and votes may not sync. '
+          'Sign in to reconnect.';
+    case IdentitySessionIssue.missing:
+      if (identityLoginRequired(identity) &&
+          (identity.username?.trim().isEmpty ?? true)) {
+        return 'This source needs sign-in; there is no guest mode.';
+      }
+      return 'No saved session for this account. '
+          'Sign in to reconnect.';
+  }
 }

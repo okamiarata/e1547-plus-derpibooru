@@ -270,6 +270,36 @@ Future<int?> itakuUserId(
   }
 }
 
+/// §361 own/artist profile row (`/api/user_profiles/<name>/`,
+/// same fields as the follows rows): id + avatar.
+Future<({int id, String? avatarUrl, String displayName})?> itakuUserProfile(
+  Dio dio,
+  String username, {
+  CancelToken? cancelToken,
+}) async {
+  final String name = username.trim().replaceFirst('@', '');
+  if (name.isEmpty) return null;
+  try {
+    final Object? data = await itakuApi(
+      dio,
+      '/api/user_profiles/${Uri.encodeComponent(name)}/',
+      cancelToken: cancelToken,
+    );
+    final Map<String, dynamic> row = _map(data);
+    final int owner = _int(row['owner']);
+    if (owner <= 0) return null;
+    return (
+      id: owner,
+      avatarUrl: _url(
+        row['avatar_md'] ?? row['avatar_sm'] ?? row['owner_avatar'],
+      ),
+      displayName: _string(row['displayname']) ?? name,
+    );
+  } on ItakuException {
+    return null;
+  }
+}
+
 class ItakuSearchQuery {
   const ItakuSearchQuery({
     this.requiredTags = const [],

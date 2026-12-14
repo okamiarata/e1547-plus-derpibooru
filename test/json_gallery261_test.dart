@@ -7,6 +7,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/feed.dart';
+import 'package:e1547/studio/data/feed_repository.dart';
 import 'package:e1547/studio/data/feed_client.dart';
 import 'package:e1547/studio/data/feed_parser.dart';
 import 'package:e1547/user/user.dart';
@@ -765,6 +766,61 @@ void main() {
     );
   });
 
+  test('§353 profile reuses detail avatar, relative spec resolves', () {
+    const JsonGallerySpec spec = JsonGallerySpec(
+      name: 'Relative Avatar Site',
+      host: 'relative.example',
+      artist: 'Relative Artist',
+      artistAvatar: 'avatars/me.jpg',
+      sections: [
+        JsonGallerySection(
+          label: 'Artwork',
+          jsonUrl: 'https://relative.example/data/artworks.json',
+          detailTemplate: 'https://relative.example/detail.html?id={id}',
+        ),
+      ],
+    );
+    expect(spec.validate(), isEmpty);
+    const CustomHostSource source = CustomHostSource(
+      id: CustomHostSourceId.userJson,
+      name: 'Relative Avatar Site',
+      host: 'relative.example',
+      baseUrl: 'https://relative.example',
+      signInMethod: 'Guest',
+      websiteSession: false,
+      defaultRating: 'q',
+    );
+    jsonGalleryPosts(
+      source,
+      spec,
+      spec.sections.first,
+      '[{"id":"a","title":"A","image":"a.jpg"}]',
+    );
+    const String expected = 'https://relative.example/data/avatars/me.jpg';
+    expect(
+      authorAvatarFor(host: 'relative.example', username: 'Relative Artist'),
+      expected,
+    );
+    // Profile with no own avatarUrl gets the detail URL.
+    expect(
+      resolvedAuthorAvatar(
+        host: 'https://relative.example',
+        username: 'Relative Artist',
+        avatarUrl: null,
+      ),
+      expected,
+    );
+    // A profile's own URL still wins.
+    expect(
+      resolvedAuthorAvatar(
+        host: 'relative.example',
+        username: 'Relative Artist',
+        avatarUrl: 'https://relative.example/own.jpg',
+      ),
+      'https://relative.example/own.jpg',
+    );
+  });
+
   test('§278 optional likes spec and state', () {
     final JsonGallerySpec base = _spec();
     expect(base.hasLikes, isFalse);
@@ -802,5 +858,144 @@ void main() {
     ).single;
     expect(item.liked, isTrue);
     expect(item.likes, 7);
+  });
+  test('§354 auth modes, endpoints, no secrets exported', () {
+    final JsonGallerySpec base = _spec();
+    final JsonGallerySpec spec = JsonGallerySpec(
+      name: base.name,
+      host: base.host,
+      artist: base.artist,
+      sections: base.sections,
+      authMode: 'web+oauth',
+      loginUrl: 'https://okamiarata.xyz/login.html',
+      oauthAuthorizeUrl: 'https://okamiarata.xyz/oauth/authorize',
+      oauthTokenUrl: 'https://okamiarata.xyz/oauth/token',
+      oauthClientId: 'public-client',
+      oauthScopes: 'read follows',
+      favouritesUrlTemplate:
+          'https://okamiarata.xyz/api/favourites?user={username}',
+      followsUrlTemplate: 'https://okamiarata.xyz/api/follows',
+      followUrlTemplate: 'https://okamiarata.xyz/api/follow/{artist}',
+      postUpdatesUrlTemplate: 'https://okamiarata.xyz/api/updates',
+    );
+    expect(spec.validate(), isEmpty);
+    expect(spec.authWeb && spec.authOAuth, isTrue);
+    expect(spec.oauthRedirectUri, 'fluffyhoof://oauth/custom/okamiarata.xyz');
+    final String encoded = spec.encode();
+    expect(encoded.contains('clientSecret'), isFalse);
+    expect(encoded.contains('access_token'), isFalse);
+    final JsonGallerySpec? back = JsonGallerySpec.decode(
+      encoded.replaceFirst(
+        '"authMode"',
+        '"apiKey":"SECRET","pat":"SECRET",'
+            '"clientSecret":"SECRET","authMode"',
+      ),
+    );
+    expect(back?.authMode, 'web+oauth');
+    expect(back?.encode().contains('SECRET'), isFalse);
+    // Endpoints without auth would be fake.
+    expect(
+      JsonGallerySpec(
+        name: base.name,
+        host: base.host,
+        artist: base.artist,
+        sections: base.sections,
+        authMode: 'none',
+        followsUrlTemplate: 'https://okamiarata.xyz/api/follows',
+      ).validate(),
+      isNotEmpty,
+    );
+    // API key / PAT placement.
+    final JsonGallerySpec apiSpec = JsonGallerySpec(
+      name: base.name,
+      host: base.host,
+      artist: base.artist,
+      sections: base.sections,
+      authMode: 'api-key',
+      apiKeyQuery: 'api_key',
+    );
+    final JsonGalleryAuth auth = jsonGalleryAuthFor(apiSpec, {
+      jsonGalleryApiKeyHeader: 'k123',
+    });
+    expect(auth.signedIn, isTrue);
+    expect(auth.applyToUrl('https://okamiarata.xyz/x'), contains('api_key='));
+    final JsonGallerySpec patSpec = JsonGallerySpec(
+      name: base.name,
+      host: base.host,
+      artist: base.artist,
+      sections: base.sections,
+      authMode: 'pat',
+    );
+    expect(
+      jsonGalleryAuthFor(patSpec, {
+        jsonGalleryPatHeader: 'tok',
+      }).headers['Authorization'],
+      'Bearer tok',
+    );
+    // PKCE + authorize URI.
+    final pkce = jsonGalleryOAuthPkce();
+    final Uri uri = jsonGalleryOAuthAuthorizeUri(
+      spec,
+      state: pkce.state,
+      challenge: pkce.challenge,
+    );
+    expect(uri.queryParameters['code_challenge_method'], 'S256');
+    expect(uri.queryParameters['client_secret'], isNull);
+    expect(
+      isJsonGalleryOAuthCallback(
+        spec,
+        Uri.parse('fluffyhoof://oauth/custom/okamiarata.xyz?code=x'),
+      ),
+      isTrue,
+    );
+    // Follows payload shapes.
+    expect(
+      jsonGalleryFollowsOf(
+        {
+          'follows': [
+            {'name': 'A', 'avatar': '/a.png'},
+            'B',
+          ],
+        },
+        base: Uri.parse('https://okamiarata.xyz/api/follows'),
+      ).map((a) => a.name),
+      ['A', 'B'],
+    );
+  });
+
+  test('§355 read-only sources hide account sections', () async {
+    // Custom Host read-only: no profile/favourites/follows.
+    expect(sourceHasProfileSection('artistalley.org'), isFalse);
+    expect(sourceHasFavouritesSection('artistalley.org'), isFalse);
+    expect(sourceHasFollowsSection('artistalley.org'), isFalse);
+    expect(sourceHasPostUpdatesSection('artistalley.org'), isFalse);
+    expect(galleryFavouritesIncludesHost('artistalley.org'), isFalse);
+    // Real account sources keep theirs.
+    expect(sourceHasFavouritesSection('pixiv.net'), isTrue);
+    expect(sourceHasFollowsSection('pixiv.net'), isTrue);
+    // Dev Tools: only explicitly assigned sections.
+    final JsonGallerySpec base = _spec();
+    await JsonGallerySpecs.instance.save(base);
+    addTearDown(() => JsonGallerySpecs.instance.remove(base.host));
+    expect(sourceHasProfileSection(base.host), isTrue); // artist assigned
+    expect(sourceHasFavouritesSection(base.host), isFalse);
+    expect(sourceHasFollowsSection(base.host), isFalse);
+    expect(sourceHasPostUpdatesSection(base.host), isFalse);
+    await JsonGallerySpecs.instance.save(
+      JsonGallerySpec(
+        name: base.name,
+        host: base.host,
+        artist: '',
+        sections: base.sections,
+        authMode: 'pat',
+        favouritesUrlTemplate: 'https://okamiarata.xyz/api/favourites',
+        followsUrlTemplate: 'https://okamiarata.xyz/api/follows',
+      ),
+    );
+    expect(sourceHasProfileSection(base.host), isFalse);
+    expect(sourceHasFavouritesSection(base.host), isTrue);
+    expect(sourceHasFollowsSection(base.host), isTrue);
+    expect(sourceHasPostUpdatesSection(base.host), isFalse);
+    expect(galleryFavouritesIncludesHost(base.host), isTrue);
   });
 }

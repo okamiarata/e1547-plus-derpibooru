@@ -172,6 +172,7 @@ class SettingsPage extends StatelessWidget {
                                 ),
                                 onTap: () {
                                   settings.theme.value = theme;
+                                  settings.selectedCustomTheme.value = '';
                                   Navigator.of(context).maybePop();
                                 },
                               ),
@@ -180,6 +181,19 @@ class SettingsPage extends StatelessWidget {
                       ),
                     );
                   },
+                ),
+              ),
+              ListTile(
+                title: const Text('Custom theme, app name & icon'),
+                subtitle: Text(
+                  settings.activeCustomTheme?.name ?? displayAppName.value,
+                ),
+                leading: const AppIcon(radius: 18),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => const AppearanceSettingsPage(),
+                  ),
                 ),
               ),
               Column(
@@ -256,6 +270,21 @@ class SettingsPage extends StatelessWidget {
                 title: 'Modes',
               ),
               DrawerModesSettings(settings: settings),
+              // §359: collapse the menu to an icon rail.
+              ValueListenableBuilder<bool>(
+                valueListenable: settings.drawerCollapsed,
+                builder: (context, collapsed, child) => SwitchListTile(
+                  title: const Text('Collapse menu'),
+                  subtitle: Text(
+                    collapsed
+                        ? 'Icon rail without text beside the content'
+                        : 'Full drawer with names',
+                  ),
+                  secondary: const Icon(Icons.view_sidebar_outlined),
+                  value: collapsed,
+                  onChanged: (value) => settings.drawerCollapsed.value = value,
+                ),
+              ),
               const Divider(),
               const SectionHeader(
                 indent: SectionHeader.listTileIndent,
@@ -534,7 +563,7 @@ class SettingsPage extends StatelessWidget {
                   ).notifications;
                   await TaskNotificationService(plugin).showNow(
                     id: 700000001,
-                    title: 'FluffyHoofs',
+                    title: displayAppName.value,
                     body: 'Test notification',
                     globalEnabled: true,
                     identity: settings.identity.value,

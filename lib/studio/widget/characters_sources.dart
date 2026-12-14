@@ -313,9 +313,14 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
                           child: const Text('Updated'),
                         ),
                         TextButton(
-                          onPressed: () => showFListCharacterFeedPage(
+                          onPressed: () =>
+                              showFListFavouritesBookmarksPage(context),
+                          child: const Text('Favourites'),
+                        ),
+                        TextButton(
+                          onPressed: () => showFListFavouritesBookmarksPage(
                             context,
-                            FListCharacterFeed.bookmarks,
+                            initialTab: FListImportTab.bookmarks,
                           ),
                           child: const Text('Bookmarks'),
                         ),

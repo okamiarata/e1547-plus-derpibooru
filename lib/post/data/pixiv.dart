@@ -583,6 +583,15 @@ Post? pixivPostFromDetail(
   );
 }
 
+/// §347 Pixiv serves a generic no_profile.png when the artist
+/// has no avatar; treat it as no avatar so the UI keeps its
+/// initial-letter fallback instead of a placeholder face.
+String? _pixivAvatarUrl(Object? value) {
+  final String? url = _string(value);
+  if (url == null || url.contains('no_profile')) return null;
+  return url;
+}
+
 /// Maps a user payload (`body` of `/ajax/user/<id>`) to a User.
 /// The numeric id is the name uploads search by (`user:<id>`);
 /// the display name rides in `levelString`.
@@ -594,7 +603,8 @@ User? pixivUserFromProfile(Map<String, dynamic> json) {
     id: id,
     name: id.toString(),
     avatarId: null,
-    avatarUrl: _string(body['imageBig']) ?? _string(body['image']),
+    avatarUrl:
+        _pixivAvatarUrl(body['imageBig']) ?? _pixivAvatarUrl(body['image']),
     about: UserAbout(bio: _string(body['comment']), comission: null),
     stats: UserStats(
       createdAt: null,
@@ -627,7 +637,9 @@ PartialUser? pixivPartialUserFromSearch(Object? value) {
     id: id,
     name: id.toString(),
     avatarId: null,
-    avatarUrl: _string(user['profileImageUrl']) ?? _string(user['image']),
+    avatarUrl:
+        _pixivAvatarUrl(user['profileImageUrl']) ??
+        _pixivAvatarUrl(user['image']),
   );
 }
 
@@ -1927,11 +1939,13 @@ class PixivFollow {
     required this.userName,
     this.pixivId,
     this.avatarUrl,
+    this.isFollowed = false,
   });
   final int userId;
   final String userName;
   final String? pixivId;
   final String? avatarUrl;
+  final bool isFollowed;
 }
 
 ({List<PixivFollow> users, int total}) pixivFollowingPage(
@@ -1954,14 +1968,45 @@ class PixivFollow {
                   ? null
                   : '${item['pixivId']}'.trim(),
               avatarUrl:
-                  '${item['profileImageUrl'] ?? item['profileImageSmallUrl'] ?? ''}'
-                      .trim()
-                      .isEmpty
-                  ? null
-                  : '${item['profileImageUrl'] ?? item['profileImageSmallUrl']}'
-                        .trim(),
+                  _pixivAvatarUrl(item['profileImageUrl']) ??
+                  _pixivAvatarUrl(item['profileImageSmallUrl']),
+              isFollowed: true,
             ),
     ],
     total: int.tryParse('${body['total']}') ?? 0,
   );
+}
+
+/// §348 suggested artists to follow on Pixiv (HAR
+/// pixiv-discovery-users: `GET /ajax/discovery/users?limit=20`
+/// serves `body.users` + `body.recommendedUsers` order).
+List<PixivFollow> pixivSuggestedUsers(Map<String, dynamic> json) {
+  final Map<String, dynamic> body = _map(json['body']);
+  final Map<int, PixivFollow> byId = {};
+  for (final Object? raw in _list(body['users'])) {
+    final Map<String, dynamic> user = _map(raw);
+    final int id = _int(user['userId']);
+    final String? name = _string(user['name']) ?? _string(user['userName']);
+    if (id <= 0 || name == null) continue;
+    byId[id] = PixivFollow(
+      userId: id,
+      userName: name,
+      pixivId: _string(user['pixivId']),
+      avatarUrl:
+          _pixivAvatarUrl(user['imageBig']) ?? _pixivAvatarUrl(user['image']),
+      isFollowed: user['isFollowed'] == true,
+    );
+  }
+  final List<PixivFollow> ordered = [];
+  final Set<int> seen = {};
+  for (final Object? raw in _list(body['recommendedUsers'])) {
+    final Map<String, dynamic> rec = _map(raw);
+    final int id = _int(rec['userId']);
+    final PixivFollow? user = byId[id];
+    if (user != null && seen.add(id)) ordered.add(user);
+  }
+  for (final PixivFollow user in byId.values) {
+    if (seen.add(user.userId)) ordered.add(user);
+  }
+  return ordered;
 }

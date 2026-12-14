@@ -14,6 +14,7 @@ class AccountForm extends StatefulWidget {
     this.initialHost,
     this.onSubmitted,
     this.activateOnCreate = true,
+    this.signInOnly = false,
   });
 
   final Identity? identity;
@@ -27,6 +28,7 @@ class AccountForm extends StatefulWidget {
   /// Gallery identity must not become the active Gallery
   /// source just because it was added for fanfics.
   final bool activateOnCreate;
+  final bool signInOnly;
 
   @override
   State<AccountForm> createState() => _AccountFormState();
@@ -46,6 +48,10 @@ class _AccountFormState extends State<AccountForm> {
             widget.identity?.headers?[philomenaApiKeyHeader] != null ||
             hasBlueskySession(widget.identity?.headers) ||
             komgaApiKey(widget.identity?.headers) != null ||
+            (widget.identity?.headers?[jsonGalleryApiKeyHeader]?.isNotEmpty ??
+                false) ||
+            (widget.identity?.headers?[jsonGalleryPatHeader]?.isNotEmpty ??
+                false) ||
             soFurrySessionFromHeaders(widget.identity?.headers)?.method == 'pat'
         ? OmittedPasswordTextInputFormatter.passwordOmitted
         : null,
@@ -76,7 +82,11 @@ class _AccountFormState extends State<AccountForm> {
     subredditController.text,
   );
 
-  late bool? withAuth = isEditing ? widget.identity!.username != null : null;
+  late bool? withAuth = widget.signInOnly
+      ? true
+      : isEditing
+      ? widget.identity!.username != null
+      : null;
 
   /// SoFurry has exactly three exclusive sign-in modes. The
   /// selector starts from the stored session when editing.
@@ -109,6 +119,9 @@ class _AccountFormState extends State<AccountForm> {
   int _hostFieldVersion = 0;
 
   bool get isEditing => widget.identity != null;
+
+  /// §354 Dev Tools spec for the typed host, if any.
+  JsonGallerySpec? get _jsonSpec => jsonGallerySpecForHost(hostController.text);
 
   bool get isFulfilled {
     if (isEditing) return true;
@@ -148,6 +161,17 @@ class _AccountFormState extends State<AccountForm> {
             isCustomHostWebsiteSessionHost(hostController.text)) {
           return usernameController.text.trim().isNotEmpty;
         }
+        final JsonGallerySpec? jsonSpec = _jsonSpec;
+        if (jsonSpec != null) {
+          if (!jsonSpec.needsSignIn) return true;
+          if (usernameController.text.trim().isEmpty) return false;
+          // Web/OAuth connect after adding; API key/PAT are
+          // typed here (or kept when editing).
+          if (jsonSpec.authApiKey || jsonSpec.authPat) {
+            return apikeyController.text.trim().isNotEmpty;
+          }
+          return true;
+        }
         return usernameController.text.trim().isNotEmpty &&
             apikeyController.text.trim().isNotEmpty;
     }
@@ -157,6 +181,9 @@ class _AccountFormState extends State<AccountForm> {
   void initState() {
     super.initState();
     hostController.addListener(_onHostChanged);
+    JsonGallerySpecs.instance.load().then((_) {
+      if (mounted) setState(_onHostChanged);
+    });
     _onHostChanged();
     _prefillFamilyUsername();
   }
@@ -320,7 +347,20 @@ class _AccountFormState extends State<AccountForm> {
                 !itaku
             ? apikeyController.text
             : null,
-        extraHeaders: _komgaMode
+        extraHeaders:
+            (_jsonSpec != null &&
+                withAuth! &&
+                (_jsonSpec!.authApiKey || _jsonSpec!.authPat) &&
+                apikeyController.text.trim().isNotEmpty &&
+                apikeyController.text.trim() !=
+                    OmittedPasswordTextInputFormatter.passwordOmitted)
+            ? {
+                if (_jsonSpec!.authApiKey)
+                  jsonGalleryApiKeyHeader: apikeyController.text.trim(),
+                if (_jsonSpec!.authPat)
+                  jsonGalleryPatHeader: apikeyController.text.trim(),
+              }
+            : _komgaMode
             ? const {komgaSourceHeader: 'komga'}
             : twitter
             ? {
@@ -613,6 +653,7 @@ class _AccountFormState extends State<AccountForm> {
                     // Twitter and yerf are guest-only: no sign-in.
                     // DeviantArt sign-in is OAuth.
                     showSignIn:
+                        (_jsonSpec == null || _jsonSpec!.needsSignIn) &&
                         !isTwitterHost(hostController.text) &&
                         !isYerfHost(hostController.text) &&
                         !isAnthroArtHost(hostController.text) &&
@@ -713,6 +754,11 @@ class _AccountFormState extends State<AccountForm> {
                                       'website session is connected '
                                       'after adding; no password or '
                                       'API key is entered here.'
+                                : _jsonSpec != null
+                                ? 'Your username on ${_jsonSpec!.name}. '
+                                      'Sign-in: ${_jsonSpec!.authModeLabel}. '
+                                      'Secrets stay on this device and '
+                                      'are never exported with the spec.'
                                 : isCustomHostWebsiteSessionHost(
                                     hostController.text,
                                   )
@@ -754,7 +800,9 @@ class _AccountFormState extends State<AccountForm> {
                               isFanboxHost(hostController.text) ||
                               isDeviantArtHost(hostController.text) ||
                               isRedditHost(hostController.text) ||
-                              isCustomHostGalleryHost(hostController.text) ||
+                              (isCustomHostGalleryHost(hostController.text) &&
+                                  !(_jsonSpec?.authApiKey ?? false) &&
+                                  !(_jsonSpec?.authPat ?? false)) ||
                               isTailspaceHost(hostController.text) ||
                               isFListHost(hostController.text) ||
                               isWildDreamHost(hostController.text) ||
@@ -774,6 +822,17 @@ class _AccountFormState extends State<AccountForm> {
                             inkbunny: isInkbunnyHost(hostController.text),
                             weasyl: isWeasylHost(hostController.text),
                             e621Like: isDanbooruUploadHost(hostController.text),
+                            customLabel: _jsonSpec == null
+                                ? null
+                                : _jsonSpec!.authPat && !_jsonSpec!.authApiKey
+                                ? 'Personal Access Token'
+                                : 'API key',
+                            customHelper: _jsonSpec == null
+                                ? null
+                                : 'Your own ${_jsonSpec!.authPat && !_jsonSpec!.authApiKey ? 'Personal Access Token' : 'API key'} '
+                                      'for ${_jsonSpec!.name}, stored '
+                                      'only on this device. Never '
+                                      'your account password.',
                           );
                         },
                       ),
@@ -1567,10 +1626,13 @@ class _Rule34AddInfoCard extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Text(
           'Rule34 (r34-react) is read-only tag search over '
-          'rule34.xxx. Sign in on r34-react\'s Preferences '
-          'page right after adding — that is where its login '
-          'lives — and tap the lit check to save your '
-          'user_id and api_key. Or paste the whole '
+          'rule34.xxx, with no guest mode: the official API '
+          'needs your own credentials and r34-react guest '
+          'browsing runs through its own backend, which '
+          'FluffyHoofs will not borrow. Sign in on '
+          'rule34.xxx Account options right after adding '
+          'and tap the lit check to save your user_id and '
+          'api_key. Or paste the whole '
           '&api_key=...&user_id=... line into the API key '
           'field instead. Use exactly one key per account. '
           'The key stays on this device and is sent only to '

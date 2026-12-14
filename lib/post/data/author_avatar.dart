@@ -108,3 +108,19 @@ bool hasAuthorAvatarOverride({
   required String host,
   required String username,
 }) => _authorAvatarOverrides.containsKey(_authorAvatarKey(host, username));
+
+/// §353: the one avatar resolution every surface shares —
+/// the profile's own URL when it has one, else the exact
+/// URL the post detail already showed (registered from the
+/// JSON/spec/item), so Profile/Contacts never fall back to
+/// the generic icon while detail shows the real image.
+String? resolvedAuthorAvatar({
+  String? host,
+  required String? username,
+  String? avatarUrl,
+}) {
+  if (avatarUrl != null && avatarUrl.trim().isNotEmpty) {
+    return avatarUrl.trim();
+  }
+  return authorAvatarFor(host: host, username: username);
+}

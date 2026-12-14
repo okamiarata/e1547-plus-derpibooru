@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 
@@ -1414,13 +1415,14 @@ class CustomHostWebSessionSection extends StatelessWidget {
   }
 }
 
-/// Rule34 website session capture (§211, §254): the login
-/// lives on r34-react's Preferences page, so the capture
-/// opens there; Account options stays a shortcut for getting
-/// the key. The check stays opaque until Preferences (or
-/// Account options) shows the complete credentials, and only
-/// the manual tap saves user_id + api_key + rule34.xxx's own
-/// cookies (never Google's or github.io's).
+/// Rule34 website session capture (§211, §351): opens rule34.xxx
+/// Account options (redirecting to its login when signed
+/// out), where the API Access Credentials live. r34-react
+/// Preferences is only a shortcut — its Google sign-in syncs
+/// r34-react preferences and never provides credentials. The
+/// check stays opaque until a page shows the complete pair,
+/// and only the manual tap saves user_id + api_key +
+/// rule34.xxx's own cookies (never Google's or github.io's).
 CookieCapturePage rule34WebSessionCapturePage(
   BuildContext context,
   Identity identity,
@@ -1433,17 +1435,20 @@ CookieCapturePage rule34WebSessionCapturePage(
     sessionCookieNames: const {},
     targetIdentity: identity,
     navigationShortcuts: const [
-      (label: 'Preferences', url: rule34ReactPreferencesUrl),
       (label: 'Account options', url: rule34AccountOptionsUrl),
+      (label: 'Preferences', url: rule34ReactPreferencesUrl),
     ],
     instructions: Text(
-      'Sign in on the r34-react Preferences page — that is '
-      'where the Rule34 (r34-react) login lives. When your '
-      'user_id and api_key are filled in there, the check '
-      'button lights up and tapping it saves them (plus any '
-      'rule34.xxx session cookies). If you need the key '
-      'first, tap Account options above. Nothing is saved '
-      'automatically.',
+      'Sign in on rule34.xxx Account options and open API '
+      'Access Credentials: when your user_id and api_key '
+      'show there, the check button lights up and tapping '
+      'it saves them (plus any rule34.xxx session cookies). '
+      'Google sign-in on r34-react Preferences only syncs '
+      'r34-react preferences — it does not provide Rule34 '
+      'credentials. If this page stays blank, use Account '
+      'options / Reload above, or go back and paste '
+      'user_id + api_key manually in Edit account. Nothing '
+      'is saved automatically.',
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -1485,12 +1490,12 @@ class Rule34WebSessionSection extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'The Rule34 (r34-react) login lives on '
-              'r34-react\'s Preferences page: sign in there '
-              'and the app saves your user_id and api_key '
-              '(plus any rule34.xxx session cookies) when you '
-              'tap the lit check. Cookies only ever travel '
-              'to rule34.xxx.',
+              'Sign in on rule34.xxx Account options so your '
+              'user_id and api_key show there, then tap the '
+              'lit check to save them (plus any rule34.xxx '
+              'session cookies). Google on r34-react '
+              'Preferences only syncs r34-react preferences. '
+              'Cookies only ever travel to rule34.xxx.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
@@ -1530,7 +1535,7 @@ class Rule34WebSessionSection extends StatelessWidget {
               child: Text(
                 connected
                     ? 'Reconnect website session'
-                    : 'Sign in on r34-react Preferences',
+                    : 'Sign in on Rule34 Account options',
               ),
             ),
             if (connected) ...[
@@ -2194,6 +2199,194 @@ class BlueskySessionWarning extends StatelessWidget {
               ),
             );
           },
+        );
+      },
+    );
+  }
+}
+
+/// §354 OAuth for a Dev Tools JSON source: public client
+/// + PKCE S256, redirect fluffyhoof://oauth/custom/<host>,
+/// no client secret anywhere. Tokens store only on this
+/// device's identity; the spec export never carries them.
+Future<void> connectJsonGalleryOAuth(
+  BuildContext context, {
+  required Identity identity,
+}) async {
+  final JsonGallerySpec? spec = jsonGallerySpecForHost(identity.host);
+  if (spec == null || !spec.authOAuth) {
+    throw StateError('This source does not declare OAuth in Dev Tools.');
+  }
+  final IdentityClient identities = context.read<IdentityClient>();
+  final pkce = jsonGalleryOAuthPkce();
+  final Uri? callback = await showOAuthWebView(
+    context,
+    title: 'Sign in with ${spec.name}',
+    authorizeUri: jsonGalleryOAuthAuthorizeUri(
+      spec,
+      state: pkce.state,
+      challenge: pkce.challenge,
+    ),
+    isCallback: (uri) => isJsonGalleryOAuthCallback(spec, uri),
+  );
+  if (callback == null) {
+    throw StateError('${spec.name} OAuth sign-in was cancelled.');
+  }
+  if (callback.queryParameters['state'] != pkce.state) {
+    throw StateError(
+      '${spec.name} OAuth callback did not match this '
+      'sign-in attempt; nothing was saved.',
+    );
+  }
+  final String code = callback.queryParameters['code'] ?? '';
+  if (code.isEmpty) {
+    throw StateError(
+      '${spec.name} OAuth did not return a code; check '
+      'the client ID, scopes and redirect '
+      '${spec.oauthRedirectUri}.',
+    );
+  }
+  final Dio dio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 30),
+      sendTimeout: const Duration(seconds: 30),
+      receiveTimeout: const Duration(seconds: 30),
+    ),
+  );
+  final result = await jsonGalleryOAuthExchange(
+    dio,
+    spec,
+    code: code,
+    verifier: pkce.verifier,
+  );
+  String? username = result.username ?? identity.username;
+  if (spec.oauthUserinfoUrl.isNotEmpty) {
+    try {
+      final JsonGalleryAuth auth = jsonGalleryAuthFor(spec, {
+        ...?identity.headers,
+        ...result.headers,
+      });
+      final Response info = await dio.get(
+        auth.applyToUrl(spec.oauthUserinfoUrl),
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {'Accept': 'application/json', ...auth.headers},
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      );
+      final Object? decoded = jsonDecode('${info.data ?? ''}');
+      if (decoded is Map) {
+        for (final String key in const [
+          'username',
+          'name',
+          'login',
+          'handle',
+        ]) {
+          final String value = '${decoded[key] ?? ''}'.trim();
+          if (value.isNotEmpty) {
+            username = value;
+            break;
+          }
+        }
+      }
+    } on Object {
+      // Userinfo is optional; the typed username stands.
+    }
+  }
+  final Map<String, String> headers = {...?identity.headers}
+    ..remove(jsonGalleryOAuthAccessHeader)
+    ..remove(jsonGalleryOAuthRefreshHeader)
+    ..remove(jsonGalleryOAuthExpiryHeader)
+    ..addAll(result.headers);
+  await identities.replace(
+    identity.copyWith(username: username, headers: headers),
+  );
+}
+
+class JsonGalleryOAuthSection extends StatefulWidget {
+  const JsonGalleryOAuthSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  @override
+  State<JsonGalleryOAuthSection> createState() =>
+      _JsonGalleryOAuthSectionState();
+}
+
+class _JsonGalleryOAuthSectionState extends State<JsonGalleryOAuthSection> {
+  bool _connecting = false;
+  String? _error;
+
+  @override
+  Widget build(BuildContext context) {
+    return _StoredIdentityBuilder(
+      identity: widget.identity,
+      builder: (context, shown, refresh) {
+        final JsonGallerySpec? spec = jsonGallerySpecForHost(shown.host);
+        if (spec == null || !spec.authOAuth) {
+          return const SizedBox.shrink();
+        }
+        final bool connected =
+            shown.headers?[jsonGalleryOAuthAccessHeader]?.isNotEmpty ?? false;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 24),
+            Text(
+              '${spec.name} OAuth',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              connected
+                  ? 'Signed in with OAuth as ${shown.username}. '
+                        'Tokens stay on this device and are '
+                        'never exported with the spec.'
+                  : 'Sign in with OAuth (public client + PKCE, '
+                        'no client secret). Register redirect '
+                        '${spec.oauthRedirectUri} on the '
+                        'provider. Your password stays on '
+                        '${spec.name}\'s page.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: _connecting || shown.username == null
+                  ? null
+                  : () async {
+                      setState(() {
+                        _connecting = true;
+                        _error = null;
+                      });
+                      try {
+                        await connectJsonGalleryOAuth(context, identity: shown);
+                        await refresh();
+                      } on Object catch (e) {
+                        if (mounted) {
+                          setState(() => _error = redactError(e));
+                        }
+                      } finally {
+                        if (mounted) {
+                          setState(() => _connecting = false);
+                        }
+                      }
+                    },
+              child: Text(
+                _connecting
+                    ? 'Waiting for ${spec.name}…'
+                    : connected
+                    ? 'Reconnect with OAuth'
+                    : 'Sign in with ${spec.name}',
+              ),
+            ),
+          ],
         );
       },
     );

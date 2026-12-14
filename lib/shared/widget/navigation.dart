@@ -1,4 +1,5 @@
 import 'package:collection/collection.dart';
+import 'package:e1547/shared/data/nsfw_switch.dart';
 import 'package:e1547/shared/widget/skeletons.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -165,6 +166,25 @@ class RouterDrawer extends StatelessWidget {
     if (controller.drawerHeader != null) {
       children.add(controller.drawerHeader!(context));
     }
+    // §359/§360: switching collapsed mode only happens from
+    // this expanded form (or Settings), never from the rail:
+    // the rail hamburger just opens this menu as overlay.
+    children.add(
+      ValueListenableBuilder<bool>(
+        valueListenable: drawerCollapsedSwitch,
+        builder: (context, collapsed, _) => ListTile(
+          leading: Icon(collapsed ? Icons.chevron_right : Icons.chevron_left),
+          title: Text(collapsed ? 'Expand menu' : 'Collapse menu'),
+          subtitle: Text(
+            collapsed ? 'Full menu with text' : 'Icon rail without text',
+          ),
+          onTap: () {
+            setDrawerCollapsed?.call(!collapsed);
+            Scaffold.maybeOf(context)?.closeDrawer();
+          },
+        ),
+      ),
+    );
 
     List<NamedRouterDrawerDestination> destinations = getDrawerDestinations(
       controller.destinations,
@@ -209,6 +229,150 @@ class RouterDrawer extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// §359/§360: the collapsed menu — an icon-only rail beside
+/// the content, never over it: the app layout reserves this
+/// width and hands the content only the remaining width
+/// (MediaQuery included), so grids, FAB and pages adapt.
+/// Same destinations, order, blocks and modes as the full
+/// drawer (same visibility callbacks), no text. Tap
+/// navigates exactly like the drawer; tooltip/long-press
+/// shows the name. The hamburger at the top opens the full
+/// expanded menu as overlay without leaving collapsed mode:
+/// switching modes only happens from the expanded form
+/// (Collapse menu tile) or Settings, never from the rail.
+/// On phones the rail is thin (48) with smaller
+/// icons (20) while keeping 48dp tap targets; wider
+/// screens keep the normal 64 rail with 24 icons.
+class RouterDrawerRail extends StatelessWidget {
+  const RouterDrawerRail({super.key, required this.navigatorKey});
+
+  final GlobalKey<NavigatorState> navigatorKey;
+
+  static const double width = 64;
+  static const double compactWidth = 48;
+  static const double compactBreakpoint = 600;
+
+  static bool isCompact(double screenWidth) => screenWidth < compactBreakpoint;
+
+  static double widthForWidth(double screenWidth) =>
+      isCompact(screenWidth) ? compactWidth : width;
+
+  static double iconSizeForWidth(double screenWidth) =>
+      isCompact(screenWidth) ? 20 : 24;
+
+  @override
+  Widget build(BuildContext context) {
+    final RouterDrawerController controller = context
+        .watch<RouterDrawerController>();
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    final double screenWidth = MediaQuery.sizeOf(context).width;
+    final double railWidth = widthForWidth(screenWidth);
+    final double iconSize = iconSizeForWidth(screenWidth);
+    // 48dp minimum tap target even on the thin phone rail:
+    // the button fills the rail width and stays 48 tall.
+    const BoxConstraints tapTarget = BoxConstraints(
+      minWidth: compactWidth,
+      minHeight: 48,
+    );
+    final List<Widget> children = [
+      Tooltip(
+        message: 'Open menu',
+        child: IconButton(
+          icon: const Icon(Icons.menu),
+          iconSize: iconSize,
+          constraints: tapTarget,
+          padding: EdgeInsets.zero,
+          onPressed: _openExpandedMenu,
+        ),
+      ),
+      const Divider(),
+    ];
+    String? currentGroup;
+    bool first = true;
+    for (final NamedRouterDrawerDestination destination
+        in controller.destinations.whereType<NamedRouterDrawerDestination>()) {
+      if (!(destination.visible?.call(context) ?? true)) continue;
+      final String? group = destination.groupFor(context);
+      if (!first && group != currentGroup) {
+        children.add(const Divider());
+      }
+      first = false;
+      currentGroup = group;
+      final bool selected = destination.path == controller.drawerSelection;
+      final bool enabled = destination.enabled?.call(context) ?? true;
+      children.add(
+        Tooltip(
+          message: destination.name,
+          child: IconButton(
+            icon: IconTheme(
+              data: IconThemeData(size: iconSize),
+              child: destination.icon ?? const Icon(Icons.circle_outlined),
+            ),
+            iconSize: iconSize,
+            constraints: tapTarget,
+            padding: EdgeInsets.zero,
+            color: selected ? colors.primary : null,
+            style: selected
+                ? IconButton.styleFrom(
+                    backgroundColor: colors.primary.withValues(alpha: 0.16),
+                  )
+                : null,
+            onPressed: !enabled
+                ? null
+                : () {
+                    final NavigatorState? navigator = navigatorKey.currentState;
+                    if (navigator == null) return;
+                    if (destination.unique) {
+                      resetNavigatorTo(navigator, destination.path);
+                    } else {
+                      navigator.pushNamed(destination.path);
+                    }
+                  },
+          ),
+        ),
+      );
+    }
+    return Skeleton.keep(
+      child: Material(
+        color: Theme.of(context).colorScheme.surface,
+        child: SizedBox(
+          width: railWidth,
+          child: SafeArea(
+            child: PrimaryScrollController(
+              controller: ScrollController(),
+              child: ListView(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                children: children,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Opens the full expanded menu (the current page drawer)
+  /// as overlay, staying in collapsed mode. The rail lives
+  /// beside the Navigator, so the visible page Scaffold is
+  /// found by walking its element tree; the last Scaffold
+  /// with a drawer is the topmost route.
+  void _openExpandedMenu() {
+    final BuildContext? navigatorContext = navigatorKey.currentContext;
+    if (navigatorContext == null) return;
+    ScaffoldState? target;
+    void visit(Element element) {
+      if (element is StatefulElement && element.state is ScaffoldState) {
+        final ScaffoldState state = element.state as ScaffoldState;
+        if (state.hasDrawer) target = state;
+      }
+      element.visitChildren(visit);
+    }
+
+    (navigatorContext as Element).visitChildren(visit);
+    target?.openDrawer();
   }
 }
 

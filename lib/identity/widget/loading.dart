@@ -136,6 +136,21 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
         username = null;
         headers.remove(HttpHeaders.authorizationHeader);
         headers.remove(philomenaApiKeyHeader);
+      } else if (jsonGallerySpecForHost(host) != null) {
+        // §354 Dev Tools source: keep the configured
+        // credential(s) while signed in (extraHeaders may
+        // replace API key/PAT); Guest clears every secret.
+        headers.remove(HttpHeaders.authorizationHeader);
+        headers.remove(philomenaApiKeyHeader);
+        if (username == null) {
+          headers.remove(HttpHeaders.cookieHeader);
+          headers.remove(customHostWebStorageSessionHeader);
+          for (final String key in jsonGallerySecretHeaders) {
+            headers.remove(key);
+          }
+        } else {
+          username = username.trim().replaceFirst('@', '');
+        }
       } else if (isCustomHostWebsiteSessionHost(host) ||
           isFListHost(host) ||
           isItakuHost(host) ||

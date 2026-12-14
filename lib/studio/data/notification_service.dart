@@ -49,6 +49,7 @@ class TaskNotificationService {
       android: AndroidNotificationDetails(
         channelIdForSound(soundPath),
         channelName,
+        icon: displayAppIcon.value.androidResource,
         channelDescription: 'Reminders for tasks and events you marked',
         importance: Importance.high,
         priority: Priority.high,

@@ -34,6 +34,8 @@ const String _drawerCreatorWorksGroup = 'creator-works';
 const String _drawerCreatorShopGroup = 'creator-shop';
 const String _drawerCharactersGroup = 'characters';
 const String _drawerFeedsGroup = 'feeds';
+const String _drawerMultimediaGroup = 'multimedia';
+const String _drawerMultimediaMarksGroup = 'multimedia-marks';
 const String _drawerSettingsGroup = 'settings';
 
 /// The drawer mode the [RouterDrawer] menu is currently showing.
@@ -54,6 +56,9 @@ bool _visibleInCharacters(BuildContext context) =>
 
 bool _visibleInFeeds(BuildContext context) =>
     _drawerMode(context) == DrawerMode.feeds;
+
+bool _visibleInMultimedia(BuildContext context) =>
+    _drawerMode(context) == DrawerMode.multimedia;
 
 /// §326: Home and Search open the Creator drawer together
 /// with Timeline; in Gallery they stay in the discovery
@@ -86,7 +91,19 @@ bool _visibleAccount(BuildContext context) =>
 bool _visibleFollowedAccount(BuildContext context) {
   if (!_visibleAccount(context)) return false;
   final String host = context.watch<IdentityClient>().identity.host;
-  if (!followedSectionForHost(host).visible) return false;
+  if (!sourceHasPostUpdatesSection(host)) return false;
+  if (isPixivR18Host(host)) {
+    return !context.watch<Settings>().hideNsfwPublished.value;
+  }
+  return true;
+}
+
+/// §355: Follows list visibility (Dev Tools: only with
+/// an assigned follows endpoint).
+bool _visibleFollowsAccount(BuildContext context) {
+  if (!_visibleAccount(context)) return false;
+  final String host = context.watch<IdentityClient>().identity.host;
+  if (!sourceHasFollowsSection(host)) return false;
   if (isPixivR18Host(host)) {
     return !context.watch<Settings>().hideNsfwPublished.value;
   }
@@ -136,6 +153,10 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
       DrawerMode.creator => const CreatorHomePage(),
       DrawerMode.characters => const CharactersHomePage(),
       DrawerMode.feeds => const FeedsPage(manage: false),
+      DrawerMode.multimedia => const PlaylistPage(
+        title: 'Music',
+        initialSection: PlaylistSection.audio,
+      ),
     },
     unique: true,
     group: _drawerDiscoveryGroup,
@@ -230,6 +251,9 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
       if (isWildDreamHost(identity.host)) {
         return const _WildDreamFollowsPage();
       }
+      if (jsonGallerySpecForHost(identity.host)?.hasFollows ?? false) {
+        return const _JsonGalleryFollowsPage();
+      }
       return _FollowedPendingPage(
         sourceName: followedSectionForHost(identity.host).sourceName,
         title: 'Follows',
@@ -238,7 +262,7 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     },
     unique: true,
     group: _drawerAccountGroup,
-    visible: _visibleFollowedAccount,
+    visible: _visibleFollowsAccount,
   ),
   // §325 Comic Updates: pools/parents with new pages from
   // followed artists, Pools/Parents segmented (§314 split).
@@ -319,6 +343,10 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
       DrawerMode.creator => const CreatorSearchPage(),
       DrawerMode.characters => const CharactersSearchPage(),
       DrawerMode.feeds => const FeedsSearchPage(),
+      DrawerMode.multimedia => const PlaylistPage(
+        title: 'Music',
+        initialSection: PlaylistSection.audio,
+      ),
     },
     group: _drawerDiscoveryGroup,
     groupBuilder: _topGroup,
@@ -351,6 +379,10 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     group: _drawerAccountGroup,
     visible: (context) =>
         _visibleInViewer(context) &&
+        sourceHasProfileSection(
+          context.watch<IdentityClient>().identity.host,
+          headers: context.watch<IdentityClient>().identity.headers,
+        ) &&
         _profileName(context) != null &&
         (_signedIn(context) ||
             (JsonGallerySpecs.instance
@@ -366,7 +398,16 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     builder: (context) => const FavPage(),
     unique: true,
     group: _drawerAccountGroup,
-    visible: _visibleAccount,
+    // §354: a Dev Tools source shows Favourites only
+    // when it declared a favourites or like endpoint.
+    visible: (context) {
+      if (!_visibleAccount(context)) return false;
+      final Identity identity = context.watch<IdentityClient>().identity;
+      return sourceHasFavouritesSection(
+        identity.host,
+        headers: identity.headers,
+      );
+    },
   ),
   NamedRouterDrawerDestination(
     path: '/gallery/new-submissions',
@@ -1050,6 +1091,123 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     group: _drawerFeedsGroup,
     visible: _visibleInFeeds,
   ),
+  // §369 Multimedia mode: Music/Video/Radio/Streaming are
+  // drawer categories in their own mode, not segmented
+  // buttons, with Favourites, playback History and Watch
+  // Later beside them like Feeds. Same Playlist folders,
+  // items and covers underneath — nothing migrates away.
+  NamedRouterDrawerDestination(
+    path: '/multimedia/music',
+    name: 'Music',
+    icon: const Icon(Icons.music_note),
+    builder: (context) => const PlaylistPage(
+      title: 'Music',
+      initialSection: PlaylistSection.audio,
+    ),
+    unique: true,
+    group: _drawerMultimediaGroup,
+    visible: _visibleInMultimedia,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/multimedia/video',
+    name: 'Video',
+    icon: const Icon(Icons.play_circle_outline),
+    builder: (context) => const PlaylistPage(
+      title: 'Video',
+      initialSection: PlaylistSection.video,
+    ),
+    unique: true,
+    group: _drawerMultimediaGroup,
+    visible: _visibleInMultimedia,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/multimedia/radio',
+    name: 'Radio',
+    icon: const Icon(Icons.radio),
+    builder: (context) => const PlaylistPage(
+      title: 'Radio',
+      initialSection: PlaylistSection.radio,
+    ),
+    unique: true,
+    group: _drawerMultimediaGroup,
+    visible: _visibleInMultimedia,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/multimedia/streaming',
+    name: 'Streaming',
+    icon: const Icon(Icons.live_tv),
+    builder: (context) => const PlaylistPage(
+      title: 'Streaming',
+      initialSection: PlaylistSection.streaming,
+    ),
+    unique: true,
+    group: _drawerMultimediaGroup,
+    visible: _visibleInMultimedia,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/multimedia/new-submissions',
+    name: 'New Submissions',
+    icon: const Icon(Icons.fiber_new),
+    builder: (context) =>
+        const NewSubmissionsPage(multimediaNewSubmissions: true),
+    unique: true,
+    group: _drawerMultimediaGroup,
+    visible: _visibleInMultimedia,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/multimedia/timeline',
+    name: 'Timeline',
+    icon: const Icon(Icons.feed),
+    builder: (context) => const NewSubmissionsPage(multimediaTimeline: true),
+    unique: true,
+    group: _drawerMultimediaGroup,
+    visible: _visibleInMultimedia,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/multimedia/gallery-favourites',
+    name: 'Gallery Favourites',
+    icon: const Icon(Icons.favorite_border),
+    builder: (context) => const NewSubmissionsPage(multimediaFavourites: true),
+    unique: true,
+    group: _drawerMultimediaMarksGroup,
+    visible: _visibleInMultimedia,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/multimedia/favourites',
+    name: 'Favourites',
+    icon: const Icon(Icons.favorite),
+    builder: (context) => const PlaylistPage(
+      title: 'Favourites',
+      initialSection: PlaylistSection.favourites,
+    ),
+    unique: true,
+    group: _drawerMultimediaMarksGroup,
+    visible: _visibleInMultimedia,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/multimedia/history',
+    name: 'History',
+    icon: const Icon(Icons.history),
+    builder: (context) => const PlaylistPage(
+      title: 'History',
+      initialSection: PlaylistSection.history,
+    ),
+    unique: true,
+    group: _drawerMultimediaMarksGroup,
+    visible: _visibleInMultimedia,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/multimedia/watch-later',
+    name: 'Watch Later',
+    icon: const Icon(Icons.watch_later),
+    builder: (context) => const PlaylistPage(
+      title: 'Watch Later',
+      initialSection: PlaylistSection.watchLater,
+    ),
+    unique: true,
+    group: _drawerMultimediaMarksGroup,
+    visible: _visibleInMultimedia,
+  ),
   NamedRouterDrawerDestination(
     path: '/history',
     name: 'History',
@@ -1077,7 +1235,7 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
   NamedRouterDrawerDestination(
     path: '/wishlist',
     name: 'Wishlist',
-    icon: const Icon(Icons.favorite_border),
+    icon: const WishlistIcon(),
     builder: (context) => const WishlistPage(),
     group: _drawerSettingsGroup,
   ),
@@ -1088,14 +1246,15 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     builder: (context) => const DownloadsPage(),
     group: _drawerSettingsGroup,
   ),
-  NamedRouterDrawerDestination(
+  // §369: legacy Playlist links/tasks land in Multimedia
+  // Music over the same data; the general menu entry is
+  // gone because Multimedia is its own mode now.
+  RouterDrawerDestination(
     path: '/playlist',
-    name: 'Playlist',
-    icon: const Icon(Icons.queue_music),
-    // §189: general section in every mode — folders are
-    // playlists of songs/videos from Gallery, files or links.
-    builder: (context) => const PlaylistPage(),
-    group: _drawerSettingsGroup,
+    builder: (context) => const PlaylistPage(
+      title: 'Music',
+      initialSection: PlaylistSection.audio,
+    ),
   ),
   NamedRouterDrawerDestination(
     path: '/reverse-image-search',
@@ -1269,7 +1428,17 @@ int _destinationRank(String? path) => switch (path) {
   '/materials' => 91,
   '/services' => 92,
   '/shop-lists' => 93,
-  _ => 100,
+  '/multimedia/music' => 94,
+  '/multimedia/video' => 95,
+  '/multimedia/radio' => 96,
+  '/multimedia/streaming' => 97,
+  '/multimedia/new-submissions' => 98,
+  '/multimedia/timeline' => 99,
+  '/multimedia/gallery-favourites' => 100,
+  '/multimedia/favourites' => 101,
+  '/multimedia/history' => 102,
+  '/multimedia/watch-later' => 103,
+  _ => 110,
 };
 
 List<RouterDrawerDestination> _orderedDestinations(
@@ -1380,6 +1549,132 @@ class _FollowedPendingPage extends StatelessWidget {
   }
 }
 
+/// §347 Follows avatar image with the media headers its CDN
+/// needs (Pixiv pximg/BOOTH pximg/FurAffinity a. reject bare
+/// requests, which left only the initial letter on the phone).
+/// Null/empty URL keeps the initial-letter fallback.
+ImageProvider? _followAvatarImage(String? url) {
+  final String value = url?.trim() ?? '';
+  if (value.isEmpty) return null;
+  return NetworkImage(resolveMediaUrl(value), headers: mediaHttpHeaders(value));
+}
+
+/// §354 Follows of a Dev Tools JSON source: artists from
+/// its configured follows endpoint, avatar + big name,
+/// tap opens the profile, Remove unfollows when a follow
+/// endpoint is also declared.
+class _JsonGalleryFollowsPage extends StatefulWidget {
+  const _JsonGalleryFollowsPage();
+
+  @override
+  State<_JsonGalleryFollowsPage> createState() =>
+      _JsonGalleryFollowsPageState();
+}
+
+class _JsonGalleryFollowsPageState extends State<_JsonGalleryFollowsPage> {
+  late Future<List<JsonGalleryArtist>> _follows;
+  final Set<String> _removed = {};
+  final Set<String> _removing = {};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _follows = context.read<Client>().users.jsonGalleryFollows();
+  }
+
+  Future<void> _remove(JsonGalleryArtist artist) async {
+    setState(() => _removing.add(artist.name));
+    try {
+      await context.read<Client>().users.setArtistFollow(
+        User(
+          id: 0,
+          name: artist.name,
+          avatarId: null,
+          about: null,
+          stats: null,
+        ),
+        follow: false,
+      );
+      if (mounted) setState(() => _removed.add(artist.name));
+    } on Object catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _removing.remove(artist.name));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final JsonGallerySpec? spec = jsonGallerySpecForHost(
+      context.watch<IdentityClient>().identity.host,
+    );
+    return AdaptiveScaffold(
+      appBar: const DefaultAppBar(title: Text('Follows')),
+      drawer: const RouterDrawer(),
+      body: FutureBuilder<List<JsonGalleryArtist>>(
+        future: _follows,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: HexagonalLoadingIndicator());
+          }
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text('${snapshot.error}', textAlign: TextAlign.center),
+              ),
+            );
+          }
+          final List<JsonGalleryArtist> follows = [
+            for (final JsonGalleryArtist a
+                in snapshot.data ?? const <JsonGalleryArtist>[])
+              if (!_removed.contains(a.name)) a,
+          ];
+          if (follows.isEmpty) {
+            return const Center(child: Text('No follows yet'));
+          }
+          return ListView.builder(
+            itemCount: follows.length,
+            itemBuilder: (context, index) {
+              final JsonGalleryArtist follow = follows[index];
+              return ListTile(
+                leading: CircleAvatar(
+                  radius: 24,
+                  backgroundImage: _followAvatarImage(follow.avatar),
+                  child: follow.avatar == null
+                      ? Text(follow.name.characters.first.toUpperCase())
+                      : null,
+                ),
+                title: Text(
+                  follow.name,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                trailing: (spec?.hasFollow ?? false)
+                    ? TextButton(
+                        onPressed: _removing.contains(follow.name)
+                            ? null
+                            : () => _remove(follow),
+                        child: const Text('Remove'),
+                      )
+                    : const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => UserLoadingPage.name(follow.name),
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
 /// §325 Bluesky Follows: the real followed-artists list
 /// (`app.bsky.graph.getFollows`, public read), avatar + big
 /// name like FANBOX Follows; tap opens the profile.
@@ -1454,7 +1749,7 @@ class _BlueskyFollowsPageState extends State<_BlueskyFollowsPage> {
                   radius: 24,
                   backgroundImage: follow.avatar == null
                       ? null
-                      : NetworkImage(follow.avatar!),
+                      : _followAvatarImage(follow.avatar!),
                   child: follow.avatar == null
                       ? Text(follow.name.characters.first.toUpperCase())
                       : null,
@@ -1604,7 +1899,7 @@ class _FurAffinityFollowsPageState extends State<_FurAffinityFollowsPage> {
                     radius: 24,
                     backgroundImage: watch.avatarUrl == null
                         ? null
-                        : NetworkImage(watch.avatarUrl!),
+                        : _followAvatarImage(watch.avatarUrl!),
                     child: watch.avatarUrl == null
                         ? Text(watch.displayName.characters.first.toUpperCase())
                         : null,
@@ -1734,7 +2029,7 @@ class _WeasylFollowsPageState extends State<_WeasylFollowsPage> {
                     radius: 24,
                     foregroundImage: follow.avatarUrl == null
                         ? null
-                        : NetworkImage(follow.avatarUrl!),
+                        : _followAvatarImage(follow.avatarUrl!),
                     child: Text(follow.username.characters.first.toUpperCase()),
                   ),
                   title: Text(
@@ -1865,7 +2160,7 @@ class _InkbunnyFollowsPageState extends State<_InkbunnyFollowsPage> {
                     radius: 24,
                     foregroundImage: follow.avatarUrl == null
                         ? null
-                        : NetworkImage(follow.avatarUrl!),
+                        : _followAvatarImage(follow.avatarUrl!),
                     child: Text(follow.username.characters.first.toUpperCase()),
                   ),
                   title: Text(
@@ -1996,7 +2291,7 @@ class _TailspaceFollowsPageState extends State<_TailspaceFollowsPage> {
                     radius: 24,
                     foregroundImage: follow.avatarUrl == null
                         ? null
-                        : NetworkImage(follow.avatarUrl!),
+                        : _followAvatarImage(follow.avatarUrl!),
                     child: Text(follow.username.characters.first.toUpperCase()),
                   ),
                   title: Text(
@@ -2126,7 +2421,7 @@ class _BoothFollowsPageState extends State<_BoothFollowsPage> {
                     radius: 24,
                     foregroundImage: follow.avatarUrl == null
                         ? null
-                        : NetworkImage(follow.avatarUrl!),
+                        : _followAvatarImage(follow.avatarUrl!),
                     child: Text(follow.shop.characters.first.toUpperCase()),
                   ),
                   title: Text(
@@ -2256,7 +2551,7 @@ class _SoFurryFollowsPageState extends State<_SoFurryFollowsPage> {
                     radius: 24,
                     foregroundImage: follow.avatarUrl == null
                         ? null
-                        : NetworkImage(follow.avatarUrl!),
+                        : _followAvatarImage(follow.avatarUrl!),
                     child: Text(
                       follow.displayName.characters.first.toUpperCase(),
                     ),
@@ -2400,7 +2695,7 @@ class _WildDreamFollowsPageState extends State<_WildDreamFollowsPage> {
                     radius: 24,
                     foregroundImage: follow.avatarUrl == null
                         ? null
-                        : NetworkImage(follow.avatarUrl!),
+                        : _followAvatarImage(follow.avatarUrl!),
                     child: Text(
                       follow.displayName.characters.first.toUpperCase(),
                     ),
@@ -2545,7 +2840,7 @@ class _ItakuFollowsPageState extends State<_ItakuFollowsPage> {
                                 radius: 24,
                                 foregroundImage: follow.avatarUrl == null
                                     ? null
-                                    : NetworkImage(follow.avatarUrl!),
+                                    : _followAvatarImage(follow.avatarUrl!),
                                 child: Text(
                                   follow.username.characters.first
                                       .toUpperCase(),
@@ -2602,6 +2897,13 @@ class _PixivFollowsPageState extends State<_PixivFollowsPage> {
   bool _started = false;
   String? _error;
   final Set<int> _removing = {};
+  // §348 My Follows / Suggested Artists (discovery/users).
+  bool _showSuggested = false;
+  List<PixivFollow>? _suggested;
+  bool _loadingSuggested = false;
+  String? _suggestedError;
+  final Set<int> _followingSuggested = {};
+  final Set<int> _followedSuggested = {};
 
   @override
   void didChangeDependencies() {
@@ -2609,6 +2911,61 @@ class _PixivFollowsPageState extends State<_PixivFollowsPage> {
     if (!_started) {
       _started = true;
       _loadMore();
+    }
+  }
+
+  Future<void> _loadSuggested() async {
+    if (_loadingSuggested || _suggested != null) return;
+    setState(() {
+      _loadingSuggested = true;
+      _suggestedError = null;
+    });
+    try {
+      final users = await context.read<Client>().users.pixivSuggestedArtists();
+      if (!mounted) return;
+      setState(() {
+        _suggested = users;
+        _followedSuggested.addAll(
+          users.where((u) => u.isFollowed).map((u) => u.userId),
+        );
+        _loadingSuggested = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadingSuggested = false;
+        _suggestedError = '$error';
+      });
+    }
+  }
+
+  Future<void> _followSuggested(PixivFollow user) async {
+    setState(() => _followingSuggested.add(user.userId));
+    try {
+      await context.read<Client>().users.setArtistFollow(
+        User(
+          id: user.userId,
+          name: user.userName,
+          avatarId: null,
+          about: null,
+          stats: null,
+        ),
+        follow: true,
+      );
+      if (!mounted) return;
+      setState(() {
+        _followingSuggested.remove(user.userId);
+        _followedSuggested.add(user.userId);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Following ${user.userName} on Pixiv')),
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _followingSuggested.remove(user.userId));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$error')));
     }
   }
 
@@ -2673,86 +3030,177 @@ class _PixivFollowsPageState extends State<_PixivFollowsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Follows')),
       drawer: const RouterDrawer(),
-      body: _users.isEmpty && _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _users.isEmpty && _error != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(_error!, textAlign: TextAlign.center),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: _loadMore,
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          : _users.isEmpty
-          ? const Center(child: Text('No followed artists yet'))
-          : ListView.builder(
-              itemCount: _users.length + 1,
-              itemBuilder: (context, index) {
-                if (index == _users.length) {
-                  if (_users.length >= _total) {
-                    return Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(
-                        '${_users.length} of $_total followed artists',
-                        textAlign: TextAlign.center,
-                      ),
-                    );
-                  }
-                  return Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: FilledButton(
-                      onPressed: _loading ? null : _loadMore,
-                      child: Text(
-                        _loading
-                            ? 'Loading…'
-                            : 'Load more (${_users.length} of $_total)',
-                      ),
-                    ),
-                  );
-                }
-                final PixivFollow user = _users[index];
-                return ListTile(
-                  leading: CircleAvatar(
-                    radius: 24,
-                    foregroundImage: user.avatarUrl == null
-                        ? null
-                        : NetworkImage(user.avatarUrl!),
-                    child: Text(user.userName.characters.first.toUpperCase()),
-                  ),
-                  title: Text(
-                    user.userName,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  subtitle: user.pixivId == null
-                      ? null
-                      : Text('@${user.pixivId}'),
-                  trailing: _removing.contains(user.userId)
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : TextButton(
-                          onPressed: () => _remove(user),
-                          child: const Text('Remove'),
-                        ),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (context) => UserLoadingPage(user.userId),
-                    ),
-                  ),
-                );
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: false, label: Text('My Follows')),
+                ButtonSegment(value: true, label: Text('Suggested Artists')),
+              ],
+              selected: {_showSuggested},
+              onSelectionChanged: (selection) {
+                setState(() => _showSuggested = selection.first);
+                if (_showSuggested) _loadSuggested();
               },
             ),
+          ),
+          Expanded(
+            child: _showSuggested
+                ? _suggestedBody()
+                : _users.isEmpty && _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _users.isEmpty && _error != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_error!, textAlign: TextAlign.center),
+                          const SizedBox(height: 12),
+                          FilledButton(
+                            onPressed: _loadMore,
+                            child: const Text('Retry'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : _users.isEmpty
+                ? const Center(child: Text('No followed artists yet'))
+                : ListView.builder(
+                    itemCount: _users.length + 1,
+                    itemBuilder: (context, index) {
+                      if (index == _users.length) {
+                        if (_users.length >= _total) {
+                          return Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Text(
+                              '${_users.length} of $_total followed artists',
+                              textAlign: TextAlign.center,
+                            ),
+                          );
+                        }
+                        return Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: FilledButton(
+                            onPressed: _loading ? null : _loadMore,
+                            child: Text(
+                              _loading
+                                  ? 'Loading…'
+                                  : 'Load more (${_users.length} of $_total)',
+                            ),
+                          ),
+                        );
+                      }
+                      final PixivFollow user = _users[index];
+                      return ListTile(
+                        leading: CircleAvatar(
+                          radius: 24,
+                          foregroundImage: user.avatarUrl == null
+                              ? null
+                              : _followAvatarImage(user.avatarUrl!),
+                          child: Text(
+                            user.userName.characters.first.toUpperCase(),
+                          ),
+                        ),
+                        title: Text(
+                          user.userName,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        subtitle: user.pixivId == null
+                            ? null
+                            : Text('@${user.pixivId}'),
+                        trailing: _removing.contains(user.userId)
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : TextButton(
+                                onPressed: () => _remove(user),
+                                child: const Text('Remove'),
+                              ),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (context) => UserLoadingPage(user.userId),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _suggestedBody() {
+    if (_loadingSuggested) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_suggestedError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_suggestedError!, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () {
+                  setState(() => _suggested = null);
+                  _loadSuggested();
+                },
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final List<PixivFollow> users = _suggested ?? const [];
+    if (users.isEmpty) {
+      return const Center(child: Text('No suggested artists yet'));
+    }
+    return ListView.builder(
+      itemCount: users.length,
+      itemBuilder: (context, index) {
+        final PixivFollow user = users[index];
+        final bool followed = _followedSuggested.contains(user.userId);
+        return ListTile(
+          leading: CircleAvatar(
+            radius: 24,
+            foregroundImage: _followAvatarImage(user.avatarUrl),
+            child: Text(user.userName.characters.first.toUpperCase()),
+          ),
+          title: Text(
+            user.userName,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          subtitle: user.pixivId == null ? null : Text('@${user.pixivId}'),
+          trailing: _followingSuggested.contains(user.userId)
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : FilledButton.tonal(
+                  onPressed: followed ? null : () => _followSuggested(user),
+                  child: Text(followed ? 'Following' : 'Follow'),
+                ),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => UserLoadingPage(user.userId),
+            ),
+          ),
+        );
+      },
     );
   }
 }
