@@ -1267,6 +1267,7 @@ class _PoolTimelineTile extends StatelessWidget {
                       : Image.network(
                           cover,
                           fit: BoxFit.cover,
+                          headers: mediaHttpHeaders(cover),
                           errorBuilder: (_, _, _) => const Center(
                             child: Icon(Icons.broken_image, size: 48),
                           ),
@@ -1355,6 +1356,7 @@ class _ComicGroupGridTile extends StatelessWidget {
                         cover,
                         fit: BoxFit.cover,
                         width: double.infinity,
+                        headers: mediaHttpHeaders(cover),
                         errorBuilder: (_, _, _) =>
                             const Center(child: Icon(Icons.broken_image)),
                       ),
@@ -2471,6 +2473,9 @@ class _NewComicsPageState extends State<NewComicsPage> {
                                                     r.cover!,
                                                     fit: BoxFit.cover,
                                                     width: double.infinity,
+                                                    headers: mediaHttpHeaders(
+                                                      r.cover!,
+                                                    ),
                                                     errorBuilder: (_, _, _) =>
                                                         const Center(
                                                           child: Icon(
@@ -2548,6 +2553,15 @@ class _NewComicsPageState extends State<NewComicsPage> {
                                                   item.post.preview!,
                                                   fit: BoxFit.cover,
                                                   width: double.infinity,
+                                                  headers: mediaHttpHeaders(
+                                                    item.post.preview!,
+                                                  ),
+                                                  errorBuilder: (_, _, _) =>
+                                                      const Center(
+                                                        child: Icon(
+                                                          Icons.broken_image,
+                                                        ),
+                                                      ),
                                                 ),
                                         ),
                                       ),

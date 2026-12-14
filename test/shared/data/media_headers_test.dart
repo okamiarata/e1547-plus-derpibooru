@@ -63,6 +63,21 @@ void main() {
       }
     });
 
+    test('§344 Pixiv collection embed cover gets Pixiv referer', () {
+      expect(
+        mediaHttpHeaders(
+          'https://embed.pixiv.net/next/collection/123/abc/6/288x288/thumbnail',
+        ),
+        {'Referer': 'https://www.pixiv.net/'},
+      );
+      expect(
+        mediaHttpHeaders(
+          'https://i.pximg.net/c/250x250_80_a2/img-master/img/x_p0.jpg',
+        ),
+        {'Referer': 'https://www.pixiv.net/'},
+      );
+    });
+
     test('other hosts get no invented headers', () {
       expect(mediaHttpHeaders('https://example.com/a.jpg'), isNull);
       expect(mediaHttpHeaders('https://www.furaffinity.net/view/123/'), isNull);

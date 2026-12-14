@@ -1078,6 +1078,7 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
                             post.preview!,
                             fit: BoxFit.cover,
                             width: double.infinity,
+                            headers: mediaHttpHeaders(post.preview!),
                             errorBuilder: (context, error, stack) =>
                                 const Center(child: Icon(Icons.auto_stories)),
                           ),

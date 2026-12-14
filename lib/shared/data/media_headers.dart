@@ -88,7 +88,13 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
   if (host == 'static.wikia.nocookie.net' ||
       host.endsWith('.wikia.nocookie.net')) {
     fallback = 'https://www.fandom.com/';
-  } else if (host == 'i.pximg.net' || host.endsWith('.pximg.net')) {
+  } else if (host == 'i.pximg.net' ||
+      host.endsWith('.pximg.net') ||
+      host == 'embed.pixiv.net') {
+    // §344 Pixiv collection covers live on
+    // embed.pixiv.net/next/collection/.../thumbnail and,
+    // like pximg, answer bare app requests with a broken
+    // image; the Pixiv Referer is the served contract.
     fallback = 'https://www.pixiv.net/';
   } else if (host == 't.furaffinity.net' ||
       host == 'd.furaffinity.net' ||
