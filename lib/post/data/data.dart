@@ -22,6 +22,7 @@ export 'komga.dart';
 export 'rule34.dart';
 export 'weasyl.dart';
 export 'json.dart';
+export 'local_bookmarks.dart';
 export 'nsfw_policy.dart';
 export 'params.dart';
 export 'philomena.dart';

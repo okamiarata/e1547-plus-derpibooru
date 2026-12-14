@@ -1,0 +1,117 @@
+import 'package:e1547/shared/data/bluesky.dart';
+import 'package:e1547/shared/data/booth.dart';
+import 'package:e1547/shared/data/deviantart.dart';
+import 'package:e1547/shared/data/furaffinity.dart';
+import 'package:e1547/shared/data/inkbunny.dart';
+import 'package:e1547/shared/data/itaku.dart';
+import 'package:e1547/shared/data/pixiv.dart';
+import 'package:e1547/shared/data/sofurry.dart';
+import 'package:e1547/shared/data/weasyl.dart';
+import 'package:e1547/shared/data/wilddream.dart';
+
+/// §324: which Gallery sources get a Followed section.
+/// Only sources whose original site has artist/creator
+/// profiles with a real follow/watch. Tag-board sources
+/// (e621/e926, Derpibooru/Philomena, Danbooru/blep, Rule34)
+/// treat artists as tags, not profiles, so they never get
+/// Followed — their local equivalent is Subscribe. E-Hentai/
+/// ExHentai watched tags are likewise not artist follows.
+enum FollowedSectionKind {
+  /// Verified listing of followed artists' newest works.
+  listing,
+
+  /// Follow exists on the source, but listing/following from
+  /// the app still needs a sanitized HAR. Section is present
+  /// with an honest pending state, never fake data.
+  pendingHar,
+
+  /// No artist follow on the original source.
+  none,
+}
+
+class FollowedSection {
+  const FollowedSection(this.kind, {this.sourceName = '', this.tags});
+
+  final FollowedSectionKind kind;
+  final String sourceName;
+
+  /// Search tags that load the listing, when verified.
+  final String? tags;
+
+  bool get visible => kind != FollowedSectionKind.none;
+}
+
+FollowedSection followedSectionForHost(String host) {
+  if (isPixivHost(host)) {
+    return const FollowedSection(
+      FollowedSectionKind.listing,
+      sourceName: 'Pixiv',
+      tags: 'pixiv:newest-followed',
+    );
+  }
+  if (isDeviantArtHost(host)) {
+    return const FollowedSection(
+      FollowedSectionKind.listing,
+      sourceName: 'DeviantArt',
+      tags: 'deviantart:watch-all',
+    );
+  }
+  if (isBlueskyHost(host)) {
+    // Signed-in home timeline; guest sees the honest sign-in
+    // state in the builder.
+    return const FollowedSection(
+      FollowedSectionKind.listing,
+      sourceName: 'Bluesky',
+      tags: '',
+    );
+  }
+  if (isFurAffinityHost(host)) {
+    return const FollowedSection(
+      FollowedSectionKind.listing,
+      sourceName: 'FurAffinity',
+    );
+  }
+  if (isBoothHost(host)) {
+    return const FollowedSection(
+      FollowedSectionKind.listing,
+      sourceName: 'BOOTH',
+      tags: 'following:me',
+    );
+  }
+  // Follow/watch exists on the original site; app listing
+  // still needs a sanitized HAR per source.
+  if (isSoFurryHost(host)) {
+    return const FollowedSection(
+      FollowedSectionKind.pendingHar,
+      sourceName: 'SoFurry',
+    );
+  }
+  if (isWildDreamHost(host)) {
+    return const FollowedSection(
+      FollowedSectionKind.pendingHar,
+      sourceName: 'WildDream',
+    );
+  }
+  if (isWeasylHost(host)) {
+    return const FollowedSection(
+      FollowedSectionKind.pendingHar,
+      sourceName: 'Weasyl',
+    );
+  }
+  if (isInkbunnyHost(host)) {
+    return const FollowedSection(
+      FollowedSectionKind.pendingHar,
+      sourceName: 'Inkbunny',
+    );
+  }
+  if (isItakuHost(host)) {
+    return const FollowedSection(
+      FollowedSectionKind.pendingHar,
+      sourceName: 'Itaku',
+    );
+  }
+  // FANBOX follows live in its Feeds section (Follows/New),
+  // Tailspace/Custom Hosts have no verified artist follow,
+  // and tag boards have no artist profiles to follow.
+  return const FollowedSection(FollowedSectionKind.none);
+}

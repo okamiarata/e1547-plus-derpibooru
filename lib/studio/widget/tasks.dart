@@ -223,32 +223,42 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
     }
   }
 
-  /// §305: import conventions from furryguides.com —
-  /// pick from the upcoming calendar (search + multi
-  /// select); dedupe by external uid on re-import.
-  Future<void> _importFurryGuides() async {
-    final List<FurryGuidesEvent> events;
+  /// §305/§306: import events from a public furry
+  /// calendar (FurryGuides, FurryCons, FurMeetsLA,
+  /// WikiFur upcoming events, mlpcon.info,
+  /// ponycon.info) — pick
+  /// from the upcoming
+  /// list (search + multi select); dedupe by external
+  /// uid on re-import.
+  Future<void> _importExternalEvents(
+    String sourceLabel,
+    String noun,
+    Future<List<ImportableEvent>> Function() fetch,
+  ) async {
+    final List<ImportableEvent> events;
     try {
-      events = (await fetchFurryGuidesEvents())
-          .where((event) => event.isUpcoming)
-          .toList();
+      events = (await fetch()).where((event) => event.isUpcoming).toList();
     } on Object catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('FurryGuides: $e')));
+        ).showSnackBar(SnackBar(content: Text('$sourceLabel: $e')));
       }
       return;
     }
     if (!mounted) return;
-    final List<FurryGuidesEvent>? picked =
-        await showDialog<List<FurryGuidesEvent>>(
+    final List<ImportableEvent>? picked =
+        await showDialog<List<ImportableEvent>>(
           context: context,
-          builder: (context) => _FurryGuidesImportDialog(events: events),
+          builder: (context) => _ExternalEventsImportDialog(
+            sourceLabel: sourceLabel,
+            noun: noun,
+            events: events,
+          ),
         );
     if (picked == null || picked.isEmpty || !mounted) return;
     final int added = await _repository.importCalendarTasks([
-      for (final FurryGuidesEvent event in picked) event.toStudioTask(),
+      for (final ImportableEvent event in picked) event.toStudioTask(),
     ]);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -256,7 +266,7 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
         content: Text(
           added == 0
               ? 'Nothing new to import (already imported).'
-              : 'Imported $added convention(s) from FurryGuides.',
+              : 'Imported $added $noun(s) from $sourceLabel.',
         ),
       ),
     );
@@ -287,7 +297,41 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                   case 'import-ics':
                     await _importIcs();
                   case 'import-furryguides':
-                    await _importFurryGuides();
+                    await _importExternalEvents(
+                      'FurryGuides',
+                      'convention',
+                      fetchFurryGuidesEvents,
+                    );
+                  case 'import-furrycons':
+                    await _importExternalEvents(
+                      'FurryCons',
+                      'convention',
+                      fetchFurryConsEvents,
+                    );
+                  case 'import-furmeetsla':
+                    await _importExternalEvents(
+                      'FurMeetsLA',
+                      'event',
+                      fetchFurMeetsLaEvents,
+                    );
+                  case 'import-wikifur':
+                    await _importExternalEvents(
+                      'WikiFur',
+                      'event',
+                      fetchWikiFurUpcomingEvents,
+                    );
+                  case 'import-mlpcon':
+                    await _importExternalEvents(
+                      'mlpcon.info',
+                      'convention',
+                      fetchMlpConEvents,
+                    );
+                  case 'import-ponycon':
+                    await _importExternalEvents(
+                      'ponycon.info',
+                      'convention',
+                      fetchPonyConEvents,
+                    );
                   case 'export-ics':
                     final List<StudioTask> tasks = await _repository.allTasks(
                       scope: widget.scope,
@@ -333,6 +377,46 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                     child: ListTile(
                       leading: Icon(Icons.event),
                       title: Text('Import from FurryGuides'),
+                    ),
+                  ),
+                if (!widget.isMissions)
+                  const PopupMenuItem(
+                    value: 'import-furrycons',
+                    child: ListTile(
+                      leading: Icon(Icons.event),
+                      title: Text('Import from FurryCons'),
+                    ),
+                  ),
+                if (!widget.isMissions)
+                  const PopupMenuItem(
+                    value: 'import-furmeetsla',
+                    child: ListTile(
+                      leading: Icon(Icons.event),
+                      title: Text('Import from FurMeetsLA'),
+                    ),
+                  ),
+                if (!widget.isMissions)
+                  const PopupMenuItem(
+                    value: 'import-wikifur',
+                    child: ListTile(
+                      leading: Icon(Icons.event),
+                      title: Text('Import from WikiFur'),
+                    ),
+                  ),
+                if (!widget.isMissions)
+                  const PopupMenuItem(
+                    value: 'import-mlpcon',
+                    child: ListTile(
+                      leading: Icon(Icons.event),
+                      title: Text('Import from mlpcon.info'),
+                    ),
+                  ),
+                if (!widget.isMissions)
+                  const PopupMenuItem(
+                    value: 'import-ponycon',
+                    child: ListTile(
+                      leading: Icon(Icons.event),
+                      title: Text('Import from ponycon.info'),
                     ),
                   ),
                 const PopupMenuItem(
@@ -2246,27 +2330,34 @@ class _AttendeePickerDialogState extends State<_AttendeePickerDialog> {
   }
 }
 
-/// §305: pick upcoming FurryGuides conventions to import
+/// §305/§306: pick upcoming calendar events to import
 /// into Tasks / Events (search by name/place, multi
 /// select). Source attribution stays visible; nothing
 /// imports until Import is tapped.
-class _FurryGuidesImportDialog extends StatefulWidget {
-  const _FurryGuidesImportDialog({required this.events});
-  final List<FurryGuidesEvent> events;
+class _ExternalEventsImportDialog extends StatefulWidget {
+  const _ExternalEventsImportDialog({
+    required this.sourceLabel,
+    required this.noun,
+    required this.events,
+  });
+  final String sourceLabel;
+  final String noun;
+  final List<ImportableEvent> events;
   @override
-  State<_FurryGuidesImportDialog> createState() =>
-      _FurryGuidesImportDialogState();
+  State<_ExternalEventsImportDialog> createState() =>
+      _ExternalEventsImportDialogState();
 }
 
-class _FurryGuidesImportDialogState extends State<_FurryGuidesImportDialog> {
+class _ExternalEventsImportDialogState
+    extends State<_ExternalEventsImportDialog> {
   String _query = '';
   final Set<String> _selected = {};
 
   @override
   Widget build(BuildContext context) {
     final String query = _query.trim().toLowerCase();
-    final List<FurryGuidesEvent> shown = [
-      for (final FurryGuidesEvent event in widget.events)
+    final List<ImportableEvent> shown = [
+      for (final ImportableEvent event in widget.events)
         if (query.isEmpty ||
             '${event.name} ${event.location}'.toLowerCase().contains(query))
           event,
@@ -2275,15 +2366,15 @@ class _FurryGuidesImportDialogState extends State<_FurryGuidesImportDialog> {
         '${d.year}-${d.month.toString().padLeft(2, '0')}-'
         '${d.day.toString().padLeft(2, '0')}';
     return AlertDialog(
-      title: const Text('Import from FurryGuides'),
+      title: Text('Import from ${widget.sourceLabel}'),
       content: SizedBox(
         width: 520,
         height: 520,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'Upcoming conventions from furryguides.com. '
+            Text(
+              'Upcoming ${widget.noun}s from ${widget.sourceLabel}. '
               'Pick the ones to add to Tasks / Events.',
             ),
             const SizedBox(height: 8),
@@ -2297,11 +2388,11 @@ class _FurryGuidesImportDialogState extends State<_FurryGuidesImportDialog> {
             const SizedBox(height: 8),
             Expanded(
               child: shown.isEmpty
-                  ? const Center(child: Text('No conventions match.'))
+                  ? Center(child: Text('No ${widget.noun}s match.'))
                   : ListView.builder(
                       itemCount: shown.length,
                       itemBuilder: (context, index) {
-                        final FurryGuidesEvent event = shown[index];
+                        final ImportableEvent event = shown[index];
                         return CheckboxListTile(
                           value: _selected.contains(event.externalUid),
                           onChanged: (checked) => setState(() {
@@ -2333,7 +2424,7 @@ class _FurryGuidesImportDialogState extends State<_FurryGuidesImportDialog> {
           onPressed: _selected.isEmpty
               ? null
               : () => Navigator.of(context).pop([
-                  for (final FurryGuidesEvent event in widget.events)
+                  for (final ImportableEvent event in widget.events)
                     if (_selected.contains(event.externalUid)) event,
                 ]),
           child: Text('Import ${_selected.length}'),

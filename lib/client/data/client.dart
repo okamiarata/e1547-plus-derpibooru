@@ -86,6 +86,7 @@ class Client with Disposable {
     dio: dio,
     identity: identity,
     blueskySession: blueskySession,
+    deviantArtSession: deviantArtSession,
   );
 
   late final PostClient posts = PostClient(

@@ -1,6 +1,7 @@
 import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
 import 'package:flutter/material.dart';
 import 'package:like_button/like_button.dart';
 
@@ -18,6 +19,40 @@ class PostSelectionAppBar extends StatelessWidget with AppBarBuilderWidget {
           ? Text('post #${data.selections.first.id}')
           : Text('${data.selections.length} posts'),
       actionBuilder: (context, data) => [
+        ValueListenableBuilder<int>(
+          valueListenable: LocalPostBookmarks.instance.version,
+          builder: (context, _, _) {
+            final String host = context.read<Client>().identity.host;
+            final bool allBookmarked =
+                data.selections.isNotEmpty &&
+                data.selections.every(
+                  (post) => LocalPostBookmarks.instance.isBookmarked(
+                    host: host,
+                    postId: post.id,
+                  ),
+                );
+            return IconButton(
+              icon: Icon(
+                allBookmarked ? Icons.bookmark : Icons.bookmark_border,
+              ),
+              tooltip: allBookmarked
+                  ? 'Remove local bookmarks'
+                  : 'Bookmark locally',
+              onPressed: () async {
+                await LocalPostBookmarks.instance.setBookmarked([
+                  for (final Post post in data.selections)
+                    LocalPostBookmark(
+                      host: LocalPostBookmarks.normalizeHost(host),
+                      url: postPageUrl(post: post, host: host),
+                      bookmarkedAt: DateTime.now(),
+                      post: post,
+                    ),
+                ], bookmarked: !allBookmarked);
+                data.onChanged({});
+              },
+            );
+          },
+        ),
         IconButton(
           icon: const Icon(Icons.file_download),
           onPressed: () {

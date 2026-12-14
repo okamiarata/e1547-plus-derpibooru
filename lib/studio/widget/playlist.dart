@@ -1,9 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:e1547/app/app.dart';
 import 'package:dio/dio.dart';
+import 'package:e1547/app/app.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -12,6 +13,38 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+
+/// §319: extracts the embedded album art of the audio file
+/// at [filePath] into the app's cover cache and returns its
+/// path, or null when the file carries none. Shared by
+/// import and the Playlist backfill; the saved coverPath
+/// then shows in Playlist, Currently Playing and Downloads
+/// Music/Video like a manual cover. Never throws.
+Future<String?> saveEmbeddedAudioCover(String filePath) async {
+  try {
+    final bytes = await extractEmbeddedAudioCover(filePath);
+    if (bytes == null || bytes.isEmpty) return null;
+    final Directory dir = Directory(
+      p.join(
+        (await getApplicationSupportDirectory()).path,
+        'studio_playlist_covers',
+      ),
+    );
+    if (!dir.existsSync()) await dir.create(recursive: true);
+    final File source = File(filePath);
+    final int stamp = source.existsSync()
+        ? source.lengthSync() ^ source.lastModifiedSync().millisecondsSinceEpoch
+        : bytes.length;
+    final String name =
+        'embedded_${p.basenameWithoutExtension(filePath)}_$stamp'
+        '.${embeddedCoverExtension(bytes)}';
+    final File cover = File(p.join(dir.path, name));
+    if (!cover.existsSync()) await cover.writeAsBytes(bytes);
+    return cover.path;
+  } on Object {
+    return null;
+  }
+}
 
 /// Playlist (§189): general section in every mode. Folders
 /// are playlists; songs/videos arrive from Gallery posts
@@ -211,6 +244,53 @@ class PlaylistPlaybackBar extends StatelessWidget {
   }
 }
 
+/// §320 add selector: File / URL / Post, one + in the
+/// Playlist app bar (root and inside folders).
+class PlaylistAddMenuSheet extends StatelessWidget {
+  const PlaylistAddMenuSheet({
+    super.key,
+    required this.onFile,
+    required this.onUrl,
+    required this.onPost,
+  });
+
+  final VoidCallback onFile;
+  final VoidCallback onUrl;
+  final VoidCallback onPost;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.audio_file_outlined),
+            title: const Text('File'),
+            subtitle: const Text(
+              'Audio or video file from this device, '
+              'with its embedded cover',
+            ),
+            onTap: onFile,
+          ),
+          ListTile(
+            leading: const Icon(Icons.link),
+            title: const Text('URL'),
+            subtitle: const Text('Direct audio/video link, YouTube or Vimeo'),
+            onTap: onUrl,
+          ),
+          ListTile(
+            leading: const Icon(Icons.queue_music),
+            title: const Text('Post'),
+            subtitle: const Text('Audio/video post from a Gallery source'),
+            onTap: onPost,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class PlaylistPage extends StatefulWidget {
   const PlaylistPage({super.key, this.folderId, this.title = 'Playlist'});
 
@@ -242,6 +322,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
   bool _ascending = true;
   bool _favoritesOnly = false;
 
+  // §311: Audio/Video are buttons like Character/Timeline
+  // (§280), not two side-by-side columns. Local state only,
+  // matching those patterns; Audio is the opening section.
+  PlaylistMediaKind _mediaKind = PlaylistMediaKind.audio;
+
   Future<
     (
       List<PlaylistFolder>,
@@ -250,12 +335,67 @@ class _PlaylistPageState extends State<PlaylistPage> {
       List<PlaylistItem>,
     )
   >
-  _load() async => (
-    await _repository.folders(parentId: widget.folderId),
-    await _repository.items(folderId: widget.folderId),
-    await _repository.allFolders(),
-    await _repository.allItems(),
-  );
+  _load() async {
+    final result = (
+      await _repository.folders(parentId: widget.folderId),
+      await _repository.items(folderId: widget.folderId),
+      await _repository.allFolders(),
+      await _repository.allItems(),
+    );
+    // §319: backfill embedded covers for audio files
+    // imported before extraction existed (generic note
+    // icon, no manual cover). Fire-and-forget, bounded,
+    // never blocks the list.
+    unawaited(_backfillEmbeddedCovers(result.$4));
+    return result;
+  }
+
+  bool _backfillingCovers = false;
+  final Set<int> _coverBackfillTried = {};
+
+  Future<void> _backfillEmbeddedCovers(List<PlaylistItem> items) async {
+    if (_backfillingCovers) return;
+    final List<PlaylistItem> pending = [
+      for (final PlaylistItem item in items)
+        if (item.id != null &&
+            item.mediaKind == PlaylistMediaKind.audio &&
+            item.sourceKind == PlaylistSourceKind.file &&
+            item.filePath.isNotEmpty &&
+            item.coverPath.isEmpty &&
+            item.thumbnailUrl.isEmpty &&
+            !_coverBackfillTried.contains(item.id))
+          item,
+    ].take(20).toList();
+    if (pending.isEmpty) return;
+    _backfillingCovers = true;
+    try {
+      bool changed = false;
+      for (final PlaylistItem item in pending) {
+        _coverBackfillTried.add(item.id!);
+        final String? cover = await saveEmbeddedAudioCover(item.filePath);
+        if (cover == null) continue;
+        // Manual cover wins: re-check the stored item is
+        // still coverless before writing.
+        final List<PlaylistItem> fresh = await _repository.allItems();
+        final PlaylistItem? current = fresh
+            .where((i) => i.id == item.id)
+            .firstOrNull;
+        if (current == null ||
+            current.coverPath.isNotEmpty ||
+            current.thumbnailUrl.isNotEmpty) {
+          continue;
+        }
+        await _repository.updateItem(current.copyWith(coverPath: cover));
+        changed = true;
+      }
+      if (changed && mounted) _refresh();
+    } on Object {
+      // Honest quiet failure: generic icon stays, import
+      // and playback are unaffected.
+    } finally {
+      _backfillingCovers = false;
+    }
+  }
 
   @override
   void initState() {
@@ -309,7 +449,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
   }
 
   Future<void> _createFolder() async {
-    // §252: folders belong to the Audio or Video column.
+    // §252/§311: folders belong to the Audio or Video section.
     final String? kind = await showModalBottomSheet<String>(
       context: context,
       builder: (context) => SafeArea(
@@ -334,6 +474,13 @@ class _PlaylistPageState extends State<PlaylistPage> {
     final String? name = await _askText('New playlist folder', 'Folder name');
     if (name == null || name.isEmpty || !mounted) return;
     await _repository.createFolder(name, parentId: widget.folderId, kind: kind);
+    if (mounted && widget.folderId == null) {
+      setState(
+        () => _mediaKind = kind == 'video'
+            ? PlaylistMediaKind.video
+            : PlaylistMediaKind.audio,
+      );
+    }
   }
 
   Future<void> _addFiles() async {
@@ -367,6 +514,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (!dir.existsSync()) await dir.create(recursive: true);
     int added = 0;
     int skipped = 0;
+    final Set<PlaylistMediaKind> addedKinds = {};
     for (final PlatformFile file in result.files) {
       final PlaylistMediaKind? kind = playlistMediaKindFor(file.name);
       if (kind == null) {
@@ -388,6 +536,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
         skipped++;
         continue;
       }
+      // §319: embedded album art at import (isolate parse,
+      // quiet null on failure — the file still imports).
+      final String cover = kind == PlaylistMediaKind.audio
+          ? await saveEmbeddedAudioCover(stored) ?? ''
+          : '';
       await _repository.addItem(
         PlaylistItem(
           folderId: widget.folderId,
@@ -395,9 +548,14 @@ class _PlaylistPageState extends State<PlaylistPage> {
           mediaKind: kind,
           sourceKind: PlaylistSourceKind.file,
           filePath: stored,
+          coverPath: cover,
         ),
       );
       added++;
+      addedKinds.add(kind);
+    }
+    if (mounted && widget.folderId == null && addedKinds.length == 1) {
+      setState(() => _mediaKind = addedKinds.single);
     }
     if (mounted && (added > 0 || skipped > 0)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -411,6 +569,128 @@ class _PlaylistPageState extends State<PlaylistPage> {
           ),
         ),
       );
+    }
+  }
+
+  /// §320: one + for every way in — file, URL or Gallery
+  /// post — instead of separate file/link buttons.
+  Future<void> _showAddMenu() async {
+    final String? choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => PlaylistAddMenuSheet(
+        onFile: () => Navigator.of(sheetContext).pop('file'),
+        onUrl: () => Navigator.of(sheetContext).pop('url'),
+        onPost: () => Navigator.of(sheetContext).pop('post'),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'file':
+        await _addFiles();
+      case 'url':
+        await _addLink();
+      case 'post':
+        await _addPost();
+    }
+  }
+
+  /// §320 Post: paste a Gallery post link, resolve it
+  /// through the shared publication-link helper and file
+  /// it like the post detail's Add to Playlist (§189),
+  /// keeping source, metadata and cover. Only audio/video
+  /// posts enter Playlist.
+  Future<void> _addPost() async {
+    final TextEditingController urlController = TextEditingController();
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add post to Playlist'),
+        content: TextField(
+          controller: urlController,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(
+            labelText: 'Post URL (Gallery source)',
+            hintText: 'https://e621.net/posts/…',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    final String url = urlController.text.trim();
+    if (ok != true || url.isEmpty || !mounted) return;
+    void snack(String message) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+      }
+    }
+
+    final PublicationLinkResolution resolution;
+    try {
+      String? cookie;
+      try {
+        cookie = await furAffinitySessionCookie(context);
+      } on Object {
+        cookie = null;
+      }
+      resolution = await resolvePublicationLink(url, furAffinityCookie: cookie);
+    } on Object catch (e) {
+      snack('Could not load that post: $e');
+      return;
+    }
+    if (!mounted) return;
+    switch (resolution) {
+      case PublicationLinkUnsupported():
+        snack(
+          'That link is not a supported Gallery post. '
+          'Use URL for a direct audio/video link.',
+        );
+      case PublicationLinkFailed(:final message):
+        snack(message);
+      case PublicationLinkResolved(:final post, :final host):
+        if (post.type != PostType.audio && post.type != PostType.video) {
+          snack(
+            'That post is not audio or video, so it cannot '
+            'enter Playlist.',
+          );
+          return;
+        }
+        final String firstLine = post.description.split('\n').first.trim();
+        final PlaylistMediaKind kind = post.type == PostType.video
+            ? PlaylistMediaKind.video
+            : PlaylistMediaKind.audio;
+        await _repository.addItem(
+          PlaylistItem(
+            folderId: widget.folderId,
+            title: firstLine.isEmpty ? 'Post ${post.id} · $host' : firstLine,
+            mediaKind: kind,
+            sourceKind: PlaylistSourceKind.gallery,
+            artist: (post.tags['artist'] ?? const <String>[]).firstOrNull ?? '',
+            sourceHost: host,
+            sourcePostId: post.id,
+            url: url,
+            filePath: post.file ?? '',
+            thumbnailUrl: post.preview ?? post.sample ?? '',
+            nsfw: post.rating != Rating.s,
+          ),
+        );
+        if (mounted && widget.folderId == null) {
+          setState(() => _mediaKind = kind);
+        }
+        snack('Added to Playlist');
     }
   }
 
@@ -513,6 +793,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
         thumbnailUrl: thumbnail,
       ),
     );
+    if (mounted && widget.folderId == null) {
+      setState(() => _mediaKind = kind);
+    }
   }
 
   Future<({String title, String author, String thumbnail})?> _oEmbed(
@@ -866,14 +1149,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
               onPressed: _createFolder,
             ),
             IconButton(
-              icon: const Icon(Icons.audio_file_outlined),
-              tooltip: 'Add audio/video file',
-              onPressed: _addFiles,
-            ),
-            IconButton(
-              icon: const Icon(Icons.add_link),
-              tooltip: 'Import from link',
-              onPressed: _addLink,
+              icon: const Icon(Icons.add),
+              tooltip: 'Add to Playlist',
+              onPressed: _showAddMenu,
             ),
           ],
         ),
@@ -899,29 +1177,42 @@ class _PlaylistPageState extends State<PlaylistPage> {
                   onChanged: (value) => setState(() => _query = value),
                 ),
                 const SizedBox(height: 8),
-                Row(
+                // §311: wrap instead of overflowing on narrow
+                // phones; sort and Favorites stay reachable.
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
                   children: [
-                    ChoiceChip(
-                      label: const Text('Date'),
-                      selected: _sort == PlaylistSort.date,
-                      onSelected: (_) =>
-                          setState(() => _sort = PlaylistSort.date),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Date'),
+                          selected: _sort == PlaylistSort.date,
+                          onSelected: (_) =>
+                              setState(() => _sort = PlaylistSort.date),
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: const Text('Name'),
+                          selected: _sort == PlaylistSort.name,
+                          onSelected: (_) =>
+                              setState(() => _sort = PlaylistSort.name),
+                        ),
+                        IconButton(
+                          icon: Icon(
+                            _ascending
+                                ? Icons.arrow_upward
+                                : Icons.arrow_downward,
+                          ),
+                          tooltip: _ascending ? 'Ascending' : 'Descending',
+                          onPressed: () =>
+                              setState(() => _ascending = !_ascending),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: const Text('Name'),
-                      selected: _sort == PlaylistSort.name,
-                      onSelected: (_) =>
-                          setState(() => _sort = PlaylistSort.name),
-                    ),
-                    IconButton(
-                      icon: Icon(
-                        _ascending ? Icons.arrow_upward : Icons.arrow_downward,
-                      ),
-                      tooltip: _ascending ? 'Ascending' : 'Descending',
-                      onPressed: () => setState(() => _ascending = !_ascending),
-                    ),
-                    const Spacer(),
                     FilterChip(
                       avatar: const Icon(Icons.favorite, size: 18),
                       label: const Text('Favorites'),
@@ -994,7 +1285,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
                       _sort,
                       ascending: _ascending,
                     );
-                    if (folders.isEmpty && items.isEmpty) {
+                    if (widget.folderId != null &&
+                        folders.isEmpty &&
+                        items.isEmpty) {
                       return const Center(
                         child: Padding(
                           padding: EdgeInsets.all(24),
@@ -1075,63 +1368,91 @@ class _PlaylistPageState extends State<PlaylistPage> {
                           ? folderTile(gridFolders[index])
                           : itemTile(gridItems[index - gridFolders.length]),
                     );
-                    // §252: root Playlist is two columns, Audio
-                    // and Video, each with its own folders.
-                    // Inside a folder, and while searching, one
-                    // grid as before.
-                    if (widget.folderId == null && !searching) {
-                      Widget column(
-                        String title,
-                        IconData icon,
-                        bool Function(PlaylistFolder) folderIn,
-                        bool Function(PlaylistItem) itemIn,
-                      ) => Expanded(
-                        child: Column(
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    icon,
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.primary,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    title,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleMedium,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Expanded(
-                              child: grid(
-                                folders.where(folderIn).toList(),
-                                items.where(itemIn).toList(),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                      return Row(
+                    // §311: root Playlist uses Audio/Video
+                    // buttons like Character and Timeline §280:
+                    // only the chosen section shows, full width,
+                    // never both side by side. Search, sort and
+                    // Favorites above keep applying, and the
+                    // counts follow those filters. Legacy mixed
+                    // folders belong to both sections (§252).
+                    // Inside a folder, one grid as before.
+                    if (widget.folderId == null) {
+                      final List<PlaylistFolder> audioFolders = folders
+                          .where((folder) => folder.isAudio)
+                          .toList();
+                      final List<PlaylistItem> audioItems = items
+                          .where((item) => !item.isVideo)
+                          .toList();
+                      final List<PlaylistFolder> videoFolders = folders
+                          .where((folder) => folder.isVideo)
+                          .toList();
+                      final List<PlaylistItem> videoItems = items
+                          .where((item) => item.isVideo)
+                          .toList();
+                      final bool audioSelected =
+                          _mediaKind == PlaylistMediaKind.audio;
+                      final List<PlaylistFolder> selectedFolders = audioSelected
+                          ? audioFolders
+                          : videoFolders;
+                      final List<PlaylistItem> selectedItems = audioSelected
+                          ? audioItems
+                          : videoItems;
+                      final String selectedLabel = audioSelected
+                          ? 'Audio'
+                          : 'Video';
+                      return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          column(
-                            'Audio',
-                            Icons.music_note,
-                            (folder) => folder.isAudio,
-                            (item) => !item.isVideo,
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+                            child: SegmentedButton<PlaylistMediaKind>(
+                              segments: [
+                                ButtonSegment<PlaylistMediaKind>(
+                                  value: PlaylistMediaKind.audio,
+                                  icon: const Icon(Icons.music_note),
+                                  label: Text(
+                                    'Audio '
+                                    '${audioFolders.length + audioItems.length}',
+                                  ),
+                                ),
+                                ButtonSegment<PlaylistMediaKind>(
+                                  value: PlaylistMediaKind.video,
+                                  icon: const Icon(Icons.play_circle_outline),
+                                  label: Text(
+                                    'Video '
+                                    '${videoFolders.length + videoItems.length}',
+                                  ),
+                                ),
+                              ],
+                              selected: {_mediaKind},
+                              onSelectionChanged: (selection) =>
+                                  setState(() => _mediaKind = selection.single),
+                            ),
                           ),
-                          const VerticalDivider(width: 1),
-                          column(
-                            'Video',
-                            Icons.play_circle_outline,
-                            (folder) => folder.isVideo,
-                            (item) => item.isVideo,
+                          const Divider(height: 1),
+                          Expanded(
+                            child:
+                                selectedFolders.isEmpty && selectedItems.isEmpty
+                                ? Center(
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(24),
+                                      child: Text(
+                                        folders.isEmpty && items.isEmpty
+                                            ? 'No playlists yet. Create a '
+                                                  'folder, add an audio/video '
+                                                  'file, import a link, or send '
+                                                  'a song or video from Gallery '
+                                                  'with its "+" menu.'
+                                            : searching
+                                            ? 'No $selectedLabel matches this '
+                                                  'search.'
+                                            : 'No $selectedLabel folders or '
+                                                  'items yet.',
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                  )
+                                : grid(selectedFolders, selectedItems),
                           ),
                         ],
                       );

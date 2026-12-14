@@ -2,76 +2,379 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/follow/follow.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/post_link.dart';
+import 'package:e1547/studio/data/tag_sync.dart';
+import 'package:e1547/studio/widget/references.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_sub/flutter_sub.dart';
 
-class FollowsBookmarkPage extends StatelessWidget {
+/// §323: Bookmarks are posts saved locally in FluffyHoof — the
+/// local alternative to the source's like. Not Subscriptions
+/// (local tags/pools/artists) and not Follow/like synced with
+/// the source. Old tag bookmarks (FollowType.bookmark) are
+/// kept at the bottom with a move-to-Subscriptions action;
+/// they are never converted into fake posts.
+class FollowsBookmarkPage extends StatefulWidget {
   const FollowsBookmarkPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return RouterDrawerEntry<FollowsBookmarkPage>(
-      child: ChangeNotifierProvider(
-        create: (_) => FollowParamsController(
-          const FollowParams(types: [FollowType.bookmark]),
+  State<FollowsBookmarkPage> createState() => _FollowsBookmarkPageState();
+}
+
+class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
+  final TextEditingController _search = TextEditingController();
+  LocalBookmarkSort _sort = LocalBookmarkSort.newest;
+  bool _allSources = false;
+
+  @override
+  void initState() {
+    super.initState();
+    LocalPostBookmarks.instance.load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _addByUrl() async {
+    final TextEditingController controller = TextEditingController();
+    final String? url = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Bookmark a post'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Post URL',
+            hintText: 'https://…',
+          ),
+          onSubmitted: (value) => Navigator.of(context).pop(value.trim()),
         ),
-        child: SubEffect(
-          effect: () {
-            final client = context.read<Client>();
-            client.followServer.sync();
-            return null;
-          },
-          keys: const [],
-          child: FollowPageQueryBuilder(
-            builder: (context, state, query) => SelectionLayout<Follow>(
-              items: state.data?.pages.expand((p) => p).toList(),
-              keyOf: (follow) => follow.id,
-              child: PromptActions(
-                child: AdaptiveScaffold(
-                  appBar: const FollowSelectionAppBar(
-                    child: DefaultAppBar(title: Text('Bookmarks')),
-                  ),
-                  drawer: const RouterDrawer(),
-                  floatingActionButton: AddTagFab(
-                    title: 'Add to bookmarks',
-                    onSubmit: (value) async {
-                      value = value.trim();
-                      if (value.isEmpty) return;
-                      await context.read<Client>().follows.create(
-                        tags: value,
-                        type: FollowType.bookmark,
-                      );
-                    },
-                  ),
-                  body: TileLayout(
-                    child: Builder(
-                      builder: (context) => PullToRefresh(
-                        onRefresh: query.invalidate,
-                        child: PagedAlignedGridView<int, Follow>.count(
-                          primary: true,
-                          padding: defaultActionListPadding,
-                          addAutomaticKeepAlives: false,
-                          state: state.paging,
-                          fetchNextPage: query.getNextPage,
-                          builderDelegate: defaultPagedChildBuilderDelegate(
-                            onRetry: query.getNextPage,
-                            itemBuilder: (context, item, index) =>
-                                FollowTile(follow: item),
-                            onEmpty: const Text('No bookmarks'),
-                            onError: const Text('Failed to load bookmarks'),
-                          ),
-                          crossAxisCount: TileLayout.of(context).crossAxisCount,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+            child: const Text('Bookmark'),
+          ),
+        ],
+      ),
+    );
+    if (url == null || url.isEmpty || !mounted) return;
+    final PublicationLinkResolution resolution = await resolvePublicationLink(
+      url,
+      furAffinityCookie: await furAffinitySessionCookie(context),
+    );
+    if (!mounted) return;
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    switch (resolution) {
+      case PublicationLinkResolved(:final post, :final host):
+        if (LocalPostBookmarks.instance.isBookmarked(
+          host: host,
+          postId: post.id,
+        )) {
+          messenger.showSnackBar(
+            const SnackBar(content: Text('Already bookmarked locally')),
+          );
+          return;
+        }
+        await LocalPostBookmarks.instance.toggle(
+          post: post,
+          host: host,
+          url: url,
+        );
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Bookmarked locally')),
+        );
+      case PublicationLinkUnsupported():
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'That link is not a post on a supported source yet. '
+              'Open the post in Gallery and tap the bookmark icon.',
+            ),
+          ),
+        );
+      case PublicationLinkFailed(:final message):
+        messenger.showSnackBar(
+          SnackBar(content: Text('Could not load that post: $message')),
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Client client = context.watch<Client>();
+    final String activeHost = client.identity.host;
+    return RouterDrawerEntry<FollowsBookmarkPage>(
+      child: AdaptiveScaffold(
+        appBar: const DefaultAppBar(title: Text('Bookmarks')),
+        drawer: const RouterDrawer(),
+        floatingActionButton: FloatingActionButton(
+          tooltip: 'Bookmark a post by URL',
+          onPressed: _addByUrl,
+          child: const Icon(Icons.add),
+        ),
+        body: ValueListenableBuilder<int>(
+          valueListenable: LocalPostBookmarks.instance.version,
+          builder: (context, _, _) => ValueListenableBuilder<bool>(
+            valueListenable: context.watch<Settings>().hideNsfwPublished,
+            builder: (context, nsfwHidden, _) {
+              final List<LocalPostBookmark> records = LocalPostBookmarks
+                  .instance
+                  .records(
+                    host: _allSources ? null : activeHost,
+                    nsfwHidden: nsfwHidden,
+                    query: _search.text,
+                    sort: _sort,
+                  );
+              return TileLayout(
+                child: CustomScrollView(
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Posts saved locally in FluffyHoof — '
+                              'the local alternative to liking on '
+                              'the source.',
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _search,
+                              decoration: const InputDecoration(
+                                prefixIcon: Icon(Icons.search),
+                                hintText: 'Search title, artist, tag or source',
+                                border: OutlineInputBorder(),
+                              ),
+                              onChanged: (_) => setState(() {}),
+                            ),
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                SegmentedButton<bool>(
+                                  segments: const [
+                                    ButtonSegment(
+                                      value: false,
+                                      label: Text('This source'),
+                                    ),
+                                    ButtonSegment(
+                                      value: true,
+                                      label: Text('All sources'),
+                                    ),
+                                  ],
+                                  selected: {_allSources},
+                                  onSelectionChanged: (selection) => setState(
+                                    () => _allSources = selection.first,
+                                  ),
+                                ),
+                                SegmentedButton<LocalBookmarkSort>(
+                                  segments: const [
+                                    ButtonSegment(
+                                      value: LocalBookmarkSort.newest,
+                                      label: Text('Newest'),
+                                    ),
+                                    ButtonSegment(
+                                      value: LocalBookmarkSort.oldest,
+                                      label: Text('Oldest'),
+                                    ),
+                                    ButtonSegment(
+                                      value: LocalBookmarkSort.artist,
+                                      label: Text('Artist'),
+                                    ),
+                                  ],
+                                  selected: {_sort},
+                                  onSelectionChanged: (selection) =>
+                                      setState(() => _sort = selection.first),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                  ),
+                    if (records.isEmpty)
+                      const SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Text(
+                              'No bookmarks\n\n'
+                              'Tap the bookmark icon on any post to '
+                              'save it here locally.',
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      SliverPadding(
+                        padding: const EdgeInsets.all(8),
+                        sliver: Builder(
+                          builder: (context) => SliverGrid.builder(
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: TileLayout.of(
+                                    context,
+                                  ).crossAxisCount,
+                                  mainAxisSpacing: 8,
+                                  crossAxisSpacing: 8,
+                                  childAspectRatio: 0.72,
+                                ),
+                            itemCount: records.length,
+                            itemBuilder: (context, index) =>
+                                _BookmarkTile(record: records[index]),
+                          ),
+                        ),
+                      ),
+                    const SliverToBoxAdapter(child: _LegacyTagBookmarks()),
+                  ],
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ),
+    );
+  }
+}
+
+class _BookmarkTile extends StatelessWidget {
+  const _BookmarkTile({required this.record});
+
+  final LocalPostBookmark record;
+
+  @override
+  Widget build(BuildContext context) {
+    final Post post = record.post;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: PostImageTile(
+              post: post,
+              onTap: () => pushResolvedPostDetail(context, post),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
+            child: Row(
+              children: [
+                SiteFavicon(url: 'https://${record.host}', size: 16),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        record.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        [
+                          if (record.artist != null) record.artist!,
+                          record.host,
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                LocalBookmarkButton(
+                  post: post,
+                  host: record.host,
+                  compact: true,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Pre-§323 tag bookmarks, kept visible and movable instead
+/// of silently dropped or turned into fake posts.
+class _LegacyTagBookmarks extends StatelessWidget {
+  const _LegacyTagBookmarks();
+
+  @override
+  Widget build(BuildContext context) {
+    final Client client = context.watch<Client>();
+    final query = client.follows.useAll(
+      query: const FollowParams(types: [FollowType.bookmark]).toQuery(),
+    );
+    return QueryBuilder(
+      query: query,
+      builder: (context, state) {
+        final List<Follow> legacy = state.data ?? const [];
+        if (legacy.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Saved tags (before post bookmarks)',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const Text(
+                'These are tag saves, not posts. Move them to '
+                'Subscriptions to keep them with your local '
+                'tags/pools/artists.',
+              ),
+              for (final Follow follow in legacy)
+                ListTile(
+                  leading: const Icon(Icons.turned_in),
+                  title: Text(follow.title ?? follow.tags),
+                  subtitle: Text(follow.tags),
+                  trailing: Wrap(
+                    children: [
+                      TextButton(
+                        onPressed: () async {
+                          await client.follows.update(
+                            id: follow.id,
+                            type: FollowType.update,
+                          );
+                          query.invalidate();
+                        },
+                        child: const Text('Move to Subscriptions'),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline),
+                        tooltip: 'Delete saved tag',
+                        onPressed: () async {
+                          await client.follows.delete(follow.id);
+                          query.invalidate();
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

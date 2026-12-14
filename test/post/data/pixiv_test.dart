@@ -3710,6 +3710,85 @@ void main() {
       websiteJsonFetcher = null;
     });
 
+    test('fanbox §312 write uses live WebView session', () async {
+      // Phone 2026-12-13: New loaded (§304 WebView XHR)
+      // and FANBOX was connected via Edit Pixiv → FANBOX,
+      // but like said connect the session because writes
+      // only accepted FANBOXSESSID in saved headers.
+      final WebsiteJsonPoster? previousPoster = websiteJsonPoster;
+      addTearDown(() => websiteJsonPoster = previousPoster);
+      final List<
+        ({String pageUrl, String url, String body, bool csrfTokenFromPage})
+      >
+      posts = [];
+      websiteJsonPoster =
+          ({
+            required pageUrl,
+            required url,
+            required body,
+            csrfTokenFromPage = false,
+          }) async {
+            posts.add((
+              pageUrl: pageUrl,
+              url: url,
+              body: body,
+              csrfTokenFromPage: csrfTokenFromPage,
+            ));
+            return '{"body":null}';
+          };
+      await likeFanboxPost('13015662');
+      expect(posts.single.pageUrl, 'https://www.fanbox.cc/');
+      expect(posts.single.url, 'https://api.fanbox.cc/post.likePost');
+      expect(posts.single.body, '{"postId":"13015662"}');
+      expect(posts.single.csrfTokenFromPage, isTrue);
+      await followFanboxCreator(
+        const FanboxCreator(creatorId: 'a', userId: '42', name: 'A'),
+      );
+      expect(posts.last.url, 'https://api.fanbox.cc/follow.create');
+      expect(posts.last.body, '{"creatorUserId":"42"}');
+
+      // Live session rejected + no saved cookie: typed
+      // session error so the UI can attach Sign in.
+      websiteJsonPoster =
+          ({
+            required pageUrl,
+            required url,
+            required body,
+            csrfTokenFromPage = false,
+          }) async => throw UnsupportedError('status:401');
+      await expectLater(
+        likeFanboxPost('13015662'),
+        throwsA(isA<FanboxSessionException>()),
+      );
+
+      // Live write unavailable but saved cookie present:
+      // Dio fallback still sends HAR shape + CSRF.
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (o) => o.uri.host == 'www.fanbox.cc',
+          (o) => _html('<script>{"csrfToken":"tok312"}</script>'),
+        ),
+        ((o) => o.uri.path == '/post.likePost', (o) => _json({'body': null})),
+      ]);
+      await likeFanboxPost(
+        '13015662',
+        dio: Dio()..httpClientAdapter = adapter,
+        headers: const {'Cookie': 'PHPSESSID=p; FANBOXSESSID=f'},
+      );
+      final like = adapter.requests.lastWhere(
+        (o) => o.uri.path == '/post.likePost',
+      );
+      expect(like.headers['Cookie'], 'FANBOXSESSID=f');
+      expect(like.headers['x-csrf-token'], 'tok312');
+
+      // Neither live poster nor saved cookie: session error.
+      websiteJsonPoster = null;
+      await expectLater(
+        likeFanboxPost('13015662'),
+        throwsA(isA<FanboxSessionException>()),
+      );
+    });
+
     test('fanbox HAR: home/search/profile/post/like', () async {
       Map<String, Object?> post(String id, String creator) => {
         'id': id,

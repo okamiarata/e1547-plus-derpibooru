@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:e1547/app/data/drawer_mode.dart';
 import 'package:e1547/follow/follow.dart';
 import 'package:e1547/history/history.dart';
@@ -13,10 +14,23 @@ import 'package:e1547/upload/upload.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
 
-const String _drawerSearchGroup = 'search';
+// §325 Gallery drawer sections, separated only by the light
+// gray divider line — no section names are shown.
+const String _drawerDiscoveryGroup = 'gallery-discovery';
+const String _drawerAccountGroup = 'gallery-account';
+const String _drawerLocalGroup = 'gallery-local';
+const String _drawerForumGroup = 'gallery-forum';
 const String _drawerFollowsGroup = 'follows';
-const String _drawerCollectionsGroup = 'collections';
-const String _drawerCreatorGroup = 'creator';
+// §326 Creator drawer sections, separated only by the light
+// gray divider line — no section names are shown. Home,
+// Search and Timeline are shared with the other modes, so
+// their group is resolved per mode (creator-top in Creator,
+// discovery/local in Gallery §325).
+const String _drawerCreatorTopGroup = 'creator-top';
+const String _drawerCreatorWorkflowGroup = 'creator-workflow';
+const String _drawerCreatorToolsGroup = 'creator-tools';
+const String _drawerCreatorWorksGroup = 'creator-works';
+const String _drawerCreatorShopGroup = 'creator-shop';
 const String _drawerCharactersGroup = 'characters';
 const String _drawerFeedsGroup = 'feeds';
 const String _drawerSettingsGroup = 'settings';
@@ -39,6 +53,44 @@ bool _visibleInCharacters(BuildContext context) =>
 
 bool _visibleInFeeds(BuildContext context) =>
     _drawerMode(context) == DrawerMode.feeds;
+
+/// §326: Home and Search open the Creator drawer together
+/// with Timeline; in Gallery they stay in the discovery
+/// section (§325).
+String _topGroup(BuildContext context) =>
+    _drawerMode(context) == DrawerMode.creator
+    ? _drawerCreatorTopGroup
+    : _drawerDiscoveryGroup;
+
+/// §326: Timeline closes the Creator top section; in
+/// Gallery it stays in the local section (§325).
+String _timelineGroup(BuildContext context) =>
+    _drawerMode(context) == DrawerMode.creator
+    ? _drawerCreatorTopGroup
+    : _drawerLocalGroup;
+
+/// §325: the account section (Profile, Favourites, Follows,
+/// Post Updates, Comic Updates) only shows with a signed-in
+/// identity on the active source; guests hide it completely.
+bool _signedIn(BuildContext context) {
+  final String? username = context.watch<IdentityClient>().identity.username;
+  return username != null && username.isNotEmpty;
+}
+
+bool _visibleAccount(BuildContext context) =>
+    _visibleInViewer(context) && _signedIn(context);
+
+/// §324/§325: Follows/Post Updates/Comic Updates only where
+/// the original source lets you follow artist profiles.
+bool _visibleFollowedAccount(BuildContext context) {
+  if (!_visibleAccount(context)) return false;
+  final String host = context.watch<IdentityClient>().identity.host;
+  if (!followedSectionForHost(host).visible) return false;
+  if (isPixivR18Host(host)) {
+    return !context.watch<Settings>().hideNsfwPublished.value;
+  }
+  return true;
+}
 
 /// The Timeline is per-mode (task 12): viewer keeps its
 /// followed posts, creator shows the studio activity history
@@ -65,7 +117,7 @@ bool _visibleInViewerCreatorOrCharacters(BuildContext context) {
       mode == DrawerMode.characters;
 }
 
-final List<RouterDrawerDestination> rootDestintations = [
+final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
   NamedRouterDrawerDestination(
     path: '/',
     name: 'Home',
@@ -85,7 +137,8 @@ final List<RouterDrawerDestination> rootDestintations = [
       DrawerMode.feeds => const FeedsPage(manage: false),
     },
     unique: true,
-    group: _drawerSearchGroup,
+    group: _drawerDiscoveryGroup,
+    groupBuilder: _topGroup,
   ),
   NamedRouterDrawerDestination(
     path: '/hot',
@@ -93,36 +146,92 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.whatshot),
     builder: (context) => const HotPage(),
     unique: true,
-    group: _drawerSearchGroup,
+    group: _drawerDiscoveryGroup,
     visible: _visibleInViewer,
   ),
-  // Pixiv "Followed" (/following, Okami 2026-12-10):
-  // newest works from followed users only
-  // (/ajax/follow_latest/illust|novel). It takes the place
-  // Hot R-18 used to have in this drawer (Okami
-  // 2026-12-11): there is no separate Hot R-18 entry here
-  // — the R-18 popular section lives in its own Pixiv R-18
-  // source, and the general Hot now combines the daily and
-  // daily R-18 rankings itself when NSFW is on (see the
-  // Pixiv ranking read). The `popular.php?mode=r18` link
-  // still resolves in-app to the R-18 ranking for that
-  // source. Followed is a separate section from
-  // Home, which is Discovery; it needs sign-in, and the
-  // client says so honestly for guests. In the R-18 source
-  // it reads the r18 variant, only while NSFW is on.
+  // §321/§324 Followed: newest works from artists followed
+  // on the source itself, only where the original site has
+  // artist profiles with real follow/watch (see
+  // followedSectionForHost). Tag boards (e621, Derpibooru,
+  // Danbooru, Rule34) and E-Hentai watched tags never get
+  // Followed. Sources whose follow exists but whose listing
+  // still needs a HAR show the section with an honest
+  // pending state. Distinct from New Submissions/Timeline
+  // (local Subscribe). Order: Home, Hot, Followed, New,
+  // Search, Profile.
   NamedRouterDrawerDestination(
     path: '/newest-followed',
-    name: 'Followed',
-    icon: const Icon(Icons.people),
-    builder: (context) =>
-        const PostsPage(params: PostParams(tags: 'pixiv:newest-followed')),
+    name: 'Post Updates',
+    icon: const Icon(Icons.dynamic_feed),
+    builder: (context) {
+      final identity = context.watch<IdentityClient>().identity;
+      final FollowedSection section = followedSectionForHost(identity.host);
+      if (section.kind == FollowedSectionKind.pendingHar) {
+        return _FollowedPendingPage(
+          sourceName: section.sourceName,
+          title: 'Post Updates',
+        );
+      }
+      if (isFurAffinityHost(identity.host)) {
+        return const FollowsTimelinePage();
+      }
+      if (isBlueskyHost(identity.host) && identity.username == null) {
+        return const _FollowedPendingPage(
+          sourceName: 'Bluesky',
+          signInOnly: true,
+          title: 'Post Updates',
+        );
+      }
+      return PostsPage(params: PostParams(tags: section.tags ?? ''));
+    },
     unique: true,
-    group: _drawerSearchGroup,
-    visible: (context) =>
-        _visibleInViewer(context) &&
-        isPixivHost(context.watch<IdentityClient>().identity.host) &&
-        (!isPixivR18Host(context.watch<IdentityClient>().identity.host) ||
-            !context.watch<Settings>().hideNsfwPublished.value),
+    group: _drawerAccountGroup,
+    visible: _visibleFollowedAccount,
+  ),
+  // §325 Follows: the artists followed on the source
+  // itself, like FANBOX Follows — avatar + big name, tap
+  // opens the profile. Only account section + artist-follow
+  // sources (§324); listing verified for Bluesky, honest
+  // pending-HAR state elsewhere until captured.
+  NamedRouterDrawerDestination(
+    path: '/follows',
+    name: 'Follows',
+    icon: const Icon(Icons.people),
+    builder: (context) {
+      final identity = context.watch<IdentityClient>().identity;
+      if (isBlueskyHost(identity.host) && identity.username != null) {
+        return _BlueskyFollowsPage(handle: identity.username!);
+      }
+      return _FollowedPendingPage(
+        sourceName: followedSectionForHost(identity.host).sourceName,
+        title: 'Follows',
+        artistsList: true,
+      );
+    },
+    unique: true,
+    group: _drawerAccountGroup,
+    visible: _visibleFollowedAccount,
+  ),
+  // §325 Comic Updates: pools/parents with new pages from
+  // followed artists, Pools/Parents segmented (§314 split).
+  NamedRouterDrawerDestination(
+    path: '/comic-updates',
+    name: 'Comic Updates',
+    icon: const Icon(Icons.auto_stories),
+    builder: (context) {
+      final identity = context.watch<IdentityClient>().identity;
+      final FollowedSection section = followedSectionForHost(identity.host);
+      if (section.kind == FollowedSectionKind.pendingHar) {
+        return _FollowedPendingPage(
+          sourceName: section.sourceName,
+          title: 'Comic Updates',
+        );
+      }
+      return FollowedComicUpdatesPage(tags: section.tags ?? '');
+    },
+    unique: true,
+    group: _drawerAccountGroup,
+    visible: _visibleFollowedAccount,
   ),
   // Mobile R-18 tabs beside Popular (the R-18 source's
   // Hot): R-18 New / Following / Rankings (Okami
@@ -141,7 +250,7 @@ final List<RouterDrawerDestination> rootDestintations = [
       icon: Icon(tab.$3),
       builder: (context) => PostsPage(params: PostParams(tags: tab.$4)),
       unique: true,
-      group: _drawerSearchGroup,
+      group: _drawerDiscoveryGroup,
       visible: (context) =>
           _visibleInViewer(context) &&
           isPixivR18Host(context.watch<IdentityClient>().identity.host) &&
@@ -158,7 +267,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     builder: (context) =>
         const PostsPage(params: PostParams(tags: 'pixiv:newest-by-users')),
     unique: true,
-    group: _drawerSearchGroup,
+    group: _drawerDiscoveryGroup,
     visible: (context) =>
         _visibleInViewer(context) &&
         isPixivHost(context.watch<IdentityClient>().identity.host) &&
@@ -183,7 +292,8 @@ final List<RouterDrawerDestination> rootDestintations = [
       DrawerMode.characters => const CharactersSearchPage(),
       DrawerMode.feeds => const FeedsSearchPage(),
     },
-    group: _drawerSearchGroup,
+    group: _drawerDiscoveryGroup,
+    groupBuilder: _topGroup,
   ),
   NamedRouterDrawerDestination(
     path: '/yerf/artists',
@@ -194,7 +304,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     // viewer mode while the active identity is Yerf.
     builder: (context) => const YerfArtistsPage(),
     unique: true,
-    group: _drawerSearchGroup,
+    group: _drawerDiscoveryGroup,
     visible: (context) =>
         _visibleInViewer(context) &&
         isYerfHost(context.watch<IdentityClient>().identity.host),
@@ -210,18 +320,25 @@ final List<RouterDrawerDestination> rootDestintations = [
     // gallery spec that declares its owner artist (§270).
     builder: (context) => UserLoadingPage.name(_profileName(context)!),
     unique: true,
-    group: _drawerSearchGroup,
+    group: _drawerAccountGroup,
     visible: (context) =>
-        _visibleInViewer(context) && _profileName(context) != null,
+        _visibleInViewer(context) &&
+        _profileName(context) != null &&
+        (_signedIn(context) ||
+            (JsonGallerySpecs.instance
+                        .forHost(context.watch<IdentityClient>().identity.host)
+                        ?.profileArtist ??
+                    '')
+                .isNotEmpty),
   ),
   NamedRouterDrawerDestination(
     path: '/favorites',
-    name: 'Favorites',
+    name: 'Favourites',
     icon: const Icon(Icons.favorite),
     builder: (context) => const FavPage(),
     unique: true,
-    group: _drawerFollowsGroup,
-    visible: _visibleInViewer,
+    group: _drawerAccountGroup,
+    visible: _visibleAccount,
   ),
   NamedRouterDrawerDestination(
     path: '/gallery/new-submissions',
@@ -232,7 +349,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     // every source. Same page, narrowed scope.
     builder: (context) => const NewSubmissionsPage(activeSourceOnly: true),
     unique: true,
-    group: _drawerFollowsGroup,
+    group: _drawerLocalGroup,
     visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
@@ -244,7 +361,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     // pools/comics; the Feeds one aggregates every source.
     builder: (context) => const NewComicsPage(activeSourceOnly: true),
     unique: true,
-    group: _drawerFollowsGroup,
+    group: _drawerLocalGroup,
     visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
@@ -257,8 +374,22 @@ final List<RouterDrawerDestination> rootDestintations = [
       _ => const FollowsTimelinePage(),
     },
     unique: true,
-    group: _drawerFollowsGroup,
+    group: _drawerLocalGroup,
+    groupBuilder: _timelineGroup,
     visible: _visibleInViewerCreatorOrCharacters,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/gallery/comics-timeline',
+    name: 'Comics Timeline',
+    icon: const Icon(Icons.auto_stories),
+    // §314: Gallery Comics Timeline right below Gallery
+    // Timeline, like Feeds — Pools/Parents segmented, active
+    // source only, grid. Gallery Timeline itself is normal
+    // subscription posts only (no mixed Pools button).
+    builder: (context) => const ComicsTimelinePage(activeSourceOnly: true),
+    unique: true,
+    group: _drawerLocalGroup,
+    visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
     path: '/new-submissions',
@@ -350,7 +481,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.person_add),
     builder: (context) => const FollowsSubscriptionsPage(),
     unique: true,
-    group: _drawerFollowsGroup,
+    group: _drawerLocalGroup,
     visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
@@ -359,7 +490,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.bookmark),
     builder: (context) => const FollowsBookmarkPage(),
     unique: true,
-    group: _drawerFollowsGroup,
+    group: _drawerLocalGroup,
     visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
@@ -368,7 +499,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.collections),
     builder: (context) => const PoolsPage(),
     unique: true,
-    group: _drawerCollectionsGroup,
+    group: _drawerDiscoveryGroup,
     visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
@@ -382,7 +513,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     // plus the downloaded wikis for this source.
     builder: (context) => const WikiTagsPage(),
     unique: true,
-    group: _drawerCollectionsGroup,
+    group: _drawerForumGroup,
     visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
@@ -391,7 +522,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.forum),
     builder: (context) => const TopicsPage(),
     unique: true,
-    group: _drawerCollectionsGroup,
+    group: _drawerForumGroup,
     visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
@@ -399,7 +530,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'All',
     icon: const Icon(Icons.grid_view),
     builder: (context) => const PublishedWorksPage(),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorksGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -408,7 +539,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.handshake),
     builder: (context) =>
         const PublishedWorksPage(kind: PublishedWorkKind.commission),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorksGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -417,7 +548,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.palette),
     builder: (context) =>
         const PublishedWorksPage(kind: PublishedWorkKind.artwork),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorksGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -425,7 +556,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'Comics',
     icon: const Icon(Icons.auto_stories),
     builder: (context) => const CreatorComicsPage(),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorksGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -442,7 +573,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.swap_horiz),
     builder: (context) =>
         const PublishedWorksPage(kind: PublishedWorkKind.artTrade),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorksGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -451,7 +582,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.favorite),
     builder: (context) =>
         const PublishedWorksPage(kind: PublishedWorkKind.fanArt),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorksGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -459,7 +590,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'YCH',
     icon: const Icon(Icons.auto_awesome),
     builder: (context) => const PublishedWorksPage(kind: PublishedWorkKind.ych),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorksGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -468,7 +599,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.library_music),
     builder: (context) =>
         const PublishedWorksPage(kind: PublishedWorkKind.musicVideo),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorksGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -477,7 +608,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.menu_book),
     builder: (context) =>
         const PublishedWorksPage(kind: PublishedWorkKind.writing),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorksGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -486,7 +617,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.handyman),
     builder: (context) =>
         const PublishedWorksPage(kind: PublishedWorkKind.crafting),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorksGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -495,7 +626,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.photo_camera),
     builder: (context) =>
         const PublishedWorksPage(kind: PublishedWorkKind.photography),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorksGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -504,7 +635,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.category),
     builder: (context) =>
         const PublishedWorksPage(kind: PublishedWorkKind.mixedMediaOthers),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorksGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -519,7 +650,7 @@ final List<RouterDrawerDestination> rootDestintations = [
       ],
       title: 'Requests',
     ),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorkflowGroup,
     visible: _visibleInCreator,
   ),
   // Task 7: commission platforms as manual/link entries over
@@ -529,7 +660,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'Commission platforms',
     icon: const Icon(Icons.storefront_outlined),
     builder: (context) => const CommissionPlatformsPage(),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorShopGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -538,7 +669,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.assignment_outlined),
     builder: (context) =>
         const WorksPage(kinds: [StudioWorkKind.project], title: 'Projects'),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorkflowGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -546,7 +677,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'Custom Templates',
     icon: const Icon(Icons.request_page),
     builder: (context) => const CustomRequestsPage(),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorkflowGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -554,7 +685,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'Price calculator',
     icon: const Icon(Icons.calculate),
     builder: (context) => const PriceCalculatorPage(),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorToolsGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -562,7 +693,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'References',
     icon: const Icon(Icons.collections_bookmark),
     builder: (context) => const ReferencesPage(),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorToolsGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -570,7 +701,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'Finished',
     icon: const Icon(Icons.check_circle),
     builder: (context) => const FinishedPage(),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorkflowGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -578,7 +709,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'Unfinished',
     icon: const Icon(Icons.pending_actions),
     builder: (context) => const UnfinishedPage(),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorkflowGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
@@ -587,20 +718,20 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.cloud_upload),
     builder: (context) => const UploadPage(),
     unique: true,
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorWorkflowGroup,
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
     path: '/materials',
     name: 'Materials / Shop Lists',
     icon: const Icon(Icons.inventory_2),
-    // §155 (Okami 2026-12-12): Materials is a creator-only
-    // category, so it sits right below Submit in the Creator
-    // group — the bottom block below it holds only the general
-    // categories shared by all modes.
+    // §155/§326: Materials is a creator-only category; in
+    // the §326 order it sits in the last Creator block with
+    // Commission platforms, Services / Subscriptions and
+    // Shop Lists, above the shared bottom block.
     visible: _visibleInCreator,
     builder: (context) => const MaterialsPage(),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorShopGroup,
   ),
   NamedRouterDrawerDestination(
     path: '/shop-lists',
@@ -608,7 +739,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.shopping_cart_outlined),
     visible: _visibleInCreator,
     builder: (context) => const ShopListsPage(),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorShopGroup,
   ),
   NamedRouterDrawerDestination(
     path: '/services',
@@ -616,7 +747,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.subscriptions_outlined),
     visible: _visibleInCreator,
     builder: (context) => const ServicesPage(),
-    group: _drawerCreatorGroup,
+    group: _drawerCreatorShopGroup,
   ),
   // Characters section replaced by one section per type
   // (Okami, 2026-12-07); existing data keeps its types.
@@ -1035,14 +1166,105 @@ final List<RouterDrawerDestination> rootDestintations = [
     enabled: _nonRecursive<HowToUsePage>,
     group: _drawerSettingsGroup,
   ),
-];
+]);
+
+/// §325 Gallery drawer order, by section (divider only, no
+/// names): discovery (Home, Hot, Pools, Pixiv New / Yerf
+/// Artists, Search), account (Profile, Favourites, Follows,
+/// Post Updates, Comic Updates), local (Subscriptions,
+/// Bookmarks, Timeline, Comics Timeline, New Submissions,
+/// New Comics), then Wiki / Tags and Forum. Feeds entries
+/// keep their established order between local and Wiki.
+/// §326 Creator drawer order, same divider-only sections:
+/// Home, Search, Timeline (shared entries above), then
+/// Projects, Requests, Templates, Unfinished, Finished,
+/// Submit; References, Price calculator; All, Artworks,
+/// Commissions, Comics, Fan Arts, YCH, Art Trades,
+/// Photography, Crafting, Music / Video, Writing, Mixed
+/// Media / Others; Commission platforms, Materials / Shop
+/// Lists, Services / Subscriptions, Shop Lists. Creator
+/// entries are invisible in the other modes, so their ranks
+/// interleave without moving Gallery/Feeds; the shared
+/// bottom block (History … How to use?) stays last.
+int _destinationRank(String? path) => switch (path) {
+  '/' => 0,
+  '/hot' => 1,
+  '/pools' => 2,
+  '/newest-by-users' => 3,
+  '/r18-new' => 4,
+  '/r18-following' => 5,
+  '/r18-rankings' => 6,
+  '/yerf/artists' => 7,
+  '/search' => 8,
+  '/profile' => 10,
+  '/favorites' => 11,
+  '/follows' => 12,
+  '/newest-followed' => 13,
+  '/comic-updates' => 14,
+  '/subscriptions' => 20,
+  '/bookmarks' => 21,
+  '/timeline' => 22,
+  '/gallery/comics-timeline' => 23,
+  '/gallery/new-submissions' => 24,
+  '/gallery/new-comics' => 25,
+  '/new-submissions' => 30,
+  '/feeds/new-comics' => 31,
+  '/feeds/timeline' => 32,
+  '/feeds/comics-timeline' => 33,
+  '/feeds/gallery-favourites' => 34,
+  '/feeds/fanbox' => 35,
+  '/feeds/random-fursuit' => 36,
+  '/wiki' => 40,
+  '/forum' => 41,
+  '/projects' => 50,
+  '/requests' => 51,
+  '/custom-templates' => 52,
+  '/unfinished' => 53,
+  '/finished' => 54,
+  '/upload' => 55,
+  '/references' => 60,
+  '/calculator' => 61,
+  '/all-works' => 70,
+  '/artworks' => 71,
+  '/commissions' => 72,
+  '/comics' => 73,
+  '/fan-arts' => 74,
+  '/ych' => 75,
+  '/art-trades' => 76,
+  '/photography' => 77,
+  '/crafting' => 78,
+  '/music-video' => 79,
+  '/writing' => 80,
+  '/mixed-media-others' => 81,
+  '/commission-platforms' => 90,
+  '/materials' => 91,
+  '/services' => 92,
+  '/shop-lists' => 93,
+  _ => 100,
+};
+
+List<RouterDrawerDestination> _orderedDestinations(
+  List<RouterDrawerDestination> destinations,
+) {
+  final List<(int, RouterDrawerDestination)> indexed = [
+    for (int i = 0; i < destinations.length; i++) (i, destinations[i]),
+  ];
+  indexed.sort((a, b) {
+    final int rank = _destinationRank(
+      a.$2.path,
+    ).compareTo(_destinationRank(b.$2.path));
+    return rank != 0 ? rank : a.$1.compareTo(b.$1);
+  });
+  return [for (final entry in indexed) entry.$2];
+}
 
 bool _nonRecursive<T extends Widget>(BuildContext context) =>
     context.findAncestorWidgetOfExactType<T>() == null;
 
 /// Root destinations plus user-created Feed/Creator categories.
 /// Custom feed categories sit after General; custom Creator
-/// categories sit after the built-in Creator sections, matching their built-in groups.
+/// categories sit in the §326 works block, after Mixed
+/// Media / Others and before the shop block.
 List<RouterDrawerDestination> rootDestinationsWithCustomCategories({
   required List<CustomCategoryDefinition> feedCategories,
   required List<CustomCategoryDefinition> creatorCategories,
@@ -1059,7 +1281,7 @@ List<RouterDrawerDestination> rootDestinationsWithCustomCategories({
             icon: CustomCategoryIcon(category: category),
             builder: (context) =>
                 PublishedWorksPage(kind: PublishedWorkKind.custom(category)),
-            group: _drawerCreatorGroup,
+            group: _drawerCreatorWorksGroup,
             visible: _visibleInCreator,
           ),
         );
@@ -1083,4 +1305,147 @@ List<RouterDrawerDestination> rootDestinationsWithCustomCategories({
     }
   }
   return destinations;
+}
+
+/// §324: Followed on a source whose artist follow exists but
+/// whose listing is not wired yet (HAR pending), or Bluesky
+/// as guest. Honest state, never fake/empty data.
+class _FollowedPendingPage extends StatelessWidget {
+  const _FollowedPendingPage({
+    required this.sourceName,
+    this.signInOnly = false,
+    this.title = 'Post Updates',
+    this.artistsList = false,
+  });
+
+  final String sourceName;
+  final bool signInOnly;
+  final String title;
+  final bool artistsList;
+
+  @override
+  Widget build(BuildContext context) {
+    return AdaptiveScaffold(
+      appBar: DefaultAppBar(title: Text(title)),
+      drawer: const RouterDrawer(),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            signInOnly
+                ? 'Sign in to $sourceName (Edit account) to see '
+                      'posts from artists you follow there.'
+                : '$sourceName lets you follow artists on its '
+                      'site, but FluffyHoof cannot list '
+                      '${artistsList ? 'the artists you follow' : 'their updates'} yet: '
+                      'it needs a sanitized HAR of the '
+                      '${artistsList ? 'following list' : 'followed feed'} '
+                      '(Cookie/Authorization redacted). '
+                      'Meanwhile, Subscribe on an artist profile '
+                      'keeps them in your local Timeline.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// §325 Bluesky Follows: the real followed-artists list
+/// (`app.bsky.graph.getFollows`, public read), avatar + big
+/// name like FANBOX Follows; tap opens the profile.
+class _BlueskyFollowsPage extends StatefulWidget {
+  const _BlueskyFollowsPage({required this.handle});
+
+  final String handle;
+
+  @override
+  State<_BlueskyFollowsPage> createState() => _BlueskyFollowsPageState();
+}
+
+class _BlueskyFollowsPageState extends State<_BlueskyFollowsPage> {
+  late final Future<List<({String handle, String name, String? avatar})>>
+  _follows = _load();
+
+  Future<List<({String handle, String name, String? avatar})>> _load() async {
+    final BlueskyApiClient api = BlueskyApiClient(dio: Dio());
+    final Map<String, dynamic> json = await api.get(
+      'app.bsky.graph.getFollows',
+      queryParameters: {'actor': widget.handle, 'limit': 100},
+    );
+    final Object? follows = json['follows'];
+    return [
+      if (follows is List)
+        for (final Object? entry in follows)
+          if (entry is Map && entry['handle'] is String)
+            (
+              handle: entry['handle'] as String,
+              name: (entry['displayName'] as String?)?.isNotEmpty == true
+                  ? entry['displayName'] as String
+                  : entry['handle'] as String,
+              avatar: entry['avatar'] as String?,
+            ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AdaptiveScaffold(
+      appBar: const DefaultAppBar(title: Text('Follows')),
+      drawer: const RouterDrawer(),
+      body: FutureBuilder<List<({String handle, String name, String? avatar})>>(
+        future: _follows,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: HexagonalLoadingIndicator());
+          }
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  'Could not load your Bluesky follows. '
+                  'Check your connection or sign in again '
+                  'in Edit account.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
+          }
+          final follows = snapshot.data ?? const [];
+          if (follows.isEmpty) {
+            return const Center(child: Text('No follows yet'));
+          }
+          return ListView.builder(
+            itemCount: follows.length,
+            itemBuilder: (context, index) {
+              final follow = follows[index];
+              return ListTile(
+                leading: CircleAvatar(
+                  radius: 24,
+                  backgroundImage: follow.avatar == null
+                      ? null
+                      : NetworkImage(follow.avatar!),
+                  child: follow.avatar == null
+                      ? Text(follow.name.characters.first.toUpperCase())
+                      : null,
+                ),
+                title: Text(
+                  follow.name,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                subtitle: Text('@${follow.handle}'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => UserLoadingPage.name(follow.handle),
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
 }

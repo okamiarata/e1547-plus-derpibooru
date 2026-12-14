@@ -1674,7 +1674,12 @@ class _LinkedContentChip extends StatelessWidget {
     if (url == null || url.isEmpty) {
       return const Icon(Icons.menu_book, size: 18);
     }
-    if (getFaviconHost(url) != null) {
+    if (getFaviconHost(url) != null ||
+        networkFaviconCandidates.containsKey(
+          Uri.tryParse(url)?.host.toLowerCase(),
+        )) {
+      // §318: known network-favicon hosts (WikiFur, Fanlore,
+      // Fimfiction) show their real icon, never the book.
       return SiteFavicon(url: url, size: 18);
     }
     final String? host = Uri.tryParse(url)?.host.toLowerCase();

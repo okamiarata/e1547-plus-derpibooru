@@ -39,6 +39,13 @@ class FanboxException implements Exception {
   String toString() => message;
 }
 
+/// FANBOX needs its website session (re)connected. The UI
+/// attaches a direct Sign in/Reconnect action to this
+/// instead of leaving the message as a dead end (§312).
+class FanboxSessionException extends FanboxException {
+  const FanboxSessionException(super.message);
+}
+
 const String fanboxHomeFeedUrl = 'fanbox://home';
 
 /// How to fix a missing/rejected FANBOX session (Okami
@@ -108,6 +115,23 @@ String? fanboxPostIdFromLink(String link) {
   final int i = segments.indexOf('posts');
   if (i < 0 || i + 1 >= segments.length) return null;
   return RegExp(r'^\d+$').hasMatch(segments[i + 1]) ? segments[i + 1] : null;
+}
+
+/// Creator id behind a FANBOX feed item (§313): its
+/// creator feed URL first, then the @creator segment of
+/// the post link / author profile URL, so old items and
+/// downloads still resolve their creator.
+String? fanboxCreatorIdFromItem(FeedItem item) {
+  final String? fromFeed = fanboxFeedCreatorId(item.feedUrl);
+  if (fromFeed != null && fromFeed.isNotEmpty) return fromFeed;
+  for (final String? link in [item.authorUrl, item.link]) {
+    if (link == null) continue;
+    final String? creator = fanboxFeedCreatorId(
+      fanboxFeedUrlFromInput(link) ?? '',
+    );
+    if (creator != null && creator.isNotEmpty) return creator;
+  }
+  return null;
 }
 
 /// Virtual feed URL for a pasted FANBOX link or creator
@@ -189,6 +213,7 @@ List<FeedItem> fanboxFeedItemsFromJson(
     }
     final Object? user = entry['user'];
     final String author = user is Map ? _string(user['name']) : '';
+    final String authorIcon = user is Map ? _string(user['iconUrl']) : '';
     items.add(
       FeedItem(
         title: _string(entry['title']).isEmpty
@@ -210,6 +235,9 @@ List<FeedItem> fanboxFeedItemsFromJson(
         nsfw: entry['hasAdultContent'] == true,
         feedTitle: '$fanboxFeedTitle @$creator',
         feedUrl: fanboxCreatorFeedUrl(creator),
+        authorName: author.isEmpty ? null : author,
+        authorAvatarUrl: authorIcon.isEmpty ? null : authorIcon,
+        authorUrl: creator.isEmpty ? null : fanboxCreatorUrl(creator),
       ),
     );
   }
@@ -956,9 +984,21 @@ Future<FeedItem> fetchFanboxPost(
   return item.copyWith(content: fallback.toString());
 }
 
-/// Shared FANBOX write: session cookie + the `csrfToken`
-/// the FANBOX home page embeds (HAR like/follow); both stay
-/// on fanbox.cc, the Pixiv cookie never travels.
+/// Shared FANBOX write (HAR like/follow): POST JSON to
+/// api.fanbox.cc with the `csrfToken` the FANBOX home page
+/// embeds as `x-csrf-token`; the Pixiv cookie never travels.
+///
+/// §312 (phone 2026-12-13): New loaded while like claimed
+/// no session, after Okami connected FANBOX through Edit
+/// Pixiv → FANBOX. The asymmetry was the bug: §304 signed
+/// reads fetch inside the hidden WebView, whose live cookie
+/// store holds the FANBOX session, while writes only
+/// accepted a FANBOXSESSID copied into saved identity
+/// headers and failed before any request when that copy
+/// was missing. Writes now run in that same WebView first
+/// (live cookies + page CSRF, neither exposed to Dart);
+/// the saved-cookie Dio path stays as fallback, and only
+/// when both are absent/rejected is it a session error.
 Future<void> _fanboxPost(
   String path,
   Map<String, Object?> data, {
@@ -967,8 +1007,30 @@ Future<void> _fanboxPost(
   required String action,
 }) async {
   final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
+  final String body = jsonEncode(data);
+  final WebsiteJsonPoster? poster = websiteJsonPoster;
+  if (poster != null) {
+    try {
+      await poster(
+        pageUrl: 'https://www.fanbox.cc/',
+        url: 'https://api.fanbox.cc$path',
+        body: body,
+        csrfTokenFromPage: true,
+      ).timeout(const Duration(seconds: 25));
+      return;
+    } on Object {
+      if (cookie == null) {
+        throw FanboxSessionException(
+          'FANBOX could not $action with the connected '
+          'website session. Reconnect FANBOX and sign in '
+          'on FANBOX itself with the same Pixiv account.',
+        );
+      }
+      // Fall through to the saved-cookie Dio write below.
+    }
+  }
   if (cookie == null) {
-    throw FanboxException(
+    throw FanboxSessionException(
       'Connect the FANBOX website session (its own link '
       'in Edit account) and sign in on FANBOX itself '
       'with the same account to $action on FANBOX.',
@@ -994,7 +1056,7 @@ Future<void> _fanboxPost(
     r'"csrfToken":"([^"]+)"',
   ).firstMatch(page.data?.toString() ?? '')?.group(1);
   if (csrf == null) {
-    throw const FanboxException(
+    throw const FanboxSessionException(
       'FANBOX session expired: reconnect the FANBOX website '
       'session (its own link in Edit account) and sign in '
       'on FANBOX itself with the same account.',
@@ -1002,7 +1064,7 @@ Future<void> _fanboxPost(
   }
   final Response response = await client.post(
     'https://api.fanbox.cc$path',
-    data: jsonEncode(data),
+    data: body,
     options: Options(
       responseType: ResponseType.plain,
       headers: {
@@ -1023,6 +1085,14 @@ Future<void> _fanboxPost(
     ),
   );
   if (response.statusCode != 200) {
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      throw FanboxSessionException(
+        'FANBOX rejected the connected website session '
+        '(HTTP ${response.statusCode}). Reconnect FANBOX '
+        'and sign in on FANBOX itself with the same '
+        'Pixiv account to $action.',
+      );
+    }
     throw FanboxException(
       'FANBOX $action failed (HTTP ${response.statusCode}).',
     );

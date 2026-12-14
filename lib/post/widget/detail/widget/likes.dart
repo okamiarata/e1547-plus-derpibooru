@@ -5,6 +5,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
 import 'package:flutter/material.dart';
 import 'package:like_button/like_button.dart';
 
@@ -369,6 +370,69 @@ class FavoriteButton extends StatelessWidget {
               return !isLiked;
             },
           ),
+        );
+      },
+    );
+  }
+}
+
+/// §323: local bookmark toggle — the local alternative to the
+/// source's like. Works for guests and read-only sources too;
+/// never writes to the source account. [host] defaults to the
+/// active source; foreign-host surfaces pass the post's host.
+class LocalBookmarkButton extends StatelessWidget {
+  const LocalBookmarkButton({
+    super.key,
+    required this.post,
+    this.host,
+    this.compact = false,
+  });
+
+  final Post post;
+  final String? host;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final String effectiveHost = host ?? context.read<Client>().identity.host;
+    return ValueListenableBuilder<int>(
+      valueListenable: LocalPostBookmarks.instance.version,
+      builder: (context, _, _) {
+        final bool bookmarked = LocalPostBookmarks.instance.isBookmarked(
+          host: effectiveHost,
+          postId: post.id,
+        );
+        return IconButton(
+          visualDensity: compact ? VisualDensity.compact : null,
+          padding: compact ? EdgeInsets.zero : null,
+          constraints: compact
+              ? const BoxConstraints(minWidth: 28, minHeight: 28)
+              : null,
+          iconSize: compact ? 18 : null,
+          icon: Icon(
+            bookmarked ? Icons.bookmark : Icons.bookmark_border,
+            color: bookmarked ? Theme.of(context).colorScheme.primary : null,
+          ),
+          tooltip: bookmarked
+              ? 'Remove local bookmark'
+              : 'Bookmark locally (only in FluffyHoof)',
+          onPressed: () async {
+            final bool added = await LocalPostBookmarks.instance.toggle(
+              post: post,
+              host: effectiveHost,
+              url: postPageUrl(post: post, host: effectiveHost),
+            );
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  duration: const Duration(seconds: 2),
+                  content: Text(
+                    added ? 'Bookmarked locally' : 'Bookmark removed',
+                  ),
+                ),
+              );
+            }
+          },
         );
       },
     );

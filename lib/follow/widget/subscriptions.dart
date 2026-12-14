@@ -7,8 +7,16 @@ import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_sub/flutter_sub.dart';
 
-class FollowsSubscriptionsPage extends StatelessWidget {
+class FollowsSubscriptionsPage extends StatefulWidget {
   const FollowsSubscriptionsPage({super.key});
+
+  @override
+  State<FollowsSubscriptionsPage> createState() =>
+      _FollowsSubscriptionsPageState();
+}
+
+class _FollowsSubscriptionsPageState extends State<FollowsSubscriptionsPage> {
+  SubscriptionClass _cls = SubscriptionClass.tags;
 
   @override
   Widget build(BuildContext context) {
@@ -67,9 +75,15 @@ class FollowsSubscriptionsPage extends StatelessWidget {
                       ],
                     ),
                     floatingActionButton: AddTagFab(
-                      title: 'Add to subscriptions',
+                      title: switch (_cls) {
+                        SubscriptionClass.tags => 'Add tag subscription',
+                        SubscriptionClass.pools =>
+                          'Add pool subscription (pool id)',
+                        SubscriptionClass.artists =>
+                          'Add artist subscription (local Subscribe)',
+                      },
                       onSubmit: (value) async {
-                        value = value.trim();
+                        value = subscriptionValueForClass(_cls, value);
                         if (value.isEmpty) return;
                         await context.read<Client>().follows.create(
                           tags: value,
@@ -79,74 +93,170 @@ class FollowsSubscriptionsPage extends StatelessWidget {
                     ),
                     body: Column(
                       children: [
-                        ValueListenableBuilder<int>(
-                          valueListenable: ContentMarks.instance.version,
-                          builder: (context, _, _) {
-                            final List<PoolSubscriptionRecord> records =
-                                ContentMarks.instance.poolSubscriptions(
-                                  host: context.read<Client>().identity.host,
-                                );
-                            if (records.isEmpty) {
-                              return const SizedBox.shrink();
-                            }
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const Padding(
-                                  padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-                                  child: Text('Subscribed pools'),
-                                ),
-                                for (final PoolSubscriptionRecord r in records)
-                                  ListTile(
-                                    leading: const Icon(Icons.auto_stories),
-                                    title: Text(r.title),
-                                    subtitle: Text(
-                                      [
-                                        if (r.artist != null) r.artist!,
-                                        if (r.count != null && r.count! > 0)
-                                          '${r.count} pages',
-                                      ].join(' · '),
-                                    ),
-                                    trailing: IconButton(
-                                      icon: const Icon(Icons.delete),
-                                      tooltip: 'Remove pool subscription',
-                                      onPressed: () => ContentMarks.instance
-                                          .removePoolSubscription(
-                                            host: r.host,
-                                            poolKey: r.poolKey,
-                                          ),
+                        // §322 Tags / Pools / Artists, one class
+                        // at a time at full width, real counts.
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                          child: ValueListenableBuilder<int>(
+                            valueListenable: ContentMarks.instance.version,
+                            builder: (context, _, _) {
+                              final List<Follow> all =
+                                  state.data?.pages.expand((p) => p).toList() ??
+                                  const [];
+                              int count(SubscriptionClass c) =>
+                                  all
+                                      .where(
+                                        (f) => subscriptionClassOf(f.tags) == c,
+                                      )
+                                      .length +
+                                  (c == SubscriptionClass.pools
+                                      ? ContentMarks.instance
+                                            .poolSubscriptions(
+                                              host: context
+                                                  .read<Client>()
+                                                  .identity
+                                                  .host,
+                                            )
+                                            .length
+                                      : 0);
+                              return SegmentedButton<SubscriptionClass>(
+                                segments: [
+                                  ButtonSegment(
+                                    value: SubscriptionClass.tags,
+                                    icon: const Icon(Icons.sell),
+                                    label: Text(
+                                      'Tags ${count(SubscriptionClass.tags)}',
                                     ),
                                   ),
-                              ],
-                            );
-                          },
+                                  ButtonSegment(
+                                    value: SubscriptionClass.pools,
+                                    icon: const Icon(Icons.auto_stories),
+                                    label: Text(
+                                      'Pools ${count(SubscriptionClass.pools)}',
+                                    ),
+                                  ),
+                                  ButtonSegment(
+                                    value: SubscriptionClass.artists,
+                                    icon: const Icon(Icons.person),
+                                    label: Text(
+                                      'Artists ${count(SubscriptionClass.artists)}',
+                                    ),
+                                  ),
+                                ],
+                                selected: {_cls},
+                                onSelectionChanged: (selected) =>
+                                    setState(() => _cls = selected.first),
+                              );
+                            },
+                          ),
                         ),
+                        if (_cls == SubscriptionClass.pools)
+                          ValueListenableBuilder<int>(
+                            valueListenable: ContentMarks.instance.version,
+                            builder: (context, _, _) {
+                              final List<PoolSubscriptionRecord> records =
+                                  ContentMarks.instance.poolSubscriptions(
+                                    host: context.read<Client>().identity.host,
+                                  );
+                              if (records.isEmpty) {
+                                return const SizedBox.shrink();
+                              }
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const Padding(
+                                    padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+                                    child: Text('Subscribed pools'),
+                                  ),
+                                  for (final PoolSubscriptionRecord r
+                                      in records)
+                                    ListTile(
+                                      leading: const Icon(Icons.auto_stories),
+                                      title: Text(r.title),
+                                      subtitle: Text(
+                                        [
+                                          if (r.artist != null) r.artist!,
+                                          if (r.count != null && r.count! > 0)
+                                            '${r.count} pages',
+                                        ].join(' · '),
+                                      ),
+                                      trailing: IconButton(
+                                        icon: const Icon(Icons.delete),
+                                        tooltip: 'Remove pool subscription',
+                                        onPressed: () => ContentMarks.instance
+                                            .removePoolSubscription(
+                                              host: r.host,
+                                              poolKey: r.poolKey,
+                                            ),
+                                      ),
+                                    ),
+                                ],
+                              );
+                            },
+                          ),
                         Expanded(
                           child: TileLayout(
                             child: Builder(
-                              builder: (context) => PullToRefresh(
-                                onRefresh: query.invalidate,
-                                child: PagedAlignedGridView<int, Follow>.count(
-                                  primary: true,
-                                  padding: defaultActionListPadding,
-                                  state: state.paging,
-                                  fetchNextPage: query.getNextPage,
-                                  addAutomaticKeepAlives: false,
-                                  builderDelegate:
-                                      defaultPagedChildBuilderDelegate(
-                                        onRetry: query.getNextPage,
-                                        itemBuilder: (context, item, index) =>
-                                            FollowTile(follow: item),
-                                        onEmpty: const Text('No subscriptions'),
-                                        onError: const Text(
-                                          'Failed to load subscriptions',
+                              builder: (context) {
+                                final List<Follow> items =
+                                    (state.data?.pages
+                                                .expand((p) => p)
+                                                .toList() ??
+                                            const <Follow>[])
+                                        .where(
+                                          (f) =>
+                                              subscriptionClassOf(f.tags) ==
+                                              _cls,
+                                        )
+                                        .toList();
+                                if (state.error != null && items.isEmpty) {
+                                  return const Center(
+                                    child: Text('Failed to load subscriptions'),
+                                  );
+                                }
+                                if (items.isEmpty &&
+                                    !state.paging.hasNextPage) {
+                                  return Center(
+                                    child: Text(switch (_cls) {
+                                      SubscriptionClass.tags =>
+                                        'No tag subscriptions',
+                                      SubscriptionClass.pools =>
+                                        'No pool subscriptions',
+                                      SubscriptionClass.artists =>
+                                        'No artist subscriptions '
+                                            '(local Subscribe)',
+                                    }),
+                                  );
+                                }
+                                return PullToRefresh(
+                                  onRefresh: query.invalidate,
+                                  child: GridView.builder(
+                                    primary: true,
+                                    padding: defaultActionListPadding,
+                                    gridDelegate:
+                                        SliverGridDelegateWithFixedCrossAxisCount(
+                                          crossAxisCount: TileLayout.of(
+                                            context,
+                                          ).crossAxisCount,
+                                          mainAxisSpacing: 8,
+                                          crossAxisSpacing: 8,
+                                          childAspectRatio: 0.72,
                                         ),
-                                      ),
-                                  crossAxisCount: TileLayout.of(
-                                    context,
-                                  ).crossAxisCount,
-                                ),
-                              ),
+                                    itemCount:
+                                        items.length +
+                                        (state.paging.hasNextPage ? 1 : 0),
+                                    itemBuilder: (context, index) {
+                                      if (index >= items.length) {
+                                        return TextButton(
+                                          onPressed: query.getNextPage,
+                                          child: const Text('Load more'),
+                                        );
+                                      }
+                                      return FollowTile(follow: items[index]);
+                                    },
+                                  ),
+                                );
+                              },
                             ),
                           ),
                         ),

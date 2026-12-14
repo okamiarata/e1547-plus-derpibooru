@@ -155,7 +155,7 @@ class FollowTimelinePostList extends StatelessWidget {
           getItem: (id) => client.posts.useGet(id: id, vendored: true),
           builder: (context, state) => QueryFilter(
             state: state,
-            builder: (context, state) => GalleryTimelineColumns(
+            builder: (context, state) => GalleryTimelinePosts(
               state: state.paging,
               fetchNextPage: query.getNextPage,
               onRefresh: query.invalidate,
@@ -183,7 +183,7 @@ class FurAffinityWatchedTimeline extends StatelessWidget {
       getItem: (id) => client.posts.useGet(id: id, vendored: true),
       builder: (context, state) => QueryFilter(
         state: state,
-        builder: (context, state) => GalleryTimelineColumns(
+        builder: (context, state) => GalleryTimelinePosts(
           state: state.paging,
           fetchNextPage: query.getNextPage,
           onRefresh: query.invalidate,
@@ -338,6 +338,11 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
   bool _hasMore = false;
 
   int _page = 0;
+
+  /// §314 Comics Timeline tab: 0 Pools, 1 Parents — the
+  /// same segmented split as New Comics, one view at a time
+  /// so parents never fill the Pools section.
+  int _comicsTab = 0;
 
   @override
   void initState() {
@@ -507,6 +512,14 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                     )
                     .toList()
               : allowed;
+          final split = widget.comicsTimeline
+              ? comicsTimelineSplit(visible)
+              : null;
+          final selectedGroups = split == null
+              ? const <({SourcedPost item, String key, int newPages})>[]
+              : _comicsTab == 0
+              ? split.pools
+              : split.parents;
           return PullToRefresh(
             onRefresh: _refresh,
             child: CustomScrollView(
@@ -528,11 +541,37 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                       ),
                     ),
                   ),
+                if (widget.comicsTimeline && _hasSubscriptions)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                      child: SegmentedButton<int>(
+                        segments: [
+                          ButtonSegment(
+                            value: 0,
+                            label: Text('Pools (${split!.pools.length})'),
+                            icon: const Icon(Icons.auto_stories),
+                          ),
+                          ButtonSegment(
+                            value: 1,
+                            label: Text('Parents (${split.parents.length})'),
+                            icon: const Icon(Icons.account_tree),
+                          ),
+                        ],
+                        selected: {_comicsTab},
+                        onSelectionChanged: (selection) =>
+                            setState(() => _comicsTab = selection.first),
+                      ),
+                    ),
+                  ),
                 for (final MapEntry<String, String> error in _errors.entries)
                   SliverToBoxAdapter(child: _errorCard(error)),
                 if (!_hasSubscriptions)
                   SliverToBoxAdapter(child: _emptySubscriptions(context))
-                else if (visible.isEmpty && _errors.isEmpty)
+                else if ((widget.comicsTimeline
+                        ? selectedGroups.isEmpty
+                        : visible.isEmpty) &&
+                    _errors.isEmpty)
                   SliverToBoxAdapter(
                     child: Card(
                       child: ListTile(
@@ -541,7 +580,9 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                           widget.favourites
                               ? 'No favourites yet'
                               : widget.comicsTimeline
-                              ? 'No pools yet'
+                              ? _comicsTab == 0
+                                    ? 'No pools yet'
+                                    : 'No parents yet'
                               : widget.timeline
                               ? 'No timeline posts'
                               : 'No new submissions',
@@ -551,8 +592,11 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                               ? 'Posts you like on any Gallery source '
                                     'will show up here.'
                               : widget.comicsTimeline
-                              ? 'New pages of your subscribed pools '
-                                    'and comics will show up here.'
+                              ? _comicsTab == 0
+                                    ? 'New pages of your subscribed pools '
+                                          'and comics will show up here.'
+                                    : 'New pages of parent/children '
+                                          'comics will show up here.'
                               : widget.timeline
                               ? 'None of your subscribed tags has new '
                                     'posts yet.'
@@ -562,18 +606,40 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                       ),
                     ),
                   )
+                else if (widget.comicsTimeline && widget.activeSourceOnly)
+                  // §314 Gallery Comics Timeline: grid like
+                  // Gallery New Comics, Pools/Parents split.
+                  SliverPadding(
+                    padding: defaultActionListPadding,
+                    sliver: SliverGrid(
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: TileLayout.of(context).crossAxisCount,
+                        childAspectRatio:
+                            1 / TileLayout.of(context).tileHeightFactor,
+                        mainAxisSpacing: 4,
+                        crossAxisSpacing: 4,
+                      ),
+                      delegate: SliverChildBuilderDelegate((context, index) {
+                        final group = selectedGroups[index];
+                        return _ComicGroupGridTile(
+                          item: group.item,
+                          poolKey: group.key,
+                          newPages: group.newPages,
+                        );
+                      }, childCount: selectedGroups.length),
+                    ),
+                  )
                 else if (widget.comicsTimeline)
-                  // §233: pools, not normal timeline posts —
-                  // one entry per pool/comic, newest page as
-                  // cover, tap opens the pool. Rendering each
-                  // page as a feed post looked exactly like
-                  // the normal Timeline (Okami 2026-12-13).
+                  // §233/§314 Feeds Comics Timeline: Cards, one
+                  // entry per pool/comic (Pools tab) or per
+                  // parent/children comic (Parents tab), newest
+                  // page as cover, tap opens the pool/parent.
                   SliverPadding(
                     padding: defaultActionListPadding,
                     sliver: SliverList.builder(
-                      itemCount: comicsTimelinePools(visible).length,
+                      itemCount: selectedGroups.length,
                       itemBuilder: (context, index) {
-                        final group = comicsTimelinePools(visible)[index];
+                        final group = selectedGroups[index];
                         return _PoolTimelineTile(
                           item: group.item,
                           poolKey: group.key,
@@ -810,10 +876,17 @@ class FeedsTimelinePage extends NewSubmissionsPage {
 
 /// §230 Comics Timeline in Feeds: Timeline stream of the
 /// posts belonging to the subscribed pools/comics that New
-/// Comics dedupes into its grid.
+/// Comics dedupes into its grid. §314: Pools/Parents
+/// segmented split like New Comics; [activeSourceOnly] is
+/// the Gallery Comics Timeline (active source only, grid),
+/// separate from the Gallery Timeline of normal posts.
 class ComicsTimelinePage extends NewSubmissionsPage {
-  const ComicsTimelinePage({super.key, super.source})
-    : super(comicsTimeline: true);
+  const ComicsTimelinePage({
+    super.key,
+    super.source,
+    super.activeSourceOnly,
+    super.activeIdentityId,
+  }) : super(comicsTimeline: true);
 }
 
 /// Whether [post] from [host] belongs in the Feeds Timeline:
@@ -837,36 +910,21 @@ bool feedsTimelineShowsPost(Post post, String host) {
       name.contains('t.me');
 }
 
-/// §232 split for the Gallery Timeline columns: Posts are
-/// the timeline posts that belong to no pool/comic; Pools
-/// holds one entry per pool/comic — its newest timeline
-/// page, since [posts] arrives newest first. A pool page
-/// never also appears in Posts.
-({List<Post> posts, List<Post> pools}) galleryTimelineColumns(
-  List<Post> posts,
-) {
-  final List<Post> plain = [];
-  final List<Post> pools = [];
-  final Set<String> seenPools = {};
-  for (final Post post in posts) {
-    final String? key = comicKeyForPost(post);
-    if (key == null) {
-      plain.add(post);
-    } else if (seenPools.add(key)) {
-      pools.add(post);
-    }
-  }
-  return (posts: plain, pools: pools);
-}
+/// §314 Gallery Timeline posts: only normal subscription
+/// posts. Pool/parent/comic pages live in the separate
+/// Gallery Comics Timeline (Pools/Parents), superseding the
+/// §280 Posts/Pools buttons inside Gallery Timeline — the
+/// two timelines stay differentiated and parents never fill
+/// a pools section (Okami 2026-12-13).
+List<Post> galleryTimelinePosts(List<Post> posts) => [
+  for (final Post post in posts)
+    if (comicKeyForPost(post) == null) post,
+];
 
-/// The Gallery Timeline (§232, §280): the source's own
-/// timeline — subscriptions already show here, so there is
-/// no separate Subscribed Timeline (Okami 2026-12-13).
-/// Posts/Pools are buttons like the character columns
-/// (Okami 2026-12-13 §280: not a two-column table): tap
-/// one and only that column shows, full width.
-class GalleryTimelineColumns extends StatefulWidget {
-  const GalleryTimelineColumns({
+/// The Gallery Timeline: the active source's subscription
+/// posts in Timeline format, normal posts only (§314).
+class GalleryTimelinePosts extends StatelessWidget {
+  const GalleryTimelinePosts({
     super.key,
     required this.state,
     required this.fetchNextPage,
@@ -878,122 +936,29 @@ class GalleryTimelineColumns extends StatefulWidget {
   final Future<void> Function() onRefresh;
 
   @override
-  State<GalleryTimelineColumns> createState() => _GalleryTimelineColumnsState();
-}
-
-class _GalleryTimelineColumnsState extends State<GalleryTimelineColumns> {
-  bool _pools = false;
-
-  @override
   Widget build(BuildContext context) {
-    final PagingState<int, Post> state = widget.state;
-    final List<Post> loaded = [
-      for (final List<Post> page in state.pages ?? const <List<Post>>[])
-        ...page,
-    ];
-    final columns = galleryTimelineColumns(loaded);
     final PagingState<int, Post> postsState = PagingState(
-      pages: state.pages
-          ?.map(
-            (page) =>
-                page.where((post) => comicKeyForPost(post) == null).toList(),
-          )
-          .toList(),
+      pages: state.pages?.map(galleryTimelinePosts).toList(),
       keys: state.keys,
       error: state.error,
       isLoading: state.isLoading,
       hasNextPage: state.hasNextPage,
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: SegmentedButton<bool>(
-            segments: [
-              ButtonSegment<bool>(
-                value: false,
-                icon: const Icon(Icons.article_outlined),
-                label: Text('Posts ${columns.posts.length}'),
-              ),
-              ButtonSegment<bool>(
-                value: true,
-                icon: const Icon(Icons.auto_stories),
-                label: Text('Pools ${columns.pools.length}'),
-              ),
-            ],
-            selected: {_pools},
-            onSelectionChanged: (selection) =>
-                setState(() => _pools = selection.first),
+    return PullToRefresh(
+      onRefresh: onRefresh,
+      child: CustomScrollView(
+        primary: true,
+        slivers: [
+          SliverPadding(
+            padding: defaultActionListPadding,
+            sliver: PostTimelineSliver(
+              state: postsState,
+              fetchNextPage: fetchNextPage,
+              emptyText: 'No posts yet',
+            ),
           ),
-        ),
-        const Divider(height: 1),
-        Expanded(
-          child: _pools
-              ? PullToRefresh(
-                  onRefresh: widget.onRefresh,
-                  child: ListView.builder(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: defaultActionListPadding,
-                    itemCount: columns.pools.length + 1,
-                    itemBuilder: (context, index) {
-                      if (index < columns.pools.length) {
-                        final Post post = columns.pools[index];
-                        return _PoolTimelineTile(
-                          item: (
-                            identity: context.watch<Client>().identity,
-                            post: post,
-                          ),
-                          poolKey: comicKeyForPost(post)!,
-                        );
-                      }
-                      if (columns.pools.isEmpty) {
-                        return const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Text(
-                            'No pools yet. New pages of pools and '
-                            'comics in this timeline will show up '
-                            'here.',
-                            textAlign: TextAlign.center,
-                          ),
-                        );
-                      }
-                      if (!state.hasNextPage) {
-                        return const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Center(child: Text('No more pools')),
-                        );
-                      }
-                      return Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: FilledButton(
-                          onPressed: state.isLoading
-                              ? null
-                              : widget.fetchNextPage,
-                          child: const Text('Load more'),
-                        ),
-                      );
-                    },
-                  ),
-                )
-              : PullToRefresh(
-                  onRefresh: widget.onRefresh,
-                  child: CustomScrollView(
-                    primary: true,
-                    slivers: [
-                      SliverPadding(
-                        padding: defaultActionListPadding,
-                        sliver: PostTimelineSliver(
-                          state: postsState,
-                          fetchNextPage: widget.fetchNextPage,
-                          emptyText: 'No posts yet',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -1024,6 +989,29 @@ List<({SourcedPost item, String key, int newPages})> comicsTimelinePools(
     }
   }
   return groups;
+}
+
+/// §314 Comics Timeline split, shared by Feeds and Gallery:
+/// Pools are real pools/comics/series/folders; Parents are
+/// parent/children chains. One group never appears in both,
+/// so parents cannot fill the Pools section — the same
+/// classification New Comics uses for its tabs.
+({
+  List<({SourcedPost item, String key, int newPages})> pools,
+  List<({SourcedPost item, String key, int newPages})> parents,
+})
+comicsTimelineSplit(List<SourcedPost> allowed) {
+  final groups = comicsTimelinePools(allowed);
+  return (
+    pools: [
+      for (final group in groups)
+        if (!group.key.startsWith('parent:')) group,
+    ],
+    parents: [
+      for (final group in groups)
+        if (group.key.startsWith('parent:')) group,
+    ],
+  );
 }
 
 /// Human title for a pool/comic entry, from its newest page.
@@ -1125,14 +1113,12 @@ class _PoolTimelineTile extends StatelessWidget {
     required this.item,
     required this.poolKey,
     this.newPages,
-    this.compact = false,
     this.showSource = false,
   });
 
   final SourcedPost item;
   final String poolKey;
   final int? newPages;
-  final bool compact;
   final bool showSource;
 
   @override
@@ -1187,12 +1173,17 @@ class _PoolTimelineTile extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          const Icon(Icons.auto_stories, size: 20),
+                          Icon(
+                            poolKey.startsWith('parent:')
+                                ? Icons.account_tree
+                                : Icons.auto_stories,
+                            size: 20,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               comicPoolTitle(item, poolKey),
-                              maxLines: compact ? 2 : 1,
+                              maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: Theme.of(context).textTheme.titleMedium
                                   ?.copyWith(fontWeight: FontWeight.bold),
@@ -1229,9 +1220,17 @@ class _PoolTimelineTile extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                   child: Row(
                     children: [
-                      const Icon(Icons.collections_bookmark, size: 18),
+                      Icon(
+                        poolKey.startsWith('parent:')
+                            ? Icons.account_tree
+                            : Icons.collections_bookmark,
+                        size: 18,
+                      ),
                       const SizedBox(width: 6),
-                      Text('Pool · $count'),
+                      Text(
+                        '${poolKey.startsWith('parent:') ? 'Parent' : 'Pool'}'
+                        ' · $count',
+                      ),
                     ],
                   ),
                 ),
@@ -1240,6 +1239,83 @@ class _PoolTimelineTile extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// §314 Gallery Comics Timeline grid cell: source header,
+/// real cover from the group's newest page, title and new
+/// page count; tap opens the pool/parent under its own
+/// source client, like New Comics.
+class _ComicGroupGridTile extends StatelessWidget {
+  const _ComicGroupGridTile({
+    required this.item,
+    required this.poolKey,
+    required this.newPages,
+  });
+
+  final SourcedPost item;
+  final String poolKey;
+  final int newPages;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? cover = item.post.preview ?? item.post.sample;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => openComicPool(context, item, poolKey),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Row(
+                children: [
+                  SiteFavicon(url: item.identity.host, size: 18),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      linkToDisplay(item.identity.host),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Icon(
+                    poolKey.startsWith('parent:')
+                        ? Icons.account_tree
+                        : Icons.auto_stories,
+                    size: 16,
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: MediaKindOverlay(
+                kind: postMediaKind(item.post),
+                child: cover == null || cover.isEmpty
+                    ? const Center(child: Icon(Icons.auto_stories))
+                    : Image.network(
+                        cover,
+                        fit: BoxFit.cover,
+                        width: double.infinity,
+                        errorBuilder: (_, _, _) =>
+                            const Center(child: Icon(Icons.broken_image)),
+                      ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text(
+                '${comicPoolTitle(item, poolKey)} · '
+                '$newPages new ${newPages == 1 ? 'page' : 'pages'}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1356,6 +1432,11 @@ class _TagSubscriptionsManagePageState
 
   Object? _error;
 
+  /// §322 selected class, shared across every source section
+  /// (Gallery: only the active source via [onlyIdentityId];
+  /// Feeds: all sources — scope unchanged).
+  SubscriptionClass _cls = SubscriptionClass.tags;
+
   @override
   void initState() {
     super.initState();
@@ -1425,6 +1506,7 @@ class _TagSubscriptionsManagePageState
   }
 
   Future<void> _add(Identity identity, String tag) async {
+    tag = subscriptionValueForClass(_cls, tag);
     await _followRepository.add(FollowRequest(tags: tag), identity.id);
     if (mounted) {
       ScaffoldMessenger.of(
@@ -1472,14 +1554,52 @@ class _TagSubscriptionsManagePageState
               ),
             );
           }
+          int count(SubscriptionClass c) =>
+              data.subscriptions
+                  .where((s) => subscriptionClassOf(s.tag) == c)
+                  .length +
+              (c == SubscriptionClass.pools
+                  ? data.identities.fold<int>(
+                      0,
+                      (sum, identity) =>
+                          sum +
+                          ContentMarks.instance
+                              .poolSubscriptions(host: identity.host)
+                              .length,
+                    )
+                  : 0);
           return ListView(
             padding: LimitedWidthLayout.of(
               context,
             ).padding.add(defaultActionListPadding),
             children: [
+              SegmentedButton<SubscriptionClass>(
+                segments: [
+                  ButtonSegment(
+                    value: SubscriptionClass.tags,
+                    icon: const Icon(Icons.sell),
+                    label: Text('Tags ${count(SubscriptionClass.tags)}'),
+                  ),
+                  ButtonSegment(
+                    value: SubscriptionClass.pools,
+                    icon: const Icon(Icons.auto_stories),
+                    label: Text('Pools ${count(SubscriptionClass.pools)}'),
+                  ),
+                  ButtonSegment(
+                    value: SubscriptionClass.artists,
+                    icon: const Icon(Icons.person),
+                    label: Text('Artists ${count(SubscriptionClass.artists)}'),
+                  ),
+                ],
+                selected: {_cls},
+                onSelectionChanged: (selected) =>
+                    setState(() => _cls = selected.first),
+              ),
+              const SizedBox(height: 8),
               for (final Identity identity in data.identities)
                 _SourceSection(
                   identity: identity,
+                  cls: _cls,
                   subscriptions: data.subscriptions
                       .where((s) => s.identityId == identity.id)
                       .toList(),
@@ -1509,6 +1629,7 @@ class _ManageData {
 class _SourceSection extends StatelessWidget {
   const _SourceSection({
     required this.identity,
+    required this.cls,
     required this.subscriptions,
     required this.onToggle,
     required this.onRemove,
@@ -1516,6 +1637,8 @@ class _SourceSection extends StatelessWidget {
   });
 
   final Identity identity;
+
+  final SubscriptionClass cls;
 
   final List<TagSubscription> subscriptions;
 
@@ -1536,39 +1659,55 @@ class _SourceSection extends StatelessWidget {
             ? null
             : Text(identity.usernameOrAnon),
         children: [
-          if (subscriptions.isEmpty &&
-              ContentMarks.instance
-                  .poolSubscriptions(host: identity.host)
-                  .isEmpty)
+          if (subscriptions
+                  .where((s) => subscriptionClassOf(s.tag) == cls)
+                  .isEmpty &&
+              (cls != SubscriptionClass.pools ||
+                  ContentMarks.instance
+                      .poolSubscriptions(host: identity.host)
+                      .isEmpty))
             const ListTile(title: Text('No subscriptions on this source yet')),
-          for (final PoolSubscriptionRecord record
-              in ContentMarks.instance.poolSubscriptions(host: identity.host))
-            ListTile(
-              leading: const Icon(Icons.auto_stories),
-              title: Text(record.title),
-              subtitle: Text(
-                [
-                  'Pool',
-                  if (record.artist != null) record.artist!,
-                  if (record.count != null && record.count! > 0)
-                    '${record.count} pages',
-                ].join(' · '),
+          if (cls == SubscriptionClass.pools)
+            for (final PoolSubscriptionRecord record
+                in ContentMarks.instance.poolSubscriptions(host: identity.host))
+              ListTile(
+                leading: const Icon(Icons.auto_stories),
+                title: Text(record.title),
+                subtitle: Text(
+                  [
+                    'Pool',
+                    if (record.artist != null) record.artist!,
+                    if (record.count != null && record.count! > 0)
+                      '${record.count} pages',
+                  ].join(' · '),
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.delete),
+                  tooltip: 'Remove pool subscription',
+                  onPressed: () async {
+                    await ContentMarks.instance.removePoolSubscription(
+                      host: record.host,
+                      poolKey: record.poolKey,
+                    );
+                    TagSubscriptionRepository.version.value++;
+                  },
+                ),
               ),
-              trailing: IconButton(
-                icon: const Icon(Icons.delete),
-                tooltip: 'Remove pool subscription',
-                onPressed: () async {
-                  await ContentMarks.instance.removePoolSubscription(
-                    host: record.host,
-                    poolKey: record.poolKey,
-                  );
-                  TagSubscriptionRepository.version.value++;
-                },
-              ),
-            ),
-          for (final TagSubscription subscription in subscriptions)
+          for (final TagSubscription subscription in subscriptions.where(
+            (s) => subscriptionClassOf(s.tag) == cls,
+          ))
             ListTile(
-              title: Text(subscription.tag),
+              leading: cls == SubscriptionClass.artists
+                  ? const CircleAvatar(child: Icon(Icons.person))
+                  : null,
+              title: Text(
+                cls == SubscriptionClass.artists
+                    ? subscriptionArtistName(subscription.tag)
+                    : subscription.tag,
+                style: cls == SubscriptionClass.artists
+                    ? Theme.of(context).textTheme.titleMedium
+                    : null,
+              ),
               subtitle: Text(
                 subscription.addToFeed
                     ? 'Also in the main feed'
@@ -1590,7 +1729,7 @@ class _SourceSection extends StatelessWidget {
                 ],
               ),
             ),
-          _AddTagRow(subscriptions: subscriptions, onAdd: onAdd),
+          _AddTagRow(subscriptions: subscriptions, cls: cls, onAdd: onAdd),
         ],
       ),
     );
@@ -1601,9 +1740,15 @@ class _SourceSection extends StatelessWidget {
 /// single tag (no spaces — the fetch drops spaced tags, like
 /// the Timeline) subscribed as an `update` follow.
 class _AddTagRow extends StatefulWidget {
-  const _AddTagRow({required this.subscriptions, required this.onAdd});
+  const _AddTagRow({
+    required this.subscriptions,
+    required this.cls,
+    required this.onAdd,
+  });
 
   final List<TagSubscription> subscriptions;
+
+  final SubscriptionClass cls;
 
   final Future<void> Function(String tag) onAdd;
 
@@ -1666,10 +1811,18 @@ class _AddTagRowState extends State<_AddTagRow> {
               Expanded(
                 child: TextField(
                   controller: _controller,
-                  decoration: const InputDecoration(
-                    labelText: 'Tag',
-                    hintText: 'wolf',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: switch (widget.cls) {
+                      SubscriptionClass.tags => 'Tag',
+                      SubscriptionClass.pools => 'Pool id',
+                      SubscriptionClass.artists => 'Artist (local Subscribe)',
+                    },
+                    hintText: switch (widget.cls) {
+                      SubscriptionClass.tags => 'wolf',
+                      SubscriptionClass.pools => '12345',
+                      SubscriptionClass.artists => 'artist name or id',
+                    },
+                    border: const OutlineInputBorder(),
                   ),
                   textInputAction: TextInputAction.done,
                   onSubmitted: (_) => _busy ? null : _add(),
@@ -1715,7 +1868,7 @@ class SourceTimelinePostList extends StatelessWidget {
           getItem: (id) => client.posts.useGet(id: id, vendored: true),
           builder: (context, state) => QueryFilter(
             state: state,
-            builder: (context, state) => GalleryTimelineColumns(
+            builder: (context, state) => GalleryTimelinePosts(
               state: state.paging,
               fetchNextPage: query.getNextPage,
               onRefresh: query.invalidate,
@@ -2589,4 +2742,151 @@ String poolSubscriptionTitle(String poolKey, {String? stored}) {
     'flist-character' => Uri.decodeComponent(rest),
     _ => poolKey,
   };
+}
+
+/// §325 Comic Updates: pools/parents with new pages from
+/// artists followed on the source itself (the Post Updates
+/// listing, split Pools/Parents with the §314 logic — one
+/// view at a time, parents never fill Pools). Grid like
+/// Gallery Comics Timeline.
+class FollowedComicUpdatesPage extends StatefulWidget {
+  const FollowedComicUpdatesPage({super.key, required this.tags});
+
+  /// The followed-artists listing tags for this source
+  /// (see followedSectionForHost); empty for Bluesky, whose
+  /// followed stream is its own timeline query.
+  final String tags;
+
+  @override
+  State<FollowedComicUpdatesPage> createState() =>
+      _FollowedComicUpdatesPageState();
+}
+
+class _FollowedComicUpdatesPageState extends State<FollowedComicUpdatesPage> {
+  int _tab = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final client = context.watch<Client>();
+    return RouterDrawerEntry<FollowedComicUpdatesPage>(
+      child: FilterControllerProvider(
+        create: (_) => PostFilter(client),
+        keys: (_) => [client],
+        child: AdaptiveScaffold(
+          appBar: const DefaultAppBar(title: Text('Comic Updates')),
+          drawer: const RouterDrawer(),
+          body: ValueListenableBuilder<bool>(
+            valueListenable: nsfwHiddenSwitch,
+            builder: (context, _, _) {
+              final query = isFurAffinityHost(client.identity.host)
+                  ? client.posts.useFurAffinityWatched()
+                  : isBlueskyHost(client.identity.host)
+                  ? client.posts.useTimeline()
+                  : client.posts.useByTags(tags: [widget.tags]);
+              return PagedQueryBuilder(
+                query: query,
+                getItem: (id) => client.posts.useGet(id: id, vendored: true),
+                builder: (context, state) => QueryFilter(
+                  state: state,
+                  builder: (context, state) {
+                    final List<Post> posts = [
+                      for (final page in state.paging.pages ?? const [])
+                        ...page,
+                    ];
+                    final split = comicsTimelineSplit([
+                      for (final Post post in posts)
+                        if (comicKeyForPost(post) != null)
+                          (post: post, identity: client.identity),
+                    ]);
+                    final groups = _tab == 0 ? split.pools : split.parents;
+                    return PullToRefresh(
+                      onRefresh: query.invalidate,
+                      child: CustomScrollView(
+                        primary: true,
+                        slivers: [
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                              child: SegmentedButton<int>(
+                                segments: [
+                                  ButtonSegment(
+                                    value: 0,
+                                    label: Text(
+                                      'Pools (${split.pools.length})',
+                                    ),
+                                    icon: const Icon(Icons.auto_stories),
+                                  ),
+                                  ButtonSegment(
+                                    value: 1,
+                                    label: Text(
+                                      'Parents (${split.parents.length})',
+                                    ),
+                                    icon: const Icon(Icons.account_tree),
+                                  ),
+                                ],
+                                selected: {_tab},
+                                onSelectionChanged: (selection) =>
+                                    setState(() => _tab = selection.first),
+                              ),
+                            ),
+                          ),
+                          if (groups.isEmpty)
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Text(
+                                  state.paging.isLoading
+                                      ? 'Loading comic updates…'
+                                      : _tab == 0
+                                      ? 'No pool updates from artists '
+                                            'you follow yet.'
+                                      : 'No parent/children comic '
+                                            'updates from artists you '
+                                            'follow yet.',
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            )
+                          else
+                            SliverPadding(
+                              padding: defaultActionListPadding,
+                              sliver: SliverGrid(
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: TileLayout.of(
+                                        context,
+                                      ).crossAxisCount,
+                                      childAspectRatio:
+                                          1 /
+                                          TileLayout.of(
+                                            context,
+                                          ).tileHeightFactor,
+                                      mainAxisSpacing: 4,
+                                      crossAxisSpacing: 4,
+                                    ),
+                                delegate: SliverChildBuilderDelegate((
+                                  context,
+                                  index,
+                                ) {
+                                  final group = groups[index];
+                                  return _ComicGroupGridTile(
+                                    item: group.item,
+                                    poolKey: group.key,
+                                    newPages: group.newPages,
+                                  );
+                                }, childCount: groups.length),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
 }

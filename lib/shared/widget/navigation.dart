@@ -37,6 +37,7 @@ class NamedRouterDrawerDestination<T extends Widget>
     required this.name,
     this.icon,
     this.group,
+    this.groupBuilder,
     this.visible,
     this.enabled,
     required super.path,
@@ -49,6 +50,15 @@ class NamedRouterDrawerDestination<T extends Widget>
   final RouterDrawerSettingCallback? enabled;
   final Widget? icon;
   final String? group;
+
+  /// Per-mode divider group for entries shared between
+  /// drawer modes (Home/Search/Timeline sit in different
+  /// sections in Gallery §325 and Creator §326). Falls back
+  /// to [group] when null.
+  final String? Function(BuildContext context)? groupBuilder;
+
+  String? groupFor(BuildContext context) =>
+      groupBuilder?.call(context) ?? group;
 }
 
 class RouterDrawerController extends ChangeNotifier {
@@ -160,14 +170,15 @@ class RouterDrawer extends StatelessWidget {
       controller.destinations,
     );
 
-    String? currentGroup = destinations.first.group;
+    String? currentGroup = destinations.first.groupFor(context);
 
     for (final destination in destinations) {
       if (!(destination.visible?.call(context) ?? true)) {
         continue;
       }
-      if (destination.group != currentGroup) {
-        currentGroup = destination.group;
+      final String? group = destination.groupFor(context);
+      if (group != currentGroup) {
+        currentGroup = group;
         children.add(const Divider());
       }
       children.add(

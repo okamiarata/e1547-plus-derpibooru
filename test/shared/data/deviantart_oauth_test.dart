@@ -45,7 +45,7 @@ void main() {
       expect(uri.queryParameters['redirect_uri'], deviantArtRedirectUri);
       expect(
         uri.queryParameters['scope'],
-        'basic browse gallery collection feed user',
+        'basic browse gallery collection feed user user.manage',
       );
       expect(uri.queryParameters['code_challenge_method'], 'S256');
       expect(uri.queryParameters.containsKey('client_secret'), isFalse);
@@ -223,7 +223,7 @@ void main() {
     requests = [];
     int tokenCalls = 0;
     int galleryCalls = 0;
-    String tokenScope = 'basic browse gallery collection feed user';
+    String tokenScope = 'basic browse gallery collection feed user user.manage';
     bool galleryAlwaysFails = false;
     bool watchDeviationsGone = false;
     bool browsePopularGone = false;
@@ -246,7 +246,7 @@ void main() {
       requests.clear();
       tokenCalls = 0;
       galleryCalls = 0;
-      tokenScope = 'basic browse gallery collection feed user';
+      tokenScope = 'basic browse gallery collection feed user user.manage';
       galleryAlwaysFails = false;
       watchDeviationsGone = false;
       browsePopularGone = false;

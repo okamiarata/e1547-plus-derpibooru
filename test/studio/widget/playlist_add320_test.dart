@@ -1,0 +1,31 @@
+import 'package:e1547/studio/studio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// §320 (Okami 2026-12-13): Playlist gets one + instead of
+/// separate file/link buttons; it offers File / URL / Post.
+void main() {
+  testWidgets('add selector offers File, URL and Post', (tester) async {
+    String? choice;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PlaylistAddMenuSheet(
+            onFile: () => choice = 'file',
+            onUrl: () => choice = 'url',
+            onPost: () => choice = 'post',
+          ),
+        ),
+      ),
+    );
+    expect(find.text('File'), findsOneWidget);
+    expect(find.text('URL'), findsOneWidget);
+    expect(find.text('Post'), findsOneWidget);
+    await tester.tap(find.text('Post'));
+    expect(choice, 'post');
+    await tester.tap(find.text('File'));
+    expect(choice, 'file');
+    await tester.tap(find.text('URL'));
+    expect(choice, 'url');
+  });
+}

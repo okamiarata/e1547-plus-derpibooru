@@ -7,4 +7,5 @@ export 'notifications.dart';
 export 'params.dart';
 export 'query.dart';
 export 'server.dart';
+export 'subscription_class.dart';
 export 'sync.dart';

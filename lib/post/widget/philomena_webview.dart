@@ -37,6 +37,7 @@ class PhilomenaWebViewHost extends StatelessWidget {
   Widget build(BuildContext context) {
     websiteDocumentReader ??= FurAffinityWebExecutor.readDocument;
     websiteJsonFetcher ??= FurAffinityWebExecutor.fetchJson;
+    websiteJsonPoster ??= FurAffinityWebExecutor.postJson;
     if (!philomenaWebViewSupported || philomenaDesktopWebView) return child;
     final String host = context.watch<Client>().host;
     // Characters/Feeds also mount it: fanfic HTML (Fimfiction

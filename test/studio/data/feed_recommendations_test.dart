@@ -40,6 +40,7 @@ void main() {
           'https://furrywritersguild.com/feed/',
           FeedCategory.community,
         ),
+        'FurryKink': ('https://furrykink.com/feed/', FeedCategory.community),
         'Horse Music Herald': (
           'https://horsemusicherald.com/feed/',
           FeedCategory.music,
@@ -63,6 +64,17 @@ void main() {
       expect(topics['Equestria Daily'], FeedTopic.brony);
       expect(topics['PonyLatino'], FeedTopic.brony);
       expect(topics['Canterlot Comics'], FeedTopic.brony);
+      expect(topics['FurryKink'], FeedTopic.furry);
+    });
+
+    test('§307 FurryKink is the NSFW-marked recommendation', () {
+      final FeedRecommendation kink = recommendedFeeds.singleWhere(
+        (recommendation) => recommendation.name == 'FurryKink',
+      );
+      expect(kink.nsfw, isTrue);
+      expect(recommendedFeeds.where((r) => r.nsfw).map((r) => r.name), [
+        'FurryKink',
+      ]);
     });
 
     test('no erroring feed card is offered; working ones stay', () {

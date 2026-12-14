@@ -18,6 +18,7 @@ export 'dio.dart';
 export 'direction.dart';
 export 'download.dart';
 export 'export.dart';
+export 'followed_section.dart';
 export 'furaffinity.dart';
 export 'furpic.dart';
 export 'furry_ist.dart';

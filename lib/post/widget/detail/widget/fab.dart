@@ -51,6 +51,16 @@ class PostDetailActions extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.end,
     children: [
       PostDetailQuickSave(post: post),
+      const SizedBox(height: 12),
+      FloatingActionButton.small(
+        heroTag: null,
+        clipBehavior: Clip.antiAlias,
+        backgroundColor: Theme.of(context).cardColor,
+        foregroundColor: Theme.of(context).iconTheme.color,
+        tooltip: 'Bookmark locally',
+        onPressed: () {},
+        child: LocalBookmarkButton(post: post),
+      ),
       // F-List's heart is the character bookmark; its identity
       // may carry only the website session, no username.
       if ((context.read<Client>().hasLogin ||

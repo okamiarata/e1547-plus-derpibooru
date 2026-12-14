@@ -256,6 +256,90 @@ abstract final class FurAffinityWebExecutor {
     );
   }
 
+  /// Posts [body] as JSON to [url] from inside the hidden
+  /// WebView, standing on [pageUrl] (§312). The write twin
+  /// of [fetchJson]: credentials come from the browser's
+  /// live cookie store, and a page-embedded `csrfToken`
+  /// is read and sent inside the page when requested, so
+  /// neither cookie nor token ever reaches Dart/logs.
+  /// HTTPS only; a non-200 answer throws with its status.
+  static Future<String> postJson({
+    required String pageUrl,
+    required String url,
+    required String body,
+    bool csrfTokenFromPage = false,
+  }) async {
+    final Uri? page = Uri.tryParse(pageUrl);
+    final Uri? target = Uri.tryParse(url);
+    if (page == null ||
+        target == null ||
+        page.scheme != 'https' ||
+        target.scheme != 'https') {
+      throw UnsupportedError('Website JSON post needs https URLs.');
+    }
+    String script(String post) =>
+        '''
+        (async () => {
+          const post = (value) => $post;
+          try {
+            const headers = {
+              'accept': 'application/json, text/plain, */*',
+              'content-type': 'application/json',
+            };
+            if (${csrfTokenFromPage ? 'true' : 'false'}) {
+              const html = document.documentElement.innerHTML;
+              const match = html.match(/"csrfToken"\\s*:\\s*"([^"]+)"/) ||
+                html.match(/&quot;csrfToken&quot;\\s*:\\s*&quot;([^&]+)&quot;/) ||
+                html.match(/name=["']csrf-token["'][^>]*content=["']([^"']+)["']/i) ||
+                html.match(/content=["']([^"']+)["'][^>]*name=["']csrf-token["']/i);
+              if (!match) {
+                post('error:csrf');
+                return;
+              }
+              headers['x-csrf-token'] = match[1];
+            }
+            const res = await fetch(${jsonEncode(url)}, {
+              method: 'POST',
+              credentials: 'include',
+              headers: headers,
+              body: ${jsonEncode(body)},
+            });
+            const text = await res.text();
+            post(res.ok ? 'json:' + text : 'error:status:' + res.status);
+          } catch (e) {
+            post('error:' + e);
+          }
+        })();
+      ''';
+    final String result;
+    if (philomenaDesktopWebView) {
+      result = await PhilomenaDesktopWebExecutor.navigateAndRun(
+        host: page.host,
+        url: pageUrl,
+        script: script(
+          "window.desktopWebview.postMessage("
+          "'${PhilomenaDesktopWebExecutor.channelName}', value)",
+        ),
+        readyScript: desktopReadyScript,
+      );
+    } else {
+      result = await PhilomenaWebExecutor.navigateAndRun(
+        pageUrl,
+        script('${PhilomenaWebExecutor.channelName}.postMessage(value)'),
+        timeout: const Duration(seconds: 20),
+      );
+    }
+    _logger.debug('Website JSON post answered', {
+      'url': url,
+      'length': result.length,
+    });
+    if (result.startsWith('json:')) return result.substring('json:'.length);
+    throw UnsupportedError(
+      'Website JSON post failed for $url '
+      '(${result.startsWith('error:') ? result.substring(6) : result}).',
+    );
+  }
+
   static String _checkDocumentResult(String result, String url) {
     if (result.startsWith('html:')) return result.substring('html:'.length);
     if (result.startsWith('error:')) {

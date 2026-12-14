@@ -1,12 +1,17 @@
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
-/// §296: built-in wikis whose real favicon could not be
+/// §296/§318: built-in sources whose real favicon is not
 /// bundled (WikiFur answered 403 from the VM; Fanlore was
-/// added §214 without one) load it from the site itself —
-/// never the generic globe in the wiki menu/button. Scoped
+/// added §214 without one; Fimfiction serves its icon from
+/// static.fimfiction.net, so /favicon.ico on www fails and
+/// left the generic book in Fanfic sources) load it from
+/// the site itself — never the generic globe/book. Scoped
 /// to these known hosts only, so arbitrary linked URLs do
-/// not ping their hosts for an icon.
+/// not ping their hosts for an icon. Every SiteFavicon
+/// surface (fanfic selector/button, cards, Feeds,
+/// Downloads, Journal/Notes links, source lists) shares
+/// this map.
 const Map<String, List<String>> networkFaviconCandidates = {
   'en.wikifur.com': [
     'https://en.wikifur.com/favicon.png',
@@ -20,6 +25,17 @@ const Map<String, List<String>> networkFaviconCandidates = {
   'wikifur.com': [
     'https://en.wikifur.com/favicon.png',
     'https://en.wikifur.com/favicon.ico',
+  ],
+  'fimfiction.net': [
+    'https://static.fimfiction.net/images/favicon.png?9',
+    'https://www.fimfiction.net/favicon.ico',
+  ],
+  'www.fimfiction.net': [
+    'https://static.fimfiction.net/images/favicon.png?9',
+    'https://www.fimfiction.net/favicon.ico',
+  ],
+  'static.fimfiction.net': [
+    'https://static.fimfiction.net/images/favicon.png?9',
   ],
   'fanlore.org': [
     'https://fanlore.org/favicon.ico',

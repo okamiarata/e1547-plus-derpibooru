@@ -1,4 +1,5 @@
 import 'package:e1547/app/app.dart';
+import 'package:e1547/post/data/local_bookmarks.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/feed.dart';
@@ -18,6 +19,7 @@ class Settings extends NotifiedSettings {
     aiEnabled.addListener(syncAiSwitch);
     syncAiSwitch();
     ContentMarks.instance.load();
+    LocalPostBookmarks.instance.load();
     JsonGallerySpecs.instance.load();
     JsonSourceSpecs.instance.load();
     enableNsfwContent = () => hideNsfwPublished.value = false;

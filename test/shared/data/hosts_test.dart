@@ -88,6 +88,20 @@ void main() {
       'https://fanlore.org/favicon.ico',
     );
     expect(networkFaviconCandidates['example.org'], isNull);
+    // §318: Fimfiction showed the generic book in Fanfic
+    // sources — its real icon is on static.fimfiction.net,
+    // not www /favicon.ico.
+    for (final String host in [
+      'fimfiction.net',
+      'www.fimfiction.net',
+      'static.fimfiction.net',
+    ]) {
+      expect(
+        networkFaviconCandidates[host]!.first,
+        'https://static.fimfiction.net/images/favicon.png?9',
+        reason: host,
+      );
+    }
     for (final SourcePreset preset in sourcePresets) {
       final String? favicon = getFaviconHost(preset.host);
       expect(favicon, isNotNull, reason: preset.name);

@@ -213,6 +213,9 @@ class FeedItem {
     this.nsfw = false,
     required this.feedTitle,
     required this.feedUrl,
+    this.authorName,
+    this.authorAvatarUrl,
+    this.authorUrl,
   });
 
   final String title;
@@ -259,6 +262,14 @@ class FeedItem {
   /// URL of the feed this item came from (stable key for grouping).
   final String feedUrl;
 
+  /// Creator display name/avatar/profile when the source
+  /// serves them (§313 FANBOX): the card and reader show a
+  /// tappable creator row instead of only a small @handle
+  /// buried in the subtitle.
+  final String? authorName;
+  final String? authorAvatarUrl;
+  final String? authorUrl;
+
   /// Whether the reader has anything to render from the feed
   /// itself (otherwise it loads the article URL in the WebView).
   bool get hasContent => content != null && content!.trim().isNotEmpty;
@@ -278,6 +289,9 @@ class FeedItem {
     bool? nsfw,
     String? feedTitle,
     String? feedUrl,
+    Object? authorName = _unset,
+    Object? authorAvatarUrl = _unset,
+    Object? authorUrl = _unset,
   }) => FeedItem(
     title: title ?? this.title,
     link: link ?? this.link,
@@ -297,6 +311,15 @@ class FeedItem {
     nsfw: nsfw ?? this.nsfw,
     feedTitle: feedTitle ?? this.feedTitle,
     feedUrl: feedUrl ?? this.feedUrl,
+    authorName: identical(authorName, _unset)
+        ? this.authorName
+        : authorName as String?,
+    authorAvatarUrl: identical(authorAvatarUrl, _unset)
+        ? this.authorAvatarUrl
+        : authorAvatarUrl as String?,
+    authorUrl: identical(authorUrl, _unset)
+        ? this.authorUrl
+        : authorUrl as String?,
   );
 
   static const Object _unset = Object();

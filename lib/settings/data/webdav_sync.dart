@@ -385,7 +385,10 @@ bool _isSensitiveKey(String key) {
       k.contains('webdav') ||
       // §292: Google Drive OAuth config/tokens/account never enter
       // a bundle, even encrypted.
-      k.contains('googledrive');
+      k.contains('googledrive') ||
+      // §310: Google Calendar/Tasks sync state (ids/mapping)
+      // never enters a bundle either.
+      k.contains('googlesync');
 }
 
 /// Allowlist for `preferences.json`: only primitive values whose key

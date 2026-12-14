@@ -141,11 +141,16 @@ Uri googleDesktopAuthorizeUri({
   required Uri redirectUri,
   required String codeChallenge,
   required String state,
+  List<String> scopes = const [googleDriveAppDataScope],
 }) => Uri.https('accounts.google.com', '/o/oauth2/v2/auth', {
   'client_id': clientId,
   'redirect_uri': redirectUri.toString(),
   'response_type': 'code',
-  'scope': googleDriveAppDataScope,
+  // §310: scopes are requested per feature (Drive / Calendar /
+  // Tasks); include_granted_scopes keeps earlier grants when a
+  // later feature adds its own scope on desktop.
+  'scope': scopes.join(' '),
+  'include_granted_scopes': 'true',
   'code_challenge': codeChallenge,
   'code_challenge_method': 'S256',
   'state': state,
@@ -300,6 +305,7 @@ Future<GoogleOAuthTokens> signInGoogleDesktop({
   required Future<bool> Function(Uri uri) launchUrl,
   Dio? dio,
   Duration timeout = const Duration(minutes: 5),
+  List<String> scopes = const [googleDriveAppDataScope],
 }) async {
   final HttpServer server = await HttpServer.bind(
     InternetAddress.loopbackIPv4,
@@ -316,6 +322,7 @@ Future<GoogleOAuthTokens> signInGoogleDesktop({
       redirectUri: redirectUri,
       codeChallenge: googlePkceChallenge(verifier),
       state: state,
+      scopes: scopes,
     );
     if (!await launchUrl(authorizeUri)) {
       throw GoogleDriveSyncException(
@@ -338,7 +345,7 @@ Future<GoogleOAuthTokens> signInGoogleDesktop({
       ..headers.contentType = ContentType.html
       ..write(
         ok
-            ? '<h1>FluffyHoof is connected to Google Drive.</h1> '
+            ? '<h1>FluffyHoof is connected to Google.</h1> '
                   '<p>You can close this tab and return to the app.</p>'
             : '<h1>Google sign-in did not finish.</h1> '
                   '<p>Return to FluffyHoof and try again.</p>',

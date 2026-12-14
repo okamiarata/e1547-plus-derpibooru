@@ -4,9 +4,12 @@ import 'dart:typed_data';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/app/widget/initialize.dart';
 import 'package:e1547/logs/logs.dart';
+import 'package:e1547/settings/data/google_calendar_tasks.dart';
 import 'package:e1547/settings/data/google_drive_sync.dart';
 import 'package:e1547/settings/data/webdav_sync.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/studio_repository.dart';
+import 'package:e1547/studio/data/studio_task.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:filesize/filesize.dart';
 import 'package:flutter/material.dart';
@@ -336,7 +339,8 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
   bool _loaded = false;
 
   // §292 Google Drive backup (shares passphrase / Include sessions /
-  // storage mode with the WebDAV card above).
+  // storage mode with WebDAV; §317 the passphrase field also
+  // appears in the Google card, same controller, never stored).
   final TextEditingController _googleWebClientId = TextEditingController();
   final TextEditingController _googleDesktopClientId = TextEditingController();
   final TextEditingController _googleDesktopSecret = TextEditingController();
@@ -344,6 +348,11 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
   String? _googleAccountLabel;
   static String? _googleInitializedWebClientId;
   static GoogleSignInAccount? _googleAndroidAccount;
+
+  // §310 Google Calendar + Tasks (separate switches/scopes).
+  bool _googleCalendarEnabled = false;
+  bool _googleTasksEnabled = false;
+  String _googleSyncStatus = 'Calendar/Tasks sync is off.';
 
   @override
   void didChangeDependencies() {
@@ -386,6 +395,16 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
       _googleStatus =
           'Last Drive generation: $googleLast'
           '${googleAt != null ? ' ($googleAt)' : ''}';
+    }
+    _googleCalendarEnabled =
+        preferences.getBool(GoogleSyncPrefs.calendarEnabled) ?? false;
+    _googleTasksEnabled =
+        preferences.getBool(GoogleSyncPrefs.tasksEnabled) ?? false;
+    final String? syncAt = preferences.getString(GoogleSyncPrefs.lastSyncAt);
+    if (_googleCalendarEnabled || _googleTasksEnabled) {
+      _googleSyncStatus = syncAt == null
+          ? 'Enabled; not synced yet from this device.'
+          : 'Last Calendar/Tasks sync: $syncAt';
     }
   }
 
@@ -805,7 +824,21 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
       ? googleDriveOfficialDesktopClientId
       : _googleDesktopClientId.text;
 
-  Future<String> _googleAccessToken({bool forceRefresh = false}) async {
+  Future<String> _googleAccessToken({bool forceRefresh = false}) =>
+      _googleAccessTokenForScope(
+        googleDriveAppDataScope,
+        forceRefresh: forceRefresh,
+      );
+
+  /// §310: one token provider per feature scope. Android
+  /// authorizes each scope only when its feature is used;
+  /// desktop tokens carry the scopes granted at sign-in, so
+  /// enabling Calendar/Tasks there re-runs the browser sign-in
+  /// with the added scopes (see [_enableGoogleSyncScope]).
+  Future<String> _googleAccessTokenForScope(
+    String scope, {
+    bool forceRefresh = false,
+  }) async {
     if (Platform.isAndroid) {
       final String webClientId = requireGoogleClientId(
         _effectiveWebClientId,
@@ -823,19 +856,15 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
         }
         GoogleSignInAccount? account = _googleAndroidAccount;
         account ??= await GoogleSignIn.instance.authenticate(
-          scopeHint: const [googleDriveAppDataScope],
+          scopeHint: [scope],
         );
         _googleAndroidAccount = account;
         final GoogleSignInClientAuthorization? existing = forceRefresh
             ? null
-            : await account.authorizationClient.authorizationForScopes(const [
-                googleDriveAppDataScope,
-              ]);
+            : await account.authorizationClient.authorizationForScopes([scope]);
         final GoogleSignInClientAuthorization authorization =
             existing ??
-            await account.authorizationClient.authorizeScopes(const [
-              googleDriveAppDataScope,
-            ]);
+            await account.authorizationClient.authorizeScopes([scope]);
         if (mounted && _googleAccountLabel != account.email) {
           setState(() => _googleAccountLabel = account!.email);
           await context.read<AppStorage>().preferences.setString(
@@ -852,7 +881,8 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
           '${e.description == null ? '' : ': ${e.description}'}). '
           'Check the Web client ID, the Android OAuth client for '
           'package net.e1547 with this build\'s SHA-1, and that the '
-          'Drive API is enabled.',
+          'Drive/Calendar/Tasks APIs are enabled with their scopes '
+          'added to the consent screen.',
         );
       }
     }
@@ -980,7 +1010,7 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
   Future<void> _googleSyncNow() => _run(() async {
     if (_passphrase.text.isEmpty) {
       throw GoogleDriveSyncException(
-        'Enter a passphrase above: uploads to Google Drive are '
+        'Enter a backup passphrase: uploads to Google Drive are '
         'always encrypted, and including sessions requires it too.',
       );
     }
@@ -1039,7 +1069,7 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
   Future<void> _googleRestoreLatest() => _run(() async {
     if (_passphrase.text.isEmpty) {
       throw GoogleDriveSyncException(
-        'Enter the passphrase above (the one used when the backup '
+        'Enter the backup passphrase (the one used when the backup '
         'was uploaded).',
       );
     }
@@ -1093,6 +1123,24 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
     );
   });
 
+  /// §317: the one backup passphrase field, shown in both
+  /// the WebDAV and Google Drive cards over the exact same
+  /// controller — typing or clearing it in either card is
+  /// reflected in the other. It is never saved to
+  /// preferences or into a bundle, and it is not the Google
+  /// password.
+  Widget _passphraseField() => TextField(
+    controller: _passphrase,
+    decoration: const InputDecoration(
+      labelText: 'Backup passphrase (not stored)',
+      helperText:
+          'Same encrypted-backup passphrase for WebDAV and '
+          'Google Drive — not your Google password. Never '
+          'stored; you will need it to restore.',
+    ),
+    obscureText: true,
+  );
+
   Widget _buildGoogleDriveCard(BuildContext context) {
     return Card(
       child: Padding(
@@ -1109,12 +1157,16 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
               'Same encrypted generations as WebDAV, stored in '
               'Drive\'s hidden appDataFolder. FluffyHoof only asks '
               'for the drive.appdata scope, so it cannot see your '
-              'other Drive files. It uses the passphrase, Include '
-              'sessions switch and storage mode from the WebDAV card '
-              'above; uploads are always encrypted. Your Google '
-              'password is never typed in the app: Android uses the '
-              'system account picker, desktop opens your browser.',
+              'other Drive files. Uploads are always encrypted '
+              'with the backup passphrase below — the same field '
+              'as in WebDAV, not your Google password. Include '
+              'sessions and the storage mode are shared with '
+              'WebDAV too. Your Google password is never typed '
+              'in the app: Android uses the system account '
+              'picker, desktop opens your browser.',
             ),
+            const SizedBox(height: 12),
+            _passphraseField(),
             const SizedBox(height: 12),
             if (googleDriveOfficialWebClientId.isEmpty)
               TextField(
@@ -1156,7 +1208,7 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
                     'Desktop OAuth client IDs are embedded in the '
                     'app, so there is no client ID to paste.\n\n'
                     'Android: tap Sign in with Google, approve '
-                    'drive.appdata, set a passphrase above, then '
+                    'drive.appdata, set a backup passphrase in this card, then '
                     'Sync to Drive. The Android client is registered '
                     'for package net.e1547 and this build\'s signing '
                     'SHA-1.\n\n'
@@ -1203,6 +1255,247 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
             ],
             const SizedBox(height: 12),
             Text(_googleStatus),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // §310 Google Calendar + Tasks (no Workspace; Keep is Workspace-only)
+  // ---------------------------------------------------------------------
+
+  void _showGoogleSync(String message) {
+    if (!mounted) return;
+    setState(() => _googleSyncStatus = message);
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Turning a switch on asks Google for that feature's scope
+  /// only. Android authorizes incrementally; desktop re-runs the
+  /// browser sign-in with every enabled scope (granted scopes are
+  /// kept via include_granted_scopes).
+  Future<void> _setGoogleSyncEnabled({
+    required bool calendar,
+    required bool value,
+  }) => _run(() async {
+    final preferences = context.read<AppStorage>().preferences;
+    if (calendar) {
+      _googleCalendarEnabled = value;
+    } else {
+      _googleTasksEnabled = value;
+    }
+    await preferences.setBool(
+      calendar ? GoogleSyncPrefs.calendarEnabled : GoogleSyncPrefs.tasksEnabled,
+      value,
+    );
+    if (mounted) setState(() {});
+    if (!value) {
+      _showGoogleSync(
+        '${calendar ? 'Google Calendar' : 'Google Tasks'} sync off. '
+        'Anything already synced stays in Google.',
+      );
+      return;
+    }
+    final String scope = calendar
+        ? googleCalendarAppCreatedScope
+        : googleTasksScope;
+    if (Platform.isAndroid) {
+      await _googleAccessTokenForScope(scope, forceRefresh: true);
+    } else if (Platform.isWindows || Platform.isLinux) {
+      await _saveGoogleSettingsQuiet();
+      final GoogleOAuthTokens tokens = await signInGoogleDesktop(
+        clientId: requireGoogleClientId(_effectiveDesktopClientId, 'Desktop'),
+        clientSecret: _googleDesktopSecret.text,
+        launchUrl: (Uri uri) =>
+            urls.launchUrl(uri, mode: urls.LaunchMode.externalApplication),
+        scopes: [
+          googleDriveAppDataScope,
+          if (_googleCalendarEnabled) googleCalendarAppCreatedScope,
+          if (_googleTasksEnabled) googleTasksScope,
+        ],
+      );
+      await _storeDesktopTokens(tokens);
+    } else {
+      throw GoogleDriveSyncException(
+        'Google Calendar/Tasks sync is available on Android and '
+        'desktop (Windows/Linux) in this build.',
+      );
+    }
+    _showGoogleSync(
+      '${calendar ? 'Google Calendar' : 'Google Tasks'} connected. '
+      'Tap Sync Calendar / Tasks to push your Tasks / Events.',
+    );
+  });
+
+  Future<void> _googleCalendarTasksSync() => _run(() async {
+    if (!_googleCalendarEnabled && !_googleTasksEnabled) {
+      throw GoogleDriveSyncException(
+        'Turn on Google Calendar and/or Google Tasks first.',
+      );
+    }
+    final AppStorage storage = context.read<AppStorage>();
+    final preferences = storage.preferences;
+    final StudioRepository repo = StudioRepository(database: storage.sqlite);
+    final List<StudioTask> local = await repo.allTasks();
+    final GoogleSyncResult result =
+        await GoogleCalendarTasksClient(
+          tokenForScope: _googleAccessTokenForScope,
+        ).sync(
+          local: local,
+          mapping: GoogleSyncMapping.fromJsonString(
+            preferences.getString(GoogleSyncPrefs.mapping),
+          ),
+          calendarEnabled: _googleCalendarEnabled,
+          tasksEnabled: _googleTasksEnabled,
+          storedCalendarId: preferences.getString(GoogleSyncPrefs.calendarId),
+          storedTaskListId: preferences.getString(GoogleSyncPrefs.taskListId),
+        );
+    if (result.calendarId != null) {
+      await preferences.setString(
+        GoogleSyncPrefs.calendarId,
+        result.calendarId!,
+      );
+    }
+    if (result.taskListId != null) {
+      await preferences.setString(
+        GoogleSyncPrefs.taskListId,
+        result.taskListId!,
+      );
+    }
+    await preferences.setString(
+      GoogleSyncPrefs.mapping,
+      result.mapping.toJsonString(),
+    );
+    // Apply completions read back from Google Tasks, respecting
+    // the local rules (activities first; a task linked to a
+    // request/project finishes only when the work is Published,
+    // so its pulled completion is reported, not forced).
+    int applied = 0;
+    final Set<int> pulledIds = {
+      ...result.pulledDoneTaskIds,
+      ...result.pulledDoneActivities.keys,
+    };
+    for (final int id in pulledIds) {
+      final StudioTask? task = await repo.getTask(id);
+      if (task == null || task.isEvent) continue;
+      final List<int> doneIndexes = result.pulledDoneActivities[id] ?? const [];
+      StudioTask updated = task.copyWith(
+        activities: [
+          for (int i = 0; i < task.activities.length; i++)
+            doneIndexes.contains(i)
+                ? task.activities[i].copyWith(done: true)
+                : task.activities[i],
+        ],
+      );
+      final bool wantDone = result.pulledDoneTaskIds.contains(id);
+      if (wantDone && updated.canFinish && updated.linkedWorkId == null) {
+        updated = updated.copyWith(done: true);
+      } else if (wantDone && !updated.effectiveDone) {
+        result.warnings.add(
+          '"${task.title}" is completed in Google Tasks but stays '
+          'open here (unchecked activities or linked work).',
+        );
+      }
+      if (updated.activities.toString() != task.activities.toString() ||
+          updated.done != task.done) {
+        await repo.updateTask(updated);
+        applied++;
+      }
+    }
+    await preferences.setString(
+      GoogleSyncPrefs.lastSyncAt,
+      DateTime.now().toUtc().toIso8601String(),
+    );
+    _showGoogleSync(
+      '${result.summary}'
+      '${applied == 0 ? '' : ' $applied local task(s) updated from Google.'}',
+    );
+  });
+
+  Widget _buildGoogleCalendarTasksCard(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Google Calendar + Tasks',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Optional, with the same Google account and project as '
+              'Drive — no Google Workspace and no extra cost. Events '
+              'go to a dedicated "FluffyHoof" calendar (the app only '
+              'asks for the calendar.app.created scope, so it cannot '
+              'see your other calendars); tasks go to a "FluffyHoof" '
+              'list in Google Tasks, activities as subtasks. Google '
+              'Tasks keeps only the due date, not the hour. '
+              'Completions in Google Tasks are read back on sync; '
+              'deleting here deletes the Google copy on the next '
+              'sync. Google Keep cannot be used: its official API '
+              'is Workspace-only, so a personal account cannot '
+              'authorize it.',
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Sync events to Google Calendar'),
+              value: _googleCalendarEnabled,
+              onChanged: _busy
+                  ? null
+                  : (bool v) => _setGoogleSyncEnabled(calendar: true, value: v),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Sync tasks to Google Tasks'),
+              value: _googleTasksEnabled,
+              onChanged: _busy
+                  ? null
+                  : (bool v) =>
+                        _setGoogleSyncEnabled(calendar: false, value: v),
+            ),
+            const ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Text('One-time Google Cloud setup'),
+              children: [
+                Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    'Same project as Drive, no new client IDs: \n'
+                    '1. APIs & Services → Library → enable Google '
+                    'Calendar API and Google Tasks API.\n'
+                    '2. OAuth consent screen → Data access → add '
+                    'scopes https://www.googleapis.com/auth/'
+                    'calendar.app.created and '
+                    'https://www.googleapis.com/auth/tasks '
+                    '(keep drive.appdata).\n'
+                    '3. Turn the switches on here and approve each '
+                    'scope, then Sync Calendar / Tasks.',
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton(
+                  onPressed: _busy ? null : _googleCalendarTasksSync,
+                  child: const Text('Sync Calendar / Tasks'),
+                ),
+              ],
+            ),
+            if (_busy) ...[
+              const SizedBox(height: 12),
+              const LinearProgressIndicator(),
+            ],
+            const SizedBox(height: 12),
+            Text(_googleSyncStatus),
           ],
         ),
       ),
@@ -1265,13 +1558,7 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
                   decoration: const InputDecoration(labelText: 'App password'),
                   obscureText: true,
                 ),
-                TextField(
-                  controller: _passphrase,
-                  decoration: const InputDecoration(
-                    labelText: 'Backup passphrase (not stored)',
-                  ),
-                  obscureText: true,
-                ),
+                _passphraseField(),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Include sessions'),
@@ -1377,6 +1664,8 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
         ),
         const SizedBox(height: 32),
         _buildGoogleDriveCard(context),
+        const SizedBox(height: 32),
+        _buildGoogleCalendarTasksCard(context),
       ],
     );
   }

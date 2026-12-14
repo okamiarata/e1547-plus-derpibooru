@@ -76,6 +76,115 @@ Future<void> reconnectFanboxSession(BuildContext context) async {
   );
 }
 
+/// FANBOX write failure with its way out attached (§312):
+/// a session failure offers Sign in straight into the
+/// FANBOX capture, never just text telling Okami to go
+/// find Edit account after he already connected it there.
+void showFanboxWriteError(BuildContext context, Object error) {
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text('$error'),
+      duration: const Duration(seconds: 8),
+      action: error is FanboxSessionException
+          ? SnackBarAction(
+              label: 'Sign in',
+              onPressed: () => unawaited(reconnectFanboxSession(context)),
+            )
+          : null,
+    ),
+  );
+}
+
+/// Tappable FANBOX creator row (§313, phone 2026-12-13):
+/// real profile image + display name at Gallery-creator
+/// size (never only a small @handle in the subtitle),
+/// whole row opens the in-app creator profile with its
+/// Posts/Plan/Shop and real Follow. Initial-letter avatar
+/// only when FANBOX served no icon.
+class FanboxCreatorRow extends StatelessWidget {
+  const FanboxCreatorRow({super.key, required this.item, this.onTap});
+
+  final FeedItem item;
+
+  /// Test seam / host override; production pushes
+  /// [FanboxCreatorPage].
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? creatorId = fanboxCreatorIdFromItem(item);
+    if (creatorId == null) return const SizedBox.shrink();
+    final String name = (item.authorName ?? '').trim().isEmpty
+        ? '@$creatorId'
+        : item.authorName!.trim();
+    final String? avatar = item.authorAvatarUrl;
+    final ThemeData theme = Theme.of(context);
+    return Semantics(
+      button: true,
+      label: 'Open FANBOX creator $name (@$creatorId)',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap:
+            onTap ??
+            () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => FanboxCreatorPage(creatorId: creatorId),
+              ),
+            ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 20,
+                backgroundImage: avatar == null || avatar.isEmpty
+                    ? null
+                    : NetworkImage(avatar),
+                onBackgroundImageError: avatar == null || avatar.isEmpty
+                    ? null
+                    : (_, _) {},
+                child: avatar == null || avatar.isEmpty
+                    ? Text(name.replaceFirst('@', '').characters.first)
+                    : null,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      'pixivFANBOX @$creatorId',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Opens the Pixiv website-session capture itself for the
 /// saved Pixiv identity (feed bot check, phone 2026-12-12:
 /// the error button must go straight to capture, not the
@@ -180,6 +289,7 @@ Future<String?> showFanboxSearch(
   );
   FanboxSearchResults? results;
   String? error;
+  bool errorNeedsSignIn = false;
   bool busy = false;
   // Recognized followed creators + recommended to discover
   // (Okami 2026-12-11): loaded once when the dialog opens.
@@ -198,6 +308,7 @@ Future<String?> showFanboxSearch(
             if (dialogContext.mounted) setDialogState(() {});
           } on Object catch (e) {
             error = '$e';
+            errorNeedsSignIn = e is FanboxSessionException;
             if (dialogContext.mounted) setDialogState(() {});
           }
         }
@@ -262,6 +373,7 @@ Future<String?> showFanboxSearch(
           setDialogState(() {
             busy = true;
             error = null;
+            errorNeedsSignIn = false;
           });
           try {
             results = await searchFanbox(controller.text, headers: headers);
@@ -288,13 +400,26 @@ Future<String?> showFanboxSearch(
                   onSubmitted: (_) => run(),
                 ),
                 if (busy) const LinearProgressIndicator(),
-                if (error != null)
+                if (error != null) ...[
                   Text(
                     error!,
                     style: TextStyle(
                       color: Theme.of(dialogContext).colorScheme.error,
                     ),
                   ),
+                  if (errorNeedsSignIn)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: FilledButton.icon(
+                        onPressed: () async {
+                          Navigator.of(dialogContext).pop();
+                          await reconnectFanboxSession(context);
+                        },
+                        icon: const Icon(Icons.login),
+                        label: const Text('Sign in'),
+                      ),
+                    ),
+                ],
                 Flexible(
                   child: ListView(
                     shrinkWrap: true,
@@ -352,16 +477,17 @@ Future<String?> showFanboxSearch(
   return picked;
 }
 
-/// FANBOX home (Okami 2026-12-11): follows load by default
-/// when the account already follows creators — no need to tap
-/// Add first — with the search bar on top and three predefined
-/// sections as columns: Follows (real account follows),
-/// Subscribed (local FluffyHoof subscriptions, their own
-/// section — never mixed into Follows, phone 2026-12-12),
-/// New (the followed home's newest posts) and Recommended
-/// users. Wide layouts show the columns side by side; narrow
-/// ones tab between them, Follows first. Every user opens their full profile
-/// ([FanboxCreatorPage]: Posts/Plan/Shop).
+/// FANBOX home (Okami 2026-12-11; order §315 2026-12-13):
+/// search bar on top and four sections in this exact order —
+/// New (the followed home's newest posts, the default tab so
+/// the feed loads first instead of sitting on Loading
+/// follows), Recommended users, Subscribed (local FluffyHoof
+/// subscriptions, their own section — never mixed into
+/// Follows, phone 2026-12-12) and Follows (real account
+/// follows, with Manage follows). Wide layouts show the
+/// columns side by side in the same order; narrow ones tab
+/// between them, New first. Every user opens their full
+/// profile ([FanboxCreatorPage]: Posts/Plan/Shop).
 class FanboxHomeBody extends StatefulWidget {
   const FanboxHomeBody({
     super.key,
@@ -396,7 +522,11 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
   List<FeedItem>? _postResults;
   bool _searchPosts = false;
   bool _postScopeGeneral = true;
-  bool _loading = true;
+  bool _loadingNew = true;
+  bool _loadingRecommended = true;
+  bool _loadingSubscribed = true;
+  bool _loadingFollows = true;
+  bool get _loading => _loadingNew || _loadingRecommended || _loadingFollows;
   bool _searching = false;
   int _searchGeneration = 0;
   final Set<String> _followedIds = {};
@@ -414,12 +544,23 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
     super.dispose();
   }
 
-  /// Loads Follows first (the default section), then New, then
-  /// Recommended, one at a time through the Pixiv-family gate;
-  /// each column paints as it lands and a failure stays in its
-  /// own column, never hiding the others.
+  /// §315: New loads first (the default tab) so the feed
+  /// paints without waiting on Follows; Recommended (guest)
+  /// starts alongside, local Subscribed paints from disk,
+  /// and Follows loads after New — only the New fallback
+  /// (followed creators' own feeds, §304) pulls Follows in
+  /// earlier, when post.listHome itself was rejected. Each
+  /// section paints as it lands; a failure stays in its own
+  /// section, never hiding the others.
   Future<void> refresh() async {
-    if (mounted) setState(() => _loading = true);
+    if (mounted) {
+      setState(() {
+        _loadingNew = true;
+        _loadingRecommended = true;
+        _loadingSubscribed = true;
+        _loadingFollows = true;
+      });
+    }
     final Map<String, String>? headers = await fanboxSessionHeaders(context);
     // Local subscriptions paint first, in their own
     // Subscribed section: subscribing in the app must show
@@ -436,11 +577,12 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
     _subscribedIds
       ..clear()
       ..addAll(subscribed.map((c) => c.creatorId));
+    _loadingSubscribed = false;
     if (mounted) setState(() {});
     // §156: Recommended is a guest read; start it now instead
-    // of after the signed Follows/New attempts, which can
-    // each spend their WebView fallback first (phone
-    // 2026-12-12: Recommended sat blank, Follows/New absent).
+    // of after the signed attempts, which can each spend
+    // their WebView fallback first (phone 2026-12-12:
+    // Recommended sat blank, Follows/New absent).
     final Future<void> recommendedLoad = () async {
       try {
         _recommended = await fetchFanboxRecommended(headers: headers);
@@ -448,20 +590,28 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       } on Object catch (e) {
         _recommendedError = '$e';
       }
+      _loadingRecommended = false;
       if (mounted) setState(() {});
     }();
-    try {
-      _following = await fetchFanboxFollowing(headers: headers);
-      _followedIds
-        ..clear()
-        ..addAll(_following.map((c) => c.creatorId));
-      _followingError = null;
-    } on Object catch (e) {
-      _following = const [];
-      _followedIds.clear();
-      _followingError = '$e';
+    bool followsLoaded = false;
+    Future<void> loadFollows() async {
+      if (followsLoaded) return;
+      followsLoaded = true;
+      try {
+        _following = await fetchFanboxFollowing(headers: headers);
+        _followedIds
+          ..clear()
+          ..addAll(_following.map((c) => c.creatorId));
+        _followingError = null;
+      } on Object catch (e) {
+        _following = const [];
+        _followedIds.clear();
+        _followingError = '$e';
+      }
+      _loadingFollows = false;
+      if (mounted) setState(() {});
     }
-    if (mounted) setState(() {});
+
     try {
       _newPosts = await fetchFanboxFeed(fanboxHomeFeedUrl, headers: headers);
       _newError = null;
@@ -471,6 +621,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       // signed post.listHome is rejected — their public
       // post.listCreator reads are guest reads), then the
       // locally subscribed ones, deduped by creator.
+      await loadFollows();
       final List<FeedItem> fallback = [];
       final Set<String> fallbackCreators = {};
       for (final FanboxCreator c in [
@@ -497,9 +648,11 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
         );
       _newError = _newPosts.isEmpty ? '$e' : null;
     }
+    _loadingNew = false;
     if (mounted) setState(() {});
+    await loadFollows();
     await recommendedLoad;
-    if (mounted) setState(() => _loading = false);
+    if (mounted) setState(() {});
   }
 
   Future<void> _search() async {
@@ -571,11 +724,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       }
       if (mounted) setState(() {});
     } on Object catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('$e')));
-      }
+      if (mounted) showFanboxWriteError(context, e);
     }
   }
 
@@ -806,12 +955,12 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
   );
 
   List<Widget> _followsChildren() => [
-    if (_loading && _following.isEmpty && _followingError == null)
+    if (_loadingFollows && _following.isEmpty && _followingError == null)
       _loadingTile('Loading your FANBOX follows…'),
     if (_followingError != null)
       _errorTile('Your FANBOX follows could not load', _followingError!),
     for (final FanboxCreator c in _following) _followTile(c),
-    if (_following.isEmpty && _followingError == null && !_loading)
+    if (_following.isEmpty && _followingError == null && !_loadingFollows)
       const ListTile(
         title: Text('No followed creators yet'),
         subtitle: Text(
@@ -823,7 +972,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
   List<Widget> _subscribedChildren() => [
     for (final FanboxCreator c in _subscribed)
       _followTile(c, localSubscription: true),
-    if (_subscribed.isEmpty && !_loading)
+    if (_subscribed.isEmpty && !_loadingSubscribed)
       const ListTile(
         title: Text('No subscribed creators yet'),
         subtitle: Text(
@@ -834,7 +983,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
   ];
 
   List<Widget> _newChildren() => [
-    if (_loading && _newPosts.isEmpty && _newError == null)
+    if (_loadingNew && _newPosts.isEmpty && _newError == null)
       _loadingTile('Loading new FANBOX posts…'),
     if (_newError != null)
       _errorTile('New FANBOX posts could not load', _newError!),
@@ -843,12 +992,14 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
         item: item,
         readerContentBuilder: widget.readerContentBuilder,
       ),
-    if (_newPosts.isEmpty && _newError == null && !_loading)
+    if (_newPosts.isEmpty && _newError == null && !_loadingNew)
       const ListTile(title: Text('No new posts from your follows')),
   ];
 
   List<Widget> _recommendedChildren() => [
-    if (_loading && _recommended.isEmpty && _recommendedError == null)
+    if (_loadingRecommended &&
+        _recommended.isEmpty &&
+        _recommendedError == null)
       _loadingTile('Loading recommended users…'),
     if (_recommendedError != null)
       ListTile(
@@ -860,7 +1011,9 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       if (!_followedIds.contains(c.creatorId) &&
           !_subscribedIds.contains(c.creatorId))
         _creatorTile(c),
-    if (_recommended.isEmpty && _recommendedError == null && !_loading)
+    if (_recommended.isEmpty &&
+        _recommendedError == null &&
+        !_loadingRecommended)
       const ListTile(title: Text('No recommended users')),
   ];
 
@@ -1029,6 +1182,22 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                       ? Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            Expanded(child: _column('New', _newChildren())),
+                            const VerticalDivider(width: 1),
+                            Expanded(
+                              child: _column(
+                                'Recommended users',
+                                _recommendedChildren(),
+                              ),
+                            ),
+                            const VerticalDivider(width: 1),
+                            Expanded(
+                              child: _column(
+                                'Subscribed',
+                                _subscribedChildren(),
+                              ),
+                            ),
+                            const VerticalDivider(width: 1),
                             Expanded(
                               child: _column(
                                 'Follows',
@@ -1040,22 +1209,6 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                                 ),
                               ),
                             ),
-                            const VerticalDivider(width: 1),
-                            Expanded(
-                              child: _column(
-                                'Subscribed',
-                                _subscribedChildren(),
-                              ),
-                            ),
-                            const VerticalDivider(width: 1),
-                            Expanded(child: _column('New', _newChildren())),
-                            const VerticalDivider(width: 1),
-                            Expanded(
-                              child: _column(
-                                'Recommended users',
-                                _recommendedChildren(),
-                              ),
-                            ),
                           ],
                         )
                       : DefaultTabController(
@@ -1065,15 +1218,24 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                               const TabBar(
                                 isScrollable: true,
                                 tabs: [
-                                  Tab(text: 'Follows'),
-                                  Tab(text: 'Subscribed'),
                                   Tab(text: 'New'),
                                   Tab(text: 'Recommended users'),
+                                  Tab(text: 'Subscribed'),
+                                  Tab(text: 'Follows'),
                                 ],
                               ),
                               Expanded(
                                 child: TabBarView(
                                   children: [
+                                    _column('New', _newChildren()),
+                                    _column(
+                                      'Recommended users',
+                                      _recommendedChildren(),
+                                    ),
+                                    _column(
+                                      'Subscribed',
+                                      _subscribedChildren(),
+                                    ),
                                     _column(
                                       'Follows',
                                       _followsChildren(),
@@ -1086,15 +1248,6 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                                         label: const Text('Manage follows'),
                                       ),
                                     ),
-                                    _column(
-                                      'Subscribed',
-                                      _subscribedChildren(),
-                                    ),
-                                    _column('New', _newChildren()),
-                                    _column(
-                                      'Recommended users',
-                                      _recommendedChildren(),
-                                    ),
                                   ],
                                 ),
                               ),
@@ -1104,6 +1257,85 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                 ),
         ),
       ],
+    );
+  }
+}
+
+/// Follow button on the FANBOX creator profile (§316,
+/// phone 2026-12-13): same §312 live-session write as like
+/// and Recommended/search follow — never a saved-cookie-only
+/// route with a generic "connect the session" notice after
+/// Okami already connected FANBOX via Edit Pixiv → FANBOX.
+/// Following state is widget state (not recreated per build)
+/// and flips only after FANBOX answers. Unfollow has no
+/// verified endpoint: when already following, the button
+/// opens FANBOX, with an honest tooltip. A real session
+/// failure offers Sign in straight into the FANBOX capture
+/// via [showFanboxWriteError].
+class FanboxProfileFollowButton extends StatefulWidget {
+  const FanboxProfileFollowButton({
+    super.key,
+    required this.creator,
+    this.onFollow,
+  });
+
+  final FanboxCreator creator;
+
+  /// Test seam; production follows through
+  /// [followFanboxCreator] with the session headers.
+  final Future<void> Function(FanboxCreator creator)? onFollow;
+
+  @override
+  State<FanboxProfileFollowButton> createState() =>
+      _FanboxProfileFollowButtonState();
+}
+
+class _FanboxProfileFollowButtonState extends State<FanboxProfileFollowButton> {
+  late bool _followed = widget.creator.isFollowed;
+  bool _busy = false;
+
+  @override
+  void didUpdateWidget(FanboxProfileFollowButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.creator.creatorId != widget.creator.creatorId) {
+      _followed = widget.creator.isFollowed;
+    } else if (widget.creator.isFollowed) {
+      _followed = true;
+    }
+  }
+
+  Future<void> _follow() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      if (widget.onFollow != null) {
+        await widget.onFollow!(widget.creator);
+      } else {
+        await followFanboxCreator(
+          widget.creator,
+          headers: await fanboxSessionHeaders(context),
+        );
+      }
+      if (mounted) setState(() => _followed = true);
+    } on Object catch (e) {
+      if (mounted) showFanboxWriteError(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: Icon(_followed ? Icons.how_to_reg : Icons.person_add),
+      tooltip: _followed
+          ? 'Following on FANBOX — open FANBOX to unfollow'
+          : 'Follow on FANBOX',
+      onPressed: _busy
+          ? null
+          : _followed
+          ? () => launch(fanboxCreatorUrl(widget.creator.creatorId))
+          : _follow,
     );
   }
 }
@@ -1160,44 +1392,7 @@ class FanboxCreatorPage extends StatelessWidget {
                 // the creator's FANBOX page, one tap away.
                 BrowseCopyLinkActions(url: fanboxCreatorUrl(creatorId)),
                 if (creator != null)
-                  Builder(
-                    builder: (context) {
-                      final ValueNotifier<bool> followedState =
-                          ValueNotifier<bool>(creator.isFollowed);
-                      return ValueListenableBuilder<bool>(
-                        valueListenable: followedState,
-                        builder: (context, followed, _) => IconButton(
-                          icon: Icon(
-                            followed ? Icons.how_to_reg : Icons.person_add,
-                          ),
-                          tooltip: followed
-                              ? 'Following on FANBOX'
-                              : 'Follow on FANBOX',
-                          onPressed: followed
-                              ? null
-                              : () async {
-                                  try {
-                                    await followFanboxCreator(
-                                      creator,
-                                      headers: await fanboxSessionHeaders(
-                                        context,
-                                      ),
-                                    );
-                                    followedState.value = true;
-                                  } on Object catch (e) {
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(
-                                        context,
-                                      ).showSnackBar(
-                                        SnackBar(content: Text('$e')),
-                                      );
-                                    }
-                                  }
-                                },
-                        ),
-                      );
-                    },
-                  ),
+                  FanboxProfileFollowButton(creator: creator),
                 if (onSubscribe != null)
                   IconButton(
                     icon: const Icon(Icons.add),
@@ -3740,6 +3935,10 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (fanboxCreatorIdFromItem(item) != null) ...[
+                          FanboxCreatorRow(item: item),
+                          const SizedBox(height: 4),
+                        ],
                         Row(
                           children: [
                             FeedSourceIcon(feedUrl: item.feedUrl),
@@ -3747,7 +3946,8 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
                             Expanded(
                               child: Text(
                                 [
-                                  item.feedTitle,
+                                  if (fanboxCreatorIdFromItem(item) == null)
+                                    item.feedTitle,
                                   if (item.published != null)
                                     DateFormatting.dateTime(
                                       item.published!.toLocal(),
@@ -4220,11 +4420,7 @@ class _FeedItemActionsState extends State<FeedItemActions>
                   headers: await fanboxSessionHeaders(context),
                 );
               } on Object catch (error) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(SnackBar(content: Text('$error')));
-                }
+                showFanboxWriteError(context, error);
                 return;
               }
             }
@@ -4997,7 +5193,11 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   /// preset category (the feed is fetched first, like the
   /// manual form, so a dead recommendation shows its error).
   Future<void> _addRecommended(FeedRecommendation recommendation) async {
-    await _subscribe(recommendation.url, _category, nsfw: _nsfw);
+    await _subscribe(
+      recommendation.url,
+      _category,
+      nsfw: _nsfw || recommendation.nsfw,
+    );
   }
 
   /// The FurAffinity card: it is not a URL feed, so it never goes
@@ -5127,11 +5327,14 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     String source, {
     required FeedCategory category,
     FeedResolverRecommendation? resolver,
+    bool nsfw = false,
   }) {
     setState(() {
       _selectedSource = source;
       _selectedResolver = resolver;
       _category = category;
+      // §307: an adult recommendation presets the mark.
+      if (nsfw) _nsfw = true;
       _error = null;
       _resolverController.clear();
     });
@@ -5156,6 +5359,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
               : () => _selectSource(
                   'recommended:${recommendation.url}',
                   category: recommendation.category,
+                  nsfw: recommendation.nsfw,
                 ),
         ),
         if (_selectedSource == 'recommended:${recommendation.url}')

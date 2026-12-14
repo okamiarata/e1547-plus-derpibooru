@@ -1,4 +1,5 @@
 export 'activity.dart';
+export 'audio_cover.dart';
 export 'art_events.dart';
 export 'artist_request.dart';
 export 'book_import.dart';
@@ -68,6 +69,7 @@ export 'kink_compatibility.dart';
 export 'task5.dart';
 export 'task6.dart';
 export 'task11.dart';
+export 'external_events.dart';
 export 'furryguides.dart';
 export 'notification_service.dart';
 export 'task7.dart';

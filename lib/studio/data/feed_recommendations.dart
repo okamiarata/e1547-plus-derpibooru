@@ -34,6 +34,7 @@ class FeedRecommendation {
     required this.description,
     this.note,
     this.topic = FeedTopic.general,
+    this.nsfw = false,
   });
 
   /// Display name on the card.
@@ -54,6 +55,11 @@ class FeedRecommendation {
 
   /// Topic section in the add-feed dialog.
   final FeedTopic topic;
+
+  /// §307: adult source — selecting the card presets the
+  /// NSFW mark and subscribing always keeps it, so the
+  /// feed hides with NSFW off like any NSFW feed.
+  final bool nsfw;
 }
 
 /// The FurAffinity feed: not a URL feed — the virtual
@@ -146,6 +152,17 @@ const List<FeedRecommendation> recommendedFeeds = [
     category: FeedCategory.community,
     description: 'Furry writing news and open markets.',
     note: 'Monthly newsletter, mostly text.',
+  ),
+  // §307 (Okami 2026-12-13): adult furry culture blog;
+  // WordPress RSS, NSFW-marked from the card.
+  FeedRecommendation(
+    name: 'FurryKink',
+    topic: FeedTopic.furry,
+    url: 'https://furrykink.com/feed/',
+    category: FeedCategory.community,
+    description: 'Adult furry culture, slang and kink guides.',
+    note: 'NSFW — adult content.',
+    nsfw: true,
   ),
   FeedRecommendation(
     name: 'Horse Music Herald',

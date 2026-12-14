@@ -262,9 +262,13 @@ String buildFeedReaderHtml({
   html.write('table{max-width:100%;display:block;overflow-x:auto;}');
   html.write('</style></head><body>');
   html.write('<h1>${_escapeText(item.title)}</h1>');
+  // §313: a FANBOX item's creator lives in the native
+  // tappable creator row above the reader; repeating the
+  // small @handle subtitle here would bury it again.
+  final bool fanboxCreator = fanboxCreatorIdFromItem(item) != null;
   html.write(
-    '<p class="meta">${_escapeText(item.feedTitle)} • ${item.kind.label}'
-    '${item.nsfw ? ' • NSFW' : ''}$date</p>',
+    '<p class="meta">${fanboxCreator ? '' : '${_escapeText(item.feedTitle)} • '}'
+    '${item.kind.label}${item.nsfw ? ' • NSFW' : ''}$date</p>',
   );
   html.write(feedReaderMediaBlock(item));
   if (item.hasContent) {
@@ -662,7 +666,20 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
       // getLeadingConfiguration) — the menu is reachable from
       // every section instead of the back arrow replacing it.
       drawer: const RouterDrawer(),
-      body: widget.contentBuilder?.call(context, _item) ?? _body(context),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (fanboxCreatorIdFromItem(_item) != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: FanboxCreatorRow(item: _item),
+            ),
+          Expanded(
+            child:
+                widget.contentBuilder?.call(context, _item) ?? _body(context),
+          ),
+        ],
+      ),
     );
   }
 

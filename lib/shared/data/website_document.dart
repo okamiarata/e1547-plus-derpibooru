@@ -26,3 +26,24 @@ typedef WebsiteJsonFetcher =
     Future<String> Function({required String pageUrl, required String url});
 
 WebsiteJsonFetcher? websiteJsonFetcher;
+
+/// Posts [body] as JSON to [url] from inside the hidden
+/// WebView, standing on [pageUrl] (§312 FANBOX like/follow).
+/// This is the write twin of [WebsiteJsonFetcher]: the
+/// browser's live cookie store carries the website session
+/// even when the saved identity headers missed that
+/// service's cookie, so a signed read can load while a
+/// Dio-only write still claims there is no session.
+/// When [csrfTokenFromPage] is true, the executor reads a
+/// `csrfToken` embedded in the page and sends it as
+/// `x-csrf-token` without exposing it to Dart. Returns the
+/// raw response text; throws on failure.
+typedef WebsiteJsonPoster =
+    Future<String> Function({
+      required String pageUrl,
+      required String url,
+      required String body,
+      bool csrfTokenFromPage,
+    });
+
+WebsiteJsonPoster? websiteJsonPoster;

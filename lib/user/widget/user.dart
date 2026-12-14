@@ -21,6 +21,20 @@ import 'package:flutter/services.dart';
 PostParams userUploadsParams({required String host, required User user}) =>
     PostParams(tags: uploaderSearchTag(host, user.name));
 
+/// Header name (§321): Pixiv/Bluesky keep the search key in
+/// `user.name` (numeric id / handle) and the real display
+/// name in `stats.levelString`; show the real name, never a
+/// bare numeric id, when the parser resolved one.
+String userDisplayName(User user) {
+  final String? level = user.stats?.levelString?.trim();
+  if (level != null &&
+      level.isNotEmpty &&
+      int.tryParse(user.name.trim()) != null) {
+    return level;
+  }
+  return user.name;
+}
+
 class UserPage extends StatelessWidget {
   const UserPage({super.key, required this.user, this.summary});
 
@@ -237,7 +251,12 @@ class UserSliverAppBar extends StatelessWidget {
             collapseMode: CollapseMode.pin,
             title: Opacity(
               opacity: 1 - (extension * 6).clamp(0, 1),
-              child: Skeleton.keep(keep: known, child: Text(header.name)),
+              child: Skeleton.keep(
+                keep: known,
+                child: Text(
+                  header is User ? userDisplayName(header) : header.name,
+                ),
+              ),
             ),
             background: SafeArea(
               bottom: false,
@@ -262,7 +281,7 @@ class UserSliverAppBar extends StatelessWidget {
                     child: Skeleton.keep(
                       keep: known,
                       child: Text(
-                        header.name,
+                        header is User ? userDisplayName(header) : header.name,
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                     ),
@@ -427,6 +446,9 @@ class UserInfo extends StatelessWidget {
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  // §321 Follow = on the source itself;
+                  // Subscribe (below) = only FluffyHoof.
+                  ArtistFollowButton(user: user),
                   TagListActions(
                     tag: uploaderSearchTag(client.host, user.name),
                     showComicsActions: false,
@@ -450,6 +472,15 @@ class UserInfo extends StatelessWidget {
                     label: const Text('Send to Contacts'),
                   ),
                 ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+              child: Text(
+                'Follow syncs with the source; Subscribe is '
+                'only in FluffyHoof (New Submissions / '
+                'Timeline).',
+                style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
             if (user.about?.bio case final bio? when bio.isNotEmpty)
@@ -649,6 +680,91 @@ class UserInfoTile extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// §321 real Follow button: state comes from the source
+/// (Pixiv/Bluesky/DeviantArt) and only changes after the
+/// source answers. Sources without a verified follow route
+/// show no button (Subscribe local still works; pending HAR
+/// is reported, never faked). Session errors offer Sign in
+/// guidance via snackbar (Edit account).
+class ArtistFollowButton extends StatefulWidget {
+  const ArtistFollowButton({super.key, required this.user});
+
+  final User user;
+
+  @override
+  State<ArtistFollowButton> createState() => _ArtistFollowButtonState();
+}
+
+class _ArtistFollowButtonState extends State<ArtistFollowButton> {
+  bool? _following;
+  bool _busy = false;
+  bool _loaded = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_loaded) return;
+    _loaded = true;
+    final Client client = context.read<Client>();
+    if (!client.users.supportsArtistFollow) return;
+    client.users
+        .artistFollowState(widget.user)
+        .then((value) {
+          if (mounted) setState(() => _following = value);
+        })
+        .catchError((Object _) {
+          if (mounted) setState(() => _following = null);
+        });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Client client = context.watch<Client>();
+    if (!client.users.supportsArtistFollow) {
+      return const SizedBox.shrink();
+    }
+    final bool following = _following ?? false;
+    return Tooltip(
+      message: following
+          ? 'Following on the source — tap to unfollow there'
+          : 'Follow on the source itself (not just FluffyHoof)',
+      child: FilledButton.tonalIcon(
+        onPressed: _busy
+            ? null
+            : () async {
+                final messenger = ScaffoldMessenger.of(context);
+                setState(() => _busy = true);
+                try {
+                  await client.users.setArtistFollow(
+                    widget.user,
+                    follow: !following,
+                  );
+                  if (mounted) {
+                    setState(() => _following = !following);
+                  }
+                } on Object catch (e) {
+                  messenger.showSnackBar(
+                    SnackBar(
+                      duration: const Duration(seconds: 5),
+                      content: Text(
+                        '$e Sign in / reconnect in Edit account, '
+                        'then try Follow again.',
+                      ),
+                    ),
+                  );
+                } finally {
+                  if (mounted) setState(() => _busy = false);
+                }
+              },
+        icon: Icon(
+          following ? Icons.person_remove_alt_1 : Icons.person_add_alt_1,
+        ),
+        label: Text(following ? 'Following' : 'Follow'),
       ),
     );
   }

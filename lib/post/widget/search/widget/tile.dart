@@ -293,6 +293,7 @@ class PostInfoBar extends StatelessWidget {
                         ),
                       ],
                     ),
+                    LocalBookmarkButton(post: post, compact: true),
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -614,6 +615,7 @@ class PostFeedTile extends StatelessWidget {
                   Text(post.favCount.toString()),
                 ],
               ),
+            LocalBookmarkButton(post: post),
             IconButton(
               icon: const Icon(Icons.share),
               onPressed: () => Share.text(
@@ -641,6 +643,24 @@ class PostFeedTile extends StatelessWidget {
               title: 'Download',
               icon: Icons.file_download,
             ),
+          PopupMenuTile(
+            value: () => LocalPostBookmarks.instance.toggle(
+              post: post,
+              host: context.read<Client>().identity.host,
+              url: postPageUrl(
+                post: post,
+                host: context.read<Client>().identity.host,
+              ),
+            ),
+            title:
+                LocalPostBookmarks.instance.isBookmarked(
+                  host: context.read<Client>().identity.host,
+                  postId: post.id,
+                )
+                ? 'Remove local bookmark'
+                : 'Bookmark locally',
+            icon: Icons.bookmark_border,
+          ),
           PopupMenuTile(
             value: () => launch(
               postPageUrl(

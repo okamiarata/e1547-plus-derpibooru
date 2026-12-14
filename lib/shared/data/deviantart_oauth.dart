@@ -65,8 +65,12 @@ const String deviantArtRevokeUrl = 'https://www.deviantart.com/oauth2/revoke';
 /// The official API base.
 const String deviantArtApiBase = 'https://www.deviantart.com/api/v1/oauth2';
 
-/// Read scopes requested at sign-in: profile, browse/feed of
-/// watched deviants, galleries and collections/favourites.
+/// Scopes requested at sign-in: profile, browse/feed of
+/// watched deviants, galleries, collections/favourites and
+/// `user.manage` so Follow on an artist profile can watch/
+/// unwatch on DeviantArt itself (§321; Subscribe stays local).
+/// Sessions granted before §321 lack `user.manage` and must
+/// reconnect once for Follow; reads keep working.
 const List<String> deviantArtReadScopes = [
   'basic',
   'browse',
@@ -74,6 +78,7 @@ const List<String> deviantArtReadScopes = [
   'collection',
   'feed',
   'user',
+  'user.manage',
 ];
 
 /// The extra scope uploading through Sta.sh needs. Requested
@@ -794,6 +799,49 @@ class DeviantArtApiClient {
   /// (and refreshes it when needed).
   Future<Map<String, dynamic>> whoami({CancelToken? cancelToken}) =>
       _getJson('user/whoami', cancelToken: cancelToken);
+
+  /// Whether the signed-in account watches [username]
+  /// (official `user/profile/{username}` → `is_watching`).
+  Future<bool> isWatchingUser(
+    String username, {
+    CancelToken? cancelToken,
+  }) async {
+    final Map<String, dynamic> json = await _getJson(
+      'user/profile/${Uri.encodeComponent(username)}',
+      cancelToken: cancelToken,
+    );
+    return json['is_watching'] == true;
+  }
+
+  /// Watch/unwatch a deviant on DeviantArt itself (official
+  /// `user/friends/watch|unwatch/{username}`, §321). Needs
+  /// the `user.manage` scope; a pre-§321 session answers an
+  /// honest scope error and must reconnect in Edit account.
+  Future<void> setWatchUser(
+    String username, {
+    required bool watch,
+    CancelToken? cancelToken,
+  }) async {
+    await _request(
+      'POST',
+      'user/friends/${watch ? 'watch' : 'unwatch'}/'
+          '${Uri.encodeComponent(username)}',
+      data: watch
+          ? const {
+              'watch[friend]': 'true',
+              'watch[deviations]': 'true',
+              'watch[journals]': 'true',
+              'watch[collections]': 'true',
+              'watch[scraps]': 'true',
+              'watch[activity]': 'true',
+              'watch[forum_threads]': 'true',
+              'watch[critiques]': 'true',
+            }
+          : null,
+      contentType: watch ? Headers.formUrlEncodedContentType : null,
+      cancelToken: cancelToken,
+    );
+  }
 
   /// A user's gallery (`gallery/all`). The official API
   /// sorts all folders by `mode=newest` or `mode=popular`

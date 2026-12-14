@@ -11,8 +11,12 @@ class UserClient {
     required this.identity,
     this.twitterRetryDelay,
     BlueskySessionStore? blueskySession,
+    DeviantArtSessionStore? deviantArtSession,
   }) : blueskySession =
-           blueskySession ?? BlueskySessionStore(headers: identity.headers);
+           blueskySession ?? BlueskySessionStore(headers: identity.headers),
+       deviantArtSession =
+           deviantArtSession ??
+           DeviantArtSessionStore(headers: identity.headers);
 
   final Dio dio;
   final Identity identity;
@@ -22,6 +26,10 @@ class UserClient {
 
   /// The Bluesky session shared with the post/account clients.
   final BlueskySessionStore blueskySession;
+
+  /// The DeviantArt OAuth session shared with the post/account
+  /// clients (§321 Follow/watch).
+  final DeviantArtSessionStore deviantArtSession;
 
   late final BlueskyApiClient _bluesky = BlueskyApiClient(
     dio: dio,
@@ -98,6 +106,168 @@ class UserClient {
   bool get _isSoFurry => isSoFurryHost(identity.host);
 
   bool get _isFList => isFListHost(identity.host);
+
+  /// §321: whether this source has a verified real Follow
+  /// (watch/follow on the source itself, distinct from the
+  /// local Subscribe). Pixiv (website session), Bluesky (AT
+  /// Protocol) and DeviantArt (official OAuth API) only;
+  /// other sources keep Subscribe local and are reported
+  /// pending HAR instead of faking a follow.
+  bool get supportsArtistFollow => _isPixiv || _isBluesky || _isDeviantArt;
+
+  /// Current real-follow state, or null when unknown (guest /
+  /// session missing). Throws only on a real read failure.
+  Future<bool?> artistFollowState(User user) async {
+    if (_isPixiv) {
+      if (!hasPixivSession(identity.headers)) return null;
+      final Map<String, dynamic> json = await pixivAjaxGet(
+        dio,
+        '/ajax/user/${user.id}',
+        queryParameters: {'lang': 'en'},
+      );
+      final Object? body = json['body'];
+      return body is Map && body['isFollowed'] == true;
+    }
+    if (_isBluesky) {
+      if (!blueskySession.hasSession) return null;
+      final Map<String, dynamic> json = await _bluesky.get(
+        'app.bsky.actor.getProfile',
+        queryParameters: {'actor': user.name},
+        authenticated: true,
+      );
+      final Object? viewer = json['viewer'];
+      return viewer is Map &&
+          (viewer['following']?.toString().isNotEmpty ?? false);
+    }
+    if (_isDeviantArt) {
+      final DeviantArtApiClient api = DeviantArtApiClient(
+        dio: dio,
+        store: deviantArtSession,
+      );
+      if (!api.hasSession) return null;
+      return api.isWatchingUser(user.name);
+    }
+    return null;
+  }
+
+  /// Follow/unfollow on the source itself (§321). The state
+  /// only changes after the source answers; session errors
+  /// say to sign in (Edit account) instead of faking success.
+  Future<void> setArtistFollow(User user, {required bool follow}) async {
+    if (_isPixiv) {
+      if (!hasPixivSession(identity.headers)) {
+        throw const PixivException(
+          'Pixiv Follow needs sign-in. $pixivSessionHelp',
+        );
+      }
+      final Response page = await dio.get(
+        '$pixivBaseUrl/',
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: const {'Referer': '$pixivBaseUrl/'},
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      final String? token = pixivCsrfToken(page.data as String? ?? '');
+      if (token == null) {
+        throw const PixivException(
+          'Pixiv session expired or challenged. $pixivSessionHelp',
+        );
+      }
+      final Response response = await dio.post(
+        '$pixivBaseUrl/bookmark_add.php',
+        data: {
+          'mode': follow ? 'add' : 'del',
+          'type': 'user',
+          'user_id': user.id.toString(),
+          'tag': '',
+          'restrict': '0',
+          'format': 'json',
+        },
+        options: Options(
+          headers: {'Referer': '$pixivBaseUrl/', 'x-csrf-token': token},
+          contentType: Headers.formUrlEncodedContentType,
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      final Object? data = response.data;
+      if ((response.statusCode ?? 200) >= 400 ||
+          (data is Map && data['error'] == true)) {
+        throw PixivException(
+          'Pixiv Follow failed (HTTP ${response.statusCode}). '
+          'If it keeps failing, reconnect the Pixiv website '
+          'session in Edit account.',
+          statusCode: response.statusCode,
+        );
+      }
+      return;
+    }
+    if (_isBluesky) {
+      final BlueskySession? session = blueskySession.session;
+      if (session == null) {
+        throw const BlueskyException(
+          'Sign in to Bluesky (Edit account) to follow artists.',
+        );
+      }
+      final Map<String, dynamic> profile = await _bluesky.get(
+        'app.bsky.actor.getProfile',
+        queryParameters: {'actor': user.name},
+        authenticated: true,
+      );
+      final String did = profile['did']?.toString() ?? '';
+      if (did.isEmpty) {
+        throw const BlueskyException(
+          'Bluesky did not return the artist DID; cannot follow.',
+        );
+      }
+      if (follow) {
+        await _bluesky.post(
+          'com.atproto.repo.createRecord',
+          data: {
+            'repo': session.did,
+            'collection': 'app.bsky.graph.follow',
+            'record': {
+              r'$type': 'app.bsky.graph.follow',
+              'subject': did,
+              'createdAt': DateTime.now().toUtc().toIso8601String(),
+            },
+          },
+        );
+      } else {
+        final Object? viewer = profile['viewer'];
+        final String uri = viewer is Map
+            ? viewer['following']?.toString() ?? ''
+            : '';
+        final List<String> parts = uri.split('/');
+        if (parts.length < 2 || parts.last.isEmpty) return;
+        await _bluesky.post(
+          'com.atproto.repo.deleteRecord',
+          data: {
+            'repo': session.did,
+            'collection': 'app.bsky.graph.follow',
+            'rkey': parts.last,
+          },
+        );
+      }
+      return;
+    }
+    if (_isDeviantArt) {
+      final DeviantArtApiClient api = DeviantArtApiClient(
+        dio: dio,
+        store: deviantArtSession,
+      );
+      if (!api.hasSession) {
+        throw const DeviantArtSessionExpiredException();
+      }
+      await api.setWatchUser(user.name, watch: follow);
+      return;
+    }
+    throw UnsupportedError(
+      'Real Follow is not verified for this source yet; '
+      'Subscribe (local) still works. A sanitized HAR of '
+      'follow/unfollow on the source would enable it.',
+    );
+  }
 
   // Technically missing users()
   Future<User> get({required int id, CancelToken? cancelToken}) async {

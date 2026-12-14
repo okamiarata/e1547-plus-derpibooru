@@ -1024,10 +1024,14 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
     if (source == null) return Icon(Icons.select_all, size: size);
     final String host = _sourceHost(source);
     final String url = 'https://$host';
-    if (getFaviconHost(url) != null) {
+    if (getFaviconHost(url) != null ||
+        networkFaviconCandidates.containsKey(host)) {
+      // §318: Fimfiction's real icon lives on
+      // static.fimfiction.net; SiteFavicon knows it through
+      // networkFaviconCandidates instead of the book glyph.
       return SiteFavicon(url: url, size: size);
     }
-    // Fimfiction / MLP Fictions / FSE / JSON hosts have no bundled
+    // MLP Fictions / FSE / JSON hosts have no bundled
     // favicon: try the site's own, then the book glyph the old
     // segmented selector used — never a broken image.
     return ClipRRect(
