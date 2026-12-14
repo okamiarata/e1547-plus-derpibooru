@@ -16,7 +16,13 @@ class TagListActions extends StatelessWidget {
     required this.tag,
     this.showComicsActions = true,
     this.profileMode = false,
+    this.compactSubscribe = false,
   });
+
+  /// §345 post detail beside the artist name: only the
+  /// Subscribe/Unsubscribe button, compact; Save/Block/
+  /// Notify stay on the profile/tag prompt.
+  final bool compactSubscribe;
 
   /// Creator profile (Okami 2026-12-12): the same follow/
   /// bookmark mechanisms, labelled Subscribe/Save on the
@@ -129,39 +135,41 @@ class TagListActions extends StatelessWidget {
                             ),
                             onTap: () => applyFollowMutation(FollowType.update),
                           ),
-                          CrossFade(
-                            showChild: following,
-                            child: ActionButton(
-                              icon: notifying
-                                  ? const Icon(Icons.notifications_active)
-                                  : const Icon(Icons.notifications_none),
-                              label: notifying
-                                  ? const Text('Mute')
-                                  : const Text('Notify'),
-                              onTap: () async {
-                                if (!hasFollow) return;
-                                await client.follows.update(
-                                  id: follow.id,
-                                  type: notifying
-                                      ? FollowType.update
-                                      : FollowType.notify,
-                                );
-                                query.invalidate();
-                              },
+                          if (!compactSubscribe)
+                            CrossFade(
+                              showChild: following,
+                              child: ActionButton(
+                                icon: notifying
+                                    ? const Icon(Icons.notifications_active)
+                                    : const Icon(Icons.notifications_none),
+                                label: notifying
+                                    ? const Text('Mute')
+                                    : const Text('Notify'),
+                                onTap: () async {
+                                  if (!hasFollow) return;
+                                  await client.follows.update(
+                                    id: follow.id,
+                                    type: notifying
+                                        ? FollowType.update
+                                        : FollowType.notify,
+                                  );
+                                  query.invalidate();
+                                },
+                              ),
                             ),
-                          ),
-                          ActionButton(
-                            icon: bookmarked
-                                ? const Icon(Icons.turned_in)
-                                : const Icon(Icons.turned_in_not),
-                            label: Text(
-                              profileMode
-                                  ? (bookmarked ? 'Saved' : 'Save')
-                                  : (bookmarked ? 'Unbookmark' : 'Bookmark'),
+                          if (!compactSubscribe)
+                            ActionButton(
+                              icon: bookmarked
+                                  ? const Icon(Icons.turned_in)
+                                  : const Icon(Icons.turned_in_not),
+                              label: Text(
+                                profileMode
+                                    ? (bookmarked ? 'Saved' : 'Save')
+                                    : (bookmarked ? 'Unbookmark' : 'Bookmark'),
+                              ),
+                              onTap: () =>
+                                  applyFollowMutation(FollowType.bookmark),
                             ),
-                            onTap: () =>
-                                applyFollowMutation(FollowType.bookmark),
-                          ),
                           // Part C: the tag's wiki page, in the
                           // in-app reader — resolved by tag name
                           // against the current source's wiki
@@ -257,66 +265,67 @@ class TagListActions extends StatelessWidget {
                         ],
                       ),
                     ),
-                    CrossFade(
-                      // Profile mode always shows Block/Unblock
-                      // too (blocking deletes the follow in
-                      // the tap handler below); hiding it while
-                      // subscribed left FurAffinity profiles
-                      // with no block button (Okami 2026-12-12).
-                      showChild: profileMode || !hasFollow,
-                      child: ActionButton(
-                        icon: CrossFade(
-                          showChild: denied,
-                          secondChild: const Icon(Icons.block),
-                          child: const Icon(Icons.check),
-                        ),
-                        label: denied
-                            ? const Text('Unblock')
-                            : const Text('Block'),
-                        onTap: () async {
-                          // Hard prohibited category (Okami,
-                          // 2026-12-12): this tag is already
-                          // prohibited in the app on Pixiv/
-                          // F-List; Block only confirms it, no
-                          // editable blacklist entry is written
-                          // and Unblock cannot bring it back.
-                          if ((isPixivHost(client.host) ||
-                                  isFListHost(client.host)) &&
-                              (isProhibitedTag(tag) ||
-                                  (canonicalBlockTag != null &&
-                                      isProhibitedTag(canonicalBlockTag)))) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(prohibitedContentMessage),
-                              ),
-                            );
-                            return;
-                          }
-                          if (denied) {
-                            await client.accounts.push(
-                              traits: traits.copyWith(
-                                denylist: traits.denylist
-                                    .whereNot(blockForms.contains)
-                                    .toList(),
-                              ),
-                            );
-                          } else {
-                            if (hasFollow) {
-                              await client.follows.delete(follow.id);
-                              query.invalidate();
+                    if (!compactSubscribe)
+                      CrossFade(
+                        // Profile mode always shows Block/Unblock
+                        // too (blocking deletes the follow in
+                        // the tap handler below); hiding it while
+                        // subscribed left FurAffinity profiles
+                        // with no block button (Okami 2026-12-12).
+                        showChild: profileMode || !hasFollow,
+                        child: ActionButton(
+                          icon: CrossFade(
+                            showChild: denied,
+                            secondChild: const Icon(Icons.block),
+                            child: const Icon(Icons.check),
+                          ),
+                          label: denied
+                              ? const Text('Unblock')
+                              : const Text('Block'),
+                          onTap: () async {
+                            // Hard prohibited category (Okami,
+                            // 2026-12-12): this tag is already
+                            // prohibited in the app on Pixiv/
+                            // F-List; Block only confirms it, no
+                            // editable blacklist entry is written
+                            // and Unblock cannot bring it back.
+                            if ((isPixivHost(client.host) ||
+                                    isFListHost(client.host)) &&
+                                (isProhibitedTag(tag) ||
+                                    (canonicalBlockTag != null &&
+                                        isProhibitedTag(canonicalBlockTag)))) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(prohibitedContentMessage),
+                                ),
+                              );
+                              return;
                             }
-                            await client.accounts.push(
-                              traits: traits.copyWith(
-                                denylist: [
-                                  ...traits.denylist,
-                                  canonicalBlockTag ?? tag,
-                                ],
-                              ),
-                            );
-                          }
-                        },
+                            if (denied) {
+                              await client.accounts.push(
+                                traits: traits.copyWith(
+                                  denylist: traits.denylist
+                                      .whereNot(blockForms.contains)
+                                      .toList(),
+                                ),
+                              );
+                            } else {
+                              if (hasFollow) {
+                                await client.follows.delete(follow.id);
+                                query.invalidate();
+                              }
+                              await client.accounts.push(
+                                traits: traits.copyWith(
+                                  denylist: [
+                                    ...traits.denylist,
+                                    canonicalBlockTag ?? tag,
+                                  ],
+                                ),
+                              );
+                            }
+                          },
+                        ),
                       ),
-                    ),
                     // Round 25: link the tag to a character or a
                     // contact — next to Follow / Bookmark. A pool
                     // tag (`pool:<id>`) is not a character or

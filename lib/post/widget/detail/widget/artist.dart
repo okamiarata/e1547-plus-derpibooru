@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
@@ -107,6 +108,51 @@ class ArtistDisplay extends StatelessWidget {
             ),
           ],
         ),
+        // §345 Follow (real, source profiles only) and
+        // Subscribe (local, always) compact beside/under
+        // the artist name; Wrap so the name/id column is
+        // never crushed on mobile. Same shared buttons as
+        // the profile, so states stay in sync.
+        if ((post.uploaderName ?? '').isNotEmpty ||
+            filterArtists(post.tags['artist'] ?? []).isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 2, 4, 4),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ArtistFollowButton(
+                  compact: true,
+                  user: User(
+                    id: post.uploaderId,
+                    name: isPixiv
+                        ? '${post.uploaderId}'
+                        : post.uploaderName ?? '',
+                    avatarId: null,
+                    about: null,
+                    stats: null,
+                  ),
+                ),
+                TagListActions(
+                  tag:
+                      !byHandle &&
+                          !isPixiv &&
+                          filterArtists(post.tags['artist'] ?? []).isNotEmpty
+                      ? filterArtists(post.tags['artist'] ?? []).first
+                      : uploaderSearchTag(
+                          host,
+                          isPixiv
+                              ? '${post.uploaderId}'
+                              : post.uploaderName ?? '',
+                        ),
+                  showComicsActions: false,
+                  profileMode: true,
+                  compactSubscribe: true,
+                ),
+              ],
+            ),
+          ),
         if (isReadOnlyCustomHostGalleryHost(host))
           for (final String line in post.description.split('\n'))
             if (line.startsWith('Fursuiter: ') ||

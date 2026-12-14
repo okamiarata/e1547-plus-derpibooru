@@ -692,9 +692,16 @@ class UserInfoTile extends StatelessWidget {
 /// is reported, never faked). Session errors offer Sign in
 /// guidance via snackbar (Edit account).
 class ArtistFollowButton extends StatefulWidget {
-  const ArtistFollowButton({super.key, required this.user});
+  const ArtistFollowButton({
+    super.key,
+    required this.user,
+    this.compact = false,
+  });
 
   final User user;
+
+  /// §345 post detail beside the artist name.
+  final bool compact;
 
   @override
   State<ArtistFollowButton> createState() => _ArtistFollowButtonState();
@@ -759,6 +766,12 @@ class _ArtistFollowButtonState extends State<ArtistFollowButton> {
           ? 'Following on the source — tap to unfollow there'
           : 'Follow on the source itself (not just FluffyHoofs)',
       child: FilledButton.tonalIcon(
+        style: widget.compact
+            ? FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              )
+            : null,
         onPressed: _busy ? null : () => toggle(),
         icon: Icon(
           following ? Icons.person_remove_alt_1 : Icons.person_add_alt_1,
