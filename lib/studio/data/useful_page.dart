@@ -3,6 +3,41 @@ import 'package:flutter/foundation.dart';
 
 /// Which shelf a useful page sits on. `other` is the default
 /// for anything that is neither furry nor brony.
+/// §372: where a saved link belongs. Names of categories /
+/// sections inside each kind come from Okami's list (AppFlowy)
+/// and stay editable — never invented here.
+enum UsefulSectionKind {
+  sites('Useful Sites'),
+  pages('Useful Pages'),
+  resources('Resources');
+
+  const UsefulSectionKind(this.label);
+  final String label;
+  static UsefulSectionKind fromName(String? name) {
+    final String n = (name ?? '').trim().toLowerCase();
+    return switch (n) {
+      'sites' || 'site' || 'useful sites' || 'useful site' => sites,
+      'resources' || 'resource' || 'tools' || 'tool' => resources,
+      _ => pages,
+    };
+  }
+}
+
+/// §372: every Useful Pages section divides into these.
+enum UsefulAudience {
+  furry('Furry'),
+  brony('Brony'),
+  general('General');
+
+  const UsefulAudience(this.label);
+  final String label;
+  static UsefulAudience fromName(String? name) =>
+      UsefulAudience.values.firstWhere(
+        (a) => a.name == name?.trim().toLowerCase(),
+        orElse: () => UsefulAudience.general,
+      );
+}
+
 enum UsefulPageCategory {
   furry('Furry'),
   brony('Brony'),
@@ -34,8 +69,19 @@ class UsefulPage {
     this.description = '',
     this.tags = const [],
     this.customCategory = '',
+    this.sectionKind = UsefulSectionKind.pages,
+    this.sectionName = '',
+    UsefulAudience? audience,
+    this.nsfw = false,
     DateTime? createdAt,
-  }) : createdAt = createdAt ?? _epoch;
+  }) : audience =
+           audience ??
+           switch (category) {
+             UsefulPageCategory.furry => UsefulAudience.furry,
+             UsefulPageCategory.brony => UsefulAudience.brony,
+             UsefulPageCategory.other => UsefulAudience.general,
+           },
+       createdAt = createdAt ?? _epoch;
 
   factory UsefulPage.fromRow(Map<String, dynamic> row) => UsefulPage(
     id: row['id'] as int?,
@@ -47,6 +93,16 @@ class UsefulPage {
     // Null for rows saved before the v39 tags/category columns.
     tags: decodeTagList(row['tags']),
     customCategory: row['custom_category'] as String? ?? '',
+    sectionKind: UsefulSectionKind.fromName(row['section_kind'] as String?),
+    sectionName: row['section_name'] as String? ?? '',
+    audience: row['audience'] == null
+        ? switch (UsefulPageCategory.fromName(row['category'] as String?)) {
+            UsefulPageCategory.furry => UsefulAudience.furry,
+            UsefulPageCategory.brony => UsefulAudience.brony,
+            UsefulPageCategory.other => UsefulAudience.general,
+          }
+        : UsefulAudience.fromName(row['audience'] as String?),
+    nsfw: (row['nsfw'] as num? ?? 0) != 0,
     createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
   );
 
@@ -71,13 +127,26 @@ class UsefulPage {
   /// the built-in [category] label everywhere it is shown.
   final String customCategory;
 
-  String get effectiveCategory =>
-      customCategory.isNotEmpty ? customCategory : category.label;
+  final UsefulSectionKind sectionKind;
+
+  /// Editable category (Useful Sites) / section (Useful Pages)
+  /// name exactly as marked in Okami's list.
+  final String sectionName;
+  final UsefulAudience audience;
+  final bool nsfw;
+
+  String get effectiveCategory => sectionName.isNotEmpty
+      ? sectionName
+      : customCategory.isNotEmpty
+      ? customCategory
+      : category.label;
 
   bool matches(String query) => task6Matches(query, [
     title,
     url,
     effectiveCategory,
+    sectionKind.label,
+    audience.label,
     description,
     ...tags,
   ]);
@@ -92,6 +161,10 @@ class UsefulPage {
     String? description,
     List<String>? tags,
     String? customCategory,
+    UsefulSectionKind? sectionKind,
+    String? sectionName,
+    UsefulAudience? audience,
+    bool? nsfw,
     DateTime? createdAt,
   }) => UsefulPage(
     id: id ?? this.id,
@@ -101,6 +174,10 @@ class UsefulPage {
     description: description ?? this.description,
     tags: tags ?? this.tags,
     customCategory: customCategory ?? this.customCategory,
+    sectionKind: sectionKind ?? this.sectionKind,
+    sectionName: sectionName ?? this.sectionName,
+    audience: audience ?? this.audience,
+    nsfw: nsfw ?? this.nsfw,
     createdAt: createdAt ?? this.createdAt,
   );
 
@@ -112,6 +189,10 @@ class UsefulPage {
     'description': description,
     'tags': tags,
     'custom_category': customCategory,
+    'section_kind': sectionKind.name,
+    'section_name': sectionName,
+    'audience': audience.name,
+    'nsfw': nsfw,
     'created_at': createdAt.toIso8601String(),
   };
 }

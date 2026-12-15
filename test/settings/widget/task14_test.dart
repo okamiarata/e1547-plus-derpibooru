@@ -40,7 +40,7 @@ void main() {
     testWidgets('one import entry per mode, no custom-host switch', (
       tester,
     ) async {
-      final Settings settings = await settingsWith({});
+      final Settings settings = await settingsWith({'devToolsEnabled': true});
       final List<String> tapped = [];
       await tester.pumpWidget(
         MaterialApp(
@@ -63,8 +63,10 @@ void main() {
         expect(find.text('Import source — $mode'), findsOneWidget);
       }
       // The custom-host switch lives in Sources; Dev Tools
-      // only points at it, never duplicates it.
-      expect(find.byType(Switch), findsNothing);
+      // only points at it, never duplicates it. The only
+      // switch here is §378 Enable Dev Tools itself.
+      expect(find.byType(Switch), findsOneWidget);
+      expect(find.text('Enable Dev Tools'), findsOneWidget);
       expect(find.textContaining('Enable custom hosts'), findsOneWidget);
 
       await tester.ensureVisible(find.text('Import source — Feeds'));
@@ -141,7 +143,7 @@ void main() {
     testWidgets('requirements live in How to use, Dev Tools links', (
       tester,
     ) async {
-      final Settings settings = await settingsWith({});
+      final Settings settings = await settingsWith({'devToolsEnabled': true});
       await tester.pumpWidget(
         Provider<Settings>.value(
           value: settings,
@@ -171,7 +173,10 @@ void main() {
     });
 
     testWidgets('Spanish strings follow the language setting', (tester) async {
-      final Settings settings = await settingsWith({'interfaceLanguage': 'es'});
+      final Settings settings = await settingsWith({
+        'interfaceLanguage': 'es',
+        'devToolsEnabled': true,
+      });
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(

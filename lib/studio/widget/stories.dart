@@ -827,6 +827,42 @@ class _StoryCardState extends State<StoryCard> {
                     itemId: '${widget.story.id}',
                   );
                 }
+              case 'share':
+              case 'export':
+                final List<CharacterChapter> chapters = widget.story.id == null
+                    ? const []
+                    : await _repository.chaptersForStory(widget.story.id!);
+                if (!context.mounted) return;
+                await Share.chooseDocument(
+                  context,
+                  export: choice == 'export',
+                  title: widget.story.title,
+                  subtitle: widget.story.author,
+                  url: widget.story.sourceUrl,
+                  body: [
+                    if (widget.story.synopsis.isNotEmpty) widget.story.synopsis,
+                    if (widget.story.rating != null &&
+                        widget.story.rating!.isNotEmpty)
+                      'Rating: ${widget.story.rating}',
+                    'Status: ${widget.story.finished ? 'Finished' : 'Unfinished'}',
+                    for (final chapter in chapters) ...[
+                      chapter.title,
+                      if (chapter.body.isNotEmpty) chapter.body,
+                      for (final block in chapter.blocks)
+                        if (block.text.isNotEmpty && block.text != chapter.body)
+                          block.text,
+                    ],
+                  ].join('\n\n'),
+                  tags: widget.story.tags,
+                  imageUrls: [
+                    if (widget.story.cover != null) widget.story.cover!.value,
+                    for (final chapter in chapters) ...[
+                      if (chapter.cover != null) chapter.cover!.value,
+                      for (final block in chapter.blocks)
+                        if (block.imageValue.isNotEmpty) block.imageValue,
+                    ],
+                  ],
+                );
               case 'browser':
                 final String? link = widget.story.sourceUrl;
                 if (link != null) launch(link);
@@ -889,6 +925,8 @@ class _StoryCardState extends State<StoryCard> {
                 contentPadding: EdgeInsets.zero,
               ),
             ),
+            Share.popupMenuItem(),
+            Share.exportPopupMenuItem(),
             if (widget.story.sourceUrl != null)
               const PopupMenuItem<String>(
                 value: 'browser',

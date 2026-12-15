@@ -351,6 +351,28 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                               ContentMarks.instance.toggleElementNsfw(
                                 'template:${template.id}',
                               );
+                            case 'share':
+                            case 'export':
+                              await Share.chooseDocument(
+                                context,
+                                export: action == 'export',
+                                title: template.name,
+                                subtitle: template.displayType,
+                                body: [
+                                  formatCurrencyAmount(
+                                    template.cost,
+                                    template.currency.code,
+                                  ),
+                                  if (template.displaySoftware.isNotEmpty)
+                                    template.displaySoftware,
+                                  for (final material in template.materials)
+                                    '${material.label}: ${formatCurrencyAmount(material.price, material.currency.code)}',
+                                ].join('\n'),
+                                imageUrls: [
+                                  for (final image in template.images)
+                                    image.path,
+                                ],
+                              );
                             case 'delete':
                               _confirmDelete(template);
                             case 'request':
@@ -386,6 +408,8 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                             value: 'project',
                             child: Text('Use as new Project'),
                           ),
+                          Share.popupMenuItem(),
+                          Share.exportPopupMenuItem(),
                           PopupMenuItem(value: 'edit', child: Text('Edit')),
                           PopupMenuItem(value: 'delete', child: Text('Delete')),
                         ],

@@ -33,6 +33,64 @@ import 'package:flutter/services.dart';
 /// is not translated yet and this section does not claim
 /// otherwise.
 
+/// §377: one recognizable icon per Dev Tools field, keyed
+/// by the field's English label, so every form field says
+/// what it is at a glance. Shared by all Dev Tools forms
+/// (checker, HTML/JSON testers, gallery/section/source
+/// editors, auth endpoints, spec import).
+IconData devToolsFieldIcon(String label) {
+  final String l = label.toLowerCase();
+  if (l.contains('host')) return Icons.dns_outlined;
+  if (l.contains('site name')) return Icons.badge_outlined;
+  if (l.contains('favicon')) return Icons.image_outlined;
+  if (l.contains('artist') && l.contains('image')) {
+    return Icons.account_circle_outlined;
+  }
+  if (l.contains('artist') && !l.contains('endpoint')) {
+    return Icons.palette_outlined;
+  }
+  if (l.contains('section')) return Icons.view_module_outlined;
+  if (l.contains('journal') || l.contains('feed')) {
+    return Icons.rss_feed_outlined;
+  }
+  if (l.contains('template') || l.contains('detail')) {
+    return Icons.article_outlined;
+  }
+  if (l.contains('login') || l.contains('sign-in')) {
+    return Icons.login_outlined;
+  }
+  if (l.contains('unlike')) return Icons.favorite_border;
+  if (l.contains('like')) return Icons.favorite_outline;
+  if (l.contains('csrf')) return Icons.shield_outlined;
+  if (l.contains('api key')) return Icons.key_outlined;
+  if (l.contains('pat')) return Icons.token_outlined;
+  if (l.contains('oauth') && l.contains('client')) {
+    return Icons.fingerprint;
+  }
+  if (l.contains('oauth') && l.contains('scope')) {
+    return Icons.rule_outlined;
+  }
+  if (l.contains('oauth')) return Icons.lock_outline;
+  if (l.contains('favourite') || l.contains('favorite')) {
+    return Icons.star_outline;
+  }
+  if (l.contains('unfollow')) return Icons.person_remove_outlined;
+  if (l.contains('follow')) return Icons.person_add_outlined;
+  if (l.contains('post updates')) return Icons.update_outlined;
+  if (l.contains('nsfw')) return Icons.explicit_outlined;
+  if (l.contains('import') || l.contains('spec')) {
+    return Icons.file_upload_outlined;
+  }
+  if (l.contains('json')) return Icons.data_object_outlined;
+  if (l.contains('html')) return Icons.code_outlined;
+  if (l.contains('listing')) return Icons.view_list_outlined;
+  if (l.contains('check') || l.contains('test') || l.contains('analyze')) {
+    return Icons.fact_check_outlined;
+  }
+  if (l.contains('url') || l.contains('link')) return Icons.link_outlined;
+  return Icons.edit_outlined;
+}
+
 /// What the checker found for [input] (a host or a pasted
 /// link), one line per fact, in the chosen language. Pure so
 /// it can be tested without pumping the page.
@@ -1088,6 +1146,46 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
 
   @override
   Widget build(BuildContext context) {
+    // §378: not everyone uses Dev Tools, so the whole
+    // section stays hidden behind an opt-in switch (off by
+    // default, </> icon). Hiding it never deletes or
+    // disables saved specs or Dev Tools sources.
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        widget.settings.devToolsEnabled,
+        widget.settings.interfaceLanguage,
+      ]),
+      builder: (context, child) {
+        final bool enabled = widget.settings.devToolsEnabled.value;
+        final bool es = widget.settings.normalizedInterfaceLanguage == 'es';
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SwitchListTile(
+              secondary: const Icon(Icons.code),
+              title: const Text('Enable Dev Tools'),
+              subtitle: Text(
+                es
+                    ? 'Muestra las herramientas para crear fuentes '
+                          'propias. Tus specs y fuentes guardadas '
+                          'siguen funcionando aunque esté apagado.'
+                    : 'Show the tools to build your own sources. '
+                          'Saved specs and sources keep working '
+                          'while this is off.',
+              ),
+              value: enabled,
+              onChanged: (value) =>
+                  widget.settings.devToolsEnabled.value = value,
+            ),
+            if (enabled) _buildTools(context),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildTools(BuildContext context) {
     return ValueListenableBuilder<String>(
       valueListenable: widget.settings.interfaceLanguage,
       builder: (context, language, child) {
@@ -1123,6 +1221,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         labelText: t(
                           'Check a host or link',
                           'Revisar un host o link',
+                        ),
+                        prefixIcon: Icon(
+                          devToolsFieldIcon('Check a host or link'),
                         ),
                         hintText: 'example.com',
                       ),
@@ -1180,6 +1281,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                           'Test a feed URL',
                           'Probar una URL de feed',
                         ),
+                        prefixIcon: Icon(devToolsFieldIcon('Test a feed URL')),
                         hintText: 'https://example.com/feed.xml',
                       ),
                       onSubmitted: (_) => _testFeed(es),
@@ -1210,6 +1312,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         'HTML tester source',
                         'Fuente del probador HTML',
                       ),
+                      prefixIcon: Icon(devToolsFieldIcon('HTML tester source')),
                     ),
                     items: [
                       for (final CustomHostSource source
@@ -1232,6 +1335,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         'Page URL of the HTML',
                         'URL de la página del HTML',
                       ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon('Page URL of the HTML'),
+                      ),
                       hintText: _htmlSource.baseUrl,
                     ),
                   ),
@@ -1246,6 +1352,11 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                             'tokens)',
                         'Pega HTML de listado/detalle (sin cookies '
                             'ni tokens)',
+                      ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon(
+                          'Paste listing/detail HTML (no cookies or ',
+                        ),
                       ),
                     ),
                   ),
@@ -1311,6 +1422,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                               'Analyze a gallery page URL',
                               'Analizar URL de página de galería',
                             ),
+                            prefixIcon: Icon(
+                              devToolsFieldIcon('Analyze a gallery page URL'),
+                            ),
                             hintText: 'https://example.com/artwork.html',
                           ),
                           onSubmitted: (_) => _analyzePage(es),
@@ -1335,6 +1449,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                               'Test a gallery JSON URL',
                               'Probar URL de JSON de galería',
                             ),
+                            prefixIcon: Icon(
+                              devToolsFieldIcon('Test a gallery JSON URL'),
+                            ),
                             hintText: 'https://example.com/artworks.json',
                           ),
                           onSubmitted: (_) => _testJson(es),
@@ -1352,6 +1469,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                     controller: _specNameController,
                     decoration: InputDecoration(
                       labelText: t('Site name', 'Nombre del sitio'),
+                      prefixIcon: Icon(devToolsFieldIcon('Site name')),
                     ),
                   ),
                   TextField(
@@ -1360,6 +1478,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                       labelText: t(
                         'Exact host (no www)',
                         'Host exacto (sin www)',
+                      ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon('Exact host (no www)'),
                       ),
                       hintText: 'example.com',
                     ),
@@ -1373,6 +1494,11 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         'Artista de toda la galería (opcional; '
                             'el artist por item del JSON manda)',
                       ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon(
+                          'Artist for the whole gallery (optional; ',
+                        ),
+                      ),
                     ),
                   ),
                   TextField(
@@ -1383,6 +1509,11 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         'Artist profile image URL (optional)',
                         'URL de imagen de perfil del artista '
                             '(opcional)',
+                      ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon(
+                          'Artist profile image URL (optional)',
+                        ),
                       ),
                       hintText: 'https://example.com/avatar.jpg',
                     ),
@@ -1398,6 +1529,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                             '(opcional; Profile muestra solo '
                             'ese artista)',
                       ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon('Which artist in the JSON is you? '),
+                      ),
                     ),
                   ),
                   TextField(
@@ -1409,6 +1543,11 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                             'when analyzing the page)',
                         'URL del favicon del sitio (opcional; '
                             'se detecta al analizar la página)',
+                      ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon(
+                          'Site favicon URL (optional; detected ',
+                        ),
                       ),
                       hintText: 'https://example.com/favicon.png',
                     ),
@@ -1426,6 +1565,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                             'Etiqueta | URL JSON | plantilla detalle {id} '
                             '| URL listado (opcional)',
                       ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon('Sections, one per line: '),
+                      ),
                       hintText:
                           'Artwork | https://example.com/artworks.json | '
                           'https://example.com/artwork_detail.html?id={id} | '
@@ -1440,6 +1582,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         'Journal / feed URL (optional)',
                         'URL de journal / feed (opcional)',
                       ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon('Journal / feed URL (optional)'),
+                      ),
                       hintText: 'https://example.com/journal.html',
                     ),
                   ),
@@ -1451,6 +1596,11 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         'Feed entry template {id} (optional)',
                         'Plantilla de entrada de feed {id} '
                             '(opcional)',
+                      ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon(
+                          'Feed entry template {id} (optional)',
+                        ),
                       ),
                       hintText:
                           'https://example.com/journal_entry.html?id={id}',
@@ -1467,6 +1617,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         'Login URL (website session)',
                         'URL de login (sesión web)',
                       ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon('Login URL (website session)'),
+                      ),
                       hintText: 'https://example.com/login.html',
                     ),
                   ),
@@ -1479,6 +1632,11 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                             'read-only)',
                         'Endpoint de like {id} (opcional; vacío '
                             '= solo lectura)',
+                      ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon(
+                          'Like endpoint {id} (optional; empty = ',
+                        ),
                       ),
                       hintText: 'https://example.com/like?id={id}',
                     ),
@@ -1493,6 +1651,11 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         'Endpoint de unlike {id} (opcional; por '
                             'defecto DELETE al de like)',
                       ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon(
+                          'Unlike endpoint {id} (optional; default ',
+                        ),
+                      ),
                       hintText: 'https://example.com/unlike?id={id}',
                     ),
                   ),
@@ -1506,6 +1669,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         'URL de token CSRF (opcional, devuelve '
                             '{"csrfToken": "..."})',
                       ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon('CSRF token URL (optional, returns '),
+                      ),
                       hintText: 'https://example.com/csrf.json',
                     ),
                   ),
@@ -1517,6 +1683,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                       labelText: t(
                         'Sign-in for this source',
                         'Inicio de sesión de esta fuente',
+                      ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon('Sign-in for this source'),
                       ),
                       helperText: t(
                         'Secrets are entered later in Edit '
@@ -1586,6 +1755,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                           'API key header name',
                           'Nombre del header de la API key',
                         ),
+                        prefixIcon: Icon(
+                          devToolsFieldIcon('API key header name'),
+                        ),
                         hintText: 'X-API-Key',
                       ),
                     ),
@@ -1596,6 +1768,11 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                           '…or API key query parameter (optional)',
                           '…o parámetro query de la API key '
                               '(opcional)',
+                        ),
+                        prefixIcon: Icon(
+                          devToolsFieldIcon(
+                            '…or API key query parameter (optional)',
+                          ),
                         ),
                         hintText: 'api_key',
                       ),
@@ -1609,6 +1786,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                           'PAT header name',
                           'Nombre del header del PAT',
                         ),
+                        prefixIcon: Icon(devToolsFieldIcon('PAT header name')),
                         hintText: 'Authorization',
                       ),
                     ),
@@ -1619,6 +1797,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                           'PAT value prefix',
                           'Prefijo del valor del PAT',
                         ),
+                        prefixIcon: Icon(devToolsFieldIcon('PAT value prefix')),
                         hintText: 'Bearer ',
                       ),
                     ),
@@ -1632,6 +1811,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                           'OAuth authorization URL',
                           'URL de autorización OAuth',
                         ),
+                        prefixIcon: Icon(
+                          devToolsFieldIcon('OAuth authorization URL'),
+                        ),
                         hintText: 'https://example.com/oauth/authorize',
                       ),
                     ),
@@ -1640,6 +1822,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                       keyboardType: TextInputType.url,
                       decoration: InputDecoration(
                         labelText: t('OAuth token URL', 'URL de token OAuth'),
+                        prefixIcon: Icon(devToolsFieldIcon('OAuth token URL')),
                         hintText: 'https://example.com/oauth/token',
                       ),
                     ),
@@ -1649,6 +1832,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         labelText: t(
                           'OAuth client ID (public client)',
                           'Client ID OAuth (cliente público)',
+                        ),
+                        prefixIcon: Icon(
+                          devToolsFieldIcon('OAuth client ID (public client)'),
                         ),
                         helperText: t(
                           'No client secret: PKCE only. '
@@ -1670,6 +1856,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                           'OAuth scopes (space separated)',
                           'Scopes OAuth (separados por espacio)',
                         ),
+                        prefixIcon: Icon(
+                          devToolsFieldIcon('OAuth scopes (space separated)'),
+                        ),
                         hintText: 'read follows favourites',
                       ),
                     ),
@@ -1680,6 +1869,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         labelText: t(
                           'OAuth userinfo URL (optional)',
                           'URL userinfo OAuth (opcional)',
+                        ),
+                        prefixIcon: Icon(
+                          devToolsFieldIcon('OAuth userinfo URL (optional)'),
                         ),
                         hintText: 'https://example.com/api/me',
                       ),
@@ -1696,6 +1888,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                           'Endpoint de favourites {username} '
                               '(opcional; vacío = sin Favourites)',
                         ),
+                        prefixIcon: Icon(
+                          devToolsFieldIcon('Favourites endpoint {username} '),
+                        ),
                         hintText:
                             'https://example.com/api/favourites'
                             '?user={username}&page={page}',
@@ -1711,6 +1906,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                           'Endpoint de follows {username} '
                               '(opcional; vacío = sin Follows)',
                         ),
+                        prefixIcon: Icon(
+                          devToolsFieldIcon('Follows endpoint {username} '),
+                        ),
                         hintText:
                             'https://example.com/api/follows'
                             '?user={username}',
@@ -1725,6 +1923,11 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                           'Endpoint de follow {artist} '
                               '(opcional)',
                         ),
+                        prefixIcon: Icon(
+                          devToolsFieldIcon(
+                            'Follow endpoint {artist} (optional)',
+                          ),
+                        ),
                         hintText: 'https://example.com/api/follow/{artist}',
                       ),
                     ),
@@ -1738,6 +1941,11 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                           'Endpoint de unfollow {artist} '
                               '(opcional; por defecto DELETE '
                               'al de follow)',
+                        ),
+                        prefixIcon: Icon(
+                          devToolsFieldIcon(
+                            'Unfollow endpoint {artist} (optional; ',
+                          ),
                         ),
                         hintText: 'https://example.com/api/unfollow/{artist}',
                       ),
@@ -1754,6 +1962,11 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                               '(opcional; vacío = sin Post/Comic '
                               'Updates)',
                         ),
+                        prefixIcon: Icon(
+                          devToolsFieldIcon(
+                            'Post Updates endpoint {username} ',
+                          ),
+                        ),
                         hintText:
                             'https://example.com/api/updates'
                             '?user={username}&page={page}',
@@ -1767,6 +1980,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                       labelText: t(
                         'Items with no NSFW tag/field are',
                         'Items sin tag/campo NSFW son',
+                      ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon('Items with no NSFW tag/field are'),
                       ),
                     ),
                     items: [
@@ -1878,6 +2094,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         'Import a spec (paste its JSON)',
                         'Importar especificación (pega su JSON)',
                       ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon('Import a spec (paste its JSON)'),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -1956,6 +2175,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                     initialValue: _sourceKind,
                     decoration: InputDecoration(
                       labelText: t('Section', 'Sección'),
+                      prefixIcon: Icon(devToolsFieldIcon('Section')),
                     ),
                     items: [
                       for (final JsonSourceKind kind in JsonSourceKind.values)
@@ -1972,6 +2192,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                     controller: _sourceNameController,
                     decoration: InputDecoration(
                       labelText: t('Site name', 'Nombre del sitio'),
+                      prefixIcon: Icon(devToolsFieldIcon('Site name')),
                     ),
                   ),
                   TextField(
@@ -1980,6 +2201,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                       labelText: t(
                         'Exact host (no www)',
                         'Host exacto (sin www)',
+                      ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon('Exact host (no www)'),
                       ),
                       hintText: 'example.com',
                     ),
@@ -1992,6 +2216,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                           keyboardType: TextInputType.url,
                           decoration: InputDecoration(
                             labelText: t('JSON URL', 'URL del JSON'),
+                            prefixIcon: Icon(devToolsFieldIcon('JSON URL')),
                             hintText:
                                 'https://example.com/'
                                 '${_sourceKind.templateFile}',
@@ -2016,6 +2241,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                         'Detail template {id}',
                         'Plantilla de detalle {id}',
                       ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon('Detail template {id}'),
+                      ),
                       hintText: 'https://example.com/detail.html?id={id}',
                     ),
                   ),
@@ -2026,6 +2254,11 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                       labelText: t(
                         'Listing URL (optional, ?q=/?filter=/?tag=)',
                         'URL de listado (opcional, ?q=/?filter=/?tag=)',
+                      ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon(
+                          'Listing URL (optional, ?q=/?filter=/?tag=)',
+                        ),
                       ),
                       hintText: 'https://example.com/artwork.html',
                     ),
@@ -2077,6 +2310,11 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                       labelText: t(
                         'Import a source spec (paste its JSON)',
                         'Importar fuente (pega su JSON)',
+                      ),
+                      prefixIcon: Icon(
+                        devToolsFieldIcon(
+                          'Import a source spec (paste its JSON)',
+                        ),
                       ),
                     ),
                   ),

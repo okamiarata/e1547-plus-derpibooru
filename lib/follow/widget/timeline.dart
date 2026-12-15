@@ -225,19 +225,6 @@ class FurAffinityWatchedTimeline extends StatelessWidget {
 /// with the same Manage Subscriptions button. The only
 /// difference between the Gallery and Feeds variants is the
 /// source scope (and grid vs text stream).
-/// §236: whether a source error is asking the user to sign
-/// in again, so its error card offers a Sign in button
-/// instead of only Retry.
-bool sessionErrorNeedsSignIn(String message) {
-  final String lower = message.toLowerCase();
-  return lower.contains('session expired') ||
-      lower.contains('sign in again') ||
-      lower.contains('sign-in again') ||
-      lower.contains('not signed in') ||
-      lower.contains('log in again') ||
-      lower.contains('login required') ||
-      lower.contains('sign in to');
-}
 
 class NewSubmissionsPage extends StatefulWidget {
   const NewSubmissionsPage({
@@ -310,7 +297,7 @@ class NewSubmissionsPage extends StatefulWidget {
   String get title => multimediaTimeline
       ? 'Timeline'
       : multimediaFavourites
-      ? 'Gallery Favourites'
+      ? 'Gallery Favourites & Bookmarks'
       : favourites
       ? 'Gallery Favourites & Bookmarks'
       : comicsTimeline
@@ -361,6 +348,21 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
       : widget.activeIdentityId ??
             _NewSubmissionsPageState._maybeClient(context)?.identity.id;
 
+  /// Gallery Favourites capture: Multimedia asks only sources that can hold
+  /// audio/video (never ExHentai & friends, no error card);
+  /// an explicitly scoped source (§370 tile) is respected.
+  bool _includeIdentity(Identity identity) {
+    final int? only = _onlyIdentityId;
+    if (only != null) return identity.id == only;
+    if (widget._multimediaMedia) {
+      return sourceHasAudioVideoContent(
+        identity.host,
+        headers: identity.headers,
+      );
+    }
+    return true;
+  }
+
   List<SourcedPost> _posts = [];
 
   Map<String, String> _errors = {};
@@ -392,7 +394,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
   void initState() {
     super.initState();
     TagSubscriptionRepository.version.addListener(_refresh);
-    if (widget.favourites) LocalPostBookmarks.instance.load();
+    if (widget._anyFavourites) LocalPostBookmarks.instance.load();
     unawaited(_refresh());
   }
 
@@ -426,9 +428,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
       final NewSubmissionsLoad load = widget._anyFavourites
           ? await _source.fetchFavouritesPage(
               1,
-              includeIdentity: onlyIdentityId == null
-                  ? null
-                  : (identity) => identity.id == onlyIdentityId,
+              includeIdentity: _includeIdentity,
               onPartial: (partial) {
                 if (!mounted) return;
                 setState(() {
@@ -440,6 +440,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
           : await _source.fetchPage(
               1,
               onlyIdentityId: onlyIdentityId,
+              includeIdentity: _includeIdentity,
               onPartial: (partial) {
                 if (!mounted) return;
                 setState(() {
@@ -474,11 +475,13 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
       load = widget._anyFavourites
           ? await _source.fetchFavouritesPage(
               _page + 1,
-              includeIdentity: _onlyIdentityId == null
-                  ? null
-                  : (identity) => identity.id == _onlyIdentityId,
+              includeIdentity: _includeIdentity,
             )
-          : await _source.fetchPage(_page + 1, onlyIdentityId: _onlyIdentityId);
+          : await _source.fetchPage(
+              _page + 1,
+              onlyIdentityId: _onlyIdentityId,
+              includeIdentity: _includeIdentity,
+            );
     } on Object catch (error) {
       if (mounted) {
         setState(() {
@@ -538,7 +541,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
     if (_loading &&
         _posts.isEmpty &&
         _errors.isEmpty &&
-        !(widget.favourites && _favTab == 1)) {
+        !(widget._anyFavourites && _favTab == 1)) {
       return const Center(child: HexagonalLoadingIndicator());
     }
     return TileLayout(
@@ -827,7 +830,15 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
             ),
           );
           if (widget._multimediaMedia) {
-            return Column(
+            // §384: Multimedia Gallery Favourites is the
+            // exact Feeds Gallery Favourites & Bookmarks
+            // page filtered to audio/video — same
+            // Favourites/Bookmarks segmented buttons and
+            // counts, same local bookmarks grid, plus the
+            // Music/Video split. Favourites are only real
+            // synced likes, bookmarks only local saves;
+            // neither mixes in recent posts.
+            final Widget mediaContent = Column(
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -849,8 +860,67 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                         setState(() => _multimediaTab = selection.first),
                   ),
                 ),
-                Expanded(child: content),
+                Expanded(
+                  child: widget.multimediaFavourites && _favTab == 1
+                      ? FollowsBookmarkPage(
+                          embeddedAllSources: true,
+                          multimediaTab: _multimediaTab,
+                        )
+                      : content,
+                ),
               ],
+            );
+            if (!widget.multimediaFavourites) return mediaContent;
+            return ValueListenableBuilder<int>(
+              valueListenable: LocalPostBookmarks.instance.version,
+              builder: (context, _, _) => ValueListenableBuilder<bool>(
+                valueListenable: context.watch<Settings>().hideNsfwPublished,
+                builder: (context, nsfwHidden, _) {
+                  final int bookmarkCount = LocalPostBookmarks.instance
+                      .records(nsfwHidden: nsfwHidden)
+                      .where(
+                        (record) =>
+                            (record.post.type == PostType.audio ||
+                                record.post.type == PostType.video) &&
+                            !postIsProhibited(
+                              host: record.host,
+                              post: record.post,
+                            ),
+                      )
+                      .length;
+                  return Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                        child: SegmentedButton<int>(
+                          segments: [
+                            ButtonSegment(
+                              value: 0,
+                              label: SegmentCountLabel(
+                                'Favourites',
+                                visible.length,
+                              ),
+                              icon: const Icon(Icons.favorite),
+                            ),
+                            ButtonSegment(
+                              value: 1,
+                              label: SegmentCountLabel(
+                                'Bookmarks',
+                                bookmarkCount,
+                              ),
+                              icon: const Icon(Icons.bookmark),
+                            ),
+                          ],
+                          selected: {_favTab},
+                          onSelectionChanged: (selection) =>
+                              setState(() => _favTab = selection.first),
+                        ),
+                      ),
+                      Expanded(child: mediaContent),
+                    ],
+                  );
+                },
+              ),
             );
           }
           if (!widget.favourites) return content;
@@ -921,7 +991,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
             ListTile(
               leading: const Icon(Icons.warning_amber),
               title: Text('Could not load ${error.key}'),
-              subtitle: Text(error.value),
+              subtitle: Text(friendlySourceError(error.value)),
               trailing: IconButton(
                 icon: const Icon(Icons.refresh),
                 tooltip: 'Retry',
@@ -954,9 +1024,9 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
       );
       return;
     }
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (context) => IdentityPage(identity: identity)),
-    );
+    // §395/Gallery Favourites capture: direct Sign in for that source (website
+    // session capture for FA/BOOTH/Pixiv…), not Edit account.
+    await openIdentitySignIn(context, identity);
     if (mounted) await _refresh();
   }
 
@@ -2696,13 +2766,11 @@ class _NewComicsPageState extends State<NewComicsPage> {
                           )
                         : GridView.builder(
                             padding: const EdgeInsets.all(12),
-                            gridDelegate:
-                                const SliverGridDelegateWithMaxCrossAxisExtent(
-                                  maxCrossAxisExtent: 220,
-                                  childAspectRatio: 0.72,
-                                  crossAxisSpacing: 12,
-                                  mainAxisSpacing: 12,
-                                ),
+                            gridDelegate: customGridDelegate(
+                              context,
+                              aspectRatio: 0.72,
+                              spacing: 12,
+                            ),
                             itemCount: _tab == 0 ? poolsCount : parents.length,
                             itemBuilder: (context, i) {
                               if (_tab == 0 && i < _records.length) {

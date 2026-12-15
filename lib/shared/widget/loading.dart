@@ -1,3 +1,4 @@
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
@@ -40,6 +41,49 @@ class IconMessage extends StatelessWidget {
           ),
           if (action != null) action!,
         ],
+      ),
+    );
+  }
+}
+
+/// §395: a sign-in error gets a Sign in button for that
+/// source (the active identity of this panel), opening
+/// its direct sign-in (§364) and retrying on return —
+/// never only an error text telling the user to go sign
+/// in somewhere else. Non-session errors render nothing.
+class SignInErrorButton extends StatelessWidget {
+  const SignInErrorButton({super.key, required this.errorText, this.onRetry});
+
+  final String errorText;
+  final VoidCallback? onRetry;
+
+  /// The plain text of an error title widget, when it is a
+  /// [Text]; anything else cannot be classified.
+  static String textOf(Widget? widget) =>
+      widget is Text ? widget.data ?? '' : '';
+
+  @override
+  Widget build(BuildContext context) {
+    if (!sessionErrorNeedsSignIn(errorText)) {
+      return const SizedBox.shrink();
+    }
+    Identity? identity;
+    try {
+      identity = context.read<IdentityClient>().identity;
+    } on Object {
+      identity = null;
+    }
+    if (identity == null) return const SizedBox.shrink();
+    final Identity target = identity;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: FilledButton.icon(
+        onPressed: () async {
+          await openIdentitySignIn(context, target);
+          onRetry?.call();
+        },
+        icon: const Icon(Icons.login),
+        label: const Text('Sign in'),
       ),
     );
   }
@@ -108,7 +152,16 @@ class LoadingPage extends StatelessWidget {
           return IconMessage(
             icon: const Icon(Icons.warning_amber_outlined),
             title: onError ?? const Text('Failed to load'),
-            action: PagedChildBuilderRetryButton(onRetry),
+            action: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SignInErrorButton(
+                  errorText: SignInErrorButton.textOf(onError),
+                  onRetry: onRetry,
+                ),
+                PagedChildBuilderRetryButton(onRetry),
+              ],
+            ),
           );
         case LoadingPageState.empty:
           return IconMessage(

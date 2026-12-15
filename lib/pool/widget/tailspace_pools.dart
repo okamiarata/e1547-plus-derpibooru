@@ -233,13 +233,11 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
                 ? const Center(child: Text('No pools found'))
                 : GridView.builder(
                     padding: const EdgeInsets.all(12),
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 220,
-                          childAspectRatio: 0.72,
-                          crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
-                        ),
+                    gridDelegate: customGridDelegate(
+                      context,
+                      aspectRatio: 0.72,
+                      spacing: 12,
+                    ),
                     itemCount: _collections.length + _posts.length + 1,
                     itemBuilder: (context, index) {
                       if (index < _collections.length) {

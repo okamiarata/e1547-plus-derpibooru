@@ -12,6 +12,7 @@ import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const String followsBackgroundTaskKey = 'net.clynamic.e1547.follows';
 
@@ -115,8 +116,12 @@ Future<void> updateFollowNotifications({
     }
   }
 
+  // §379: the follow thumbnail (newest allowed post image) is
+  // attached only as a Large Notification; small stays text.
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
+  final bool large = prefs.getBool('notificationLarge') ?? false;
   for (final MapEntry(key: follow, value: unseen) in updates.entries) {
-    String? thumbnail = follow.thumbnail;
+    String? thumbnail = large ? follow.thumbnail : null;
     String? picture;
     if (thumbnail != null) {
       try {

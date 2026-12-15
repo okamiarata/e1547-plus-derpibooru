@@ -2136,11 +2136,10 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
               }
               return GridView.builder(
                 padding: const EdgeInsets.all(12),
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 220,
-                  childAspectRatio: 0.72,
-                  crossAxisSpacing: 12,
-                  mainAxisSpacing: 12,
+                gridDelegate: customGridDelegate(
+                  context,
+                  aspectRatio: 0.72,
+                  spacing: 12,
                 ),
                 itemCount: folders.length,
                 itemBuilder: (context, i) => _folderCard(

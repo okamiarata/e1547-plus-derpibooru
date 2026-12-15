@@ -56,6 +56,11 @@ enum DrawerMode {
   };
 
   /// The tooltip / label for the mode switcher.
+  /// §383: mode homes are titled with the mode name
+  /// plus Home (Creator Home, Fiction Home,
+  /// Multimedia Home); Gallery/Feeds are exempt.
+  String get homeTitle => '$label Home';
+
   String get label => switch (this) {
     DrawerMode.viewer => 'Gallery',
     DrawerMode.creator => 'Creator',
@@ -63,4 +68,34 @@ enum DrawerMode {
     DrawerMode.feeds => 'Feeds',
     DrawerMode.multimedia => 'Multimedia',
   };
+}
+
+/// §393: the mode of ONE split-view panel. The primary panel
+/// mirrors the stored drawer mode; the secondary panel carries
+/// its own mode so both panels navigate independently. Code
+/// that decides per-mode UI reads this scope first and only
+/// falls back to the global setting outside a panel.
+class DrawerModeScope extends InheritedWidget {
+  const DrawerModeScope({
+    super.key,
+    required this.mode,
+    required this.onModeChanged,
+    this.isSecondaryPanel = false,
+    required super.child,
+  });
+
+  final DrawerMode mode;
+  final ValueChanged<DrawerMode> onModeChanged;
+
+  /// The secondary panel owns its overlay drawer even while
+  /// the primary menu is collapsed to its rail (§373's one
+  /// menu belongs to the primary panel).
+  final bool isSecondaryPanel;
+
+  static DrawerModeScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<DrawerModeScope>();
+
+  @override
+  bool updateShouldNotify(DrawerModeScope oldWidget) =>
+      mode != oldWidget.mode || isSecondaryPanel != oldWidget.isSecondaryPanel;
 }

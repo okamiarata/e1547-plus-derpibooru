@@ -84,11 +84,15 @@ class DrawerModeSwitcher extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([
         settings.drawerMode,
+        settings.splitViewMode,
         settings.disabledDrawerModes,
         settings.drawerModeOrder,
       ]),
       builder: (context, child) {
-        final DrawerMode mode = settings.drawerMode.value;
+        // §393: inside a split panel the switcher shows and
+        // changes that panel's mode only.
+        final DrawerModeScope? scope = DrawerModeScope.maybeOf(context);
+        final DrawerMode mode = scope?.mode ?? settings.drawerMode.value;
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Column(
@@ -106,56 +110,123 @@ class DrawerModeSwitcher extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: settings.enabledDrawerModes.map((value) {
                   final bool active = value == mode;
+                  final Widget button = IconButton(
+                    tooltip: value.label,
+                    // The color is set on the icon itself AND via the
+                    // button style: the style is what the tests check,
+                    // the icon color is what always renders, so the
+                    // active mode is visibly colored in every theme.
+                    icon: Icon(
+                      active ? value.icon : value.outlinedIcon,
+                      color: active
+                          ? colorScheme.primary
+                          : colorScheme.onSurfaceVariant,
+                    ),
+                    onPressed: () {
+                      final NavigatorState navigator = Navigator.of(context);
+                      final String? currentPath = ModalRoute.of(
+                        context,
+                      )?.settings.name;
+                      final RouterDrawerController controller = context
+                          .read<RouterDrawerController>();
+                      if (scope != null) {
+                        scope.onModeChanged(value);
+                      } else {
+                        context.read<Settings>().drawerMode.value = value;
+                      }
+                      controller.refresh();
+                      drawerExpandedSwitch.value = false;
+                      Scaffold.maybeOf(context)?.closeDrawer();
+                      if (!controller.destinations.any(
+                        (destination) => destination.path == '/',
+                      )) {
+                        return;
+                      }
+                      // Task 8: the tapped mode's Home, with
+                      // back returning to where the user was
+                      // (pushed), and no stacked Homes when
+                      // already on one (replaced).
+                      if (currentPath == '/') {
+                        navigator.pushReplacementNamed('/');
+                      } else {
+                        navigator.pushNamed('/');
+                      }
+                    },
+                    style: active
+                        ? IconButton.styleFrom(
+                            backgroundColor: colorScheme.primary.withValues(
+                              alpha: 0.16,
+                            ),
+                            foregroundColor: colorScheme.primary,
+                          )
+                        : IconButton.styleFrom(
+                            foregroundColor: colorScheme.onSurfaceVariant,
+                          ),
+                  );
+                  // §394: on desktop, drag a mode icon out
+                  // of the menu onto the content to activate
+                  // split view with that mode (the same mode
+                  // opens the source picker). Click still
+                  // switches mode as before.
+                  final bool canDrag =
+                      Theme.of(context).isDesktop &&
+                      MediaQuery.sizeOf(context).width >= 1024;
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: IconButton(
-                      tooltip: value.label,
-                      // The color is set on the icon itself AND via the
-                      // button style: the style is what the tests check,
-                      // the icon color is what always renders, so the
-                      // active mode is visibly colored in every theme.
-                      icon: Icon(
-                        active ? value.icon : value.outlinedIcon,
-                        color: active
-                            ? colorScheme.primary
-                            : colorScheme.onSurfaceVariant,
-                      ),
-                      onPressed: () {
-                        final NavigatorState navigator = Navigator.of(context);
-                        final String? currentPath = ModalRoute.of(
-                          context,
-                        )?.settings.name;
-                        final RouterDrawerController controller = context
-                            .read<RouterDrawerController>();
-                        context.read<Settings>().drawerMode.value = value;
-                        controller.refresh();
-                        Scaffold.maybeOf(context)?.closeDrawer();
-                        if (!controller.destinations.any(
-                          (destination) => destination.path == '/',
-                        )) {
-                          return;
-                        }
-                        // Task 8: the tapped mode's Home, with
-                        // back returning to where the user was
-                        // (pushed), and no stacked Homes when
-                        // already on one (replaced).
-                        if (currentPath == '/') {
-                          navigator.pushReplacementNamed('/');
-                        } else {
-                          navigator.pushNamed('/');
-                        }
-                      },
-                      style: active
-                          ? IconButton.styleFrom(
-                              backgroundColor: colorScheme.primary.withValues(
-                                alpha: 0.16,
+                    child: canDrag
+                        ? Draggable<DrawerMode>(
+                            data: value,
+                            feedback: Material(
+                              color: Colors.transparent,
+                              child: Chip(
+                                avatar: Icon(
+                                  value.icon,
+                                  color: colorScheme.primary,
+                                ),
+                                label: Text(value.label),
                               ),
-                              foregroundColor: colorScheme.primary,
-                            )
-                          : IconButton.styleFrom(
-                              foregroundColor: colorScheme.onSurfaceVariant,
                             ),
-                    ),
+                            childWhenDragging: Opacity(
+                              opacity: 0.35,
+                              child: button,
+                            ),
+                            onDragEnd: (details) {
+                              // Fallback for the overlay drawer,
+                              // where the content drop target
+                              // sits behind the barrier: ending
+                              // the drag outside the menu width
+                              // still activates split view.
+                              if (details.wasAccepted) return;
+                              final double screenWidth = MediaQuery.sizeOf(
+                                context,
+                              ).width;
+                              final double menuWidth =
+                                  DrawerTheme.of(context).width ?? 304;
+                              final bool rtl =
+                                  Directionality.of(context) ==
+                                  TextDirection.rtl;
+                              final bool outside = rtl
+                                  ? details.offset.dx < screenWidth - menuWidth
+                                  : details.offset.dx > menuWidth;
+                              if (!outside) return;
+                              if (value == settings.drawerMode.value) {
+                                showSplitViewPicker(
+                                  context,
+                                  close: () =>
+                                      Scaffold.maybeOf(context)?.closeDrawer(),
+                                  initialShowSources: true,
+                                );
+                              } else {
+                                settings.splitViewMode.value = value;
+                                settings.splitViewIdentity.value = 0;
+                                settings.splitViewEnabled.value = true;
+                                drawerExpandedSwitch.value = false;
+                                Scaffold.maybeOf(context)?.closeDrawer();
+                              }
+                            },
+                            child: button,
+                          )
+                        : button,
                   );
                 }).toList(),
               ),

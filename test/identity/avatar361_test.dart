@@ -143,7 +143,7 @@ void main() {
     expect(user?.avatarUrl, 'https://booth.pximg.net/avatar.jpg');
   });
 
-  testWidgets('§361 eared placeholder question only when asked', (
+  testWidgets('§361/§382 hexagon placeholder, question only when asked', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -163,5 +163,12 @@ void main() {
     );
     expect(find.text('?'), findsOneWidget);
     expect(find.byType(EaredAvatarPlaceholder), findsNWidgets(2));
+    // §382: both keep the original white hexagon, adapted
+    // with the avatar silhouette inside — guest (dog, no ?)
+    // and named-missing (wolf, ? beside it) alike.
+    expect(
+      find.byKey(const ValueKey('hexagon-avatar-placeholder')),
+      findsNWidgets(2),
+    );
   });
 }

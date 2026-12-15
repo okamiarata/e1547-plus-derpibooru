@@ -22,11 +22,38 @@ List<PopupMenuItem<VoidCallback>> postMenuPostActions(
       title: 'Share',
       icon: Icons.share,
     ),
+    PopupMenuTile(
+      value: () async => Share.content(
+        context,
+        export: true,
+        title: 'Post #${post.id}',
+        url: postPageUrl(
+          post: post,
+          host: context.read<Client>().identity.host,
+        ),
+      ),
+      title: 'Export',
+      icon: Icons.file_download_outlined,
+    ),
     if (post.file != null)
       PopupMenuTile(
         value: () => postDownloadingNotification(context, {post}),
         title: 'Download',
         icon: Icons.file_download,
+      ),
+    // §399: still images can become the background.
+    if (post.type == PostType.image &&
+        wallpaperImageUrl(post.file ?? post.sample))
+      PopupMenuTile(
+        value: () => showWallpaperResult(
+          context,
+          setBackgroundFromUrl(
+            (post.file ?? post.sample)!,
+            title: 'post-${post.id}',
+          ),
+        ),
+        title: 'Set as background',
+        icon: Icons.wallpaper_outlined,
       ),
     PopupMenuTile(
       value: () async => launch(

@@ -19,7 +19,7 @@ void main() {
   tearDown(() => db.close());
 
   test('§175 schema v39: useful tags + own category persist, search', () async {
-    expect(db.schemaVersion, 40); // v39 tables, bumped by task 7 (§176)
+    expect(db.schemaVersion, 54); // §372 Useful structure
     final int id = await pages.insert(
       UsefulPage(
         title: 'WikiFur',
@@ -59,7 +59,7 @@ void main() {
     expect(parsed.pages.first.customCategory, 'Drawing');
     var result = await repo.importUsefulPages(parsed.pages);
     expect(result.added, 1);
-    expect(result.skipped, 1);
+    expect(result.updated, 1); // §372: known URL updates in place
 
     final text = parseUsefulPagesImport('''
 WikiFur | https://en.wikifur.com | Furry | wiki, reference | The furry wiki
@@ -78,7 +78,7 @@ not a link at all
     // Re-importing the same list adds nothing.
     result = await repo.importUsefulPages(text.pages);
     expect(result.added, 0);
-    expect(result.skipped, 3);
+    expect(result.updated, 3);
     expect((await pages.all()).length, 5);
   });
 
@@ -118,7 +118,7 @@ not a link at all
     expect(parsed.resources.first.tags, ['rpg', 'furry']);
     final result = await repo.importResources(parsed.resources);
     expect(result.added, 1);
-    expect(result.skipped, 1);
+    expect(result.updated, 1);
 
     await repo.saveResource(krita.copyWith(version: '5.3'));
     all = await repo.allResources();

@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
@@ -27,11 +28,19 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
     database: context.read<AppStorage>().sqlite,
   );
 
-  late Future<List<UsefulPage>> _pagesFuture = _repository.all();
+  late Future<List<UsefulPage>> _pagesFuture = _load();
+
+  Future<List<UsefulPage>> _load() async {
+    await ensureUsefulSeed372(_repository.database);
+    return _repository.all();
+  }
 
   /// Effective-category filter (§175): built-in labels and the
   /// user's own categories share one filter row.
   String? _filter;
+  UsefulSectionKind _section = UsefulSectionKind.sites;
+  UsefulAudience? _audience;
+  bool _sectionTouched = false;
   final TextEditingController _search = TextEditingController();
 
   @override
@@ -52,7 +61,7 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
 
   void _refresh() {
     if (!mounted) return;
-    final Future<List<UsefulPage>> pagesFuture = _repository.all();
+    final Future<List<UsefulPage>> pagesFuture = _load();
     // A block body, not `() => _pagesFuture = pagesFuture`: the
     // assignment expression itself evaluates to the Future, so an
     // arrow closure would return it and trip setState's
@@ -67,7 +76,7 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: const Text('Useful Pages'),
+          title: const Text('Useful Sites / Pages'),
           actions: [
             IconButton(
               icon: const Icon(Icons.playlist_add),
@@ -99,21 +108,63 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                   title: Text('Failed to load the useful pages'),
                 );
               }
-              final List<UsefulPage> pages = snapshot.data ?? const [];
-              if (pages.isEmpty) {
+              final bool hideNsfw = context
+                  .watch<Settings>()
+                  .hideNsfwPublished
+                  .value;
+              final List<UsefulPage> pages = (snapshot.data ?? const [])
+                  .where(
+                    (page) =>
+                        !hideNsfw ||
+                        !(page.nsfw ||
+                            ContentMarks.instance.isElementNsfw(
+                              'useful:${page.id}',
+                            )),
+                  )
+                  .toList();
+              if ((snapshot.data ?? const []).isEmpty) {
                 return _emptyState();
               }
-              final List<UsefulPage> visible = pages
+              // Open on the shelf that has content until the
+              // user picks one (existing rows are Useful Pages).
+              final UsefulSectionKind section =
+                  !_sectionTouched &&
+                      !pages.any((p) => p.sectionKind == _section) &&
+                      pages.any((p) => p.sectionKind == UsefulSectionKind.pages)
+                  ? UsefulSectionKind.pages
+                  : _section;
+              final List<UsefulPage> inSection = pages
+                  .where((page) => page.sectionKind == section)
+                  .toList();
+              final List<UsefulPage> visible = inSection
                   .where(
                     (page) =>
                         (_filter == null ||
                             page.effectiveCategory == _filter) &&
+                        (section != UsefulSectionKind.pages ||
+                            _audience == null ||
+                            page.audience == _audience) &&
                         page.matches(_search.text),
                   )
                   .toList();
-              final List<String> present =
-                  pages.map((page) => page.effectiveCategory).toSet().toList()
-                    ..sort();
+              final List<String> present = section == UsefulSectionKind.pages
+                  ? [
+                      // §372: sections exactly as marked, in
+                      // snapshot order, even while empty. Tools
+                      // lives in Resources, not in this filter.
+                      for (final String name in usefulPageSections372)
+                        if (name != 'Tools') name,
+                      for (final String name
+                          in inSection
+                              .map((page) => page.effectiveCategory)
+                              .toSet())
+                        if (!usefulPageSections372.contains(name)) name,
+                    ]
+                  : (inSection
+                        .map((page) => page.effectiveCategory)
+                        .toSet()
+                        .toList()
+                      ..sort());
               // A grid, not a list: one card per page, in the
               // gallery style (like the Custom Templates mosaic).
               return Padding(
@@ -123,6 +174,53 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    CategorySegmentedButton<UsefulSectionKind>(
+                      segments: const [
+                        (
+                          value: UsefulSectionKind.sites,
+                          label: 'Useful Sites',
+                          icon: Icons.language,
+                        ),
+                        (
+                          value: UsefulSectionKind.pages,
+                          label: 'Useful Pages',
+                          icon: Icons.bookmark,
+                        ),
+                      ],
+                      selected: section,
+                      onChanged: (value) => setState(() {
+                        _sectionTouched = true;
+                        _section = value;
+                        _filter = null;
+                        _audience = null;
+                      }),
+                    ),
+                    const SizedBox(height: 8),
+                    if (section == UsefulSectionKind.pages) ...[
+                      CategorySegmentedButton<UsefulAudience?>(
+                        segments: const [
+                          (value: null, label: 'All', icon: Icons.select_all),
+                          (
+                            value: UsefulAudience.furry,
+                            label: 'Furry',
+                            icon: Icons.pets,
+                          ),
+                          (
+                            value: UsefulAudience.brony,
+                            label: 'Brony',
+                            icon: Icons.auto_awesome,
+                          ),
+                          (
+                            value: UsefulAudience.general,
+                            label: 'General',
+                            icon: Icons.public,
+                          ),
+                        ],
+                        selected: _audience,
+                        onChanged: (value) => setState(() => _audience = value),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     TextField(
                       controller: _search,
                       decoration: const InputDecoration(
@@ -134,7 +232,7 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                       onChanged: (_) => setState(() {}),
                     ),
                     const SizedBox(height: 8),
-                    if (present.length > 1) ...[
+                    if (present.isNotEmpty) ...[
                       CategorySegmentedButton<String?>(
                         segments: [
                           (value: null, label: 'All', icon: Icons.select_all),
@@ -252,6 +350,17 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                               await ContentMarks.instance.toggleElementNsfw(
                                 'useful:${page.id}',
                               );
+                            case 'share':
+                            case 'export':
+                              await Share.content(
+                                context,
+                                export: action == 'export',
+                                title: page.title,
+                                url: page.url,
+                                body: page.description.isEmpty
+                                    ? null
+                                    : page.description,
+                              );
                             case 'delete':
                               await _deletePage(page);
                           }
@@ -267,6 +376,8 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                                   : 'Mark NSFW',
                             ),
                           ),
+                          Share.popupMenuItem(),
+                          Share.exportPopupMenuItem(),
                           PopupMenuItem(value: 'edit', child: Text('Edit')),
                           PopupMenuItem(value: 'delete', child: Text('Delete')),
                         ],
@@ -274,7 +385,12 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                     ],
                   ),
                   Text(
-                    page.effectiveCategory,
+                    page.effectiveCategory == page.audience.label
+                        ? '${page.effectiveCategory}'
+                              '${page.nsfw ? ' · NSFW' : ''}'
+                        : '${page.effectiveCategory} · '
+                              '${page.audience.label}'
+                              '${page.nsfw ? ' · NSFW' : ''}',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
@@ -328,22 +444,26 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
   Future<void> _importList() async {
     await showTask6ImportDialog(
       context,
-      title: 'Import useful sites',
+      title: 'Import useful sites / pages',
       hint:
-          'Paste a JSON list (title/name, url, category, tags, '
-          'description) or one site per line: '
+          'Paste a JSON list (title/name, url, section: sites, '
+          'pages or resources, category/section_name, audience: '
+          'furry, brony or general, tags, description, nsfw) or '
+          'one site per line: '
           'Title | url | category | tags | description. '
-          'Markdown links and bare URLs work too. '
-          'Already-saved URLs are skipped.',
+          'Tools rows go to Resources. Re-importing updates '
+          'description/tags/NSFW in place — never duplicates.',
       onImport: (text) async {
-        final parsed = parseUsefulPagesImport(text);
-        final result = await Task6Repository(
+        final parsed = parseUsefulImport(text);
+        final Task6Repository repo = Task6Repository(
           database: context.read<AppStorage>().sqlite,
-        ).importUsefulPages(parsed.pages);
+        );
+        final result = await repo.importUsefulPages(parsed.pages);
+        final resources = await repo.importResources(parsed.resources);
         UsefulPagesRepository.version.value++;
-        return 'Imported ${result.added} site(s); '
-            '${result.skipped + parsed.skipped} skipped '
-            '(duplicates or unreadable).';
+        return 'Imported ${result.added + resources.added}, '
+            'updated ${result.updated + resources.updated}; '
+            '${parsed.skipped} skipped (unreadable).';
       },
     );
   }
@@ -404,10 +524,21 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
   );
   late UsefulPageCategory _category =
       widget.page?.category ?? UsefulPageCategory.other;
+  late UsefulSectionKind _sectionKind =
+      widget.page?.sectionKind ?? UsefulSectionKind.sites;
+  late UsefulAudience _audience =
+      widget.page?.audience ?? UsefulAudience.general;
+  late final TextEditingController _sectionNameController =
+      TextEditingController(
+        text: widget.page?.sectionName.isNotEmpty == true
+            ? widget.page!.sectionName
+            : widget.page?.customCategory,
+      );
   String? _error;
   late bool _nsfw =
-      widget.page?.id != null &&
-      ContentMarks.instance.isElementNsfw('useful:${widget.page!.id}');
+      (widget.page?.nsfw ?? false) ||
+      (widget.page?.id != null &&
+          ContentMarks.instance.isElementNsfw('useful:${widget.page!.id}'));
 
   @override
   void dispose() {
@@ -416,6 +547,7 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
     _descriptionController.dispose();
     _customCategoryController.dispose();
     _tagsController.dispose();
+    _sectionNameController.dispose();
     super.dispose();
   }
 
@@ -442,6 +574,10 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
           description: _descriptionController.text.trim(),
           tags: parseTagList(_tagsController.text),
           customCategory: _customCategoryController.text.trim(),
+          sectionKind: _sectionKind,
+          sectionName: _sectionNameController.text.trim(),
+          audience: _audience,
+          nsfw: _nsfw,
         ),
       );
       await ContentMarks.instance.setElementNsfw('useful:$newId', _nsfw);
@@ -454,6 +590,10 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
           description: _descriptionController.text.trim(),
           tags: parseTagList(_tagsController.text),
           customCategory: _customCategoryController.text.trim(),
+          sectionKind: _sectionKind,
+          sectionName: _sectionNameController.text.trim(),
+          audience: _audience,
+          nsfw: _nsfw,
         ),
       );
     }
@@ -535,6 +675,55 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
                 hintText: 'Overrides the category above',
                 border: OutlineInputBorder(),
               ),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<UsefulSectionKind>(
+              initialValue: _sectionKind,
+              decoration: const InputDecoration(
+                labelText: 'Section',
+                border: OutlineInputBorder(),
+              ),
+              items: const [
+                DropdownMenuItem(
+                  value: UsefulSectionKind.sites,
+                  child: Text('Useful Sites'),
+                ),
+                DropdownMenuItem(
+                  value: UsefulSectionKind.pages,
+                  child: Text('Useful Pages'),
+                ),
+              ],
+              onChanged: (value) {
+                if (value != null) setState(() => _sectionKind = value);
+              },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _sectionNameController,
+              decoration: const InputDecoration(
+                labelText: 'Category / section name',
+                hintText: 'Exactly as marked in your list',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<UsefulAudience>(
+              initialValue: _audience,
+              decoration: const InputDecoration(
+                labelText: 'Audience',
+                border: OutlineInputBorder(),
+              ),
+              items: UsefulAudience.values
+                  .map(
+                    (value) => DropdownMenuItem(
+                      value: value,
+                      child: Text(value.label),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) {
+                if (value != null) setState(() => _audience = value);
+              },
             ),
             const SizedBox(height: 12),
             TextField(

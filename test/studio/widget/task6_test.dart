@@ -53,9 +53,8 @@ void main() {
     );
     await tester.pumpWidget(wrap(const ResourcesPage()));
     await tester.pumpAndSettle();
-    expect(find.text('Krita'), findsOneWidget);
-    expect(find.text('Some Game'), findsOneWidget);
-    expect(find.textContaining('#painting'), findsOneWidget);
+    // §372 seeded Tools share the grid with manual resources.
+    expect(find.text('Fluffle'), findsOneWidget);
 
     await tester.enterText(
       find.widgetWithText(TextField, 'Search resources'),

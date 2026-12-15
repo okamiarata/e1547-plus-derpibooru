@@ -1,3 +1,4 @@
+import 'package:e1547/app/data/drawer_mode.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/gestures.dart';
@@ -180,128 +181,158 @@ class _AdaptiveScaffoldState extends State<AdaptiveScaffold> {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<bool>(
       valueListenable: drawerCollapsedSwitch,
-      builder: (context, collapsed, _) => LayoutBuilder(
-        builder: (context, constraints) {
-          AdaptiveScaffoldConfig effectiveConfig = AdaptiveScaffoldConfig(
-            drawerBreakpoint:
-                widget.config?.drawerBreakpoint ??
-                _defaultConfig.drawerBreakpoint,
-            endDrawerBreakpoint:
-                widget.config?.endDrawerBreakpoint ??
-                _defaultConfig.endDrawerBreakpoint,
-            navigationRailBreakpoint:
-                widget.config?.navigationRailBreakpoint ??
-                _defaultConfig.navigationRailBreakpoint,
-            adaptDrawer:
-                widget.config?.adaptDrawer ?? _defaultConfig.adaptDrawer,
-            adaptEndDrawer:
-                widget.config?.adaptEndDrawer ?? _defaultConfig.adaptEndDrawer,
-          );
-
-          Widget? effectiveDrawer = widget.drawer;
-          Widget? inlineDrawer;
-          // §359: collapsed menu already shows the icon rail
-          // beside the content; never duplicate it with the
-          // inline full drawer on wide screens. The drawer
-          // stays available as overlay through the menu button.
-          if (widget.drawer != null &&
-              !drawerCollapsedSwitch.value &&
-              effectiveConfig.adaptDrawer &&
-              effectiveConfig.drawerBreakpoint! <= constraints.maxWidth) {
-            effectiveDrawer = null;
-            inlineDrawer = widget.drawer;
-          }
-
-          Widget? effectiveEndDrawer = widget.endDrawer;
-          Widget? inlineEndDrawer;
-          if (widget.endDrawer != null &&
-              effectiveConfig.adaptEndDrawer &&
-              effectiveConfig.endDrawerBreakpoint! <= constraints.maxWidth) {
-            effectiveEndDrawer = null;
-            inlineEndDrawer = widget.endDrawer;
-          }
-
-          _CustomDrawerAction? drawerAction;
-          if (inlineDrawer != null && effectiveConfig.collapseDrawer) {
-            drawerAction = _CustomDrawerAction(
-              isDrawerOpen: isInlineDrawerOpen,
-              onDrawerChanged: (value) =>
-                  setState(() => isInlineDrawerOpen = value),
+      builder: (context, collapsed, _) => ValueListenableBuilder<bool>(
+        valueListenable: drawerExpandedSwitch,
+        builder: (context, expanded, _) => LayoutBuilder(
+          builder: (context, constraints) {
+            AdaptiveScaffoldConfig effectiveConfig = AdaptiveScaffoldConfig(
+              drawerBreakpoint:
+                  widget.config?.drawerBreakpoint ??
+                  _defaultConfig.drawerBreakpoint,
+              endDrawerBreakpoint:
+                  widget.config?.endDrawerBreakpoint ??
+                  _defaultConfig.endDrawerBreakpoint,
+              navigationRailBreakpoint:
+                  widget.config?.navigationRailBreakpoint ??
+                  _defaultConfig.navigationRailBreakpoint,
+              adaptDrawer:
+                  widget.config?.adaptDrawer ?? _defaultConfig.adaptDrawer,
+              adaptEndDrawer:
+                  widget.config?.adaptEndDrawer ??
+                  _defaultConfig.adaptEndDrawer,
             );
-          }
 
-          _CustomDrawerAction? endDrawerAction;
-          if (inlineEndDrawer != null && effectiveConfig.collapseEndDrawer) {
-            endDrawerAction = _CustomDrawerAction(
-              isDrawerOpen: isInlineEndDrawerOpen,
-              onDrawerChanged: (value) =>
-                  setState(() => isInlineEndDrawerOpen = value),
+            Widget? effectiveDrawer = widget.drawer;
+            Widget? inlineDrawer;
+            // §373: collapsed mode has ONE menu beside the
+            // content (rail that unrolls inline). Never also
+            // mount the overlay/inline drawer: openDrawer just
+            // unrolls that same menu, closeDrawer returns it
+            // to the rail.
+            final bool collapsedMenu =
+                collapsed &&
+                widget.drawer is RouterDrawer &&
+                // §393: secondary split panel keeps its drawer.
+                !(DrawerModeScope.maybeOf(context)?.isSecondaryPanel ?? false);
+            if (collapsedMenu) {
+              effectiveDrawer = null;
+            }
+            if (widget.drawer != null &&
+                !drawerCollapsedSwitch.value &&
+                effectiveConfig.adaptDrawer &&
+                effectiveConfig.drawerBreakpoint! <= constraints.maxWidth) {
+              effectiveDrawer = null;
+              inlineDrawer = widget.drawer;
+            }
+
+            Widget? effectiveEndDrawer = widget.endDrawer;
+            Widget? inlineEndDrawer;
+            if (widget.endDrawer != null &&
+                effectiveConfig.adaptEndDrawer &&
+                effectiveConfig.endDrawerBreakpoint! <= constraints.maxWidth) {
+              effectiveEndDrawer = null;
+              inlineEndDrawer = widget.endDrawer;
+            }
+
+            _CustomDrawerAction? drawerAction;
+            if (collapsedMenu) {
+              drawerAction = _CustomDrawerAction(
+                isDrawerOpen: drawerExpandedSwitch.value,
+                onDrawerChanged: (value) => drawerExpandedSwitch.value = value,
+                closeOnCloseDrawer: true,
+              );
+            } else if (inlineDrawer != null && effectiveConfig.collapseDrawer) {
+              drawerAction = _CustomDrawerAction(
+                isDrawerOpen: isInlineDrawerOpen,
+                onDrawerChanged: (value) =>
+                    setState(() => isInlineDrawerOpen = value),
+              );
+            }
+
+            _CustomDrawerAction? endDrawerAction;
+            if (inlineEndDrawer != null && effectiveConfig.collapseEndDrawer) {
+              endDrawerAction = _CustomDrawerAction(
+                isDrawerOpen: isInlineEndDrawerOpen,
+                onDrawerChanged: (value) =>
+                    setState(() => isInlineEndDrawerOpen = value),
+              );
+            }
+
+            bool showInlineDrawer = (drawerAction?.isDrawerOpen ?? true);
+            bool showInlineEndDrawer = (endDrawerAction?.isDrawerOpen ?? true);
+            double drawerWidth =
+                DrawerTheme.of(context).width ?? _defaultDrawerWidth;
+
+            if (!showInlineDrawer) {
+              effectiveDrawer = inlineDrawer;
+            }
+            if (!showInlineEndDrawer) {
+              effectiveEndDrawer = inlineEndDrawer;
+            }
+
+            List<Widget> bodyChildren = [
+              CrossFade.builder(
+                showChild: inlineDrawer != null && showInlineDrawer,
+                builder: (context) => inlineDrawer!,
+              ),
+              if (widget.body != null)
+                Expanded(child: SkeletonIgnore(child: widget.body!)),
+              CrossFade.builder(
+                showChild: inlineEndDrawer != null && showInlineEndDrawer,
+                builder: (context) => inlineEndDrawer!,
+              ),
+            ];
+
+            return _AdaptiveScaffoldBody(
+              appBar: widget.appBar,
+              body: Row(children: bodyChildren),
+              floatingActionButton: isSkeleton(context)
+                  ? null
+                  : widget.floatingActionButton,
+              floatingActionButtonLocation: _InsetFabLocation(
+                widget.floatingActionButtonLocation ??
+                    Handedness.of(context).floatingActionButtonLocation,
+                // §375: mirrored (RTL) layout puts the inline
+                // drawer on the right, end drawer on the left.
+                left:
+                    (Directionality.of(context) == TextDirection.rtl
+                        ? inlineEndDrawer != null && showInlineEndDrawer
+                        : inlineDrawer != null && showInlineDrawer)
+                    ? drawerWidth
+                    : 0,
+                right:
+                    (Directionality.of(context) == TextDirection.rtl
+                        ? inlineDrawer != null && showInlineDrawer
+                        : inlineEndDrawer != null && showInlineEndDrawer)
+                    ? drawerWidth
+                    : 0,
+              ),
+              floatingActionButtonAnimator: widget.floatingActionButtonAnimator,
+              persistentFooterButtons: widget.persistentFooterButtons,
+              drawer: effectiveDrawer,
+              drawerAction: drawerAction,
+              onDrawerChanged: widget.onDrawerChanged,
+              endDrawer: effectiveEndDrawer,
+              endDrawerAction: endDrawerAction,
+              onEndDrawerChanged: widget.onEndDrawerChanged,
+              bottomNavigationBar: widget.bottomNavigationBar,
+              bottomSheet: widget.bottomSheet,
+              backgroundColor: widget.backgroundColor,
+              resizeToAvoidBottomInset: widget.resizeToAvoidBottomInset,
+              primary: widget.primary,
+              drawerDragStartBehavior: widget.drawerDragStartBehavior,
+              extendBody: widget.extendBody,
+              extendBodyBehindAppBar: widget.extendBodyBehindAppBar,
+              drawerScrimColor: widget.drawerScrimColor,
+              drawerEdgeDragWidth: widget.drawerEdgeDragWidth,
+              drawerEnableOpenDragGesture:
+                  widget.drawerEnableOpenDragGesture && !collapsedMenu,
+              endDrawerEnableOpenDragGesture:
+                  widget.endDrawerEnableOpenDragGesture,
+              restorationId: widget.restorationId,
             );
-          }
-
-          bool showInlineDrawer = (drawerAction?.isDrawerOpen ?? true);
-          bool showInlineEndDrawer = (endDrawerAction?.isDrawerOpen ?? true);
-          double drawerWidth =
-              DrawerTheme.of(context).width ?? _defaultDrawerWidth;
-
-          if (!showInlineDrawer) {
-            effectiveDrawer = inlineDrawer;
-          }
-          if (!showInlineEndDrawer) {
-            effectiveEndDrawer = inlineEndDrawer;
-          }
-
-          List<Widget> bodyChildren = [
-            CrossFade.builder(
-              showChild: inlineDrawer != null && showInlineDrawer,
-              builder: (context) => inlineDrawer!,
-            ),
-            if (widget.body != null)
-              Expanded(child: SkeletonIgnore(child: widget.body!)),
-            CrossFade.builder(
-              showChild: inlineEndDrawer != null && showInlineEndDrawer,
-              builder: (context) => inlineEndDrawer!,
-            ),
-          ];
-
-          return _AdaptiveScaffoldBody(
-            appBar: widget.appBar,
-            body: Row(children: bodyChildren),
-            floatingActionButton: isSkeleton(context)
-                ? null
-                : widget.floatingActionButton,
-            floatingActionButtonLocation: _InsetFabLocation(
-              widget.floatingActionButtonLocation ??
-                  Handedness.of(context).floatingActionButtonLocation,
-              left: inlineDrawer != null && showInlineDrawer ? drawerWidth : 0,
-              right: inlineEndDrawer != null && showInlineEndDrawer
-                  ? drawerWidth
-                  : 0,
-            ),
-            floatingActionButtonAnimator: widget.floatingActionButtonAnimator,
-            persistentFooterButtons: widget.persistentFooterButtons,
-            drawer: effectiveDrawer,
-            drawerAction: drawerAction,
-            onDrawerChanged: widget.onDrawerChanged,
-            endDrawer: effectiveEndDrawer,
-            endDrawerAction: endDrawerAction,
-            onEndDrawerChanged: widget.onEndDrawerChanged,
-            bottomNavigationBar: widget.bottomNavigationBar,
-            bottomSheet: widget.bottomSheet,
-            backgroundColor: widget.backgroundColor,
-            resizeToAvoidBottomInset: widget.resizeToAvoidBottomInset,
-            primary: widget.primary,
-            drawerDragStartBehavior: widget.drawerDragStartBehavior,
-            extendBody: widget.extendBody,
-            extendBodyBehindAppBar: widget.extendBodyBehindAppBar,
-            drawerScrimColor: widget.drawerScrimColor,
-            drawerEdgeDragWidth: widget.drawerEdgeDragWidth,
-            drawerEnableOpenDragGesture: widget.drawerEnableOpenDragGesture,
-            endDrawerEnableOpenDragGesture:
-                widget.endDrawerEnableOpenDragGesture,
-            restorationId: widget.restorationId,
-          );
-        },
+          },
+        ),
       ),
     );
   }
@@ -389,7 +420,9 @@ class _AdaptiveScaffoldBodyState extends ScaffoldState {
   @override
   void closeDrawer({bool inline = false}) {
     if (drawerAction != null) {
-      if (!inline) return;
+      // §373: collapsed one-menu close returns to the rail;
+      // wide inline drawer keeps ignoring plain closeDrawer.
+      if (!inline && !drawerAction!.closeOnCloseDrawer) return;
       drawerAction!.onDrawerChanged(false);
     } else {
       super.closeDrawer();
@@ -466,7 +499,10 @@ class _CustomDrawerAction {
   const _CustomDrawerAction({
     required this.isDrawerOpen,
     required this.onDrawerChanged,
+    this.closeOnCloseDrawer = false,
   });
+
+  final bool closeOnCloseDrawer;
 
   /// Indicates whether the drawer is currently open.
   final bool isDrawerOpen;

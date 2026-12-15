@@ -202,6 +202,30 @@ bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
       !isRedditHost(host);
 }
 
+/// Gallery Favourites capture: whether a Gallery source can hold audio/video at
+/// all. Multimedia New Submissions/Timeline/Gallery
+/// Favourites only ask sources that can answer with music
+/// or video — ExHentai (galleries only) was consulted and
+/// painted its error card in Multimedia (Okami, 2026-12-14).
+/// Shop/character/image-only and unknown Custom Host sources
+/// stay out; Tailspace (video) stays in.
+bool sourceHasAudioVideoContent(String host, {Map<String, String>? headers}) {
+  if (isKomgaIdentity(headers)) return false;
+  if (isEhentaiFamilyHost(host) ||
+      isBoothHost(host) ||
+      isFListHost(host) ||
+      isYerfHost(host) ||
+      isAnthroArtHost(host) ||
+      isFursuitDbHost(host) ||
+      isFurPicHost(host)) {
+    return false;
+  }
+  if (isCustomHostGalleryHost(host) && !isTailspaceHost(host)) {
+    return false;
+  }
+  return true;
+}
+
 /// §355: Follows list exists only with a real follows
 /// listing (or, for Dev Tools, an assigned endpoint).
 bool sourceHasFollowsSection(String host) {

@@ -21,6 +21,8 @@ Post writingPost({
 void main() {
   drawerRail359Tests();
   drawerRail360Tests();
+  drawerRail371Tests();
+  drawerRail374Tests();
   test('§356 local F-List bookmarks dedupe by character', () {
     LocalPostBookmark record(
       String url,
@@ -160,14 +162,19 @@ void main() {
 }
 
 void drawerRail359Tests() {
-  testWidgets('§359 rail shows icons only and navigates', (tester) async {
+  testWidgets('§373 one menu unrolls rail to full and back', (tester) async {
     final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
     bool? collapsed;
-    setDrawerCollapsed = (value) => collapsed = value;
+    setDrawerCollapsed = (value) {
+      collapsed = value;
+      drawerCollapsedSwitch.value = value;
+    };
     drawerCollapsedSwitch.value = true;
+    drawerExpandedSwitch.value = false;
     addTearDown(() {
       setDrawerCollapsed = null;
       drawerCollapsedSwitch.value = false;
+      drawerExpandedSwitch.value = false;
     });
     await tester.pumpWidget(
       NavigationProvider(
@@ -189,15 +196,12 @@ void drawerRail359Tests() {
         ],
         child: MaterialApp(
           navigatorKey: navigatorKey,
+          builder: (context, child) =>
+              RouterDrawerMenuLayout(navigatorKey: navigatorKey, child: child!),
           routes: {
-            '/': (context) => Scaffold(
-              drawer: const RouterDrawer(),
-              body: Row(
-                children: [
-                  RouterDrawerRail(navigatorKey: navigatorKey),
-                  const Expanded(child: Text('content')),
-                ],
-              ),
+            '/': (context) => const AdaptiveScaffold(
+              drawer: RouterDrawer(),
+              body: Text('content', key: Key('menu-content')),
             ),
             '/wishlist': (context) =>
                 const Scaffold(body: Text('wishlist page')),
@@ -206,28 +210,55 @@ void drawerRail359Tests() {
       ),
     );
     await tester.pumpAndSettle();
-    // Icons only: no destination names as text.
+    // Rail form: icons only, content beside it.
     expect(find.text('Home'), findsNothing);
-    expect(find.text('Wishlist'), findsNothing);
-    expect(find.byIcon(Icons.home), findsOneWidget);
     expect(find.byTooltip('Wishlist'), findsOneWidget);
+    expect(tester.getTopLeft(find.byKey(const Key('menu-content'))).dx, 72);
     await tester.tap(find.byTooltip('Wishlist'));
     await tester.pumpAndSettle();
     expect(find.text('wishlist page'), findsOneWidget);
     navigatorKey.currentState!.pop();
     await tester.pumpAndSettle();
-    // §360: hamburger on top of the rail opens the expanded
-    // menu as overlay without leaving collapsed mode; the
-    // mode switch lives only in that expanded form.
-    expect(find.byIcon(Icons.menu), findsOneWidget);
+    // §373: hamburger unrolls the SAME menu inline — animated
+    // width, destinations once, no overlay Drawer beside rail.
     await tester.tap(find.byTooltip('Open menu'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 130));
+    final double midDx = tester
+        .getTopLeft(find.byKey(const Key('menu-content')))
+        .dx;
+    expect(midDx, greaterThan(72));
+    expect(midDx, lessThan(304));
     await tester.pumpAndSettle();
     expect(find.text('Expand menu'), findsOneWidget);
     expect(find.text('Home'), findsOneWidget);
+    expect(find.text('Wishlist'), findsOneWidget);
+    expect(find.byType(Drawer), findsNothing);
+    expect(tester.getTopLeft(find.byKey(const Key('menu-content'))).dx, 304);
     expect(collapsed, isNull);
+    // Close returns the same menu to the rail.
+    await tester.tap(find.byTooltip('Close menu'));
+    await tester.pumpAndSettle();
+    expect(find.text('Home'), findsNothing);
+    expect(find.byTooltip('Open menu'), findsOneWidget);
+    expect(tester.getTopLeft(find.byKey(const Key('menu-content'))).dx, 72);
+    // Choosing a destination also returns to the rail.
+    await tester.tap(find.byTooltip('Open menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Wishlist'));
+    await tester.pumpAndSettle();
+    expect(find.text('wishlist page'), findsOneWidget);
+    expect(drawerExpandedSwitch.value, isFalse);
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    // Expand menu (mode/preference) only from expanded form.
+    await tester.tap(find.byTooltip('Open menu'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Expand menu'));
     await tester.pumpAndSettle();
     expect(collapsed, isFalse);
+    expect(find.byTooltip('Open menu'), findsNothing);
+    expect(tester.getTopLeft(find.byKey(const Key('menu-content'))).dx, 0);
   });
 }
 
@@ -301,9 +332,189 @@ void drawerRail360Tests() {
 
   testWidgets('§360 wide rail keeps normal width and icons', (tester) async {
     await pumpRail(tester, const Size(1200, 800));
-    expect(RouterDrawerRail.widthForWidth(1200), 64);
-    expect(RouterDrawerRail.iconSizeForWidth(1200), 24);
-    expect(tester.getSize(find.byType(RouterDrawerRail)).width, 64);
-    expect(tester.getTopLeft(find.byKey(const Key('rail-content'))).dx, 64);
+    expect(RouterDrawerRail.widthForWidth(1200), 80);
+    expect(RouterDrawerRail.iconSizeForWidth(1200), 26);
+    expect(tester.getSize(find.byType(RouterDrawerRail)).width, 80);
+    expect(tester.getTopLeft(find.byKey(const Key('rail-content'))).dx, 80);
+  });
+}
+
+void drawerRail371Tests() {
+  testWidgets('§371 rail keeps accent icons on theme background', (
+    tester,
+  ) async {
+    const Color accent = Color(0xFFFFB300);
+    const Color background = Color(0xFF050505);
+    final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+    final RouterDrawerController controller = RouterDrawerController(
+      destinations: [
+        NamedRouterDrawerDestination(
+          path: '/',
+          name: 'Home',
+          icon: const Icon(Icons.home),
+          group: 'a',
+          builder: (context) => const Scaffold(body: Text('home page')),
+        ),
+        NamedRouterDrawerDestination(
+          path: '/wishlist',
+          name: 'Wishlist',
+          icon: const WishlistIcon(),
+          group: 'b',
+          builder: (context) => const Scaffold(body: Text('wishlist page')),
+        ),
+      ],
+    );
+    controller.setDrawerSelectionPath('/');
+    await tester.pumpWidget(
+      ChangeNotifierProvider<RouterDrawerController>.value(
+        value: controller,
+        child: MaterialApp(
+          navigatorKey: navigatorKey,
+          theme: ThemeData(
+            brightness: Brightness.dark,
+            scaffoldBackgroundColor: background,
+            colorScheme: const ColorScheme.dark(
+              primary: accent,
+              surface: Color(0xFF424242),
+            ),
+          ),
+          home: Scaffold(
+            body: Row(
+              children: [
+                RouterDrawerRail(navigatorKey: navigatorKey),
+                const Expanded(child: Text('content')),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final Finder rail = find.byType(RouterDrawerRail);
+    final Material material = tester.widget<Material>(
+      find.descendant(of: rail, matching: find.byType(Material)).first,
+    );
+    expect(material.color, background);
+    final List<IconButton> buttons = tester
+        .widgetList<IconButton>(
+          find.descendant(of: rail, matching: find.byType(IconButton)),
+        )
+        .toList();
+    expect(buttons, hasLength(3));
+    expect(buttons.every((button) => button.color == accent), isTrue);
+    // Selected Home keeps the accent on an accent wash.
+    final ButtonStyle selectedStyle = buttons[1].style!;
+    expect(selectedStyle.foregroundColor!.resolve(<WidgetState>{}), accent);
+    expect(
+      selectedStyle.backgroundColor!.resolve(<WidgetState>{}),
+      accent.withValues(alpha: 0.18),
+    );
+    // The effective IconTheme (what plain and custom glyphs
+    // paint with) is the accent, never the black fallback.
+    final IconThemeData homeTheme = IconTheme.of(
+      tester.element(find.byIcon(Icons.home)),
+    );
+    expect(homeTheme.color, accent);
+    final IconThemeData wishlistTheme = IconTheme.of(
+      tester.element(find.byIcon(Icons.shopping_cart_outlined)),
+    );
+    expect(wishlistTheme.color, accent);
+  });
+}
+
+void drawerRail374Tests() {
+  Future<void> pumpMenu(WidgetTester tester, Size surface) async {
+    tester.view.physicalSize = surface;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+    drawerCollapsedSwitch.value = true;
+    drawerExpandedSwitch.value = false;
+    addTearDown(() {
+      drawerCollapsedSwitch.value = false;
+      drawerExpandedSwitch.value = false;
+    });
+    await tester.pumpWidget(
+      NavigationProvider(
+        destinations: [
+          NamedRouterDrawerDestination(
+            path: '/',
+            name: 'Home',
+            icon: const Icon(Icons.home),
+            builder: (context) => const Scaffold(body: Text('home page')),
+          ),
+        ],
+        child: MaterialApp(
+          navigatorKey: navigatorKey,
+          builder: (context, child) =>
+              RouterDrawerMenuLayout(navigatorKey: navigatorKey, child: child!),
+          routes: {
+            '/': (context) => const Scaffold(
+              body: Text('content', key: Key('menu374-content')),
+            ),
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  double contentDx(WidgetTester tester) =>
+      tester.getTopLeft(find.byKey(const Key('menu374-content'))).dx;
+
+  testWidgets('§374 phone grows to original menu, shrinks to thin rail', (
+    tester,
+  ) async {
+    await pumpMenu(tester, const Size(390, 800));
+    expect(contentDx(tester), 48);
+    expect(tester.getSize(find.byIcon(Icons.home)), const Size(20, 20));
+    expect(find.text('Home'), findsNothing);
+    await tester.tap(find.byTooltip('Open menu'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    // Mid-animation: width, icon and label all in between.
+    expect(contentDx(tester), greaterThan(48));
+    expect(contentDx(tester), lessThan(304));
+    final double midIcon = tester.getSize(find.byIcon(Icons.home)).width;
+    expect(midIcon, greaterThan(20));
+    expect(midIcon, lessThan(24));
+    final Opacity label = tester.widget<Opacity>(
+      find.ancestor(of: find.text('Home'), matching: find.byType(Opacity)),
+    );
+    expect(label.opacity, greaterThan(0));
+    expect(label.opacity, lessThan(1));
+    await tester.pumpAndSettle();
+    // Expanded = original menu size, full-size icons/text.
+    expect(contentDx(tester), 304);
+    expect(tester.getSize(find.byIcon(Icons.home)), const Size(24, 24));
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.byType(Drawer), findsNothing);
+    await tester.tap(find.byTooltip('Close menu'));
+    await tester.pumpAndSettle();
+    expect(contentDx(tester), 48);
+    expect(tester.getSize(find.byIcon(Icons.home)), const Size(20, 20));
+  });
+
+  testWidgets('§374 tablet/desktop rails and icons barely shrink', (
+    tester,
+  ) async {
+    expect(RouterDrawerRail.widthForWidth(800), 72);
+    expect(RouterDrawerRail.iconSizeForWidth(800), 24);
+    expect(RouterDrawerRail.expandedIconSizeForWidth(800), 26);
+    expect(RouterDrawerRail.widthForWidth(1200), 80);
+    expect(RouterDrawerRail.iconSizeForWidth(1200), 26);
+    expect(RouterDrawerRail.expandedIconSizeForWidth(1200), 28);
+    await pumpMenu(tester, const Size(1200, 800));
+    expect(contentDx(tester), 80);
+    expect(tester.getSize(find.byIcon(Icons.home)), const Size(26, 26));
+    await tester.tap(find.byTooltip('Open menu'));
+    await tester.pumpAndSettle();
+    expect(contentDx(tester), 304);
+    expect(tester.getSize(find.byIcon(Icons.home)), const Size(28, 28));
+    await tester.tap(find.byTooltip('Close menu'));
+    await tester.pumpAndSettle();
+    expect(contentDx(tester), 80);
+    expect(tester.getSize(find.byIcon(Icons.home)), const Size(26, 26));
   });
 }

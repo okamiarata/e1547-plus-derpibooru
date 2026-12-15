@@ -337,7 +337,7 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                       scope: widget.scope,
                     );
                     if (mounted) {
-                      await Share.asFile(
+                      await Share.exportText(
                         context,
                         exportIcs(tasks),
                         widget.isMissions
@@ -1229,7 +1229,12 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                     ? NotificationStyle.large
                     : NotificationStyle.small,
                 soundPath: settings.notificationSoundPath.value,
-                imagePath: settings.notificationImagePath.value,
+                // §379: the task/event hover is the large image.
+                contentImage: await notificationImageForTask(
+                  saved,
+                  repository: _repository,
+                ),
+                hideNsfw: settings.hideNsfwPublished.value,
               );
           if (scheduled && mounted) {
             await NotificationCenterRepository(
@@ -1291,7 +1296,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
       return;
     }
     setState(() => _formError = null);
-    await Share.asFile(
+    await Share.exportText(
       context,
       exportIcs([_currentTask(title)]),
       'fluffyhoof-$_kindLabel.ics',

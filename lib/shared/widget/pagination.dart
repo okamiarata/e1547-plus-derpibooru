@@ -57,7 +57,16 @@ PagedChildBuilderDelegate<T> defaultPagedChildBuilderDelegate<T>({
             IconMessage(
               icon: const Icon(Icons.warning_amber_outlined),
               title: onError ?? const Text('Failed to load'),
-              action: PagedChildBuilderRetryButton(onRetry),
+              action: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SignInErrorButton(
+                    errorText: SignInErrorButton.textOf(onError),
+                    onRetry: onRetry,
+                  ),
+                  PagedChildBuilderRetryButton(onRetry),
+                ],
+              ),
             ),
           ),
     newPageErrorIndicatorBuilder: (context) => hideError

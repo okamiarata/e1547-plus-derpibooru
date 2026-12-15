@@ -27,3 +27,20 @@ final ValueNotifier<bool> drawerCollapsedSwitch = ValueNotifier<bool>(false);
 /// Sets the stored collapsed-menu setting, assigned by
 /// Settings so shared chrome can toggle it.
 void Function(bool collapsed)? setDrawerCollapsed;
+
+/// §373: transient expanded form of the SAME collapsed menu.
+/// The rail hamburger unrolls the one menu inline to full
+/// width (content adapts beside it); closing returns it to
+/// the rail. There is never a second overlay drawer beside
+/// the rail. Only meaningful while [drawerCollapsedSwitch].
+final ValueNotifier<bool> drawerExpandedSwitch = ValueNotifier<bool>(false);
+
+/// §393: split view (two modes side by side on desktop /
+/// large tablets), mirrored the same way.
+/// `Settings.splitViewEnabled` is the stored setting; the
+/// layout itself only engages at large widths.
+final ValueNotifier<bool> splitViewSwitch = ValueNotifier<bool>(false);
+
+/// Sets the stored split-view setting, assigned by Settings
+/// so shared chrome (the menu tile) can toggle it.
+void Function(bool enabled)? setSplitViewEnabled;

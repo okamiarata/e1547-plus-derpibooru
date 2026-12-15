@@ -166,26 +166,31 @@ class _VideoBarState extends State<VideoBar> {
     buffer = widget.player.state.buffer;
     subscriptions.addAll([
       widget.player.stream.playing.listen((event) {
+        if (!mounted) return;
         setState(() {
           playing = event;
         });
       }),
       widget.player.stream.completed.listen((event) {
+        if (!mounted) return;
         setState(() {
           position = Duration.zero;
         });
       }),
       widget.player.stream.position.listen((event) {
+        if (!mounted) return;
         setState(() {
           if (!seeking) position = event;
         });
       }),
       widget.player.stream.duration.listen((event) {
+        if (!mounted) return;
         setState(() {
           duration = event;
         });
       }),
       widget.player.stream.buffer.listen((event) {
+        if (!mounted) return;
         setState(() {
           buffer = event;
         });
@@ -242,14 +247,23 @@ class _VideoBarState extends State<VideoBar> {
               time(position),
               Flexible(
                 child: Slider(
-                  max: duration.inMilliseconds.toDouble(),
+                  // §386: duration is zero until the stream
+                  // loads; a zero max grey-screened the
+                  // player bar over the whole app.
+                  max: duration.inMilliseconds > 0
+                      ? duration.inMilliseconds.toDouble()
+                      : 1.0,
                   value: position.inMilliseconds.toDouble().clamp(
                     0.0,
-                    duration.inMilliseconds.toDouble(),
+                    duration.inMilliseconds > 0
+                        ? duration.inMilliseconds.toDouble()
+                        : 1.0,
                   ),
                   secondaryTrackValue: buffer.inMilliseconds.toDouble().clamp(
                     0.0,
-                    duration.inMilliseconds.toDouble(),
+                    duration.inMilliseconds > 0
+                        ? duration.inMilliseconds.toDouble()
+                        : 1.0,
                   ),
                   onChangeStart: (e) {
                     seeking = true;

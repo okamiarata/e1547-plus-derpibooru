@@ -517,14 +517,48 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
       imageUrl: entry.coverImageUrl,
       footerText: DateFormatting.named(entry.updatedAt),
       markKeyOverride: 'lore:${entry.id}',
-      trailingAction: entry.id == null
+      // §389: folder options inside the "+" menu, no ⋮.
+      extraMenuItems: entry.id == null
+          ? const []
+          : const [
+              PopupMenuItem<String>(
+                value: 'folder-move',
+                child: Row(
+                  children: [
+                    Icon(Icons.drive_file_move_outline),
+                    SizedBox(width: 16),
+                    Flexible(child: Text('Move to…')),
+                  ],
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'folder-remove',
+                child: Row(
+                  children: [
+                    Icon(Icons.folder_off_outlined),
+                    SizedBox(width: 16),
+                    Flexible(child: Text('Remove from folder')),
+                  ],
+                ),
+              ),
+            ],
+      onExtraAction: entry.id == null
           ? null
-          : SectionFolderItemMenuButton(
-              section: 'lore',
-              label: 'Lore / Wiki',
-              itemId: '${entry.id}',
-              compact: true,
-            ),
+          : (action) async {
+              if (action == 'folder-move') {
+                await moveSectionItemToFolder(
+                  context,
+                  section: 'lore',
+                  label: 'Lore / Wiki',
+                  itemId: '${entry.id}',
+                );
+              } else if (action == 'folder-remove') {
+                await removeSectionItemFromFolder(
+                  section: 'lore',
+                  itemId: '${entry.id}',
+                );
+              }
+            },
       onTap: () {
         final String? source = entry.sourceUrl;
         if (source != null && source.startsWith('pdf:')) {

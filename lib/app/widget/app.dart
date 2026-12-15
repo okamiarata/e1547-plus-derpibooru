@@ -114,106 +114,77 @@ class App extends StatelessWidget {
                             navigatorObservers: [
                               context.watch<AnyRouteObserver>(),
                               RouteLoggerObserver(),
+                              // §397: menu highlight follows the
+                              // exact current route.
+                              DrawerSelectionObserver(),
                             ],
                             routes: context
                                 .watch<RouterDrawerController>()
                                 .routes,
-                            builder: (context, child) => ThemedSkeletons(
-                              child: WindowFrame(
-                                child: WindowShortcuts(
-                                  navigatorKey: navigatorKey,
-                                  child: SecureDisplay(
-                                    child: LockScreen(
-                                      child: LoadingShell(
-                                        child: IdentityClientProvider(
-                                          child: NotificationHandler(
-                                            child: MultiProvider(
-                                              providers: [
-                                                TraitsClientProvider(),
-                                                ClientProvider(),
-                                                FileCacheProvider(),
-                                                TasksControllerProvider(),
-                                              ],
-                                              child: LoadingCore(
-                                                child: OnboardingGate(
-                                                  child: AccountConnector(
-                                                    navigatorKey: navigatorKey,
-                                                    child: FollowConnector(
-                                                      child: AppLinkHandler(
+                            builder: (context, child) => HandednessDirectionality(
+                              child: TileCustomizationScope(
+                                child: ThemedSkeletons(
+                                  child: WindowFrame(
+                                    child: WindowShortcuts(
+                                      navigatorKey: navigatorKey,
+                                      child: SecureDisplay(
+                                        child: LockScreen(
+                                          child: LoadingShell(
+                                            child: IdentityClientProvider(
+                                              child: NotificationHandler(
+                                                child: MultiProvider(
+                                                  providers: [
+                                                    TraitsClientProvider(),
+                                                    ClientProvider(),
+                                                    FileCacheProvider(),
+                                                    TasksControllerProvider(),
+                                                  ],
+                                                  child: LoadingCore(
+                                                    child: OnboardingGate(
+                                                      child: AccountConnector(
                                                         navigatorKey:
                                                             navigatorKey,
-                                                        child: NotificationOpener(
-                                                          navigatorKey:
-                                                              navigatorKey,
-                                                          child: FollowNotificationConnector(
-                                                            child: AppBubbleOverlay(
+                                                        child: FollowConnector(
+                                                          child: AppLinkHandler(
+                                                            navigatorKey:
+                                                                navigatorKey,
+                                                            child: NotificationOpener(
                                                               navigatorKey:
                                                                   navigatorKey,
-                                                              child: PhilomenaWebViewHost(
-                                                                // §359/§360: collapsed
-                                                                // menu = icon rail beside
-                                                                // the content, never over
-                                                                // it. The rail width is
-                                                                // reserved in the Row and
-                                                                // the content MediaQuery
-                                                                // only sees the remaining
-                                                                // width, so pages, grids
-                                                                // and the FAB adapt to the
-                                                                // space left beside it.
-                                                                child: ValueListenableBuilder<bool>(
-                                                                  valueListenable:
-                                                                      drawerCollapsedSwitch,
-                                                                  builder:
-                                                                      (
-                                                                        context,
-                                                                        collapsed,
-                                                                        _,
-                                                                      ) {
-                                                                        final MediaQueryData
-                                                                        media = MediaQuery.of(
-                                                                          context,
-                                                                        );
-                                                                        final double
-                                                                        railWidth =
-                                                                            collapsed
-                                                                            ? RouterDrawerRail.widthForWidth(
-                                                                                media.size.width,
-                                                                              )
-                                                                            : 0;
-                                                                        return Row(
+                                                              child: FollowNotificationConnector(
+                                                                child: AppBubbleOverlay(
+                                                                  navigatorKey:
+                                                                      navigatorKey,
+                                                                  child: PhilomenaWebViewHost(
+                                                                    // §373: ONE menu beside
+                                                                    // the content. Collapsed
+                                                                    // rail unrolls inline to
+                                                                    // full width, content and
+                                                                    // MediaQuery adapt; never
+                                                                    // a second overlay drawer.
+                                                                    // §393: split view wraps
+                                                                    // the primary panel (menu +
+                                                                    // Navigator); the secondary
+                                                                    // panel gets its own mode
+                                                                    // scope and Navigator.
+                                                                    child: SplitViewLayout(
+                                                                      child: RouterDrawerMenuLayout(
+                                                                        navigatorKey:
+                                                                            navigatorKey,
+                                                                        child: Stack(
                                                                           children: [
-                                                                            if (collapsed)
-                                                                              RouterDrawerRail(
-                                                                                navigatorKey: navigatorKey,
-                                                                              ),
-                                                                            Expanded(
-                                                                              child: MediaQuery(
-                                                                                data: media.copyWith(
-                                                                                  size: Size(
-                                                                                    media.size.width >
-                                                                                            railWidth
-                                                                                        ? media.size.width -
-                                                                                              railWidth
-                                                                                        : 0,
-                                                                                    media.size.height,
-                                                                                  ),
-                                                                                ),
-                                                                                child: Stack(
-                                                                                  children: [
-                                                                                    child!,
-                                                                                    const Positioned(
-                                                                                      left: 0,
-                                                                                      right: 0,
-                                                                                      bottom: 0,
-                                                                                      child: PlaylistPlaybackBar(),
-                                                                                    ),
-                                                                                  ],
-                                                                                ),
-                                                                              ),
+                                                                            child!,
+                                                                            const Positioned(
+                                                                              left: 0,
+                                                                              right: 0,
+                                                                              bottom: 0,
+                                                                              child: PlaylistPlaybackBar(),
                                                                             ),
                                                                           ],
-                                                                        );
-                                                                      },
+                                                                        ),
+                                                                      ),
+                                                                    ),
+                                                                  ),
                                                                 ),
                                                               ),
                                                             ),

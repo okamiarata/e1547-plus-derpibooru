@@ -1,37 +1,13 @@
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
-/// NSFW gate (Okami 2026-12-08): opening NSFW-marked content
-/// or an NSFW section while NSFW is off asks first. Activate
-/// turns the global local switch on and proceeds; Cancel
-/// opens nothing and changes nothing. Returns true when the
-/// caller may proceed.
-Future<bool> passNsfwGate(BuildContext context) async {
-  if (!nsfwHiddenSwitch.value) return true;
-  final bool? activate = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('NSFW content'),
-      content: const Text(
-        'This content is marked NSFW. You need to activate '
-        'NSFW content to view it.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('Activate NSFW'),
-        ),
-      ],
-    ),
-  );
-  if (activate != true) return false;
-  enableNsfwContent?.call();
-  return true;
-}
+/// NSFW gate (§395): while NSFW is off, NSFW-marked
+/// content and NSFW sections/sources (Pixiv R-18 and
+/// friends) are simply hidden — no notice, no Activate
+/// dialog. Callers just do not open anything. Turning
+/// NSFW back on in Settings/the switcher restores them.
+Future<bool> passNsfwGate(BuildContext context) async =>
+    !nsfwHiddenSwitch.value;
 
 /// Mark/unmark NSFW button for any creatable element
 /// (`kind:id` key), local only.

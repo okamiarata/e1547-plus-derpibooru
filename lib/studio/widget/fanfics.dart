@@ -460,8 +460,16 @@ class FanficSavedWritingPanel extends StatefulWidget {
   const FanficSavedWritingPanel({
     super.key,
     this.client,
+    this.initialTab = FanficSavedTab.favourites,
+    this.showTabs = true,
     required this.onImported,
   });
+
+  /// §385: Fiction page owns the Favourites/Bookmarks
+  /// segmented (identical copy of Feeds); the panel is
+  /// keyed by tab and hides its own segmented.
+  final FanficSavedTab initialTab;
+  final bool showTabs;
 
   final FanficClient? client;
   final void Function(int storyId, FanficImportResult result) onImported;
@@ -472,7 +480,7 @@ class FanficSavedWritingPanel extends StatefulWidget {
 }
 
 class _FanficSavedWritingPanelState extends State<FanficSavedWritingPanel> {
-  FanficSavedTab _tab = FanficSavedTab.favourites;
+  late FanficSavedTab _tab = widget.initialTab;
   List<WritingGalleryCandidate> _candidates = const [];
   Map<String, String> _errors = const {};
   bool _loading = false;
@@ -629,25 +637,26 @@ class _FanficSavedWritingPanelState extends State<FanficSavedWritingPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        SegmentedButton<FanficSavedTab>(
-          segments: const [
-            ButtonSegment(
-              value: FanficSavedTab.favourites,
-              icon: Icon(Icons.favorite),
-              label: Text('Favourites'),
-            ),
-            ButtonSegment(
-              value: FanficSavedTab.bookmarks,
-              icon: Icon(Icons.bookmark),
-              label: Text('Bookmarks'),
-            ),
-          ],
-          selected: {_tab},
-          onSelectionChanged: (value) {
-            setState(() => _tab = value.single);
-            _load();
-          },
-        ),
+        if (widget.showTabs)
+          SegmentedButton<FanficSavedTab>(
+            segments: const [
+              ButtonSegment(
+                value: FanficSavedTab.favourites,
+                icon: Icon(Icons.favorite),
+                label: Text('Favourites'),
+              ),
+              ButtonSegment(
+                value: FanficSavedTab.bookmarks,
+                icon: Icon(Icons.bookmark),
+                label: Text('Bookmarks'),
+              ),
+            ],
+            selected: {_tab},
+            onSelectionChanged: (value) {
+              setState(() => _tab = value.single);
+              _load();
+            },
+          ),
         const SizedBox(height: 8),
         Text(
           favourites

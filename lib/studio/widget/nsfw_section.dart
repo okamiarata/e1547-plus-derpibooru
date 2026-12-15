@@ -74,39 +74,9 @@ class _NsfwSectionPageState extends State<NsfwSectionPage> {
       body: ValueListenableBuilder<bool>(
         valueListenable: nsfwHiddenSwitch,
         builder: (context, hidden, _) {
-          if (hidden) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(32),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.visibility_off_outlined, size: 48),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'NSFW is off. Activate it to view this section?',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        TextButton(
-                          onPressed: () => Navigator.of(context).maybePop(),
-                          child: const Text('Cancel'),
-                        ),
-                        const SizedBox(width: 8),
-                        FilledButton(
-                          onPressed: () => passNsfwGate(context),
-                          child: const Text('Activate NSFW'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }
+          // §395: NSFW off hides the section silently,
+          // no Activate notice.
+          if (hidden) return const SizedBox.shrink();
           return ValueListenableBuilder<int>(
             valueListenable: marks.version,
             builder: (context, _, _) {

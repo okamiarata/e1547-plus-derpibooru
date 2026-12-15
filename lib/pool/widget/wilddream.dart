@@ -139,11 +139,10 @@ class _WildDreamPoolsPageState extends State<WildDreamPoolsPage> {
                 onRefresh: () async => _load(),
                 child: GridView.builder(
                   padding: const EdgeInsets.all(12),
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 220,
-                    childAspectRatio: 0.72,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
+                  gridDelegate: customGridDelegate(
+                    context,
+                    aspectRatio: 0.72,
+                    spacing: 12,
                   ),
                   itemCount: folders.length,
                   itemBuilder: (context, index) => _WildDreamFolderTile(

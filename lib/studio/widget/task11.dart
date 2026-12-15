@@ -329,7 +329,6 @@ class _NotificationsCenterPageState extends State<NotificationsCenterPage> {
             ? NotificationStyle.large
             : NotificationStyle.small,
         soundPath: settings.notificationSoundPath.value,
-        imagePath: settings.notificationImagePath.value,
       );
     }
     if (mounted) {

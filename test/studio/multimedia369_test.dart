@@ -139,7 +139,11 @@ void main() {
     );
     expect(find.text('Music'), findsOneWidget);
     expect(find.text('Video'), findsOneWidget);
-    expect(find.byType(SegmentedButton<int>), findsOneWidget);
+    // §384: exact Feeds copy filtered to audio/video —
+    // Favourites/Bookmarks segmented plus Music/Video.
+    expect(find.text('Favourites'), findsOneWidget);
+    expect(find.text('Bookmarks'), findsOneWidget);
+    expect(find.byType(SegmentedButton<int>), findsNWidgets(2));
     await tester.tap(find.text('Video'));
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Video'), findsOneWidget);

@@ -154,7 +154,8 @@ class UsefulPagesRepository {
     final UsefulPage stored = page.copyWith(createdAt: now);
     await database.customStatement(
       'INSERT INTO useful_pages (title, url, category, description, '
-      'tags, custom_category, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'tags, custom_category, section_kind, section_name, audience, '
+      'nsfw, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         stored.title,
         stored.url,
@@ -162,6 +163,10 @@ class UsefulPagesRepository {
         stored.description,
         encodeTagList(stored.tags),
         stored.customCategory,
+        stored.sectionKind.name,
+        stored.sectionName,
+        stored.audience.name,
+        if (stored.nsfw) 1 else 0,
         stored.createdAt.toIso8601String(),
       ],
     );
@@ -179,7 +184,9 @@ class UsefulPagesRepository {
     }
     await database.customStatement(
       'UPDATE useful_pages SET title = ?, url = ?, category = ?, '
-      'description = ?, tags = ?, custom_category = ? WHERE id = ?',
+      'description = ?, tags = ?, custom_category = ?, '
+      'section_kind = ?, section_name = ?, audience = ?, nsfw = ? '
+      'WHERE id = ?',
       [
         page.title,
         page.url,
@@ -187,6 +194,10 @@ class UsefulPagesRepository {
         page.description,
         encodeTagList(page.tags),
         page.customCategory,
+        page.sectionKind.name,
+        page.sectionName,
+        page.audience.name,
+        if (page.nsfw) 1 else 0,
         id,
       ],
     );
@@ -554,6 +565,7 @@ class NewSubmissionsSource {
     int page, {
     bool addToFeedOnly = false,
     int? onlyIdentityId,
+    bool Function(Identity identity)? includeIdentity,
     void Function(NewSubmissionsLoad load)? onPartial,
     Duration sourceTimeout = const Duration(seconds: 25),
   }) async {
@@ -574,6 +586,12 @@ class NewSubmissionsSource {
       // the trigger firing, or a stale row) is skipped — it has
       // no client to fetch with.
       if (!byId.containsKey(subscription.identityId)) continue;
+      // Gallery Favourites capture: Multimedia never consults sources without
+      // audio/video, so they cannot error there either.
+      if (includeIdentity != null &&
+          !includeIdentity(byId[subscription.identityId]!)) {
+        continue;
+      }
       tagsByIdentity
           .putIfAbsent(subscription.identityId, () => [])
           .add(subscription.tag);

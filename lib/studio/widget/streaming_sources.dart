@@ -19,6 +19,7 @@ class StreamingSourcesPanel extends StatefulWidget {
 }
 
 class _StreamingSourcesPanelState extends State<StreamingSourcesPanel> {
+  bool _managing = false;
   late final StreamingSourcesRepository _repository =
       StreamingSourcesRepository(database: context.read<AppStorage>().sqlite);
   late Future<(List<StreamingSource>, List<Identity>)> _future = _load();
@@ -213,7 +214,7 @@ class _StreamingSourcesPanelState extends State<StreamingSourcesPanel> {
                 children: [
                   Expanded(
                     child: Text(
-                      'Streaming sources',
+                      'Sources',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
@@ -221,6 +222,13 @@ class _StreamingSourcesPanelState extends State<StreamingSourcesPanel> {
                     onPressed: _addSource,
                     icon: const Icon(Icons.add),
                     label: const Text('Add source'),
+                  ),
+                  // §400: manage (remove) added sources only
+                  // in manage mode; tapping a source chooses it.
+                  TextButton.icon(
+                    onPressed: () => setState(() => _managing = !_managing),
+                    icon: Icon(_managing ? Icons.check : Icons.tune_outlined),
+                    label: Text(_managing ? 'Done' : 'Manage sources'),
                   ),
                 ],
               ),
@@ -249,7 +257,7 @@ class _StreamingSourcesPanelState extends State<StreamingSourcesPanel> {
                               StreamingSourceBrowsePage(source: source),
                         ),
                       ),
-                      onDeleted: source.id == null
+                      onDeleted: !_managing || source.id == null
                           ? null
                           : () async {
                               await _repository.delete(source.id!);
@@ -288,6 +296,24 @@ class _StreamingSourcesPanelState extends State<StreamingSourcesPanel> {
           ),
         );
       },
+    );
+  }
+}
+
+/// §400: Sources page reachable from every Multimedia
+/// section: Add source, Manage sources, and choose among
+/// the added streaming/Gallery sources.
+class MultimediaSourcesPage extends StatelessWidget {
+  const MultimediaSourcesPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(title: const Text('Sources')),
+      ),
+      drawer: const RouterDrawer(),
+      body: const SingleChildScrollView(child: StreamingSourcesPanel()),
     );
   }
 }
@@ -437,6 +463,17 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                             if (!entry.isFolder)
                               PopupMenuButton<String>(
                                 onSelected: (action) => switch (action) {
+                                  'share' => Share.content(
+                                    context,
+                                    title: entry.title,
+                                    url: entry.secretUrl ? null : entry.url,
+                                  ),
+                                  'export' => Share.content(
+                                    context,
+                                    export: true,
+                                    title: entry.title,
+                                    url: entry.secretUrl ? null : entry.url,
+                                  ),
                                   'playlist' => _save(entry, watchLater: false),
                                   'watchLater' => _save(
                                     entry,
@@ -456,6 +493,14 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                   PopupMenuItem(
                                     value: 'watchLater',
                                     child: Text('Watch Later'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'share',
+                                    child: Text('Share'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'export',
+                                    child: Text('Export'),
                                   ),
                                 ],
                               ),

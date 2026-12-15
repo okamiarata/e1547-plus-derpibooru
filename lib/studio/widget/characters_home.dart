@@ -136,6 +136,7 @@ class _CharactersHomeData {
     required this.stories,
     required this.loreEntries,
     required this.comics,
+    required this.missions,
   });
 
   final List<StudioCharacter> characters;
@@ -144,6 +145,9 @@ class _CharactersHomeData {
 
   /// §238 Fiction-scope comics, stored order (newest last).
   final List<CreatorComic> comics;
+
+  /// §383 Fiction Missions / Quests, recent first.
+  final List<StudioTask> missions;
 }
 
 class _CharactersHomePageState extends State<CharactersHomePage> {
@@ -163,17 +167,20 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
       List<CharacterStory> stories,
       List<LoreEntry> loreEntries,
       List<CreatorComic> comics,
+      List<StudioTask> missions,
     ) = await (
       _repository.all(),
       _repository.allStories(),
       _studioRepository.allLoreEntries(),
       CreatorComicsStore.all(scope: 'fiction'),
+      _studioRepository.allTasks(scope: StudioTaskScope.missions),
     ).wait;
     return _CharactersHomeData(
       characters: characters,
       stories: stories,
       loreEntries: loreEntries,
       comics: comics,
+      missions: missions,
     );
   }
 
@@ -205,7 +212,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
     return Scaffold(
       appBar: const TransparentAppBar(
         child: DefaultAppBar(
-          title: Text('Home'),
+          title: Text('Fiction Home'), // §383
           actions: [CharactersSourcesButton()],
         ),
       ),
@@ -240,12 +247,14 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                     stories: [],
                     loreEntries: [],
                     comics: [],
+                    missions: [],
                   );
               final List<StudioCharacter> characters = data.characters;
               if (characters.isEmpty &&
                   data.stories.isEmpty &&
                   data.loreEntries.isEmpty &&
-                  data.comics.isEmpty) {
+                  data.comics.isEmpty &&
+                  data.missions.isEmpty) {
                 return Center(
                   child: Padding(
                     padding: const EdgeInsets.all(32),
@@ -300,6 +309,8 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                   .where((comic) => !(hideNsfw && comic.nsfw))
                   .take(6)
                   .toList();
+              final List<StudioTask> missions = [...data.missions]
+                ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
               return ListView(
                 padding: LimitedWidthLayout.of(
                   context,
@@ -458,6 +469,57 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       ],
                     ),
                   ],
+                  if (missions.isNotEmpty) ...[
+                    const SizedBox(height: 24),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Missions / Quests',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (context) => const StudioTasksPage(
+                                scope: StudioTaskScope.missions,
+                              ),
+                            ),
+                          ),
+                          child: const Text('See all'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    _HomeGrid(
+                      tiles: [
+                        for (final StudioTask mission in missions.take(6))
+                          _MissionCard(mission: mission),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 24),
+                  // §385: Fiction Gallery Favourites & Bookmarks
+                  // entry (Characters F-List / Writing), same
+                  // remote-entry pattern as Multimedia Home.
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.favorite),
+                      title: const Text('Gallery Favourites & Bookmarks'),
+                      subtitle: const Text(
+                        'Characters from F-List and writing '
+                        'favourites/bookmarks',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (context) =>
+                              const FictionGalleryFavouritesPage(),
+                        ),
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 16),
                   FilledButton.icon(
                     onPressed: () => Navigator.of(context).push(
@@ -533,6 +595,56 @@ class _ComicHomeTile extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// §383 one recent Mission/Quest on Fiction Home.
+class _MissionCard extends StatelessWidget {
+  const _MissionCard({required this.mission});
+
+  final StudioTask mission;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) =>
+                const StudioTasksPage(scope: StudioTaskScope.missions),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                mission.isQuest ? Icons.flag : Icons.assignment_outlined,
+                size: 40,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const Spacer(),
+              Text(
+                mission.title,
+                style: Theme.of(context).textTheme.titleMedium,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                mission.done
+                    ? 'Finished'
+                    : mission.isQuest
+                    ? 'Quest'
+                    : 'Mission',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
         ),
       ),
     );

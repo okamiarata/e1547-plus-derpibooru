@@ -261,13 +261,11 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
                     controller: _scrollController,
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(12),
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 220,
-                          childAspectRatio: 0.72,
-                          crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
-                        ),
+                    gridDelegate: customGridDelegate(
+                      context,
+                      aspectRatio: 0.72,
+                      spacing: 12,
+                    ),
                     itemCount: pools.length + (showFooter ? 1 : 0),
                     itemBuilder: (context, index) {
                       if (index >= pools.length) {

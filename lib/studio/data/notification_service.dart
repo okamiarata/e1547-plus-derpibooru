@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:e1547/app/app.dart';
+import 'package:e1547/studio/data/notification_image.dart';
 import 'package:e1547/studio/data/studio_task.dart';
 import 'package:e1547/studio/data/task11.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
@@ -90,7 +91,8 @@ class TaskNotificationService {
     required int identity,
     NotificationStyle style = NotificationStyle.small,
     String soundPath = '',
-    String imagePath = '',
+    NotificationContentImage? contentImage,
+    bool hideNsfw = true,
   }) async {
     if (!shouldNotifyTask(globalEnabled: globalEnabled, task: task) ||
         task.id == null) {
@@ -114,7 +116,13 @@ class TaskNotificationService {
       soundPath: task.notificationSoundPath.isNotEmpty
           ? task.notificationSoundPath
           : soundPath,
-      imagePath: imagePath,
+      imagePath: await materializeNotificationImage(
+        gatedNotificationImage(
+          contentImage,
+          large: style == NotificationStyle.large,
+          hideNsfw: hideNsfw,
+        ),
+      ),
       body: body,
     );
     if (!at.isAfter(DateTime.now())) {
@@ -155,7 +163,8 @@ class TaskNotificationService {
     required int identity,
     NotificationStyle style = NotificationStyle.small,
     String soundPath = '',
-    String imagePath = '',
+    NotificationContentImage? contentImage,
+    bool hideNsfw = true,
   }) async {
     if (!globalEnabled) return;
     await _plugin.show(
@@ -165,7 +174,13 @@ class TaskNotificationService {
       notificationDetails: _details(
         style: style,
         soundPath: soundPath,
-        imagePath: imagePath,
+        imagePath: await materializeNotificationImage(
+          gatedNotificationImage(
+            contentImage,
+            large: style == NotificationStyle.large,
+            hideNsfw: hideNsfw,
+          ),
+        ),
         body: body,
       ),
       payload: json.encode(

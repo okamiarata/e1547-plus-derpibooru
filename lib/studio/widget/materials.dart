@@ -478,6 +478,30 @@ class _MaterialsPageState extends State<MaterialsPage> {
                     ContentMarks.instance.toggleElementNsfw(
                       'material:${material.id}',
                     );
+                  case 'share':
+                  case 'export':
+                    await Share.chooseDocument(
+                      context,
+                      export: action == 'export',
+                      title: material.name,
+                      url: material.link.isEmpty ? null : material.link,
+                      subtitle: [
+                        if (material.category.isNotEmpty) material.category,
+                        if (material.provider.isNotEmpty) material.provider,
+                      ].join(' · '),
+                      body: [
+                        formatCurrencyAmount(
+                          material.price,
+                          material.currency.code,
+                        ),
+                        'Stock: ${material.stock}',
+                        if (material.contact.isNotEmpty) material.contact,
+                      ].join('\n'),
+                      tags: material.tags,
+                      imageUrls: [
+                        for (final image in material.images) image.path,
+                      ],
+                    );
                   case 'delete':
                     _confirmDelete(material);
                 }
@@ -506,6 +530,8 @@ class _MaterialsPageState extends State<MaterialsPage> {
                   value: 'history',
                   child: Text('Rate purchase'),
                 ),
+                Share.popupMenuItem(),
+                Share.exportPopupMenuItem(),
                 PopupMenuItem(value: 'edit', child: Text('Edit')),
                 PopupMenuItem(value: 'delete', child: Text('Delete')),
               ],

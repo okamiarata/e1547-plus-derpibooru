@@ -26,6 +26,8 @@ class TileLayoutData extends InheritedWidget {
   @override
   bool updateShouldNotify(covariant TileLayoutData oldWidget) =>
       (oldWidget.tileHeightFactor != tileHeightFactor ||
+      oldWidget.tileSize != tileSize ||
+      oldWidget.mainAxisCount != mainAxisCount ||
       oldWidget.crossAxisCount != crossAxisCount ||
       oldWidget.stagger != stagger);
 }
@@ -79,6 +81,83 @@ class TileLayout extends StatelessWidget {
           },
         ),
       ),
+    );
+  }
+}
+
+/// §376: shared customization for every tile grid in the
+/// app. Tile size + Quilt from Settings drive the delegate
+/// (default 200 -> 220 extent, matching the old hardcoded
+/// grids); square quilt uses the standard tile height
+/// factor, vertical quilt keeps the section's tall aspect.
+/// Reads TileLayout when present (rebuilds on change via
+/// its notify), otherwise watches Settings directly, and
+/// falls back to defaults without either ancestor.
+SliverGridDelegate customGridDelegate(
+  BuildContext context, {
+  double aspectRatio = 0.72,
+  double spacing = 12,
+  double? mainAxisExtent,
+}) {
+  final TileLayoutData? layout = TileLayout.maybeOf(context);
+  final _TileCustomization? scope = context
+      .dependOnInheritedWidgetOfExactType<_TileCustomization>();
+  int tileSize = layout?.tileSize ?? scope?.tileSize ?? 200;
+  GridQuilt quilt = layout?.stagger ?? scope?.quilt ?? GridQuilt.square;
+  if (layout == null && scope == null) {
+    try {
+      final Settings settings = context.watch<Settings>();
+      tileSize = settings.tileSize.value;
+      quilt = settings.quilt.value;
+    } on Object {
+      // No Settings ancestor (isolated tests/previews).
+    }
+  }
+  return SliverGridDelegateWithMaxCrossAxisExtent(
+    maxCrossAxisExtent: tileSize * 1.1,
+    childAspectRatio: quilt == GridQuilt.vertical ? aspectRatio : 1 / 1.2,
+    mainAxisExtent: mainAxisExtent == null
+        ? null
+        : mainAxisExtent * tileSize / 200,
+    crossAxisSpacing: spacing,
+    mainAxisSpacing: spacing,
+  );
+}
+
+class _TileCustomization extends InheritedWidget {
+  const _TileCustomization({
+    required this.tileSize,
+    required this.quilt,
+    required super.child,
+  });
+
+  final int tileSize;
+  final GridQuilt quilt;
+
+  @override
+  bool updateShouldNotify(covariant _TileCustomization oldWidget) =>
+      oldWidget.tileSize != tileSize || oldWidget.quilt != quilt;
+}
+
+/// §376: app-wide Tile size/Quilt scope so grids without a
+/// TileLayout ancestor still rebuild when Settings change.
+class TileCustomizationScope extends StatelessWidget {
+  const TileCustomizationScope({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final Settings settings = context.watch<Settings>();
+    return ValueListenableBuilder<int>(
+      valueListenable: settings.tileSize,
+      builder: (context, tileSize, child) => ValueListenableBuilder<GridQuilt>(
+        valueListenable: settings.quilt,
+        builder: (context, quilt, child) =>
+            _TileCustomization(tileSize: tileSize, quilt: quilt, child: child!),
+        child: child,
+      ),
+      child: child,
     );
   }
 }

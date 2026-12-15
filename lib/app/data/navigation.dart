@@ -43,6 +43,9 @@ const String _drawerSettingsGroup = 'settings';
 /// mode changes (the switcher also calls
 /// `RouterDrawerController.refresh()`).
 DrawerMode _drawerMode(BuildContext context) =>
+    // §393: inside a split panel the panel's own mode wins;
+    // outside, the global setting as before.
+    DrawerModeScope.maybeOf(context)?.mode ??
     context.watch<Settings>().drawerMode.value;
 
 bool _visibleInViewer(BuildContext context) =>
@@ -153,9 +156,26 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
       DrawerMode.creator => const CreatorHomePage(),
       DrawerMode.characters => const CharactersHomePage(),
       DrawerMode.feeds => const FeedsPage(manage: false),
-      DrawerMode.multimedia => const PlaylistPage(
-        title: 'Music',
-        initialSection: PlaylistSection.audio,
+      // §383: Multimedia Home shows the recent items of
+      // every section, titled with the mode name + Home.
+      DrawerMode.multimedia => MultimediaHomePage(
+        onOpenNewSubmissions: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) =>
+                const NewSubmissionsPage(multimediaNewSubmissions: true),
+          ),
+        ),
+        onOpenTimeline: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => const NewSubmissionsPage(multimediaTimeline: true),
+          ),
+        ),
+        onOpenGalleryFavourites: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) =>
+                const NewSubmissionsPage(multimediaFavourites: true),
+          ),
+        ),
       ),
     },
     unique: true,
@@ -916,6 +936,19 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     visible: _visibleInCharacters,
   ),
   NamedRouterDrawerDestination(
+    path: '/fiction/gallery-favourites',
+    name: 'Gallery Favourites & Bookmarks',
+    icon: const Icon(Icons.favorite),
+    // §385: Fiction's own Gallery Favourites & Bookmarks —
+    // Characters (F-List favourites/bookmarks) and Writing
+    // (writing favourites/bookmarks from the other Gallery
+    // sources), never recent posts mixed in.
+    builder: (context) => const FictionGalleryFavouritesPage(),
+    group: _drawerCharactersGroup,
+    unique: true,
+    visible: _visibleInCharacters,
+  ),
+  NamedRouterDrawerDestination(
     path: '/stories/read',
     name: 'Read',
     icon: const Icon(Icons.done_all),
@@ -1165,7 +1198,7 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
   ),
   NamedRouterDrawerDestination(
     path: '/multimedia/gallery-favourites',
-    name: 'Gallery Favourites',
+    name: 'Gallery Favourites & Bookmarks',
     icon: const Icon(Icons.favorite_border),
     builder: (context) => const NewSubmissionsPage(multimediaFavourites: true),
     unique: true,
@@ -1529,19 +1562,28 @@ class _FollowedPendingPage extends StatelessWidget {
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(
-            signInOnly
-                ? 'Sign in to $sourceName (Edit account) to see '
-                      'posts from artists you follow there.'
-                : '$sourceName lets you follow artists on its '
-                      'site, but FluffyHoofs cannot list '
-                      '${artistsList ? 'the artists you follow' : 'their updates'} yet: '
-                      'it needs a sanitized HAR of the '
-                      '${artistsList ? 'following list' : 'followed feed'} '
-                      '(Cookie/Authorization redacted). '
-                      'Meanwhile, Subscribe on an artist profile '
-                      'keeps them in your local Timeline.',
-            textAlign: TextAlign.center,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                signInOnly
+                    ? 'Sign in to $sourceName to see '
+                          'posts from artists you follow there.'
+                    : '$sourceName lets you follow artists on its '
+                          'site, but FluffyHoofs cannot list '
+                          '${artistsList ? 'the artists you follow' : 'their updates'} yet: '
+                          'it needs a sanitized HAR of the '
+                          '${artistsList ? 'following list' : 'followed feed'} '
+                          '(Cookie/Authorization redacted). '
+                          'Meanwhile, Subscribe on an artist profile '
+                          'keeps them in your local Timeline.',
+                textAlign: TextAlign.center,
+              ),
+              // §395: sign-in state carries its Sign in
+              // button for that source.
+              if (signInOnly)
+                SignInErrorButton(errorText: 'Sign in to $sourceName'),
+            ],
           ),
         ),
       ),
@@ -1840,7 +1882,18 @@ class _FurAffinityFollowsPageState extends State<_FurAffinityFollowsPage> {
       messenger.showSnackBar(
         SnackBar(
           duration: const Duration(seconds: 5),
-          content: Text('$e Sign in / reconnect in Edit account.'),
+          content: Text('$e'),
+          // §395: sign-in error carries its Sign in
+          // button for that source.
+          action: sessionErrorNeedsSignIn('$e')
+              ? SnackBarAction(
+                  label: 'Sign in',
+                  onPressed: () => openIdentitySignIn(
+                    context,
+                    context.read<IdentityClient>().identity,
+                  ),
+                )
+              : null,
         ),
       );
     } finally {
@@ -1863,6 +1916,7 @@ class _FurAffinityFollowsPageState extends State<_FurAffinityFollowsPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(_error!, textAlign: TextAlign.center),
+                    SignInErrorButton(errorText: _error!, onRetry: _loadMore),
                     const SizedBox(height: 12),
                     FilledButton.tonal(
                       onPressed: _loadMore,

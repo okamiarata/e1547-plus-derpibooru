@@ -1,7 +1,8 @@
-import 'package:collection/collection.dart';
 import 'package:e1547/follow/follow.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/notification_image.dart';
 import 'package:e1547/tag/tag.dart';
 
 extension Updating on Follow {
@@ -72,15 +73,18 @@ extension Updating on Follow {
     return updated.withTimestamp();
   }
 
-  Follow withUnseen(List<Post> posts) {
+  Follow withUnseen(List<Post> posts, {String host = ''}) {
     Follow updated = this;
     if (posts.isNotEmpty) {
       posts.sort((a, b) => b.id.compareTo(a.id));
       Post? newest = posts.first;
-      final thumbnail = posts
-          .map((e) => e.sample ?? e.preview)
-          .nonNulls
-          .firstOrNull;
+      // §379: newest allowed post image (prohibited skipped;
+      // NSFW skipped while NSFW is off) for large notifications.
+      final String? thumbnail = notificationImageForPosts(
+        posts,
+        host: host,
+        hideNsfw: nsfwHiddenSwitch.value,
+      )?.url;
       if (updated.latest != null) {
         posts = posts.takeWhile((e) => e.id > updated.latest!).toList();
         int length = posts.length;

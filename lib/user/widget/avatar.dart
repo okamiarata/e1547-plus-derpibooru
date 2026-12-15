@@ -13,12 +13,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_sub/flutter_sub.dart';
 
-/// §361: the account's own profile image, persisted per
-/// account/source in traits and painted instantly (offline
-/// too) from that stored URL — never re-fetched just to open
-/// Accounts. Guest shows an eared placeholder; a named
-/// account with no saved session/avatar yet shows the same
-/// placeholder with a question mark beside it.
+/// §361/§382: the account's own profile image, persisted
+/// per account/source in traits and painted instantly
+/// (offline too) from that stored URL — never re-fetched
+/// just to open Accounts. Guest shows the original white
+/// hexagon placeholder adapted with an eared avatar
+/// silhouette inside it; a named account with no saved
+/// session/avatar yet shows the same hexagon with a
+/// question mark beside it.
 class IdentityAvatar extends StatelessWidget {
   const IdentityAvatar(this.identity, {super.key, this.radius = 20});
 
@@ -117,9 +119,12 @@ class IdentityAvatar extends StatelessWidget {
   }
 }
 
-/// §361 eared placeholder character: floppy dog ears, cat
-/// ears, or longer wolf ears, with an optional question mark
-/// beside it for a named account missing its session/avatar.
+/// §382: the original white hexagon placeholder, adapted —
+/// not replaced — with an avatar silhouette inside it
+/// (head + shoulders, like a default profile icon): floppy
+/// dog ears, cat ears with whiskers, or longer wolf ears.
+/// Optional question mark beside it for a named account
+/// missing its session/avatar; guests never get one.
 class EaredAvatarPlaceholder extends StatelessWidget {
   const EaredAvatarPlaceholder({
     super.key,
@@ -145,12 +150,15 @@ class EaredAvatarPlaceholder extends StatelessWidget {
         children: [
           CustomPaint(
             size: Size.square(radius * 2),
+            key: const ValueKey('hexagon-avatar-placeholder'),
             painter: _EaredAvatarPainter(
               ears: ears,
-              background: scheme.surfaceContainerHighest,
-              fur: scheme.onSurfaceVariant.withValues(alpha: 0.55),
-              inner: scheme.primary.withValues(alpha: 0.45),
-              face: scheme.onSurfaceVariant,
+              // §382: the hexagon itself stays white, as the
+              // original placeholder; the silhouette inside
+              // carries the theme.
+              hexagon: Colors.white,
+              silhouette: scheme.onSurfaceVariant.withValues(alpha: 0.72),
+              inner: scheme.primary.withValues(alpha: 0.55),
             ),
           ),
           if (question)
@@ -190,102 +198,123 @@ class EaredAvatarPlaceholder extends StatelessWidget {
 class _EaredAvatarPainter extends CustomPainter {
   const _EaredAvatarPainter({
     required this.ears,
-    required this.background,
-    required this.fur,
+    required this.hexagon,
+    required this.silhouette,
     required this.inner,
-    required this.face,
   });
 
   final IdentityAvatarEars ears;
-  final Color background;
-  final Color fur;
+
+  /// Fill of the original hexagon placeholder (white).
+  final Color hexagon;
+
+  /// Avatar silhouette painted inside the hexagon.
+  final Color silhouette;
   final Color inner;
-  final Color face;
+
+  /// Pointy-top hexagon, same proportions as the original
+  /// placeholder / hexagonal loading shape.
+  static Path hexagonPath(Size size) {
+    final double s = size.width / 48;
+    return Path()
+      ..moveTo(24 * s, 2 * s)
+      ..lineTo(43 * s, 13 * s)
+      ..lineTo(43 * s, 35 * s)
+      ..lineTo(24 * s, 46 * s)
+      ..lineTo(5 * s, 35 * s)
+      ..lineTo(5 * s, 13 * s)
+      ..close();
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     final double w = size.width;
     final double h = size.height;
-    final Paint bg = Paint()..color = background;
-    canvas.drawCircle(Offset(w / 2, h / 2), w / 2, bg);
+    final Path hex = hexagonPath(size);
+    canvas.drawPath(hex, Paint()..color = hexagon);
     canvas.save();
-    canvas.clipPath(Path()..addOval(Rect.fromLTWH(0, 0, w, h)));
-    final Paint furPaint = Paint()..color = fur;
+    canvas.clipPath(hex);
+    final Paint sil = Paint()..color = silhouette;
     final Paint innerPaint = Paint()..color = inner;
-    // Ears first, behind the head.
+    // Ears first, behind the head — avatar-icon style, like
+    // the examples Okami sent: silhouette head + shoulders.
     switch (ears) {
       case IdentityAvatarEars.dog:
-        // Floppy ears hanging beside the head.
+        // Floppy ears hanging beside the head + a tail.
         for (final double side in [-1, 1]) {
-          final double cx = w / 2 + side * w * 0.34;
           canvas.save();
-          canvas.translate(cx, h * 0.42);
-          canvas.rotate(side * 0.35);
+          canvas.translate(w / 2 + side * w * 0.27, h * 0.40);
+          canvas.rotate(side * 0.30);
           canvas.drawOval(
             Rect.fromCenter(
               center: Offset.zero,
-              width: w * 0.24,
-              height: h * 0.52,
+              width: w * 0.22,
+              height: h * 0.44,
             ),
-            furPaint,
+            sil,
           );
           canvas.restore();
         }
+        final Path tail = Path()
+          ..moveTo(w * 0.78, h * 0.98)
+          ..quadraticBezierTo(w * 0.92, h * 0.72, w * 0.86, h * 0.52)
+          ..quadraticBezierTo(w * 0.98, h * 0.74, w * 0.94, h * 0.98)
+          ..close();
+        canvas.drawPath(tail, sil);
       case IdentityAvatarEars.cat:
       case IdentityAvatarEars.wolf:
-        final double tall = ears == IdentityAvatarEars.wolf ? 0.34 : 0.26;
+        final double tall = ears == IdentityAvatarEars.wolf ? 0.30 : 0.24;
         for (final double side in [-1, 1]) {
-          final double baseX = w / 2 + side * w * 0.24;
+          final double baseX = w / 2 + side * w * 0.19;
           final Path ear = Path()
-            ..moveTo(baseX - side * w * 0.13, h * 0.34)
-            ..lineTo(baseX + side * w * 0.05, h * (0.34 - tall))
-            ..lineTo(baseX + side * w * 0.16, h * 0.36)
+            ..moveTo(baseX - side * w * 0.12, h * 0.36)
+            ..lineTo(baseX + side * w * 0.03, h * (0.36 - tall))
+            ..lineTo(baseX + side * w * 0.15, h * 0.38)
             ..close();
-          canvas.drawPath(ear, furPaint);
+          canvas.drawPath(ear, sil);
           final Path innerEar = Path()
-            ..moveTo(baseX - side * w * 0.05, h * 0.32)
-            ..lineTo(baseX + side * w * 0.05, h * (0.36 - tall * 0.72))
-            ..lineTo(baseX + side * w * 0.10, h * 0.34)
+            ..moveTo(baseX - side * w * 0.04, h * 0.34)
+            ..lineTo(baseX + side * w * 0.03, h * (0.38 - tall * 0.68))
+            ..lineTo(baseX + side * w * 0.09, h * 0.36)
             ..close();
           canvas.drawPath(innerEar, innerPaint);
         }
     }
-    // Head + muzzle.
-    canvas.drawCircle(Offset(w / 2, h * 0.58), w * 0.30, furPaint);
+    // Head + shoulders silhouette.
+    canvas.drawCircle(Offset(w / 2, h * 0.46), w * 0.235, sil);
     canvas.drawOval(
       Rect.fromCenter(
-        center: Offset(w / 2, h * 0.72),
-        width: w * 0.34,
-        height: h * 0.24,
+        center: Offset(w / 2, h * 1.02),
+        width: w * 0.72,
+        height: h * 0.62,
       ),
-      Paint()..color = background.withValues(alpha: 0.75),
+      sil,
     );
-    final Paint facePaint = Paint()..color = face;
-    for (final double side in [-1, 1]) {
-      canvas.drawCircle(
-        Offset(w / 2 + side * w * 0.12, h * 0.54),
-        math.max(1.2, w * 0.035),
-        facePaint,
-      );
+    if (ears == IdentityAvatarEars.cat) {
+      // Whiskers, as in the cat avatar example.
+      final Paint whisker = Paint()
+        ..color = silhouette
+        ..strokeWidth = math.max(1.2, w * 0.035)
+        ..strokeCap = StrokeCap.round;
+      for (final double side in [-1, 1]) {
+        for (int i = -1; i <= 1; i++) {
+          canvas.drawLine(
+            Offset(w / 2 + side * w * 0.20, h * (0.50 + i * 0.045)),
+            Offset(w / 2 + side * w * 0.38, h * (0.50 + i * 0.085)),
+            whisker,
+          );
+        }
+      }
     }
-    canvas.drawOval(
-      Rect.fromCenter(
-        center: Offset(w / 2, h * 0.68),
-        width: w * 0.11,
-        height: h * 0.07,
-      ),
-      facePaint,
-    );
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(_EaredAvatarPainter old) =>
       ears != old.ears ||
-      background != old.background ||
-      fur != old.fur ||
-      inner != old.inner ||
-      face != old.face;
+      hexagon != old.hexagon ||
+      silhouette != old.silhouette ||
+      inner != old.inner;
 }
 
 class UserAvatar extends StatelessWidget {

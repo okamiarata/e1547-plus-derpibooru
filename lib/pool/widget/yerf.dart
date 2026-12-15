@@ -112,11 +112,10 @@ class _YerfPoolsPageState extends State<YerfPoolsPage> {
                 onRefresh: () async => _reload(),
                 child: GridView.builder(
                   padding: const EdgeInsets.all(12),
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 220,
-                    childAspectRatio: 0.72,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
+                  gridDelegate: customGridDelegate(
+                    context,
+                    aspectRatio: 0.72,
+                    spacing: 12,
                   ),
                   itemCount: artists.length,
                   itemBuilder: (context, index) =>

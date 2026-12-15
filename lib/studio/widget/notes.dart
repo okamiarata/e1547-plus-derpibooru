@@ -958,6 +958,28 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                               }
                             case 'edit':
                               await _editMark();
+                            case 'share':
+                            case 'export':
+                              await Share.chooseDocument(
+                                context,
+                                export: choice == 'export',
+                                title: note.title,
+                                subtitle: note.subtitle,
+                                url: _feedLink,
+                                body: note.blocksPlainText.isNotEmpty
+                                    ? note.blocksPlainText
+                                    : note.body.isEmpty
+                                    ? null
+                                    : note.body,
+                                tags: note.tags,
+                                imageUrls: [
+                                  for (final NoteImage image in note.images)
+                                    image.value,
+                                  for (final block in note.blocks)
+                                    if (block.imageValue.isNotEmpty)
+                                      block.imageValue,
+                                ],
+                              );
                             case 'browser':
                               final String? link = _feedLink;
                               if (link != null) launch(link);
@@ -1031,6 +1053,8 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                               contentPadding: EdgeInsets.zero,
                             ),
                           ),
+                          Share.popupMenuItem(),
+                          Share.exportPopupMenuItem(),
                           if (_feedLink != null)
                             const PopupMenuItem<String>(
                               value: 'browser',

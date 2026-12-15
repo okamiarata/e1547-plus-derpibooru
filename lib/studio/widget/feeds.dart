@@ -4115,7 +4115,14 @@ class FeedItemActions extends StatefulWidget {
     this.contentSnapshotLoader,
     this.markKeyOverride,
     this.downloadCategory = DownloadCategory.feeds,
+    this.extraMenuItems = const [],
+    this.onExtraAction,
   });
+
+  /// §389: extra options merged into the "+" menu (Lore/Wiki
+  /// folder actions live here, no separate ⋮ button).
+  final List<PopupMenuEntry<String>> extraMenuItems;
+  final Future<void> Function(String action)? onExtraAction;
 
   final FeedItem item;
 
@@ -4358,8 +4365,35 @@ class _FeedItemActionsState extends State<FeedItemActions>
                       : 'feed:${widget.item.link}',
                   next,
                 );
+              case 'share':
+              case 'export':
+                await Share.chooseDocument(
+                  context,
+                  export: action == 'export',
+                  title: widget.item.title,
+                  subtitle: widget.item.feedTitle,
+                  url: widget.item.link,
+                  body: widget.item.summary,
+                  tags: widget.item.tags,
+                  imageUrls: [
+                    if (widget.item.imageUrl != null) widget.item.imageUrl!,
+                  ],
+                );
+              case 'wallpaper':
+                // §399: feed image as background.
+                if (widget.item.imageUrl != null) {
+                  await showWallpaperResult(
+                    context,
+                    setBackgroundFromUrl(
+                      widget.item.imageUrl!,
+                      title: widget.item.title,
+                    ),
+                  );
+                }
               case 'browser':
                 await launch(widget.item.link);
+              default:
+                await widget.onExtraAction?.call(action);
             }
           },
           itemBuilder: (context) => [
@@ -4443,6 +4477,11 @@ class _FeedItemActionsState extends State<FeedItemActions>
                 ],
               ),
             ),
+            Share.popupMenuItem(),
+            Share.exportPopupMenuItem(),
+            if (wallpaperImageUrl(widget.item.imageUrl))
+              wallpaperPopupMenuItem(),
+            ...widget.extraMenuItems,
             if (!markKey.startsWith('lore:'))
               const PopupMenuItem<String>(
                 value: 'browser',

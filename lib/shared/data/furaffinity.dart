@@ -223,6 +223,23 @@ Future<void Function()> furAffinityRequestGate({
 /// - Any other `name:value` metatag (`id:`, `pool:`, `fav:`,
 ///   `status:`, `parent:`) is dropped: it matches nothing on the
 ///   site, and leaving it in `q` would empty the search.
+
+/// §384: the user named by a FurAffinity favourites query
+/// (`fav:<user>`), or null. The search-params translation
+/// drops colon metatags, so a favourites query reaching
+/// `/search/` degraded to `q=*` — the recent-uploads feed
+/// wearing a Favourites title (Multimedia Gallery
+/// Favourites showed recent FA music nobody had favourited).
+/// Callers must route this to `/favorites/<user>/` instead.
+String? furAffinityFavouritesUser(String tags) {
+  for (final String token in tags.split(RegExp(r'\s+'))) {
+    if (token.startsWith('fav:') && token.length > 4) {
+      return token.substring(4);
+    }
+  }
+  return null;
+}
+
 Map<String, String> furAffinitySearchParams(
   String tags, {
   bool nsfwHidden = false,

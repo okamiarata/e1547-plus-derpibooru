@@ -21,6 +21,7 @@ Task6Repository _repo(BuildContext c) =>
     Task6Repository(database: c.read<AppStorage>().sqlite);
 
 IconData resourceKindIcon(ResourceKind kind) => switch (kind) {
+  ResourceKind.tool => Icons.build,
   ResourceKind.app => Icons.apps,
   ResourceKind.game => Icons.sports_esports,
   ResourceKind.download => Icons.download,
@@ -633,7 +634,13 @@ class ResourcesPage extends StatefulWidget {
 
 class _ResourcesPageState extends State<ResourcesPage> {
   late final Task6Repository _repository = _repo(context);
-  late Future<List<StudioResource>> _future = _repository.allResources();
+  late Future<List<StudioResource>> _future = _load();
+
+  Future<List<StudioResource>> _load() async {
+    await ensureUsefulSeed372(_repository.database);
+    return _repository.allResources();
+  }
+
   final TextEditingController _search = TextEditingController();
   ResourceKind? _kind;
 
@@ -653,7 +660,7 @@ class _ResourcesPageState extends State<ResourcesPage> {
   void _refresh() {
     if (!mounted) return;
     setState(() {
-      _future = _repository.allResources();
+      _future = _load();
     });
   }
 
@@ -669,9 +676,9 @@ class _ResourcesPageState extends State<ResourcesPage> {
       onImport: (text) async {
         final parsed = parseResourcesImport(text);
         final result = await _repository.importResources(parsed.resources);
-        return 'Imported ${result.added} resource(s); '
-            '${result.skipped + parsed.skipped} skipped '
-            '(duplicates or unreadable).';
+        return 'Imported ${result.added} resource(s), '
+            'updated ${result.updated}; '
+            '${parsed.skipped} skipped (unreadable).';
       },
     );
   }
@@ -866,6 +873,8 @@ class _ResourcesPageState extends State<ResourcesPage> {
                       if (r.category.isNotEmpty) r.category,
                       if (r.platform.isNotEmpty) r.platform,
                       if (r.version.isNotEmpty) r.version,
+                      r.audience.label,
+                      if (r.nsfw) 'NSFW',
                     ].join(' · '),
                     style: Theme.of(context).textTheme.bodySmall,
                     maxLines: 1,
@@ -1065,6 +1074,8 @@ class _ResourceEditDialogState extends State<_ResourceEditDialog> {
   };
   late ResourceKind _kind = widget.resource?.kind ?? ResourceKind.other;
   late bool _nsfw = widget.resource?.nsfw ?? false;
+  late UsefulAudience _audience =
+      widget.resource?.audience ?? UsefulAudience.general;
   String? _error;
 
   @override
@@ -1117,6 +1128,7 @@ class _ResourceEditDialogState extends State<_ResourceEditDialog> {
         price: _c['price']!.text.trim(),
         imageUrl: _c['imageUrl']!.text.trim(),
         nsfw: _nsfw,
+        audience: _audience,
       ),
     );
   }
@@ -1158,6 +1170,22 @@ class _ResourceEditDialogState extends State<_ResourceEditDialog> {
               _field('license', 'License', hint: 'GPL, Freeware…'),
               _field('price', 'Price', hint: r'Free, $10…'),
               _field('imageUrl', 'Image / icon URL'),
+              DropdownButtonFormField<UsefulAudience>(
+                initialValue: _audience,
+                decoration: const InputDecoration(
+                  labelText: 'Audience',
+                  border: OutlineInputBorder(),
+                ),
+                items: UsefulAudience.values
+                    .map(
+                      (a) => DropdownMenuItem(value: a, child: Text(a.label)),
+                    )
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) setState(() => _audience = value);
+                },
+              ),
+              const SizedBox(height: 12),
               Row(
                 children: [
                   Checkbox(

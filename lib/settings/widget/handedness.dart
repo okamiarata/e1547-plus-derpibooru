@@ -16,11 +16,19 @@ enum Handedness {
     Handedness.left => HorizontalDirection.left,
   };
 
+  /// §375: left hand mirrors the whole interface (RTL
+  /// layout: rail/drawer right, app bar/FAB/controls on the
+  /// other side) while glyphs stay readable — Directionality
+  /// never mirrors text itself. Right hand is plain LTR.
+  TextDirection get textDirection => switch (this) {
+    Handedness.right => TextDirection.ltr,
+    Handedness.left => TextDirection.rtl,
+  };
+
+  // endFloat follows the layout direction: right side in
+  // LTR (right hand), left side in mirrored RTL (left hand).
   FloatingActionButtonLocation get floatingActionButtonLocation =>
-      switch (this) {
-        Handedness.right => FloatingActionButtonLocation.endFloat,
-        Handedness.left => FloatingActionButtonLocation.startFloat,
-      };
+      FloatingActionButtonLocation.endFloat;
 
   static Handedness of(BuildContext context) =>
       context
@@ -44,6 +52,23 @@ class HandednessScope extends StatelessWidget {
 
 class _HandednessProvider extends InheritedNotifier<ValueNotifier<Handedness>> {
   const _HandednessProvider({required super.notifier, required super.child});
+}
+
+/// §375: applies the mirrored layout. Must sit INSIDE
+/// MaterialApp's builder — WidgetsApp installs its own
+/// locale Directionality that would override an outer one.
+class HandednessDirectionality extends StatelessWidget {
+  const HandednessDirectionality({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Handedness>(
+    valueListenable: context.watch<Settings>().handedness,
+    builder: (context, handedness, child) =>
+        Directionality(textDirection: handedness.textDirection, child: child!),
+    child: child,
+  );
 }
 
 class HandednessSettingsTile extends StatelessWidget {

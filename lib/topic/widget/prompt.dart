@@ -17,11 +17,26 @@ Future<void> showTopicPrompt({
       style: Theme.of(context).textTheme.titleLarge,
       softWrap: true,
     ),
-    actions: ActionButton(
-      icon: const Icon(Icons.share),
-      onTap: () async =>
-          Share.text(context, context.read<Client>().withHost(topic.link)),
-      label: const Text('Share'),
+    actions: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ActionButton(
+          icon: const Icon(Icons.share),
+          onTap: () async =>
+              Share.text(context, context.read<Client>().withHost(topic.link)),
+          label: const Text('Share'),
+        ),
+        ActionButton(
+          icon: const Icon(Icons.file_download_outlined),
+          onTap: () async => Share.content(
+            context,
+            export: true,
+            title: tagToRaw(topic.title),
+            url: context.read<Client>().withHost(topic.link),
+          ),
+          label: const Text('Export'),
+        ),
+      ],
     ),
   ),
   body: Column(

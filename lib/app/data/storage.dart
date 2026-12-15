@@ -890,7 +890,41 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 53;
+  int get schemaVersion => 54;
+
+  /// §372 (schema v54): Useful Sites / Pages structure —
+  /// section kind/name, audience Furry/Brony/General and NSFW
+  /// on useful_pages; audience on Resources (Tools land there).
+  /// Category/section names stay editable data from Okami's
+  /// list; nothing is seeded.
+  Future<void> _applyUseful372() async {
+    Future<void> add(String table, Map<String, String> additions) async {
+      final List<QueryRow> columns = await customSelect(
+        'PRAGMA table_info($table)',
+      ).get();
+      if (columns.isEmpty) return;
+      final Set<String> names = {
+        for (final QueryRow r in columns) r.read<String>('name'),
+      };
+      for (final MapEntry<String, String> e in additions.entries) {
+        if (!names.contains(e.key)) {
+          await customStatement(
+            'ALTER TABLE $table ADD COLUMN ${e.key} ${e.value}',
+          );
+        }
+      }
+    }
+
+    await add('useful_pages', {
+      'section_kind': "TEXT NOT NULL DEFAULT 'pages'",
+      'section_name': "TEXT NOT NULL DEFAULT ''",
+      'audience': "TEXT NOT NULL DEFAULT 'general'",
+      'nsfw': 'INTEGER NOT NULL DEFAULT 0',
+    });
+    await add('studio_resources_table', {
+      'audience': "TEXT NOT NULL DEFAULT 'general'",
+    });
+  }
 
   /// §370 (schema v53): Streaming sources (Jellyfin,
   /// Nextcloud/WebDAV, FTP, external embeds, Custom/Dev).
@@ -1303,6 +1337,7 @@ class AppDatabase extends $AppDatabase {
         await _applyPlaylistFolderKind();
         await _applyMultimediaMarks();
         await _applyStreamingSources();
+        await _applyUseful372();
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -1473,6 +1508,9 @@ CREATE TABLE IF NOT EXISTS feeds (
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
         }
+      }
+      if (from < 54) {
+        await _applyUseful372();
       }
       if (from < 53) {
         await _applyStreamingSources();

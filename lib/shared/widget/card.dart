@@ -11,11 +11,11 @@ class ColoredCard extends StatelessWidget {
     this.onSecondaryTap,
     this.trailing,
     this.icon,
-    this.padding = const EdgeInsets.only(
+    this.padding = const EdgeInsetsDirectional.only(
       top: 4,
       bottom: 4,
-      right: 10,
-      left: stripeWidth + 6,
+      end: 10,
+      start: stripeWidth + 6,
     ),
   });
 
@@ -70,8 +70,8 @@ class ColoredCard extends StatelessWidget {
                   padding: icon == null
                       ? padding
                       : padding.add(
-                          const EdgeInsets.only(
-                            left: iconStripeWidth - stripeWidth,
+                          const EdgeInsetsDirectional.only(
+                            start: iconStripeWidth - stripeWidth,
                           ),
                         ),
                   child: child,
@@ -83,17 +83,17 @@ class ColoredCard extends StatelessWidget {
           // Stacking gives the stripe the content's height rather than a
           // fixed one.
           if (color case final stripeColor?)
-            Positioned(
+            PositionedDirectional(
               top: 0,
               bottom: 0,
-              left: 0,
+              start: 0,
               width: icon == null ? stripeWidth : iconStripeWidth,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: stripeColor,
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(4),
-                    bottomLeft: Radius.circular(4),
+                  borderRadius: const BorderRadiusDirectional.only(
+                    topStart: Radius.circular(4),
+                    bottomStart: Radius.circular(4),
                   ),
                 ),
                 child: switch (icon) {

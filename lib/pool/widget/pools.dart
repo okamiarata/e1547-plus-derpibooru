@@ -980,12 +980,7 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
   Widget _poolGrid() {
     return GridView.builder(
       padding: const EdgeInsets.all(12),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 220,
-        childAspectRatio: 0.72,
-        crossAxisSpacing: 12,
-        mainAxisSpacing: 12,
-      ),
+      gridDelegate: customGridDelegate(context),
       itemCount: _folders.length + _pools.length,
       itemBuilder: (context, i) {
         if (i < _folders.length) {

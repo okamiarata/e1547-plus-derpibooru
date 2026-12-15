@@ -541,6 +541,30 @@ class _ContactListPageState extends State<ContactListPage> {
                               await ContentMarks.instance.toggleElementNsfw(
                                 'contact:${contact.id}',
                               );
+                            case 'share':
+                            case 'export':
+                              await Share.chooseDocument(
+                                context,
+                                export: action == 'export',
+                                title: contact.name,
+                                subtitle: contact.categoryLabel,
+                                url: contact.artistPages.isEmpty
+                                    ? contact.artistTagLink
+                                    : contact.artistPages.first,
+                                body: [
+                                  ...contact.artistPages,
+                                  if (contact.providerPage != null)
+                                    contact.providerPage!,
+                                  if (contact.artistTag != null)
+                                    '@${contact.artistTag}',
+                                  for (final tag in contact.characterTags)
+                                    tag.tag,
+                                ].join('\n'),
+                                imageUrls: [
+                                  if (contact.image != null)
+                                    contact.image!.path,
+                                ],
+                              );
                             case 'delete':
                               await _deleteContact(contact);
                           }
@@ -564,6 +588,8 @@ class _ContactListPageState extends State<ContactListPage> {
                                   : 'Mark NSFW',
                             ),
                           ),
+                          Share.popupMenuItem(),
+                          Share.exportPopupMenuItem(),
                           PopupMenuItem(value: 'edit', child: Text('Edit')),
                           PopupMenuItem(value: 'delete', child: Text('Delete')),
                         ],

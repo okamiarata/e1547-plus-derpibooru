@@ -377,7 +377,7 @@ class _LogPageState extends State<LogPage> {
             floatingActionButton: items.isEmpty
                 ? null
                 : FloatingActionButton(
-                    onPressed: () => Share.asFile(
+                    onPressed: () => Share.exportText(
                       context,
                       items.map((e) => jsonEncode(e.toJson())).join('\n'),
                       '${logFileDateFormat.format(DateTime.now())}$logFileExtension',

@@ -197,12 +197,7 @@ class _PixivCollectionsPageState extends State<PixivCollectionsPage> {
     }
     return GridView.builder(
       padding: const EdgeInsets.all(12),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 220,
-        childAspectRatio: 0.72,
-        crossAxisSpacing: 12,
-        mainAxisSpacing: 12,
-      ),
+      gridDelegate: customGridDelegate(context),
       itemCount: _entries.length,
       itemBuilder: (context, index) {
         final PixivCollectionEntry entry = _entries[index];
@@ -265,12 +260,7 @@ class _PixivCollectionsPageState extends State<PixivCollectionsPage> {
     final Client client = context.read<Client>();
     return GridView.builder(
       padding: const EdgeInsets.all(12),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 220,
-        childAspectRatio: 0.72,
-        crossAxisSpacing: 12,
-        mainAxisSpacing: 12,
-      ),
+      gridDelegate: customGridDelegate(context),
       itemCount: _results.length + 1,
       itemBuilder: (context, index) {
         if (index == _results.length) {
@@ -390,11 +380,10 @@ class _ExpandablePostGridState extends State<_ExpandablePostGrid> {
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           padding: const EdgeInsets.all(12),
-          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: 220,
-            childAspectRatio: 0.8,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
+          gridDelegate: customGridDelegate(
+            context,
+            aspectRatio: 0.8,
+            spacing: 12,
           ),
           itemCount: visible.length,
           itemBuilder: (context, i) {

@@ -33,7 +33,14 @@ AppBarLeadingConfiguration getLeadingConfiguration({
   Widget? effectiveLeading = leading;
   double? leadingWidth;
   if (leading == null && automaticallyImplyLeading) {
-    bool hasDrawer = Scaffold.maybeOf(context)?.hasDrawer ?? false;
+    // §371: in collapsed mode the rail already carries the
+    // hamburger at its top, so the app bar must not duplicate
+    // it. Root sections get no leading; pushed pages keep
+    // only the back/close button.
+    bool hasDrawer =
+        (!drawerCollapsedSwitch.value ||
+            (DrawerModeScope.maybeOf(context)?.isSecondaryPanel ?? false)) &&
+        (Scaffold.maybeOf(context)?.hasDrawer ?? false);
     ModalRoute? parentRoute = ModalRoute.of(context);
     bool isFirst = parentRoute?.isFirst ?? false;
     bool canPop = parentRoute?.canPop ?? false;
@@ -167,48 +174,55 @@ class DefaultAppBar extends StatelessWidget implements PreferredSizeWidget {
     // by URL while another mode is active.
     final bool showSwitcher =
         showIdentitySwitcher &&
-        context.watch<Settings>().drawerMode.value == DrawerMode.viewer;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        AppBarLeadingConfiguration leadingConfig = getLeadingConfiguration(
-          context: context,
-          automaticallyImplyLeading: automaticallyImplyLeading,
-          leading: leading,
-        );
-        final bool skeleton = isSkeleton(context);
-        List<Widget>? effectiveActions = actions;
-        if (actions != null || showSwitcher) {
-          effectiveActions = [
-            if (actions != null)
-              for (final Widget action in actions!)
-                Skeleton.keep(child: SkeletonIgnore(child: action)),
-            if (showSwitcher)
-              const Skeleton.keep(
-                child: SkeletonIgnore(child: IdentitySwitcherButton()),
-              ),
-            const SizedBox(width: 8),
-          ];
-        }
+        (DrawerModeScope.maybeOf(context)?.mode ??
+                context.watch<Settings>().drawerMode.value) ==
+            DrawerMode.viewer;
+    // §371: rebuild when collapsed mode toggles so the app
+    // bar hamburger appears/disappears with the rail.
+    return ValueListenableBuilder<bool>(
+      valueListenable: drawerCollapsedSwitch,
+      builder: (context, collapsed, _) => LayoutBuilder(
+        builder: (context, constraints) {
+          AppBarLeadingConfiguration leadingConfig = getLeadingConfiguration(
+            context: context,
+            automaticallyImplyLeading: automaticallyImplyLeading,
+            leading: leading,
+          );
+          final bool skeleton = isSkeleton(context);
+          List<Widget>? effectiveActions = actions;
+          if (actions != null || showSwitcher) {
+            effectiveActions = [
+              if (actions != null)
+                for (final Widget action in actions!)
+                  Skeleton.keep(child: SkeletonIgnore(child: action)),
+              if (showSwitcher)
+                const Skeleton.keep(
+                  child: SkeletonIgnore(child: IdentitySwitcherButton()),
+                ),
+              const SizedBox(width: 8),
+            ];
+          }
 
-        return AppBar(
-          leading: switch (leadingConfig.leading) {
-            final Widget leading => Skeleton.keep(child: leading),
-            null => null,
-          },
-          leadingWidth: leadingConfig.leadingWidth,
-          actions: effectiveActions,
-          title: IgnorePointer(
-            ignoring: ignoreTitlePointer || skeleton,
-            child: title,
-          ),
-          elevation: elevation,
-          automaticallyImplyLeading: false,
-          flexibleSpace: const ScrollToTop(),
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(4)),
-          ),
-        );
-      },
+          return AppBar(
+            leading: switch (leadingConfig.leading) {
+              final Widget leading => Skeleton.keep(child: leading),
+              null => null,
+            },
+            leadingWidth: leadingConfig.leadingWidth,
+            actions: effectiveActions,
+            title: IgnorePointer(
+              ignoring: ignoreTitlePointer || skeleton,
+              child: title,
+            ),
+            elevation: elevation,
+            automaticallyImplyLeading: false,
+            flexibleSpace: const ScrollToTop(),
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.all(Radius.circular(4)),
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -353,7 +367,9 @@ class DefaultSliverAppBar extends StatelessWidget {
     // See DefaultAppBar: the switcher belongs to the viewer.
     final bool showSwitcher =
         showIdentitySwitcher &&
-        context.watch<Settings>().drawerMode.value == DrawerMode.viewer;
+        (DrawerModeScope.maybeOf(context)?.mode ??
+                context.watch<Settings>().drawerMode.value) ==
+            DrawerMode.viewer;
     List<Widget>? effectiveActions = actions;
     if (actions != null || showSwitcher) {
       effectiveActions = [
@@ -368,51 +384,55 @@ class DefaultSliverAppBar extends StatelessWidget {
       ];
     }
 
-    return SliverPadding(
-      padding: EdgeInsets.zero,
-      sliver: SliverLayoutBuilder(
-        builder: (context, constraints) {
-          AppBarLeadingConfiguration leadingConfig = getLeadingConfiguration(
-            context: context,
-            automaticallyImplyLeading: automaticallyImplyLeading,
-            leading: leading,
-          );
-          return SliverAppBar(
-            title: IgnorePointer(child: title),
-            automaticallyImplyLeading: false,
-            elevation: elevation,
-            forceElevated: forceElevated,
-            shape: const RoundedRectangleBorder(
-              borderRadius: BorderRadius.all(Radius.circular(4)),
-            ),
-            expandedHeight: expandedHeight,
-            leading: switch (leadingConfig.leading) {
-              final Widget leading => Skeleton.keep(child: leading),
-              null => null,
-            },
-            leadingWidth: leadingConfig.leadingWidth,
-            floating: floating,
-            pinned: pinned,
-            snap: snap,
-            actions: effectiveActions,
-            bottom: switch (bottom) {
-              final PreferredSizeWidget bottom => PreferredSize(
-                preferredSize: bottom.preferredSize,
-                child: Skeleton.keep(child: bottom),
+    // §371: same collapsed-rail hamburger rule as DefaultAppBar.
+    return ValueListenableBuilder<bool>(
+      valueListenable: drawerCollapsedSwitch,
+      builder: (context, collapsed, _) => SliverPadding(
+        padding: EdgeInsets.zero,
+        sliver: SliverLayoutBuilder(
+          builder: (context, constraints) {
+            AppBarLeadingConfiguration leadingConfig = getLeadingConfiguration(
+              context: context,
+              automaticallyImplyLeading: automaticallyImplyLeading,
+              leading: leading,
+            );
+            return SliverAppBar(
+              title: IgnorePointer(child: title),
+              automaticallyImplyLeading: false,
+              elevation: elevation,
+              forceElevated: forceElevated,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(Radius.circular(4)),
               ),
-              null => null,
-            },
-            flexibleSpace: ScrollToTop(
-              controller: scrollController,
-              child: Padding(
-                padding: EdgeInsets.only(
-                  bottom: bottom?.preferredSize.height ?? 0,
+              expandedHeight: expandedHeight,
+              leading: switch (leadingConfig.leading) {
+                final Widget leading => Skeleton.keep(child: leading),
+                null => null,
+              },
+              leadingWidth: leadingConfig.leadingWidth,
+              floating: floating,
+              pinned: pinned,
+              snap: snap,
+              actions: effectiveActions,
+              bottom: switch (bottom) {
+                final PreferredSizeWidget bottom => PreferredSize(
+                  preferredSize: bottom.preferredSize,
+                  child: Skeleton.keep(child: bottom),
                 ),
-                child: flexibleSpace,
+                null => null,
+              },
+              flexibleSpace: ScrollToTop(
+                controller: scrollController,
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    bottom: bottom?.preferredSize.height ?? 0,
+                  ),
+                  child: flexibleSpace,
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }

@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
+import android.app.WallpaperManager
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import java.io.ByteArrayOutputStream
@@ -58,6 +59,10 @@ class MainActivity : FlutterFragmentActivity() {
                         ),
                     )
                 }
+                // §399 Set as background (home + lock).
+                "setWallpaper" -> {
+                    result.success(setWallpaper(call.arguments as? ByteArray))
+                }
                 else -> result.notImplemented()
             }
         }
@@ -78,6 +83,31 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    // §399: decode the image bytes and set home + lock
+    // wallpaper. False when undecodable or refused.
+    private fun setWallpaper(bytes: ByteArray?): Boolean {
+        if (bytes == null || bytes.isEmpty()) return false
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: return false
+        return try {
+            val manager = WallpaperManager.getInstance(this)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                manager.setBitmap(
+                    bitmap,
+                    null,
+                    true,
+                    WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK,
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                manager.setBitmap(bitmap)
+            }
+            true
+        } catch (e: Exception) {
+            false
         }
     }
 

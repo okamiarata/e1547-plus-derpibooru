@@ -28,6 +28,10 @@ class Settings extends NotifiedSettings {
     drawerCollapsed.addListener(syncDrawerCollapsed);
     syncDrawerCollapsed();
     setDrawerCollapsed = (collapsed) => drawerCollapsed.value = collapsed;
+    void syncSplitView() => splitViewSwitch.value = splitViewEnabled.value;
+    splitViewEnabled.addListener(syncSplitView);
+    syncSplitView();
+    setSplitViewEnabled = (enabled) => splitViewEnabled.value = enabled;
     void syncAppearance() {
       displayAppName.value = effectiveAppName(customAppName.value);
       displayAppIcon.value = AppIconChoice.fromName(appIconChoice.value);
@@ -85,6 +89,65 @@ class Settings extends NotifiedSettings {
     initialValue: DrawerMode.viewer,
     values: DrawerMode.values,
   );
+
+  /// §393: split view — two modes open at the same time in
+  /// independent panels. Only engages on desktop / large
+  /// tablets (large width); on smaller widths the setting
+  /// stays saved but the single panel shows as before.
+  late final ValueNotifier<bool> splitViewEnabled = createSetting<bool>(
+    key: 'splitViewEnabled',
+    initialValue: false,
+  );
+
+  /// §393: the secondary panel's mode. [effectiveSplitViewMode]
+  /// resolves it against the enabled set. §394: it may be
+  /// the SAME mode as the primary panel when the secondary
+  /// panel runs on another source ([splitViewIdentity]).
+  late final ValueNotifier<DrawerMode> splitViewMode = createEnumSetting(
+    key: 'splitViewMode',
+    initialValue: DrawerMode.creator,
+    values: DrawerMode.values,
+  );
+
+  /// §394: the secondary panel's source (identity id) when
+  /// it shows the same mode as the primary panel on another
+  /// source. 0 = share the primary panel's source. The
+  /// secondary panel gets its own identity/traits/client
+  /// providers for this source, so switching source in one
+  /// panel never moves the other.
+  late final ValueNotifier<int> splitViewIdentity = createSetting<int>(
+    key: 'splitViewIdentity',
+    initialValue: 0,
+  );
+
+  /// §393: primary panel share of the split width (the
+  /// draggable divider), clamped by the layout.
+  late final ValueNotifier<double> splitViewRatio = createSetting<double>(
+    key: 'splitViewRatio',
+    initialValue: 0.5,
+  );
+
+  /// §393: split orientation chosen by the user: 'vertical'
+  /// panels side by side (vertical divider) or 'horizontal'
+  /// panels stacked (horizontal divider).
+  late final ValueNotifier<String> splitViewOrientation = createSetting<String>(
+    key: 'splitViewOrientation',
+    initialValue: 'vertical',
+  );
+
+  bool get splitViewHorizontal => splitViewOrientation.value == 'horizontal';
+
+  DrawerMode get effectiveSplitViewMode {
+    final List<DrawerMode> enabled = enabledDrawerModes;
+    final DrawerMode wanted = splitViewMode.value;
+    // §394: the same mode as the primary panel is allowed
+    // (on another source); only a disabled mode falls back.
+    if (enabled.contains(wanted)) return wanted;
+    for (final DrawerMode mode in enabled) {
+      if (mode != drawerMode.value) return mode;
+    }
+    return enabled.isEmpty ? wanted : enabled.first;
+  }
 
   /// Task 13: drawer modes the user turned off in Settings, by
   /// enum name. Stored as the disabled set (not the enabled one)
@@ -417,7 +480,9 @@ class Settings extends NotifiedSettings {
     initialValue: false,
   );
 
-  /// Small vs large (with image / expanded text) notifications.
+  /// §379 Large Notification: expanded, with the notified
+  /// content's own image (task/event hover, feed image, newest
+  /// tag/pool/artist post) — never a manually chosen image.
   late final ValueNotifier<bool> notificationLarge = createSetting<bool>(
     key: 'notificationLarge',
     initialValue: false,
@@ -427,12 +492,17 @@ class Settings extends NotifiedSettings {
   late final ValueNotifier<String> notificationSoundPath =
       createSetting<String>(key: 'notificationSoundPath', initialValue: '');
 
-  /// Image shown on large notifications ('' = none).
-  late final ValueNotifier<String> notificationImagePath =
-      createSetting<String>(key: 'notificationImagePath', initialValue: '');
-
   late final ValueNotifier<bool> showDev = createSetting<bool>(
     key: 'showDev',
+    initialValue: false,
+  );
+
+  /// §378: Dev Tools in Settings are opt-in (not everyone
+  /// uses them), off by default. Turning this off only hides
+  /// the Settings section: saved specs and Dev Tools sources
+  /// keep working and are never deleted or disabled.
+  late final ValueNotifier<bool> devToolsEnabled = createSetting<bool>(
+    key: 'devToolsEnabled',
     initialValue: false,
   );
 

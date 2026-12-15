@@ -123,15 +123,20 @@ class PlaylistPlayback extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// §386 honest playback failure, shown in the bar.
+  void reportError(PlaylistItem playing) {
+    if (item?.id != playing.id || playerKey != playing.playableUrl) return;
+    error = playing.isRadio || playing.isStreaming
+        ? '${playing.isStreaming ? 'Stream' : 'Radio stream'} could not play. Check your '
+              'connection and the stream URL.'
+        : 'This item could not play.';
+    notifyListeners();
+  }
+
   void watchErrors(VideoPlayer player, PlaylistItem playing) {
     unawaited(_errorSubscription?.cancel());
     _errorSubscription = player.stream.error.listen((message) {
-      if (item?.id != playing.id || playerKey != playing.playableUrl) return;
-      error = playing.isRadio || playing.isStreaming
-          ? '${playing.isStreaming ? 'Stream' : 'Radio stream'} could not play. Check your '
-                'connection and the stream URL.'
-          : 'This item could not play.';
-      notifyListeners();
+      reportError(playing);
     });
   }
 }
@@ -244,9 +249,19 @@ bool playPlaylistQueueItem(
     queue: queue,
     queueIndex: queueIndex,
   );
-  final VideoPlayer player = context.read<VideoService>().getVideo(key);
-  PlaylistPlayback.instance.watchErrors(player, item);
-  player.play();
+  try {
+    final VideoPlayer player = context.read<VideoService>().getVideo(key);
+    PlaylistPlayback.instance.watchErrors(player, item);
+    unawaited(
+      player.play().catchError((Object _) {
+        PlaylistPlayback.instance.reportError(item);
+      }),
+    );
+  } on Object {
+    // §386: honest error in the bar, never a grey screen.
+    PlaylistPlayback.instance.reportError(item);
+    return false;
+  }
   return true;
 }
 
@@ -272,123 +287,162 @@ class PlaylistPlaybackBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: PlaylistPlayback.instance,
-      builder: (context, _) {
-        final PlaylistItem? item = PlaylistPlayback.instance.item;
-        final String? key = PlaylistPlayback.instance.playerKey;
-        if (item == null || key == null) return const SizedBox.shrink();
-        final VideoPlayer player = context.watch<VideoService>().getVideo(key);
-        return Material(
-          elevation: 8,
-          color: Theme.of(context).colorScheme.surfaceContainerHigh,
-          child: SafeArea(
-            top: false,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    const SizedBox(width: 12),
-                    Icon(
-                      item.isStreaming
-                          ? Icons.live_tv
-                          : item.isRadio
-                          ? Icons.radio
-                          : item.isVideo
-                          ? Icons.play_circle_outline
-                          : Icons.music_note,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            item.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                          if (PlaylistPlayback.instance.error != null)
-                            Text(
-                              PlaylistPlayback.instance.error!,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(
-                                    color: Theme.of(context).colorScheme.error,
-                                  ),
-                            )
-                          else if (item.artist.isNotEmpty)
-                            Text(
-                              item.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (PlaylistPlayback.instance.hasPrevious)
-                      IconButton(
-                        icon: const Icon(Icons.skip_previous),
-                        tooltip: 'Previous',
-                        onPressed: () => _playlistStep(context, -1),
-                      ),
-                    StreamBuilder<bool>(
-                      stream: player.stream.playing,
-                      initialData: player.state.playing,
-                      builder: (context, snapshot) {
-                        final bool playing = snapshot.data ?? false;
-                        return IconButton(
-                          icon: Icon(playing ? Icons.pause : Icons.play_arrow),
-                          tooltip: playing ? 'Pause' : 'Play',
-                          onPressed: () =>
-                              playing ? player.pause() : player.play(),
-                        );
-                      },
-                    ),
-                    if (PlaylistPlayback.instance.hasNext)
-                      IconButton(
-                        icon: const Icon(Icons.skip_next),
-                        tooltip: 'Next',
-                        onPressed: () => _playlistStep(context, 1),
-                      ),
-                    // §249: queue advances when a track ends.
-                    StreamBuilder<bool>(
-                      stream: player.stream.completed,
-                      builder: (context, snapshot) {
-                        if (snapshot.data == true &&
-                            PlaylistPlayback.instance.hasNext) {
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (context.mounted) {
-                              _playlistStep(context, 1);
-                            }
-                          });
-                        }
-                        return const SizedBox.shrink();
-                      },
-                    ),
-                    IconButton(
+    // §386: the menu is ALWAYS above the player. The bar
+    // rides over the Navigator, so while the drawer/menu
+    // is open or unrolled it steps aside entirely (playback
+    // continues) instead of covering the menu and its ☰.
+    return ValueListenableBuilder<bool>(
+      valueListenable: drawerExpandedSwitch,
+      builder: (context, menuOpen, _) {
+        if (menuOpen) return const SizedBox.shrink();
+        return ListenableBuilder(
+          listenable: PlaylistPlayback.instance,
+          builder: (context, _) {
+            final PlaylistItem? item = PlaylistPlayback.instance.item;
+            final String? key = PlaylistPlayback.instance.playerKey;
+            if (item == null || key == null) {
+              return const SizedBox.shrink();
+            }
+            final VideoPlayer player;
+            try {
+              player = context.watch<VideoService>().getVideo(key);
+            } on Object {
+              // §386 anti-grey: honest error bar with Stop,
+              // never a full grey screen over the menu.
+              return Material(
+                elevation: 8,
+                color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                child: SafeArea(
+                  top: false,
+                  child: ListTile(
+                    leading: const Icon(Icons.error_outline),
+                    title: Text(item.title, maxLines: 1),
+                    subtitle: const Text('This item could not play.'),
+                    trailing: IconButton(
                       icon: const Icon(Icons.close),
                       tooltip: 'Stop',
-                      onPressed: () {
-                        player.pause();
-                        PlaylistPlayback.instance.clear();
-                      },
+                      onPressed: PlaylistPlayback.instance.clear,
+                    ),
+                  ),
+                ),
+              );
+            }
+            return Material(
+              elevation: 8,
+              color: Theme.of(context).colorScheme.surfaceContainerHigh,
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        const SizedBox(width: 12),
+                        Icon(
+                          item.isStreaming
+                              ? Icons.live_tv
+                              : item.isRadio
+                              ? Icons.radio
+                              : item.isVideo
+                              ? Icons.play_circle_outline
+                              : Icons.music_note,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                item.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                              if (PlaylistPlayback.instance.error != null)
+                                Text(
+                                  PlaylistPlayback.instance.error!,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.error,
+                                      ),
+                                )
+                              else if (item.artist.isNotEmpty)
+                                Text(
+                                  item.artist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (PlaylistPlayback.instance.hasPrevious)
+                          IconButton(
+                            icon: const Icon(Icons.skip_previous),
+                            tooltip: 'Previous',
+                            onPressed: () => _playlistStep(context, -1),
+                          ),
+                        StreamBuilder<bool>(
+                          stream: player.stream.playing,
+                          initialData: player.state.playing,
+                          builder: (context, snapshot) {
+                            final bool playing = snapshot.data ?? false;
+                            return IconButton(
+                              icon: Icon(
+                                playing ? Icons.pause : Icons.play_arrow,
+                              ),
+                              tooltip: playing ? 'Pause' : 'Play',
+                              onPressed: () =>
+                                  playing ? player.pause() : player.play(),
+                            );
+                          },
+                        ),
+                        if (PlaylistPlayback.instance.hasNext)
+                          IconButton(
+                            icon: const Icon(Icons.skip_next),
+                            tooltip: 'Next',
+                            onPressed: () => _playlistStep(context, 1),
+                          ),
+                        // §249: queue advances when a track ends.
+                        StreamBuilder<bool>(
+                          stream: player.stream.completed,
+                          builder: (context, snapshot) {
+                            if (snapshot.data == true &&
+                                PlaylistPlayback.instance.hasNext) {
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (context.mounted) {
+                                  _playlistStep(context, 1);
+                                }
+                              });
+                            }
+                            return const SizedBox.shrink();
+                          },
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close),
+                          tooltip: 'Stop',
+                          onPressed: () {
+                            player.pause();
+                            PlaylistPlayback.instance.clear();
+                          },
+                        ),
+                      ],
+                    ),
+                    VideoBar(
+                      player: player,
+                      showFullscreen: false,
+                      frameBound: false,
                     ),
                   ],
                 ),
-                VideoBar(
-                  player: player,
-                  showFullscreen: false,
-                  frameBound: false,
-                ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
@@ -405,6 +459,7 @@ class PlaylistAddMenuSheet extends StatelessWidget {
     required this.onPost,
     required this.onRadio,
     required this.onStreaming,
+    this.radioOnly = false,
   });
 
   final VoidCallback onFile;
@@ -412,6 +467,10 @@ class PlaylistAddMenuSheet extends StatelessWidget {
   final VoidCallback onPost;
   final VoidCallback onRadio;
   final VoidCallback onStreaming;
+
+  /// §400: in the Radio section the + offers only File/URL
+  /// (URL = station stream or player page, resolved).
+  final bool radioOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -431,31 +490,38 @@ class PlaylistAddMenuSheet extends StatelessWidget {
           ListTile(
             leading: const Icon(Icons.link),
             title: const Text('URL'),
-            subtitle: const Text('Direct audio/video link, YouTube or Vimeo'),
+            subtitle: Text(
+              radioOnly
+                  ? 'Station stream URL or player page link'
+                  : 'Direct audio/video link, YouTube or Vimeo',
+            ),
             onTap: onUrl,
           ),
-          ListTile(
-            leading: const Icon(Icons.queue_music),
-            title: const Text('Post'),
-            subtitle: const Text('Audio/video post from a Gallery source'),
-            onTap: onPost,
-          ),
-          ListTile(
-            leading: const Icon(Icons.radio),
-            title: const Text('Radio'),
-            subtitle: const Text(
-              'Live stream URL with your own station name and logo',
+          if (!radioOnly)
+            ListTile(
+              leading: const Icon(Icons.queue_music),
+              title: const Text('Post'),
+              subtitle: const Text('Audio/video post from a Gallery source'),
+              onTap: onPost,
             ),
-            onTap: onRadio,
-          ),
-          ListTile(
-            leading: const Icon(Icons.live_tv),
-            title: const Text('Streaming'),
-            subtitle: const Text(
-              'Video stream URL with your own name and logo',
+          if (!radioOnly)
+            ListTile(
+              leading: const Icon(Icons.radio),
+              title: const Text('Radio'),
+              subtitle: const Text(
+                'Live stream URL with your own station name and logo',
+              ),
+              onTap: onRadio,
             ),
-            onTap: onStreaming,
-          ),
+          if (!radioOnly)
+            ListTile(
+              leading: const Icon(Icons.live_tv),
+              title: const Text('Streaming'),
+              subtitle: const Text(
+                'Video stream URL with your own name and logo',
+              ),
+              onTap: onStreaming,
+            ),
         ],
       ),
     );
@@ -533,6 +599,326 @@ extension PlaylistSectionLabel on PlaylistSection {
   };
 }
 
+/// §383: recent items per Multimedia section for the
+/// mode Home. Same section rules as the category pages:
+/// Music excludes radio/streaming, Video excludes
+/// streaming, marks span every folder, History orders by
+/// last playback, the rest by newest added. NSFW items
+/// hide with the switch off. Capped per section.
+Map<PlaylistSection, List<PlaylistItem>> multimediaHomeSections(
+  List<PlaylistItem> items, {
+  required bool hideNsfw,
+  int cap = 6,
+}) {
+  final List<PlaylistItem> visible = [
+    for (final PlaylistItem item in items)
+      if (!hideNsfw || !item.nsfw) item,
+  ];
+  List<PlaylistItem> recent(bool Function(PlaylistItem) test) {
+    final List<PlaylistItem> list = visible.where(test).toList()
+      ..sort((a, b) {
+        final DateTime? da = a.createdAt;
+        final DateTime? db = b.createdAt;
+        if (da == null && db == null) return (b.id ?? 0).compareTo(a.id ?? 0);
+        if (da == null) return 1;
+        if (db == null) return -1;
+        return db.compareTo(da);
+      });
+    return list.take(cap).toList();
+  }
+
+  final List<PlaylistItem> history =
+      visible.where((i) => i.lastPlayedAt != null).toList()
+        ..sort((a, b) => b.lastPlayedAt!.compareTo(a.lastPlayedAt!));
+  return {
+    PlaylistSection.audio: recent(
+      (i) => !i.isVideo && !i.isRadio && !i.isStreaming,
+    ),
+    PlaylistSection.video: recent((i) => i.isVideo && !i.isStreaming),
+    PlaylistSection.radio: recent((i) => i.isRadio),
+    PlaylistSection.streaming: recent((i) => i.isStreaming),
+    PlaylistSection.favourites: recent((i) => i.liked),
+    PlaylistSection.history: history.take(cap).toList(),
+    PlaylistSection.watchLater: recent((i) => i.watchLater),
+  };
+}
+
+/// §383 Multimedia Home: like every mode home except
+/// Gallery/Feeds, it shows the recent items of each of
+/// its sections instead of opening on Music alone, and
+/// the app bar carries the mode name plus Home. Local
+/// sections show their recent grid (empty ones hide);
+/// New Submissions, Timeline and Gallery Favourites are
+/// Gallery-fed, so their recent entry opens the section
+/// page that loads them with its session/NSFW rules.
+class MultimediaHomePage extends StatefulWidget {
+  const MultimediaHomePage({
+    super.key,
+    this.onOpenNewSubmissions,
+    this.onOpenTimeline,
+    this.onOpenGalleryFavourites,
+  });
+
+  final VoidCallback? onOpenNewSubmissions;
+  final VoidCallback? onOpenTimeline;
+  final VoidCallback? onOpenGalleryFavourites;
+
+  @override
+  State<MultimediaHomePage> createState() => _MultimediaHomePageState();
+}
+
+class _MultimediaHomePageState extends State<MultimediaHomePage> {
+  late final PlaylistRepository _repository = PlaylistRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late Future<List<PlaylistItem>> _future = _repository.allItems();
+
+  @override
+  void initState() {
+    super.initState();
+    PlaylistRepository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    PlaylistRepository.version.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) {
+      setState(() {
+        _future = _repository.allItems();
+      });
+    }
+  }
+
+  void _openSection(PlaylistSection section) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) =>
+            PlaylistPage(title: section.label, initialSection: section),
+      ),
+    );
+  }
+
+  void _play(PlaylistItem item) {
+    if (item.id != null && !playlistItemDirectlyPlayable(item)) {
+      unawaited(_repository.markPlayed(item.id!));
+    }
+    if (playlistItemDirectlyPlayable(item)) {
+      playPlaylistQueueItem(context, item);
+      if (!item.isVideo) return;
+    }
+    if (item.sourceKind == PlaylistSourceKind.file) {
+      openMediaViewer(
+        context,
+        file: File(item.filePath),
+        title: item.title,
+        caption: item.artist.isEmpty ? null : item.artist,
+      );
+      return;
+    }
+    openMediaViewer(
+      context,
+      audioUrl: item.isVideo ? null : item.playableUrl,
+      videoUrl: item.isVideo ? item.playableUrl : null,
+      posterUrl: item.thumbnailUrl.isEmpty ? null : item.thumbnailUrl,
+      title: item.title,
+      caption: [
+        if (item.artist.isNotEmpty) item.artist,
+        if (item.sourceHost.isNotEmpty) item.sourceHost,
+      ].join(' • '),
+    );
+  }
+
+  IconData _sectionIcon(PlaylistSection section) => switch (section) {
+    PlaylistSection.audio => Icons.music_note,
+    PlaylistSection.video => Icons.play_circle_outline,
+    PlaylistSection.radio => Icons.radio,
+    PlaylistSection.streaming => Icons.live_tv,
+    PlaylistSection.favourites => Icons.favorite,
+    PlaylistSection.history => Icons.history,
+    PlaylistSection.watchLater => Icons.watch_later,
+  };
+
+  Widget _header(
+    BuildContext context,
+    IconData icon,
+    String title,
+    VoidCallback? onSeeAll,
+  ) {
+    return Row(
+      children: [
+        Icon(icon, color: Theme.of(context).colorScheme.primary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+        ),
+        if (onSeeAll != null)
+          TextButton(onPressed: onSeeAll, child: const Text('See all')),
+      ],
+    );
+  }
+
+  Widget _remoteEntry(
+    BuildContext context,
+    IconData icon,
+    String title,
+    String subtitle,
+    VoidCallback? onTap,
+  ) {
+    return Card(
+      child: ListTile(
+        leading: Icon(icon, color: Theme.of(context).colorScheme.primary),
+        title: Text(title),
+        subtitle: Text(subtitle),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: onTap,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool hideNsfw = context.watch<Settings>().hideNsfwPublished.value;
+    return Scaffold(
+      appBar: const TransparentAppBar(
+        child: DefaultAppBar(title: Text('Multimedia Home')),
+      ),
+      drawer: const RouterDrawer(),
+      body: FutureBuilder<List<PlaylistItem>>(
+        future: _future,
+        builder: (context, snapshot) {
+          if (!snapshot.hasData) {
+            return const Center(child: HexagonalLoadingIndicator());
+          }
+          final Map<PlaylistSection, List<PlaylistItem>> sections =
+              multimediaHomeSections(snapshot.data!, hideNsfw: hideNsfw);
+          const List<PlaylistSection> order = [
+            PlaylistSection.audio,
+            PlaylistSection.video,
+            PlaylistSection.radio,
+            PlaylistSection.streaming,
+          ];
+          const List<PlaylistSection> marks = [
+            PlaylistSection.favourites,
+            PlaylistSection.history,
+            PlaylistSection.watchLater,
+          ];
+          Widget sectionBlock(PlaylistSection section) {
+            final List<PlaylistItem> items = sections[section]!;
+            if (items.isEmpty) return const SizedBox.shrink();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _header(
+                  context,
+                  _sectionIcon(section),
+                  section.label,
+                  () => _openSection(section),
+                ),
+                const SizedBox(height: 8),
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: customGridDelegate(
+                    context,
+                    aspectRatio: 0.78,
+                    spacing: 10,
+                  ),
+                  itemCount: items.length,
+                  itemBuilder: (context, index) {
+                    final PlaylistItem item = items[index];
+                    return _PlaylistTile(
+                      icon: item.isStreaming
+                          ? Icons.live_tv
+                          : item.isRadio
+                          ? Icons.radio
+                          : item.isVideo
+                          ? Icons.play_circle_outline
+                          : Icons.music_note,
+                      title: item.title,
+                      subtitle: [
+                        if (item.artist.isNotEmpty) item.artist,
+                        switch (item.sourceKind) {
+                          PlaylistSourceKind.gallery => item.sourceHost,
+                          PlaylistSourceKind.file => 'File',
+                          PlaylistSourceKind.link => 'Link',
+                          PlaylistSourceKind.radio => 'Radio',
+                          PlaylistSourceKind.streaming => 'Streaming',
+                        },
+                      ].where((part) => part.isNotEmpty).join(' • '),
+                      thumbnailUrl: item.thumbnailUrl,
+                      coverPath: item.coverPath,
+                      liked: item.liked,
+                      onLike: item.id == null
+                          ? null
+                          : () => _repository.setLiked(item.id!, !item.liked),
+                      onTap: () => _play(item),
+                      onMenu: () => _openSection(section),
+                    );
+                  },
+                ),
+                const SizedBox(height: 24),
+              ],
+            );
+          }
+
+          final bool anyLocal = sections.values.any((l) => l.isNotEmpty);
+          return ListView(
+            padding: const EdgeInsets.all(12),
+            children: [
+              const _CurrentlyPlayingSection(),
+              for (final PlaylistSection section in order)
+                sectionBlock(section),
+              _header(context, Icons.fiber_new, 'New Submissions', null),
+              const SizedBox(height: 8),
+              _remoteEntry(
+                context,
+                Icons.fiber_new,
+                'Recent music & video',
+                'Newest from your Gallery subscriptions',
+                widget.onOpenNewSubmissions,
+              ),
+              const SizedBox(height: 12),
+              _remoteEntry(
+                context,
+                Icons.feed,
+                'Timeline',
+                'Music & video from followed artists and tags',
+                widget.onOpenTimeline,
+              ),
+              const SizedBox(height: 12),
+              _remoteEntry(
+                context,
+                Icons.favorite_border,
+                'Gallery Favourites & Bookmarks',
+                'Liked music & video from your Gallery sources',
+                widget.onOpenGalleryFavourites,
+              ),
+              const SizedBox(height: 24),
+              for (final PlaylistSection section in marks)
+                sectionBlock(section),
+              if (!anyLocal)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'Nothing in Multimedia yet. Add music, video, '
+                    'radio or a stream from its section, and the '
+                    'recent items of every section appear here.',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
 class PlaylistPage extends StatefulWidget {
   const PlaylistPage({
     super.key,
@@ -592,6 +978,17 @@ class _PlaylistPageState extends State<PlaylistPage> {
     )
   >
   _load() async {
+    // §401: downloaded music/video appears in Multimedia.
+    try {
+      await syncDownloadedMediaToMultimedia(
+        playlist: _repository,
+        downloads: await StudioRepository(
+          database: context.read<AppStorage>().sqlite,
+        ).allDownloads(),
+      );
+    } on Object {
+      // Downloads sync must never block Multimedia.
+    }
     final result = (
       await _repository.folders(parentId: widget.folderId),
       await _repository.items(folderId: widget.folderId),
@@ -854,8 +1251,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => PlaylistAddMenuSheet(
+        radioOnly: _section == PlaylistSection.radio,
         onFile: () => Navigator.of(sheetContext).pop('file'),
-        onUrl: () => Navigator.of(sheetContext).pop('url'),
+        // §400: Radio URL adds a station (name/logo/resolver).
+        onUrl: () => Navigator.of(
+          sheetContext,
+        ).pop(_section == PlaylistSection.radio ? 'radio' : 'url'),
         onPost: () => Navigator.of(sheetContext).pop('post'),
         onRadio: () => Navigator.of(sheetContext).pop('radio'),
         onStreaming: () => Navigator.of(sheetContext).pop('streaming'),
@@ -1238,9 +1639,30 @@ class _PlaylistPageState extends State<PlaylistPage> {
       ),
     );
     if (ok != true || !mounted) return;
+    // Radio page URLs (e.g. an OnlineRadioBox player link)
+    // resolve generically to the real stream; a page with
+    // no stream found is an honest error, never a broken
+    // station saved silently.
+    String? resolvedRadio;
+    if (!streaming) {
+      resolvedRadio = await resolveRadioStreamUrl(stream.text.trim());
+      if (!mounted) return;
+      if (resolvedRadio == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            duration: Duration(seconds: 6),
+            content: Text(
+              'Could not find a playable stream on that page. '
+              'Paste the direct stream URL instead.',
+            ),
+          ),
+        );
+        return;
+      }
+    }
     final String url = streaming
         ? streamingResolvedUrl(stream.text.trim())
-        : stream.text.trim();
+        : resolvedRadio!;
     final String host = Uri.parse(url).host;
     await _repository.addItem(
       PlaylistItem(
@@ -1408,6 +1830,16 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 onTap: () => Navigator.of(context).pop('open'),
               ),
             ListTile(
+              leading: const Icon(Icons.share_outlined),
+              title: const Text('Share'),
+              onTap: () => Navigator.of(context).pop('share'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.file_download_outlined),
+              title: const Text('Export'),
+              onTap: () => Navigator.of(context).pop('export'),
+            ),
+            ListTile(
               leading: const Icon(Icons.delete_outline),
               title: const Text('Remove from Playlist'),
               onTap: () => Navigator.of(context).pop('delete'),
@@ -1426,6 +1858,16 @@ class _PlaylistPageState extends State<PlaylistPage> {
         await _repository.setWatchLater(item.id!, !item.watchLater);
       case 'edit':
         await _editItem(item);
+      case 'share':
+      case 'export':
+        await Share.content(
+          context,
+          export: action == 'export',
+          title: item.title,
+          url: item.url.isEmpty ? null : item.url,
+          body: item.artist.isEmpty ? null : item.artist,
+          filePath: item.filePath.isEmpty ? null : item.filePath,
+        );
       case 'open':
         await launch(item.url);
       case 'delete':
@@ -1735,6 +2177,17 @@ class _PlaylistPageState extends State<PlaylistPage> {
         child: DefaultAppBar(
           title: Text(widget.title),
           actions: [
+            // §400: Sources (Add/Manage) in every Multimedia
+            // section, not only Streaming.
+            IconButton(
+              icon: const Icon(Icons.source_outlined),
+              tooltip: 'Sources',
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const MultimediaSourcesPage(),
+                ),
+              ),
+            ),
             IconButton(
               icon: const Icon(Icons.create_new_folder_outlined),
               tooltip: 'New playlist folder',
@@ -2198,13 +2651,40 @@ class _CurrentlyPlayingSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §386 anti-grey guard below; in-page section, so no
+    // menu hiding here (only the floating bar steps aside).
     return ListenableBuilder(
       listenable: PlaylistPlayback.instance,
       builder: (context, _) {
         final PlaylistItem? item = PlaylistPlayback.instance.item;
         final String? key = PlaylistPlayback.instance.playerKey;
-        if (item == null || key == null) return const SizedBox.shrink();
-        final VideoPlayer player = context.watch<VideoService>().getVideo(key);
+        if (item == null || key == null) {
+          return const SizedBox.shrink();
+        }
+        final VideoPlayer player;
+        try {
+          player = context.watch<VideoService>().getVideo(key);
+        } on Object {
+          // §386 anti-grey: honest error bar with Stop,
+          // never a full grey screen over the menu.
+          return Material(
+            elevation: 8,
+            color: Theme.of(context).colorScheme.surfaceContainerHigh,
+            child: SafeArea(
+              top: false,
+              child: ListTile(
+                leading: const Icon(Icons.error_outline),
+                title: Text(item.title, maxLines: 1),
+                subtitle: const Text('This item could not play.'),
+                trailing: IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: 'Stop',
+                  onPressed: PlaylistPlayback.instance.clear,
+                ),
+              ),
+            ),
+          );
+        }
         return Card(
           margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
           child: Padding(

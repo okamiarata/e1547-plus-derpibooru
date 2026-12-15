@@ -142,6 +142,19 @@ class _HistoryTileDropdown extends StatelessWidget {
           ),
         ),
         PopupMenuTile(
+          title: 'Export',
+          icon: Icons.file_download_outlined,
+          value: () => Share.content(
+            context,
+            export: true,
+            title: entry.title ?? 'History',
+            url: canonicalHostedPostUrl(
+              host: client.identity.host,
+              path: entry.link,
+            ),
+          ),
+        ),
+        PopupMenuTile(
           title: 'Delete',
           icon: Icons.delete,
           value: () => client.histories.useRemove().mutate([entry.id]),

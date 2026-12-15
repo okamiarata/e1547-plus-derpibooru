@@ -1,4 +1,9 @@
-import 'package:collection/collection.dart';
+import 'dart:async';
+
+import 'package:e1547/app/data/drawer_mode.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/settings/settings.dart';
+import 'package:e1547/shared/data/desktop.dart';
 import 'package:e1547/shared/data/nsfw_switch.dart';
 import 'package:e1547/shared/widget/skeletons.dart';
 import 'package:flutter/material.dart';
@@ -104,9 +109,20 @@ class RouterDrawerController extends ChangeNotifier {
   }
 
   void setDrawerSelection<T extends Widget>() {
-    NamedRouterDrawerDestination? target = destinations
+    // §397: several destinations can build the same page type
+    // (PlaylistPage is Music/Video/Radio/Streaming/Favourites/
+    // History/Watch Later; NewSubmissionsPage backs many
+    // sections). A type lookup then picks the first — the menu
+    // marked New Submissions while Radio was open (Okami,
+    // 2026-12-14). Only trust the type when it is unambiguous;
+    // exact routes (DrawerSelectionObserver) decide otherwise.
+    final List<NamedRouterDrawerDestination<T>> matches = destinations
         .whereType<NamedRouterDrawerDestination<T>>()
-        .firstWhereOrNull((e) => e.unique);
+        .where((e) => e.unique)
+        .toList();
+    NamedRouterDrawerDestination? target = matches.length == 1
+        ? matches.single
+        : null;
     if (target != null && _drawerSelection != target.path) {
       _drawerSelection = target.path;
       WidgetsBinding.instance.addPostFrameCallback((_) => notifyListeners());
@@ -129,6 +145,48 @@ class RouterDrawerController extends ChangeNotifier {
   }
 }
 
+/// §397: keeps the menu highlight on the exact current route.
+/// Selection used to depend on each page announcing itself
+/// (RouterDrawerEntry), and pages that never did — PlaylistPage
+/// behind Music/Video/Radio/Streaming/Favourites/History/Watch
+/// Later — left the previous section marked (New Submissions
+/// while Radio was open, Okami 2026-12-14). The observer reads
+/// the top route name on every push/pop/replace/remove: an exact
+/// destination path selects itself, Home selects Home, and an
+/// unnamed pushed page (detail, editor) keeps its section.
+class DrawerSelectionObserver extends NavigatorObserver {
+  DrawerSelectionObserver();
+
+  void _sync(Route<dynamic>? route) {
+    final BuildContext? context = navigator?.context;
+    if (context == null || route == null) return;
+    final RouterDrawerController? controller = context
+        .read<RouterDrawerController?>();
+    if (controller == null) return;
+    final String? name = route.settings.name;
+    if (name == null) return;
+    if (controller.destinations.any((d) => d.path == name)) {
+      controller.setDrawerSelectionPath(name);
+    }
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _sync(route);
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _sync(previousRoute);
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) =>
+      _sync(newRoute);
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _sync(previousRoute);
+}
+
 class NavigationProvider
     extends ChangeNotifierProvider<RouterDrawerController> {
   NavigationProvider({
@@ -145,134 +203,439 @@ class NavigationProvider
        );
 }
 
-class RouterDrawer extends StatelessWidget {
-  const RouterDrawer({super.key});
-
-  List<NamedRouterDrawerDestination> getDrawerDestinations(
-    List<RouterDrawerDestination> destinations,
-  ) {
-    return destinations
-        .whereType<NamedRouterDrawerDestination>()
-        .toList()
-        .cast<NamedRouterDrawerDestination>();
+/// §373: expanded-form children of the ONE menu, shared by
+/// the normal overlay drawer (expanded preference) and the
+/// inline unrolled form of the collapsed rail. Same header
+/// (account, NSFW, mode switcher — mode only changes here),
+/// same destinations/order/blocks. [close] returns the
+/// collapsed menu to its rail, or closes the overlay drawer.
+List<Widget> _expandedMenuChildren(
+  BuildContext context,
+  RouterDrawerController controller, {
+  required NavigatorState? Function() navigator,
+  required VoidCallback close,
+}) {
+  final List<Widget> children = [
+    Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: IconButton(
+        icon: const Icon(Icons.menu_open),
+        tooltip: 'Close menu',
+        onPressed: close,
+      ),
+    ),
+  ];
+  if (controller.drawerHeader != null) {
+    children.add(controller.drawerHeader!(context));
   }
-
-  @override
-  Widget build(BuildContext context) {
-    final RouterDrawerController controller = context
-        .watch<RouterDrawerController>();
-
-    List<Widget> children = [];
-    if (controller.drawerHeader != null) {
-      children.add(controller.drawerHeader!(context));
+  // §394: the split-view button sits BESIDE the collapse
+  // menu button (same row), only where split can engage
+  // (desktop / large tablet width). It opens the picker:
+  // another mode, or the same mode on another source.
+  children.add(
+    ValueListenableBuilder<bool>(
+      valueListenable: drawerCollapsedSwitch,
+      builder: (context, collapsed, _) => _collapseSplitRow(
+        context,
+        collapsed: collapsed,
+        close: close,
+        onCollapseTap: () {
+          // Leaving collapsed mode: the one menu goes back to
+          // being the normal drawer, no rail beside content.
+          drawerExpandedSwitch.value = false;
+          setDrawerCollapsed?.call(!collapsed);
+          close();
+        },
+      ),
+    ),
+  );
+  final List<NamedRouterDrawerDestination> destinations = controller
+      .destinations
+      .whereType<NamedRouterDrawerDestination>()
+      .toList();
+  String? currentGroup = destinations.isEmpty
+      ? null
+      : destinations.first.groupFor(context);
+  for (final destination in destinations) {
+    if (!(destination.visible?.call(context) ?? true)) continue;
+    final String? group = destination.groupFor(context);
+    if (group != currentGroup) {
+      currentGroup = group;
+      children.add(const Divider());
     }
-    // §359/§360: switching collapsed mode only happens from
-    // this expanded form (or Settings), never from the rail:
-    // the rail hamburger just opens this menu as overlay.
     children.add(
-      ValueListenableBuilder<bool>(
-        valueListenable: drawerCollapsedSwitch,
-        builder: (context, collapsed, _) => ListTile(
-          leading: Icon(collapsed ? Icons.chevron_right : Icons.chevron_left),
+      ListTile(
+        enabled: destination.enabled?.call(context) ?? true,
+        selected: destination.path == controller.drawerSelection,
+        title: Text(destination.name),
+        leading: destination.icon,
+        onTap: () {
+          close();
+          final NavigatorState nav = navigator() ?? Navigator.of(context);
+          if (destination.unique) {
+            resetNavigatorTo(nav, destination.path);
+          } else {
+            nav.pushNamed(destination.path);
+          }
+        },
+      ),
+    );
+  }
+  return children;
+}
+
+/// §394: Collapse/Expand menu tile with the split-view
+/// button beside it (same row), only at desktop / large
+/// tablet width where split view can engage. The split
+/// button opens [showSplitViewPicker]: another mode, or
+/// the same mode on another source.
+Widget _collapseSplitRow(
+  BuildContext context, {
+  required bool collapsed,
+  required VoidCallback onCollapseTap,
+  required VoidCallback close,
+  double? iconSize,
+}) {
+  final bool wide = MediaQuery.sizeOf(context).width >= 1024;
+  return Row(
+    children: [
+      Expanded(
+        child: ListTile(
+          leading: Icon(
+            collapsed ? Icons.chevron_right : Icons.chevron_left,
+            size: iconSize,
+          ),
           title: Text(collapsed ? 'Expand menu' : 'Collapse menu'),
           subtitle: Text(
             collapsed ? 'Full menu with text' : 'Icon rail without text',
           ),
-          onTap: () {
-            setDrawerCollapsed?.call(!collapsed);
-            Scaffold.maybeOf(context)?.closeDrawer();
-          },
+          onTap: onCollapseTap,
         ),
       ),
-    );
-
-    List<NamedRouterDrawerDestination> destinations = getDrawerDestinations(
-      controller.destinations,
-    );
-
-    String? currentGroup = destinations.first.groupFor(context);
-
-    for (final destination in destinations) {
-      if (!(destination.visible?.call(context) ?? true)) {
-        continue;
-      }
-      final String? group = destination.groupFor(context);
-      if (group != currentGroup) {
-        currentGroup = group;
-        children.add(const Divider());
-      }
-      children.add(
-        ListTile(
-          enabled: destination.enabled?.call(context) ?? true,
-          selected: destination.path == controller.drawerSelection,
-          title: Text(destination.name),
-          leading: destination.icon,
-          onTap: destination.unique
-              ? () => resetNavigatorTo(Navigator.of(context), destination.path)
-              : () {
-                  Scaffold.maybeOf(context)?.closeDrawer();
-                  Navigator.of(context).pushNamed(destination.path);
-                },
+      if (wide)
+        ValueListenableBuilder<bool>(
+          valueListenable: splitViewSwitch,
+          builder: (context, split, _) => IconButton(
+            key: const ValueKey('split-view-button'),
+            tooltip: split ? 'Split view (change or close)' : 'Split view',
+            icon: Icon(
+              split ? Icons.view_column : Icons.view_column_outlined,
+              size: iconSize,
+              color: split ? Theme.of(context).colorScheme.primary : null,
+            ),
+            onPressed: () => showSplitViewPicker(context, close: close),
+          ),
         ),
-      );
-    }
+    ],
+  );
+}
 
-    // The drawer is local chrome (user header, sections):
-    // a page skeleton (profile loading, §132 BOOTH) must
-    // never skeletonize it — it paints immediately even
-    // while the page read is still running or fails.
+/// §394: split-view picker beside Collapse menu. Choose
+/// another mode for the second panel, or the SAME mode on
+/// another source: picking the current mode lists the
+/// saved sources/accounts and the second panel opens that
+/// mode on the chosen source, independent of the primary
+/// panel's source.
+Future<void> showSplitViewPicker(
+  BuildContext context, {
+  required VoidCallback close,
+  bool initialShowSources = false,
+}) async {
+  final Settings settings = context.read<Settings>();
+  final IdentityClient identities = context.read<IdentityClient>();
+  final DrawerMode primaryMode = settings.drawerMode.value;
+  bool showSources = initialShowSources;
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheetContext) => StatefulBuilder(
+      builder: (sheetContext, setSheetState) {
+        void chooseMode(DrawerMode mode) {
+          settings.splitViewMode.value = mode;
+          settings.splitViewIdentity.value = 0;
+          settings.splitViewEnabled.value = true;
+          Navigator.of(sheetContext).pop();
+          close();
+        }
+
+        void chooseSource(Identity identity) {
+          settings.splitViewMode.value = primaryMode;
+          settings.splitViewIdentity.value = identity.id;
+          settings.splitViewEnabled.value = true;
+          Navigator.of(sheetContext).pop();
+          close();
+        }
+
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.8,
+            ),
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                const ListTile(
+                  leading: Icon(Icons.view_column_outlined),
+                  title: Text('Split view'),
+                  subtitle: Text(
+                    'Second panel: another mode, or the same '
+                    'mode on another source',
+                  ),
+                ),
+                if (settings.splitViewEnabled.value)
+                  ListTile(
+                    leading: const Icon(Icons.close),
+                    title: const Text('Close split view'),
+                    onTap: () {
+                      settings.splitViewEnabled.value = false;
+                      Navigator.of(sheetContext).pop();
+                      close();
+                    },
+                  ),
+                const Divider(),
+                for (final DrawerMode mode in settings.enabledDrawerModes)
+                  ListTile(
+                    leading: Icon(mode.icon),
+                    title: Text(mode.label),
+                    subtitle: Text(
+                      mode == primaryMode
+                          ? 'Same mode, another source'
+                          : 'Open in second panel',
+                    ),
+                    trailing:
+                        settings.splitViewEnabled.value &&
+                            settings.effectiveSplitViewMode == mode &&
+                            (mode != primaryMode ||
+                                settings.splitViewIdentity.value != 0)
+                        ? const Icon(Icons.check)
+                        : null,
+                    onTap: () {
+                      if (mode == primaryMode) {
+                        setSheetState(() => showSources = true);
+                      } else {
+                        chooseMode(mode);
+                      }
+                    },
+                  ),
+                if (showSources) ...[
+                  const Divider(),
+                  const ListTile(
+                    leading: Icon(Icons.swap_horiz),
+                    title: Text('Source for second panel'),
+                  ),
+                  FutureBuilder<List<Identity>>(
+                    future: identities.all(),
+                    builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        return ListTile(
+                          title: const Text('Failed to load sources'),
+                          subtitle: Text('${snapshot.error}'),
+                        );
+                      }
+                      final List<Identity>? sources = snapshot.data;
+                      if (sources == null) {
+                        return const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Center(child: CircularProgressIndicator()),
+                        );
+                      }
+                      if (sources.length < 2) {
+                        return const ListTile(
+                          title: Text('No other source yet'),
+                          subtitle: Text(
+                            'Add another account / source first, '
+                            'then open it in the second panel',
+                          ),
+                        );
+                      }
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final Identity identity in sources)
+                            IdentityTile(
+                              identity: identity,
+                              trailing: identity.id == settings.identity.value
+                                  ? const Text('Current source')
+                                  : settings.splitViewIdentity.value ==
+                                        identity.id
+                                  ? const Icon(Icons.check)
+                                  : null,
+                              onTap: identity.id == settings.identity.value
+                                  ? null
+                                  : () => chooseSource(identity),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
+
+class RouterDrawer extends StatelessWidget {
+  const RouterDrawer({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    // §373: in collapsed mode this overlay drawer must never
+    // render beside the rail (Okami's two-menus capture). If
+    // a plain Scaffold still opens it (edge swipe), unroll
+    // the one inline menu instead and close the overlay.
+    // §393: the secondary split panel owns its overlay
+    // drawer even while the primary menu is collapsed.
+    final bool secondaryPanel =
+        DrawerModeScope.maybeOf(context)?.isSecondaryPanel ?? false;
+    if (drawerCollapsedSwitch.value && !secondaryPanel) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        drawerExpandedSwitch.value = true;
+        Scaffold.maybeOf(context)?.closeDrawer();
+      });
+      return const SizedBox.shrink();
+    }
+    final RouterDrawerController controller = context
+        .watch<RouterDrawerController>();
+    // The drawer is local chrome: a page skeleton must never
+    // skeletonize it.
     return Skeleton.keep(
       child: Drawer(
         child: PrimaryScrollController(
           controller: ScrollController(),
-          child: ListView(children: children),
+          child: ListView(
+            children: _expandedMenuChildren(
+              context,
+              controller,
+              navigator: () => Navigator.of(context),
+              close: () => Scaffold.maybeOf(context)?.closeDrawer(),
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-/// §359/§360: the collapsed menu — an icon-only rail beside
-/// the content, never over it: the app layout reserves this
-/// width and hands the content only the remaining width
-/// (MediaQuery included), so grids, FAB and pages adapt.
-/// Same destinations, order, blocks and modes as the full
-/// drawer (same visibility callbacks), no text. Tap
-/// navigates exactly like the drawer; tooltip/long-press
-/// shows the name. The hamburger at the top opens the full
-/// expanded menu as overlay without leaving collapsed mode:
-/// switching modes only happens from the expanded form
-/// (Collapse menu tile) or Settings, never from the rail.
-/// On phones the rail is thin (48) with smaller
-/// icons (20) while keeping 48dp tap targets; wider
-/// screens keep the normal 64 rail with 24 icons.
+/// §359/§360/§371/§373/§374: collapsed form of the one menu
+/// — an icon-only rail beside the content, never over it.
+/// Same destinations/order/blocks/modes as the expanded
+/// form, no text; tooltip/long-press shows the name; tap
+/// navigates. The hamburger unrolls THIS menu inline to
+/// the original menu width (see [RouterDrawerMenuLayout]);
+/// it never opens a second overlay drawer. Phones: thin 48
+/// rail, 20 icons, 48dp tap targets. Tablet/desktop keep a
+/// roomier rail and icons that barely shrink (72/24 and
+/// 80/26), growing to 26/28 in the expanded form.
 class RouterDrawerRail extends StatelessWidget {
   const RouterDrawerRail({super.key, required this.navigatorKey});
 
   final GlobalKey<NavigatorState> navigatorKey;
 
-  static const double width = 64;
+  static const double width = 80;
+  static const double tabletWidth = 72;
   static const double compactWidth = 48;
   static const double compactBreakpoint = 600;
+  static const double desktopBreakpoint = 1024;
+
+  /// §374: the original (overlay drawer) menu width.
+  static const double fullWidth = 304;
 
   static bool isCompact(double screenWidth) => screenWidth < compactBreakpoint;
 
-  static double widthForWidth(double screenWidth) =>
-      isCompact(screenWidth) ? compactWidth : width;
+  /// §398: form factor follows the SHORT side, not the
+  /// width. A phone in landscape is ~800 wide but ~360 tall:
+  /// width alone gave it the tablet rail (72, icons 24, rows
+  /// 56) and the collapsed menu ate the Music screen (Okami
+  /// capture, 2026-12-14). Shortest side < 600 stays phone.
+  static bool isCompactSize(Size size) => size.shortestSide < compactBreakpoint;
 
-  static double iconSizeForWidth(double screenWidth) =>
-      isCompact(screenWidth) ? 20 : 24;
+  static double widthForSize(Size size) => isCompactSize(size)
+      ? compactWidth
+      : size.width < desktopBreakpoint
+      ? tabletWidth
+      : width;
+
+  static double iconSizeForSize(Size size) => isCompactSize(size)
+      ? 20
+      : size.width < desktopBreakpoint
+      ? 24
+      : 26;
+
+  static double expandedIconSizeForSize(Size size) => isCompactSize(size)
+      ? 24
+      : size.width < desktopBreakpoint
+      ? 26
+      : 28;
+
+  /// §398: menu row height shrinks on short screens
+  /// (landscape phones) so more destinations fit beside
+  /// the hamburger instead of scrolling after five icons.
+  static double rowHeightForSize(Size size) => size.height < 500 ? 44 : 56;
+
+  static double widthForWidth(double screenWidth) => isCompact(screenWidth)
+      ? compactWidth
+      : screenWidth < desktopBreakpoint
+      ? tabletWidth
+      : width;
+
+  static double iconSizeForWidth(double screenWidth) => isCompact(screenWidth)
+      ? 20
+      : screenWidth < desktopBreakpoint
+      ? 24
+      : 26;
+
+  /// §374: expanded-form icon size per form factor, so the
+  /// glyphs grow with the menu instead of jumping.
+  static double expandedIconSizeForWidth(double screenWidth) =>
+      isCompact(screenWidth)
+      ? 24
+      : screenWidth < desktopBreakpoint
+      ? 26
+      : 28;
+
+  /// §373/§374: unrolled width = original menu width (or
+  /// the theme's drawer width), capped only on very small
+  /// screens so content stays visible beside it.
+  static double fullWidthForWidth(
+    double screenWidth, {
+    double originalWidth = fullWidth,
+  }) {
+    final double cap = screenWidth * 0.85;
+    return cap < originalWidth
+        ? (cap < widthForWidth(screenWidth) ? widthForWidth(screenWidth) : cap)
+        : originalWidth;
+  }
+
+  /// §398: unrolled width by size — a landscape phone caps
+  /// the menu at half the screen so content stays usable
+  /// beside it; portrait/tablet/desktop keep §374.
+  static double fullWidthForSize(
+    Size size, {
+    double originalWidth = fullWidth,
+  }) {
+    final double base = fullWidthForWidth(
+      size.width,
+      originalWidth: originalWidth,
+    );
+    if (!isCompactSize(size) || size.width <= size.height) return base;
+    final double cap = size.width * 0.5;
+    return base > cap ? cap : base;
+  }
 
   @override
   Widget build(BuildContext context) {
     final RouterDrawerController controller = context
         .watch<RouterDrawerController>();
-    final ColorScheme colors = Theme.of(context).colorScheme;
-    final double screenWidth = MediaQuery.sizeOf(context).width;
-    final double railWidth = widthForWidth(screenWidth);
-    final double iconSize = iconSizeForWidth(screenWidth);
-    // 48dp minimum tap target even on the thin phone rail:
-    // the button fills the rail width and stays 48 tall.
+    final ThemeData theme = Theme.of(context);
+    // §371: every rail glyph keeps the theme accent.
+    final Color accent = theme.colorScheme.primary;
+    final Size screenSize = MediaQuery.sizeOf(context);
+    final double railWidth = widthForSize(screenSize);
+    final double iconSize = iconSizeForSize(screenSize);
     const BoxConstraints tapTarget = BoxConstraints(
       minWidth: compactWidth,
       minHeight: 48,
@@ -283,12 +646,14 @@ class RouterDrawerRail extends StatelessWidget {
         child: IconButton(
           icon: const Icon(Icons.menu),
           iconSize: iconSize,
+          color: accent,
           constraints: tapTarget,
           padding: EdgeInsets.zero,
-          onPressed: _openExpandedMenu,
+          // §373: unroll the same menu inline.
+          onPressed: () => drawerExpandedSwitch.value = true,
         ),
       ),
-      const Divider(),
+      Divider(color: theme.dividerColor),
     ];
     String? currentGroup;
     bool first = true;
@@ -297,7 +662,7 @@ class RouterDrawerRail extends StatelessWidget {
       if (!(destination.visible?.call(context) ?? true)) continue;
       final String? group = destination.groupFor(context);
       if (!first && group != currentGroup) {
-        children.add(const Divider());
+        children.add(Divider(color: theme.dividerColor));
       }
       first = false;
       currentGroup = group;
@@ -308,18 +673,29 @@ class RouterDrawerRail extends StatelessWidget {
           message: destination.name,
           child: IconButton(
             icon: IconTheme(
-              data: IconThemeData(size: iconSize),
-              child: destination.icon ?? const Icon(Icons.circle_outlined),
+              data: IconTheme.of(
+                context,
+              ).copyWith(size: iconSize, color: accent),
+              child: SizedBox(
+                width: iconSize,
+                height: iconSize,
+                child: FittedBox(
+                  child: destination.icon ?? const Icon(Icons.circle_outlined),
+                ),
+              ),
             ),
             iconSize: iconSize,
             constraints: tapTarget,
             padding: EdgeInsets.zero,
-            color: selected ? colors.primary : null,
-            style: selected
-                ? IconButton.styleFrom(
-                    backgroundColor: colors.primary.withValues(alpha: 0.16),
-                  )
-                : null,
+            color: accent,
+            disabledColor: accent.withValues(alpha: 0.38),
+            style: IconButton.styleFrom(
+              foregroundColor: accent,
+              disabledForegroundColor: accent.withValues(alpha: 0.38),
+              backgroundColor: selected
+                  ? accent.withValues(alpha: 0.18)
+                  : Colors.transparent,
+            ),
             onPressed: !enabled
                 ? null
                 : () {
@@ -337,7 +713,8 @@ class RouterDrawerRail extends StatelessWidget {
     }
     return Skeleton.keep(
       child: Material(
-        color: Theme.of(context).colorScheme.surface,
+        // §371: rail shares the page/drawer background.
+        color: theme.scaffoldBackgroundColor,
         child: SizedBox(
           width: railWidth,
           child: SafeArea(
@@ -353,26 +730,564 @@ class RouterDrawerRail extends StatelessWidget {
       ),
     );
   }
+}
 
-  /// Opens the full expanded menu (the current page drawer)
-  /// as overlay, staying in collapsed mode. The rail lives
-  /// beside the Navigator, so the visible page Scaffold is
-  /// found by walking its element tree; the last Scaffold
-  /// with a drawer is the topmost route.
-  void _openExpandedMenu() {
-    final BuildContext? navigatorContext = navigatorKey.currentContext;
-    if (navigatorContext == null) return;
-    ScaffoldState? target;
-    void visit(Element element) {
-      if (element is StatefulElement && element.state is ScaffoldState) {
-        final ScaffoldState state = element.state as ScaffoldState;
-        if (state.hasDrawer) target = state;
+/// §373/§374: the ONE menu beside the content. Collapsed
+/// preference: compact rail width; hamburger animates the
+/// same menu growing to the original menu width — width,
+/// icon size and text reveal together — while the content
+/// (MediaQuery included) adapts to the remaining width;
+/// close, choosing a destination, or switching mode
+/// shrinks it back to the compact rail (mode switch itself
+/// only lives in the expanded form). Expanded preference:
+/// no inline menu, normal drawer.
+///
+/// §392: on desktop, hovering the collapsed menu unrolls
+/// it and moving the cursor away rolls it back, with
+/// anti-flicker delays both ways. A hamburger click still
+/// pins it open until closed by click/destination, so
+/// hover never fights the click. Mobile/tablet touch is
+/// untouched (no hover region at all).
+class RouterDrawerMenuLayout extends StatefulWidget {
+  const RouterDrawerMenuLayout({
+    super.key,
+    required this.navigatorKey,
+    required this.child,
+  });
+
+  /// §392: dwell before hover unrolls the menu, so merely
+  /// crossing the rail does not flash it open.
+  static const Duration hoverExpandDelay = Duration(milliseconds: 180);
+
+  /// §392: grace after the cursor leaves before a
+  /// hover-opened menu rolls back, so brief slips off the
+  /// edge do not flicker it shut.
+  static const Duration hoverCollapseDelay = Duration(milliseconds: 350);
+
+  final GlobalKey<NavigatorState> navigatorKey;
+  final Widget child;
+
+  @override
+  State<RouterDrawerMenuLayout> createState() => _RouterDrawerMenuLayoutState();
+}
+
+class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _animation = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 300),
+    value: drawerExpandedSwitch.value ? 1 : 0,
+  );
+  late final Animation<double> _curve = CurvedAnimation(
+    parent: _animation,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+
+  // The layout sits above the Navigator in MaterialApp's
+  // builder, so rail tooltips have no Overlay ancestor yet.
+  // The menu gets its own Overlay; its single entry paints
+  // the one menu at its current animated size.
+  Widget _menuForm = const SizedBox.shrink();
+  late final OverlayEntry _menuEntry = OverlayEntry(
+    builder: (context) => _menuForm,
+  );
+
+  // §392 desktop hover state. [_hoverOpened] marks an
+  // expansion hover caused (it rolls back when the cursor
+  // leaves); a hamburger click expansion is pinned and
+  // hover exit never closes it.
+  Timer? _hoverTimer;
+  bool _hoveringMenu = false;
+  bool _hoverOpened = false;
+  bool _settingFromHover = false;
+
+  @override
+  void initState() {
+    super.initState();
+    drawerExpandedSwitch.addListener(_sync);
+    drawerCollapsedSwitch.addListener(_sync);
+  }
+
+  void _setExpandedFromHover(bool expanded) {
+    _settingFromHover = true;
+    drawerExpandedSwitch.value = expanded;
+    _settingFromHover = false;
+  }
+
+  void _onHoverEnter() {
+    _hoveringMenu = true;
+    _hoverTimer?.cancel();
+    if (!drawerCollapsedSwitch.value || drawerExpandedSwitch.value) return;
+    _hoverTimer = Timer(RouterDrawerMenuLayout.hoverExpandDelay, () {
+      if (!mounted || !_hoveringMenu) return;
+      if (!drawerCollapsedSwitch.value || drawerExpandedSwitch.value) return;
+      _hoverOpened = true;
+      _setExpandedFromHover(true);
+    });
+  }
+
+  void _onHoverExit() {
+    _hoveringMenu = false;
+    _hoverTimer?.cancel();
+    if (!_hoverOpened) return;
+    _hoverTimer = Timer(RouterDrawerMenuLayout.hoverCollapseDelay, () {
+      if (!mounted || _hoveringMenu || !_hoverOpened) return;
+      _hoverOpened = false;
+      _setExpandedFromHover(false);
+    });
+  }
+
+  void _sync() {
+    if (!_settingFromHover) {
+      // Click/destination/mode changes own the expansion:
+      // cancel any pending hover action and unpin hover.
+      _hoverTimer?.cancel();
+      _hoverOpened = false;
+    }
+    if (!drawerCollapsedSwitch.value) {
+      _hoveringMenu = false;
+      if (drawerExpandedSwitch.value) drawerExpandedSwitch.value = false;
+      _animation.value = 0;
+    } else if (drawerExpandedSwitch.value) {
+      _animation.forward();
+    } else {
+      _animation.reverse();
+    }
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _hoverTimer?.cancel();
+    drawerExpandedSwitch.removeListener(_sync);
+    drawerCollapsedSwitch.removeListener(_sync);
+    _animation.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final MediaQueryData media = MediaQuery.of(context);
+    final bool collapsed = drawerCollapsedSwitch.value;
+    final double railWidth = RouterDrawerRail.widthForSize(media.size);
+    // §374: grow to the ORIGINAL menu size (theme drawer
+    // width, 304 by default), shrink back to the rail.
+    final double fullWidth = RouterDrawerRail.fullWidthForSize(
+      media.size,
+      originalWidth:
+          DrawerTheme.of(context).width ?? RouterDrawerRail.fullWidth,
+    );
+    return AnimatedBuilder(
+      animation: _curve,
+      builder: (context, _) {
+        final double t = _curve.value;
+        final double menuWidth = collapsed
+            ? railWidth + (fullWidth - railWidth) * t
+            : 0;
+        _menuForm = _OneMenu(
+          navigatorKey: widget.navigatorKey,
+          width: menuWidth,
+          fullWidth: fullWidth,
+          railWidth: railWidth,
+          screenSize: media.size,
+          expansion: t,
+        );
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _menuEntry.markNeedsBuild();
+        });
+        // §392: hover only exists on desktop; on
+        // mobile/tablet the menu keeps click-only behavior.
+        final Widget menu = SizedBox(
+          width: menuWidth,
+          child: ClipRect(child: Overlay(initialEntries: [_menuEntry])),
+        );
+        return Row(
+          children: [
+            if (collapsed && Theme.of(context).isDesktop)
+              MouseRegion(
+                onEnter: (_) => _onHoverEnter(),
+                onExit: (_) => _onHoverExit(),
+                child: menu,
+              )
+            else if (collapsed)
+              menu,
+            Expanded(
+              // §394: on desktop, dropping a mode icon
+              // dragged out of the menu onto the content
+              // activates split view with that mode.
+              child: _SplitDropTarget(
+                child: collapsed
+                    // §391: collapsed mode keeps the normal
+                    // content layout, scaled down beside the
+                    // rail; normal mode is untouched.
+                    ? CollapsedContentScale(
+                        screenSize: media.size,
+                        railWidth: railWidth,
+                        menuWidth: menuWidth,
+                        expansion: t,
+                        child: widget.child,
+                      )
+                    : widget.child,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// §394: drop target over the content for a mode icon
+/// dragged out of the menu (desktop, large width only).
+/// Dropping activates split view with that mode; dropping
+/// the primary mode opens the source picker (same mode,
+/// another source). Outside desktop/large width it is a
+/// plain pass-through.
+class _SplitDropTarget extends StatelessWidget {
+  const _SplitDropTarget({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!Theme.of(context).isDesktop ||
+        MediaQuery.sizeOf(context).width < 1024) {
+      return child;
+    }
+    final Color accent = Theme.of(context).colorScheme.primary;
+    return DragTarget<DrawerMode>(
+      onAcceptWithDetails: (details) {
+        final Settings settings = context.read<Settings>();
+        if (details.data == settings.drawerMode.value) {
+          showSplitViewPicker(
+            context,
+            close: () => drawerExpandedSwitch.value = false,
+            initialShowSources: true,
+          );
+        } else {
+          settings.splitViewMode.value = details.data;
+          settings.splitViewIdentity.value = 0;
+          settings.splitViewEnabled.value = true;
+          drawerExpandedSwitch.value = false;
+        }
+      },
+      builder: (context, candidate, rejected) => Stack(
+        children: [
+          child,
+          if (candidate.isNotEmpty)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  decoration: BoxDecoration(
+                    border: Border.all(color: accent, width: 3),
+                    color: accent.withValues(alpha: 0.08),
+                  ),
+                  child: Center(
+                    child: Chip(
+                      avatar: const Icon(Icons.view_column_outlined),
+                      label: Text(
+                        'Drop to open ${candidate.first!.label} '
+                        'in split view',
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+double _lerp(double a, double b, double t) => a + (b - a) * t;
+
+/// §391: in collapsed-menu mode the content keeps the
+/// NORMAL layout (same logical width, breakpoints, grids,
+/// segmented buttons, chips and cards) and is only scaled
+/// down uniformly to fit beside the rail, so nothing is
+/// cut or reflowed just because the rail is present.
+/// As the one menu unrolls the scale eases back to 1, so
+/// the expanded form keeps normal density. Normal
+/// (non-collapsed) mode never passes through here.
+class CollapsedContentScale extends StatelessWidget {
+  const CollapsedContentScale({
+    super.key,
+    required this.screenSize,
+    required this.railWidth,
+    required this.menuWidth,
+    required this.expansion,
+    required this.child,
+  });
+
+  final Size screenSize;
+  final double railWidth;
+  final double menuWidth;
+
+  /// 0 = rail form, 1 = menu fully unrolled.
+  final double expansion;
+  final Widget child;
+
+  /// Uniform content scale: fit the full normal width
+  /// beside the rail, easing to 1 as the menu unrolls.
+  double get scale {
+    if (screenSize.width <= 0) return 1;
+    final double railShare = (railWidth / screenSize.width).clamp(0, 0.25);
+    return (1 - railShare * (1 - expansion.clamp(0, 1))).clamp(0.75, 1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final MediaQueryData media = MediaQuery.of(context);
+    final double s = scale;
+    final double availableWidth = (screenSize.width - menuWidth).clamp(
+      0,
+      screenSize.width,
+    );
+    // Logical layout size: at rail form this is the full
+    // normal screen size; while unrolling it eases to the
+    // remaining width at normal density.
+    final Size logicalSize = Size(
+      s > 0 ? availableWidth / s : availableWidth,
+      s > 0 ? screenSize.height / s : screenSize.height,
+    );
+    EdgeInsets unscale(EdgeInsets insets) => EdgeInsets.fromLTRB(
+      insets.left / s,
+      insets.top / s,
+      insets.right / s,
+      insets.bottom / s,
+    );
+    return ClipRect(
+      child: Align(
+        alignment: AlignmentDirectional.topStart,
+        child: Transform.scale(
+          scale: s,
+          alignment: AlignmentDirectional.topStart,
+          child: SizedBox(
+            width: logicalSize.width,
+            height: logicalSize.height,
+            child: MediaQuery(
+              data: media.copyWith(
+                size: logicalSize,
+                padding: unscale(media.padding),
+                viewPadding: unscale(media.viewPadding),
+                viewInsets: unscale(media.viewInsets),
+                systemGestureInsets: unscale(media.systemGestureInsets),
+              ),
+              child: child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// §374: the single menu at any point of its grow/shrink
+/// animation. One set of rows: icons slide from rail-center
+/// to list-leading while growing, labels fade/slide in,
+/// header and Expand tile reveal by height+opacity at
+/// full original width (clipped, never reflowed).
+class _OneMenu extends StatelessWidget {
+  const _OneMenu({
+    required this.navigatorKey,
+    required this.width,
+    required this.fullWidth,
+    required this.railWidth,
+    required this.screenSize,
+    required this.expansion,
+  });
+
+  final GlobalKey<NavigatorState> navigatorKey;
+  final double width;
+  final double fullWidth;
+  final double railWidth;
+  final Size screenSize;
+  final double expansion;
+
+  Widget _reveal(Widget child) {
+    if (expansion <= 0) return const SizedBox.shrink();
+    return ClipRect(
+      child: SizedBox(
+        width: width,
+        child: Align(
+          alignment: AlignmentDirectional.topStart,
+          heightFactor: expansion,
+          child: Opacity(
+            opacity: expansion,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              physics: const NeverScrollableScrollPhysics(),
+              child: SizedBox(width: fullWidth, child: child),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final RouterDrawerController controller = context
+        .watch<RouterDrawerController>();
+    final ThemeData theme = Theme.of(context);
+    final double t = expansion;
+    final bool expanded = t > 0.5;
+    final Color accent = theme.colorScheme.primary;
+    final double iconSize = _lerp(
+      RouterDrawerRail.iconSizeForSize(screenSize),
+      RouterDrawerRail.expandedIconSizeForSize(screenSize),
+      t,
+    );
+    final double leadingWidth = _lerp(railWidth, 56, t);
+    final Color iconColor =
+        Color.lerp(accent, theme.iconTheme.color ?? accent, t) ?? accent;
+
+    void navigate(NamedRouterDrawerDestination destination) {
+      if (expanded) drawerExpandedSwitch.value = false;
+      final NavigatorState? navigator = navigatorKey.currentState;
+      if (navigator == null) return;
+      if (destination.unique) {
+        resetNavigatorTo(navigator, destination.path);
+      } else {
+        navigator.pushNamed(destination.path);
       }
-      element.visitChildren(visit);
     }
 
-    (navigatorContext as Element).visitChildren(visit);
-    target?.openDrawer();
+    final double rowHeight = RouterDrawerRail.rowHeightForSize(screenSize);
+    final List<Widget> children = [
+      SizedBox(
+        height: rowHeight,
+        child: Row(
+          children: [
+            SizedBox(
+              width: leadingWidth,
+              child: Center(
+                child: IconButton(
+                  icon: Icon(expanded ? Icons.menu_open : Icons.menu),
+                  iconSize: iconSize,
+                  color: iconColor,
+                  tooltip: expanded ? 'Close menu' : 'Open menu',
+                  onPressed: () => drawerExpandedSwitch.value = !expanded,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ];
+    if (controller.drawerHeader != null) {
+      children.add(_reveal(controller.drawerHeader!(context)));
+    }
+    children.add(
+      _reveal(
+        ValueListenableBuilder<bool>(
+          valueListenable: drawerCollapsedSwitch,
+          builder: (context, collapsed, _) => _collapseSplitRow(
+            context,
+            collapsed: collapsed,
+            iconSize: iconSize,
+            close: () => drawerExpandedSwitch.value = false,
+            onCollapseTap: () {
+              drawerExpandedSwitch.value = false;
+              setDrawerCollapsed?.call(!collapsed);
+            },
+          ),
+        ),
+      ),
+    );
+    children.add(Divider(color: theme.dividerColor));
+    String? currentGroup;
+    bool first = true;
+    for (final NamedRouterDrawerDestination destination
+        in controller.destinations.whereType<NamedRouterDrawerDestination>()) {
+      if (!(destination.visible?.call(context) ?? true)) continue;
+      final String? group = destination.groupFor(context);
+      if (!first && group != currentGroup) {
+        children.add(Divider(color: theme.dividerColor));
+      }
+      first = false;
+      currentGroup = group;
+      final bool selected = destination.path == controller.drawerSelection;
+      final bool enabled = destination.enabled?.call(context) ?? true;
+      final Widget row = Material(
+        color: selected ? accent.withValues(alpha: 0.18) : Colors.transparent,
+        child: InkWell(
+          onTap: enabled ? () => navigate(destination) : null,
+          child: SizedBox(
+            height: rowHeight,
+            child: Row(
+              children: [
+                SizedBox(
+                  width: leadingWidth,
+                  child: Center(
+                    child: IconTheme(
+                      data: IconTheme.of(context).copyWith(
+                        size: iconSize,
+                        color: enabled
+                            ? (selected ? accent : iconColor)
+                            : iconColor.withValues(alpha: 0.38),
+                      ),
+                      child: SizedBox(
+                        width: iconSize,
+                        height: iconSize,
+                        child: FittedBox(
+                          child:
+                              destination.icon ??
+                              const Icon(Icons.circle_outlined),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: t <= 0.02
+                      ? const SizedBox.shrink()
+                      : Opacity(
+                          opacity: t,
+                          child: Transform.translate(
+                            offset: Offset((1 - t) * -8, 0),
+                            child: Text(
+                              destination.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                color: selected
+                                    ? accent
+                                    : theme.textTheme.titleMedium?.color,
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      children.add(
+        expanded ? row : Tooltip(message: destination.name, child: row),
+      );
+    }
+    return Skeleton.keep(
+      child: Material(
+        // §371: menu shares the page/drawer background.
+        color: theme.scaffoldBackgroundColor,
+        child: SizedBox(
+          width: width,
+          child: SafeArea(
+            child: PrimaryScrollController(
+              controller: ScrollController(),
+              child: ListView(
+                padding: EdgeInsets.symmetric(vertical: _lerp(8, 0, t)),
+                children: children,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -395,6 +1310,11 @@ bool _isDrawerSection(BuildContext context, ModalRoute<dynamic> route) {
 }
 
 void _selectDrawerForRoute<T extends Widget>(BuildContext context) {
+  // §393: the shared drawer selection belongs to the
+  // primary panel; secondary routes must not steal it.
+  if (DrawerModeScope.maybeOf(context)?.isSecondaryPanel ?? false) {
+    return;
+  }
   final ModalRoute<dynamic>? route = ModalRoute.of(context);
   if (route == null || !_isDrawerSection(context, route)) return;
   final RouterDrawerController? controller = context

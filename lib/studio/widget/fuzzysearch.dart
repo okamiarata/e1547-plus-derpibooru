@@ -282,11 +282,10 @@ class _FuzzySearchPageState extends State<FuzzySearchPage> {
             GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 220,
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 0.72,
+              gridDelegate: customGridDelegate(
+                context,
+                aspectRatio: 0.72,
+                spacing: 12,
               ),
               itemCount: results.length,
               itemBuilder: (context, index) =>

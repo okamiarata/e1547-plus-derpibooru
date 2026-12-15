@@ -975,11 +975,10 @@ class _MaterialOffersPageState extends State<MaterialOffersPage> {
           }
           return GridView.builder(
             padding: defaultActionListPadding,
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 220,
+            gridDelegate: customGridDelegate(
+              context,
+              spacing: 8,
               mainAxisExtent: 250,
-              crossAxisSpacing: 8,
-              mainAxisSpacing: 8,
             ),
             itemCount: offers.length,
             itemBuilder: (context, i) {

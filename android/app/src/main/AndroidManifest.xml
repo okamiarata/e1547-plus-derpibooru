@@ -4,6 +4,8 @@
          the user turns the switch on. Inexact scheduling, so no
          SCHEDULE_EXACT_ALARM. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- §399 Set as background -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application
         android:label="FluffyHoofs"

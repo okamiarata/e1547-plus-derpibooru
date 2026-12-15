@@ -113,6 +113,9 @@ class FListSearchPage extends StatefulWidget {
     this.userProfile = false,
     this.myCharacters = false,
     this.importTab,
+    this.embedded = false,
+    this.showImportTabs = true,
+    this.onImported,
   });
 
   /// Null = character search; otherwise the created/updated
@@ -128,6 +131,16 @@ class FListSearchPage extends StatefulWidget {
 
   /// §356 segmented Favourites/Bookmarks import page.
   final FListImportTab? importTab;
+
+  /// §385: body only, inside Fiction Gallery Favourites &
+  /// Bookmarks (Characters tab); no own Scaffold/app bar.
+  final bool embedded;
+
+  /// §385: Fiction page owns the Favourites/Bookmarks
+  /// segmented (identical copy of Feeds), so the panel
+  /// hides its own and is keyed by tab instead.
+  final bool showImportTabs;
+  final void Function(CharacterProfileSyncResult result)? onImported;
 
   @override
   State<FListSearchPage> createState() => _FListSearchPageState();
@@ -298,11 +311,17 @@ class _FListSearchPageState extends State<FListSearchPage> {
           autoFetch: true,
         );
     if (imported == null || !mounted) return;
-    Navigator.of(context).pop(imported);
+    if (widget.onImported != null) {
+      widget.onImported!(imported);
+    } else {
+      Navigator.of(context).pop(imported);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final Widget body = _pageBody(context);
+    if (widget.embedded) return body;
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
@@ -319,138 +338,138 @@ class _FListSearchPageState extends State<FListSearchPage> {
         ),
       ),
       drawer: const RouterDrawer(),
-      body: ValueListenableBuilder<bool>(
-        valueListenable: context.read<Settings>().hideNsfwPublished,
-        builder: (context, hideNsfw, _) {
-          if (hideNsfw) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'F-List is an adult character directory and '
-                  '“Hide NSFW works” is on in Settings, so '
-                  'search is hidden. Turn it off to search.',
-                  textAlign: TextAlign.center,
+      body: body,
+    );
+  }
+
+  Widget _pageBody(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: context.read<Settings>().hideNsfwPublished,
+      builder: (context, hideNsfw, _) {
+        if (hideNsfw) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'F-List is an adult character directory and '
+                '“Hide NSFW works” is on in Settings, so '
+                'search is hidden. Turn it off to search.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+        return Column(
+          children: [
+            if (widget.feed == null && !widget.myCharacters && _tab == null)
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: _queryController,
+                      decoration: InputDecoration(
+                        labelText: widget.userProfile
+                            ? 'F-List user'
+                            : 'Search F-List',
+                        hintText: widget.userProfile
+                            ? 'Character name or profile link'
+                            : 'Name, or F-List search syntax',
+                        prefixIcon: const Icon(Icons.search),
+                        border: const OutlineInputBorder(),
+                      ),
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _search(),
+                      enabled: !_loading,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      widget.userProfile
+                          ? 'Opens that character profile and lists '
+                                'the user\'s characters to import.'
+                          : 'Your query is sent to F-List unchanged — '
+                                'fields, operators and filters from the '
+                                'F-list Search Reference apply. '
+                                'https://wiki.f-list.net/F-list_Search_Reference',
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.tonalIcon(
+                      onPressed: _loading ? null : () => _search(),
+                      icon: const Icon(Icons.search),
+                      label: Text(
+                        _loading
+                            ? 'Loading…'
+                            : widget.userProfile
+                            ? 'Open user'
+                            : 'Search',
+                      ),
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        _error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-            );
-          }
-          return Column(
-            children: [
-              if (widget.feed == null && !widget.myCharacters && _tab == null)
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      TextField(
-                        controller: _queryController,
-                        decoration: InputDecoration(
-                          labelText: widget.userProfile
-                              ? 'F-List user'
-                              : 'Search F-List',
-                          hintText: widget.userProfile
-                              ? 'Character name or profile link'
-                              : 'Name, or F-List search syntax',
-                          prefixIcon: const Icon(Icons.search),
-                          border: const OutlineInputBorder(),
+            if (_tab != null && widget.showImportTabs)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SegmentedButton<FListImportTab>(
+                      segments: const [
+                        ButtonSegment(
+                          value: FListImportTab.favourites,
+                          icon: Icon(Icons.favorite),
+                          label: Text('Favourites'),
                         ),
-                        textInputAction: TextInputAction.search,
-                        onSubmitted: (_) => _search(),
-                        enabled: !_loading,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        widget.userProfile
-                            ? 'Opens that character profile and lists '
-                                  'the user\'s characters to import.'
-                            : 'Your query is sent to F-List unchanged — '
-                                  'fields, operators and filters from the '
-                                  'F-list Search Reference apply. '
-                                  'https://wiki.f-list.net/F-list_Search_Reference',
-                      ),
-                      const SizedBox(height: 12),
-                      FilledButton.tonalIcon(
-                        onPressed: _loading ? null : () => _search(),
-                        icon: const Icon(Icons.search),
-                        label: Text(
-                          _loading
-                              ? 'Loading…'
-                              : widget.userProfile
-                              ? 'Open user'
-                              : 'Search',
-                        ),
-                      ),
-                      if (_error != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          _error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
+                        ButtonSegment(
+                          value: FListImportTab.bookmarks,
+                          icon: Icon(Icons.bookmark),
+                          label: Text('Bookmarks'),
                         ),
                       ],
-                    ],
-                  ),
-                ),
-              if (_tab != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SegmentedButton<FListImportTab>(
-                        segments: const [
-                          ButtonSegment(
-                            value: FListImportTab.favourites,
-                            icon: Icon(Icons.favorite),
-                            label: Text('Favourites'),
-                          ),
-                          ButtonSegment(
-                            value: FListImportTab.bookmarks,
-                            icon: Icon(Icons.bookmark),
-                            label: Text('Bookmarks'),
-                          ),
-                        ],
-                        selected: {_tab!},
-                        onSelectionChanged: _loading
-                            ? null
-                            : (selection) {
-                                setState(() => _tab = selection.first);
-                                _search();
-                              },
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        _tab == FListImportTab.favourites
-                            ? 'Characters bookmarked on your '
-                                  'F-List account (its heart). '
-                                  'Needs the website session.'
-                            : 'Your local FluffyHoofs bookmarks '
-                                  'on f-list.net — separate from '
-                                  'F-List Favourites.',
-                      ),
-                    ],
-                  ),
-                ),
-              if ((widget.feed != null ||
-                      widget.myCharacters ||
-                      _tab != null) &&
-                  _error != null)
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+                      selected: {_tab!},
+                      onSelectionChanged: _loading
+                          ? null
+                          : (selection) {
+                              setState(() => _tab = selection.first);
+                              _search();
+                            },
                     ),
-                  ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _tab == FListImportTab.favourites
+                          ? 'Characters bookmarked on your '
+                                'F-List account (its heart). '
+                                'Needs the website session.'
+                          : 'Your local FluffyHoofs bookmarks '
+                                'on f-list.net — separate from '
+                                'F-List Favourites.',
+                    ),
+                  ],
                 ),
-              Expanded(child: _body()),
-            ],
-          );
-        },
-      ),
+              ),
+            if ((widget.feed != null || widget.myCharacters || _tab != null) &&
+                _error != null)
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            Expanded(child: _body()),
+          ],
+        );
+      },
     );
   }
 

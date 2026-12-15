@@ -8,4 +8,5 @@ export 'logging.dart';
 export 'notifications.dart';
 export 'pin.dart';
 export 'provider.dart';
+export 'split_view.dart';
 export 'window.dart';

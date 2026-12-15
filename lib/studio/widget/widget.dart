@@ -23,6 +23,7 @@ export 'detail.dart';
 export 'editor.dart';
 export 'fanfic_sessions.dart';
 export 'fanfics.dart';
+export 'fiction_gallery_favourites.dart';
 export 'feed_reader.dart';
 export 'feed_saved.dart';
 export 'feeds.dart';

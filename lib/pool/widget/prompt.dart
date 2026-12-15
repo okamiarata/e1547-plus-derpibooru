@@ -62,6 +62,16 @@ class PoolActions extends StatelessWidget {
             onTap: () async =>
                 Share.text(context, context.read<Client>().withHost(pool.link)),
           ),
+          ActionButton(
+            icon: const Icon(Icons.file_download_outlined),
+            label: const Text('export'),
+            onTap: () async => Share.content(
+              context,
+              export: true,
+              title: pool.name,
+              url: context.read<Client>().withHost(pool.link),
+            ),
+          ),
           TagListActions(tag: 'pool:${pool.id}', showComicsActions: false),
           ValueListenableBuilder<int>(
             valueListenable: ContentMarks.instance.version,
@@ -217,12 +227,23 @@ Future<void> showSyntheticPoolAbout({
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (shareUrl != null)
+            if (shareUrl != null) ...[
               ActionButton(
                 icon: const Icon(Icons.share),
                 label: const Text('share'),
                 onTap: () async => Share.text(context, shareUrl),
               ),
+              ActionButton(
+                icon: const Icon(Icons.file_download_outlined),
+                label: const Text('export'),
+                onTap: () async => Share.content(
+                  context,
+                  export: true,
+                  title: title,
+                  url: shareUrl,
+                ),
+              ),
+            ],
             if (followTag != null)
               TagListActions(tag: followTag, showComicsActions: false),
             ValueListenableBuilder<int>(

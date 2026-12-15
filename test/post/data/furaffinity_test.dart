@@ -406,6 +406,13 @@ void main() {
   });
 
   group('search translation', () {
+    test('§384 fav:<user> is favourites, never recent search', () {
+      expect(furAffinityFavouritesUser('fav:creepygamertip'), 'creepygamertip');
+      expect(furAffinityFavouritesUser('fav:me type:music'), 'me');
+      expect(furAffinityFavouritesUser('dragon'), isNull);
+      expect(furAffinityFavouritesUser('fav:'), isNull);
+    });
+
     test('plain tags become @keywords with all ratings on', () {
       final Map<String, String> params = furAffinitySearchParams('dragon');
       expect(params['q'], '@keywords dragon');

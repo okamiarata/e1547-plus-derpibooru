@@ -31,6 +31,12 @@ class DescriptionDisplay extends StatelessWidget {
           _ReadableTextActions(sourceUrl: post.sources.first),
           const SizedBox(height: 8),
         ],
+        // §401: Gallery video/song gets a visible Save to
+        // Multimedia button, like Export character.
+        if (post.type == PostType.audio || post.type == PostType.video) ...[
+          _SaveToMultimediaActions(post: post, host: host),
+          const SizedBox(height: 8),
+        ],
         if (isFListHost(host) && post.sources.isNotEmpty) ...[
           _ExportCharacterActions(
             profileUrl: post.sources.first,
@@ -377,4 +383,126 @@ String _deduped(String text) {
     if (seen.add(trimmed.toLowerCase())) kept.add(trimmed);
   }
   return kept.join('\n\n');
+}
+
+/// §401 Save to Multimedia for a Gallery audio/video post,
+/// analogous to Export character: saves into Multimedia
+/// Music/Video (folder choice via the shared Add to
+/// Playlist sheet); once saved, Open jumps to that section.
+class _SaveToMultimediaActions extends StatefulWidget {
+  const _SaveToMultimediaActions({required this.post, required this.host});
+
+  final Post post;
+  final String host;
+
+  @override
+  State<_SaveToMultimediaActions> createState() =>
+      _SaveToMultimediaActionsState();
+}
+
+class _SaveToMultimediaActionsState extends State<_SaveToMultimediaActions> {
+  late final PlaylistRepository _repository = PlaylistRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+  late Future<bool> _savedFuture = _loadSaved();
+
+  @override
+  void initState() {
+    super.initState();
+    PlaylistRepository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    PlaylistRepository.version.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() => _savedFuture = _loadSaved());
+  }
+
+  Future<bool> _loadSaved() async {
+    final String host = Uri.tryParse(widget.host)?.host ?? widget.host;
+    for (final PlaylistItem item in await _repository.allItems()) {
+      if (item.sourcePostId == widget.post.id &&
+          (item.sourceHost == host || item.sourceHost == widget.host)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _save() async {
+    final Post post = widget.post;
+    final String host = Uri.tryParse(widget.host)?.host ?? widget.host;
+    final bool added = await showAddToPlaylist(
+      context,
+      item: PlaylistItem(
+        title: manualTitleFromDescription(
+          post.description,
+          host: host,
+          postId: post.id,
+        ),
+        mediaKind: post.type == PostType.video
+            ? PlaylistMediaKind.video
+            : PlaylistMediaKind.audio,
+        sourceKind: PlaylistSourceKind.gallery,
+        artist: (post.tags['artist'] ?? const <String>[]).firstOrNull ?? '',
+        sourceHost: host,
+        sourcePostId: post.id,
+        url: postPageUrl(post: post, host: host),
+        filePath: post.file ?? '',
+        thumbnailUrl: post.preview ?? post.sample ?? '',
+        nsfw: post.rating != Rating.s,
+      ),
+    );
+    if (added && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Saved to Multimedia')));
+      _refresh();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool video = widget.post.type == PostType.video;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        FilledButton.icon(
+          onPressed: _save,
+          icon: Icon(
+            video ? Icons.video_library_outlined : Icons.library_music,
+          ),
+          label: const Text('Save to Multimedia'),
+        ),
+        FutureBuilder<bool>(
+          future: _savedFuture,
+          builder: (context, snapshot) {
+            if (snapshot.data != true) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: FilledButton.tonalIcon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (context) => PlaylistPage(
+                      title: video ? 'Video' : 'Music',
+                      initialSection: video
+                          ? PlaylistSection.video
+                          : PlaylistSection.audio,
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.open_in_new),
+                label: Text(video ? 'Open in Video' : 'Open in Music'),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
 }

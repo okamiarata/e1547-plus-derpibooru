@@ -63,7 +63,20 @@ bool task6Matches(String query, Iterable<String> fields) {
   return words.every(haystack.contains);
 }
 
+bool parseImportedBool(Object? raw) =>
+    raw == true ||
+    raw == 1 ||
+    const {
+      'true',
+      'yes',
+      'si',
+      'sí',
+      'nsfw',
+      '1',
+    }.contains(raw?.toString().trim().toLowerCase());
+
 enum ResourceKind {
+  tool('Tool'),
   app('App'),
   game('Game'),
   download('Download'),
@@ -74,10 +87,14 @@ enum ResourceKind {
   const ResourceKind(this.label);
   final String label;
 
-  static ResourceKind fromName(String? name) => ResourceKind.values.firstWhere(
-    (k) => k.name == name?.trim().toLowerCase(),
-    orElse: () => ResourceKind.other,
-  );
+  static ResourceKind fromName(String? name) {
+    final String n = (name ?? '').trim().toLowerCase();
+    if (n == 'tools') return ResourceKind.tool;
+    return ResourceKind.values.firstWhere(
+      (k) => k.name == n || k.label.toLowerCase() == n,
+      orElse: () => ResourceKind.other,
+    );
+  }
 }
 
 /// One catalogued resource: an app, game, download page,
@@ -99,6 +116,7 @@ class StudioResource {
     this.price = '',
     this.imageUrl = '',
     this.nsfw = false,
+    this.audience = UsefulAudience.general,
   });
 
   factory StudioResource.fromRow(Map<String, Object?> r) => StudioResource(
@@ -115,28 +133,43 @@ class StudioResource {
     license: r['license'] as String? ?? '',
     price: r['price'] as String? ?? '',
     imageUrl: r['image_url'] as String? ?? '',
-    nsfw: (r['nsfw'] as int? ?? 0) != 0,
+    nsfw: (r['nsfw'] as num? ?? 0) != 0,
+    audience: UsefulAudience.fromName(r['audience'] as String?),
   );
 
-  factory StudioResource.fromJson(Map<String, dynamic> j) => StudioResource(
-    kind: ResourceKind.fromName((j['kind'] ?? j['type'])?.toString()),
-    title: (j['title'] ?? j['name'] ?? '').toString().trim(),
-    url: (j['url'] ?? j['link'] ?? j['download_url'] ?? '').toString().trim(),
-    description: (j['description'] ?? j['notes'] ?? '').toString().trim(),
-    category: (j['category'] ?? '').toString().trim(),
-    tags: decodeTagList(j['tags']),
-    platform: (j['platform'] ?? j['os'] ?? '').toString().trim(),
-    version: (j['version'] ?? '').toString().trim(),
-    author: (j['author'] ?? j['creator'] ?? j['developer'] ?? '')
+  factory StudioResource.fromJson(Map<String, dynamic> j) {
+    final String category = (j['category'] ?? j['section_name'] ?? '')
         .toString()
-        .trim(),
-    license: (j['license'] ?? '').toString().trim(),
-    price: (j['price'] ?? '').toString().trim(),
-    imageUrl: (j['image_url'] ?? j['image'] ?? j['icon'] ?? '')
-        .toString()
-        .trim(),
-    nsfw: j['nsfw'] == true || j['nsfw'] == 1,
-  );
+        .trim();
+    ResourceKind kind = ResourceKind.fromName(
+      (j['kind'] ?? j['type'])?.toString(),
+    );
+    // §372: Tools live in Resources.
+    if (category.toLowerCase() == 'tools' ||
+        (j['section'] ?? '').toString().trim().toLowerCase() == 'tools') {
+      kind = ResourceKind.tool;
+    }
+    return StudioResource(
+      kind: kind,
+      title: (j['title'] ?? j['name'] ?? '').toString().trim(),
+      url: (j['url'] ?? j['link'] ?? j['download_url'] ?? '').toString().trim(),
+      description: (j['description'] ?? j['notes'] ?? '').toString().trim(),
+      category: category,
+      tags: decodeTagList(j['tags']),
+      platform: (j['platform'] ?? j['os'] ?? '').toString().trim(),
+      version: (j['version'] ?? '').toString().trim(),
+      author: (j['author'] ?? j['creator'] ?? j['developer'] ?? '')
+          .toString()
+          .trim(),
+      license: (j['license'] ?? '').toString().trim(),
+      price: (j['price'] ?? '').toString().trim(),
+      imageUrl: (j['image_url'] ?? j['image'] ?? j['icon'] ?? '')
+          .toString()
+          .trim(),
+      nsfw: parseImportedBool(j['nsfw']),
+      audience: UsefulAudience.fromName(j['audience']?.toString()),
+    );
+  }
 
   final int? id;
   final ResourceKind kind;
@@ -152,6 +185,7 @@ class StudioResource {
   final String price;
   final String imageUrl;
   final bool nsfw;
+  final UsefulAudience audience;
 
   bool matches(String query) => task6Matches(query, [
     title,
@@ -164,6 +198,7 @@ class StudioResource {
     author,
     license,
     price,
+    audience.label,
     ...tags,
   ]);
 
@@ -182,6 +217,7 @@ class StudioResource {
     String? price,
     String? imageUrl,
     bool? nsfw,
+    UsefulAudience? audience,
   }) => StudioResource(
     id: id ?? this.id,
     kind: kind ?? this.kind,
@@ -197,6 +233,7 @@ class StudioResource {
     price: price ?? this.price,
     imageUrl: imageUrl ?? this.imageUrl,
     nsfw: nsfw ?? this.nsfw,
+    audience: audience ?? this.audience,
   );
 
   Map<String, dynamic> toJson() => {
@@ -213,6 +250,7 @@ class StudioResource {
     'price': price,
     'image_url': imageUrl,
     'nsfw': nsfw,
+    'audience': audience.name,
   };
 }
 
@@ -375,6 +413,12 @@ UsefulPage _usefulFromMap(Map<String, dynamic> j) {
   if (title.isEmpty && url.isNotEmpty) {
     title = Uri.tryParse(url)?.host ?? url;
   }
+  final UsefulSectionKind sectionKind = UsefulSectionKind.fromName(
+    (j['section_kind'] ?? j['section'] ?? j['shelf'])?.toString(),
+  );
+  final String sectionName = (j['section_name'] ?? j['category_name'] ?? '')
+      .toString()
+      .trim();
   return UsefulPage(
     title: title,
     url: url,
@@ -382,6 +426,22 @@ UsefulPage _usefulFromMap(Map<String, dynamic> j) {
     customCategory: known == null ? rawCategory : '',
     description: (j['description'] ?? j['notes'] ?? '').toString().trim(),
     tags: decodeTagList(j['tags']),
+    sectionKind: sectionKind,
+    // Category as marked in the list is the editable
+    // category/section name; audience names are not categories.
+    sectionName: sectionName.isNotEmpty
+        ? sectionName
+        : known == null
+        ? rawCategory
+        : '',
+    audience: j['audience'] != null
+        ? UsefulAudience.fromName(j['audience'].toString())
+        : switch (known) {
+            UsefulPageCategory.furry => UsefulAudience.furry,
+            UsefulPageCategory.brony => UsefulAudience.brony,
+            _ => UsefulAudience.general,
+          },
+    nsfw: parseImportedBool(j['nsfw']),
   );
 }
 
@@ -494,6 +554,44 @@ Map<String, dynamic>? _lineToMap(String line) {
   return (pages: pages, skipped: skipped);
 }
 
+/// §372 unified gradual import: one AppFlowy-shaped list can
+/// carry Useful Sites, Useful Pages and Resources rows.
+/// `section: resources` — or the Tools category, which lives
+/// in Resources — routes to Resources; everything else keeps
+/// its marked section. No names are invented: categories and
+/// sections pass through exactly as marked.
+({List<UsefulPage> pages, List<StudioResource> resources, int skipped})
+parseUsefulImport(String raw) {
+  final ({List<Map<String, dynamic>> maps, int skipped}) parsed =
+      parseImportMaps(raw);
+  final List<UsefulPage> pages = [];
+  final List<StudioResource> resources = [];
+  int skipped = parsed.skipped;
+  for (final Map<String, dynamic> map in parsed.maps) {
+    final UsefulPage page = _usefulFromMap(map);
+    final bool toResources =
+        page.sectionKind == UsefulSectionKind.resources ||
+        page.effectiveCategory.toLowerCase() == 'tools';
+    if (toResources) {
+      final StudioResource resource = StudioResource.fromJson(map);
+      if (resource.title.isEmpty || resource.url.isEmpty) {
+        skipped++;
+      } else {
+        resources.add(
+          resource.copyWith(
+            url: normalizeImportedUrl(resource.url) ?? resource.url,
+          ),
+        );
+      }
+    } else if (page.url.isEmpty || page.title.isEmpty) {
+      skipped++;
+    } else {
+      pages.add(page);
+    }
+  }
+  return (pages: pages, resources: resources, skipped: skipped);
+}
+
 /// A pasted Resources list (JSON or text); a resource needs at
 /// least a title — the URL may be empty (a local mod, say).
 ({List<StudioResource> resources, int skipped}) parseResourcesImport(
@@ -555,13 +653,14 @@ class Task6Repository {
       r.price,
       r.imageUrl,
       if (r.nsfw) 1 else 0,
+      r.audience.name,
     ];
     if (r.id == null) {
       await database.customStatement(
         'INSERT INTO studio_resources_table (kind, title, url, '
         'description, category, tags, platform, version, author, '
-        'license, price, image_url, nsfw, created_at, updated_at) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'license, price, image_url, nsfw, audience, created_at, '
+        'updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [...values, now, now],
       );
       final QueryRow row = await database
@@ -574,7 +673,8 @@ class Task6Repository {
       'UPDATE studio_resources_table SET kind = ?, title = ?, '
       'url = ?, description = ?, category = ?, tags = ?, '
       'platform = ?, version = ?, author = ?, license = ?, '
-      'price = ?, image_url = ?, nsfw = ?, updated_at = ? '
+      'price = ?, image_url = ?, nsfw = ?, '
+      'audience = ?, updated_at = ? '
       'WHERE id = ?',
       [...values, now, r.id],
     );
@@ -590,27 +690,48 @@ class Task6Repository {
     version.value++;
   }
 
-  /// Imports resources, skipping ones already catalogued (same
-  /// URL, or same title+kind when there is no URL) and repeats
-  /// inside the list itself.
-  Future<({int added, int skipped})> importResources(
+  /// Imports resources incrementally (§372): a known URL (or
+  /// title+kind without URL) is updated in place with the new
+  /// description/tags/NSFW/category/audience — never duplicated
+  /// and never blanked by an empty incoming field.
+  Future<({int added, int updated, int skipped})> importResources(
     List<StudioResource> incoming,
   ) async {
-    final List<StudioResource> existing = await allResources();
-    final Set<String> keys = {
-      for (final StudioResource r in existing) _resourceKey(r),
+    final Map<String, StudioResource> byKey = {
+      for (final StudioResource r in await allResources()) _resourceKey(r): r,
     };
     int added = 0;
-    int skipped = 0;
+    int updated = 0;
     for (final StudioResource r in incoming) {
-      if (!keys.add(_resourceKey(r))) {
-        skipped++;
+      final StudioResource? existing = byKey[_resourceKey(r)];
+      if (existing == null) {
+        final int id = await saveResource(r);
+        byKey[_resourceKey(r)] = r.copyWith(id: id);
+        added++;
         continue;
       }
-      await saveResource(r);
-      added++;
+      final StudioResource merged = existing.copyWith(
+        kind: r.kind,
+        title: r.title.isNotEmpty ? r.title : existing.title,
+        description: r.description.isNotEmpty
+            ? r.description
+            : existing.description,
+        category: r.category.isNotEmpty ? r.category : existing.category,
+        tags: r.tags.isNotEmpty ? r.tags : existing.tags,
+        platform: r.platform.isNotEmpty ? r.platform : existing.platform,
+        version: r.version.isNotEmpty ? r.version : existing.version,
+        author: r.author.isNotEmpty ? r.author : existing.author,
+        license: r.license.isNotEmpty ? r.license : existing.license,
+        price: r.price.isNotEmpty ? r.price : existing.price,
+        imageUrl: r.imageUrl.isNotEmpty ? r.imageUrl : existing.imageUrl,
+        nsfw: r.nsfw || existing.nsfw,
+        audience: r.audience,
+      );
+      await saveResource(merged);
+      byKey[_resourceKey(r)] = merged;
+      updated++;
     }
-    return (added: added, skipped: skipped);
+    return (added: added, updated: updated, skipped: 0);
   }
 
   String _resourceKey(StudioResource r) => r.url.isNotEmpty
@@ -619,42 +740,89 @@ class Task6Repository {
 
   // --- Useful Pages import ----------------------------------------
 
-  /// Imports useful pages, skipping URLs already saved (or
-  /// repeated inside the list). Returns what really landed.
-  Future<({int added, int skipped})> importUsefulPages(
+  /// Imports useful pages incrementally (§372): a known URL is
+  /// updated in place as Okami gradually adds description,
+  /// tags, NSFW, category/section and audience — never
+  /// duplicated, and empty incoming fields never blank what
+  /// is already saved.
+  Future<({int added, int updated, int skipped})> importUsefulPages(
     List<UsefulPage> incoming,
   ) async {
     final List<QueryRow> rows = await database
-        .customSelect('SELECT url FROM useful_pages')
+        .customSelect('SELECT * FROM useful_pages')
         .get();
-    final Set<String> urls = {
-      for (final QueryRow r in rows) r.read<String>('url').toLowerCase(),
+    final Map<String, UsefulPage> byUrl = {
+      for (final QueryRow r in rows)
+        r.read<String>('url').toLowerCase(): UsefulPage.fromRow(r.data),
     };
     int added = 0;
-    int skipped = 0;
+    int updated = 0;
     for (final UsefulPage page in incoming) {
-      if (!urls.add(page.url.toLowerCase())) {
-        skipped++;
+      final UsefulPage? existing = byUrl[page.url.toLowerCase()];
+      if (existing == null) {
+        await database.customStatement(
+          'INSERT INTO useful_pages (title, url, category, '
+          'description, tags, custom_category, section_kind, '
+          'section_name, audience, nsfw, created_at) '
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [
+            page.title,
+            page.url,
+            page.category.name,
+            page.description,
+            encodeTagList(page.tags),
+            page.customCategory,
+            page.sectionKind.name,
+            page.sectionName,
+            page.audience.name,
+            if (page.nsfw) 1 else 0,
+            DateTime.now().toIso8601String(),
+          ],
+        );
+        byUrl[page.url.toLowerCase()] = page;
+        added++;
         continue;
       }
+      final UsefulPage merged = existing.copyWith(
+        title: page.title.isNotEmpty ? page.title : existing.title,
+        category: page.category,
+        description: page.description.isNotEmpty
+            ? page.description
+            : existing.description,
+        tags: page.tags.isNotEmpty ? page.tags : existing.tags,
+        customCategory: page.customCategory.isNotEmpty
+            ? page.customCategory
+            : existing.customCategory,
+        sectionKind: page.sectionKind,
+        sectionName: page.sectionName.isNotEmpty
+            ? page.sectionName
+            : existing.sectionName,
+        audience: page.audience,
+        nsfw: page.nsfw || existing.nsfw,
+      );
       await database.customStatement(
-        'INSERT INTO useful_pages (title, url, category, '
-        'description, tags, custom_category, created_at) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'UPDATE useful_pages SET title = ?, category = ?, '
+        'description = ?, tags = ?, custom_category = ?, '
+        'section_kind = ?, section_name = ?, audience = ?, '
+        'nsfw = ? WHERE id = ?',
         [
-          page.title,
-          page.url,
-          page.category.name,
-          page.description,
-          encodeTagList(page.tags),
-          page.customCategory,
-          DateTime.now().toIso8601String(),
+          merged.title,
+          merged.category.name,
+          merged.description,
+          encodeTagList(merged.tags),
+          merged.customCategory,
+          merged.sectionKind.name,
+          merged.sectionName,
+          merged.audience.name,
+          if (merged.nsfw) 1 else 0,
+          existing.id,
         ],
       );
-      added++;
+      byUrl[page.url.toLowerCase()] = merged;
+      updated++;
     }
-    if (added > 0) version.value++;
-    return (added: added, skipped: skipped);
+    if (added > 0 || updated > 0) version.value++;
+    return (added: added, updated: updated, skipped: 0);
   }
 
   // --- Attachments --------------------------------------------------

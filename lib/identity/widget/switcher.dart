@@ -1033,11 +1033,13 @@ class IdentitySessionWarning extends StatelessWidget {
 /// website-session sources open their capture page right
 /// away; credential sources open the form already in
 /// Sign in mode.
-void openIdentitySignIn(BuildContext context, Identity identity) {
+Future<void> openIdentitySignIn(BuildContext context, Identity identity) {
   final bool webSession =
       isFurAffinityHost(identity.host) ||
       isPhilomenaHost(identity.host) ||
       isPixivHost(identity.host) ||
+      isBoothHost(identity.host) ||
+      isSoFurryHost(identity.host) ||
       isRedditHost(identity.host) ||
       isTailspaceHost(identity.host) ||
       isCustomHostWebsiteSessionHost(identity.host) ||
@@ -1049,14 +1051,13 @@ void openIdentitySignIn(BuildContext context, Identity identity) {
       isInkbunnyHost(identity.host);
   final bool named = identity.username?.trim().isNotEmpty ?? false;
   if (webSession && (named || isRule34Host(identity.host))) {
-    Navigator.of(context).push(
+    return Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => hostSessionCapturePage(context, identity),
       ),
     );
-    return;
   }
-  Navigator.of(context).push(
+  return Navigator.of(context).push(
     MaterialPageRoute(
       builder: (context) => IdentityPage(identity: identity, signInOnly: true),
     ),

@@ -236,7 +236,7 @@ class FollowSync {
       bool depleted = allPosts.length < limit;
       if ([limitReached, latestReached, depleted].any((e) => e)) {
         posts.removeWhere((e) => e.isDeniedBy(traits.value.denylist));
-        result.add(follow.withUnseen(posts));
+        result.add(follow.withUnseen(posts, host: identity.host));
       }
     }
     return result;
@@ -250,7 +250,7 @@ class FollowSync {
       postsClient.page(query: {'tags': follow.tags}, limit: refreshAmount),
     );
     posts.removeWhere((e) => e.isDeniedBy(traits.value.denylist));
-    follow = follow.withUnseen(posts);
+    follow = follow.withUnseen(posts, host: identity.host);
     if (poolsClient != null) {
       RegExpMatch? match = poolRegex().firstMatch(follow.tags);
       if (follow.title == null && match != null) {

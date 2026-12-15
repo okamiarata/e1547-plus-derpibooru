@@ -30,7 +30,8 @@ class WikiArticleCard extends StatefulWidget {
     this.coverLoader,
     this.coverInteractive = true,
     this.markKeyOverride,
-    this.trailingAction,
+    this.extraMenuItems = const [],
+    this.onExtraAction,
   });
 
   final String title;
@@ -55,8 +56,9 @@ class WikiArticleCard extends StatefulWidget {
   final bool coverInteractive;
   final String? markKeyOverride;
 
-  /// Extra action beside like/+ (Lore/Wiki folder menu §140).
-  final Widget? trailingAction;
+  /// §389: extra options inside the "+" menu; no ⋮ button.
+  final List<PopupMenuEntry<String>> extraMenuItems;
+  final Future<void> Function(String action)? onExtraAction;
 
   @override
   State<WikiArticleCard> createState() => _WikiArticleCardState();
@@ -209,9 +211,10 @@ class _WikiArticleCardState extends State<WikiArticleCard> {
                       markKeyOverride: widget.markKeyOverride,
                       contentSnapshotLoader: widget.contentSnapshotLoader,
                       downloadCategory: DownloadCategory.wikis,
+                      extraMenuItems: widget.extraMenuItems,
+                      onExtraAction: widget.onExtraAction,
                     ),
                   ],
-                  if (widget.trailingAction != null) widget.trailingAction!,
                 ],
               ),
             ),

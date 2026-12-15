@@ -43,7 +43,11 @@ import 'package:e1547/shared/shared.dart';
 ///   (see [parsePhilomenaInteractions]).
 /// - Video: when `mime_type` starts with `video/` (or the format is a
 ///   video format), the full-size URL is exposed as a variant, like the
-///   e621 parser does for video files.
+///   e621 parser does for video files. §396: thumbnails come from
+///   Philomena's own thumbnail representations (`thumb`/`thumb_small`,
+///   served as `.gif` for webm — the same swap Philomena's web view
+///   makes), never from a paused video frame, which loaded black/bad
+///   in the grid (Okami, 2026-12-14).
 abstract final class PhilomenaPost {
   static Post fromJson(dynamic json) => pick(json).letOrThrow((post) {
     // Deleted / hidden images come back as a sparse object (only id,
@@ -88,15 +92,35 @@ abstract final class PhilomenaPost {
     // `large` is 1.4 MB while its `medium` is 574x600 and 462 KB.
     // The sample is the downscaled view, so use `medium` and only
     // fall back to `large` when a medium is missing.
-    final String? sample =
-        post('representations', 'medium').asStringOrNull() ??
-        post('representations', 'large').asStringOrNull();
+    String? representation(String name) =>
+        post('representations', name).asStringOrNull();
+    // §396: for video, `medium`/`large` are scaled video files; the
+    // thumbnail representations are the still/animated cover. Their
+    // URLs arrive with the video extension, but Philomena serves the
+    // same path as `.gif` (its web view swaps `.webm` -> `.gif` for
+    // thumb/thumb_small/thumb_tiny), so swap it here too.
+    String? thumbRepresentation(String name) {
+      final String? url = representation(name);
+      if (url == null) return null;
+      return url.replaceFirst(RegExp(r'\.(webm|mp4|mov)(\?.*)?$'), '.gif');
+    }
+
+    final String? sample = isVideo
+        ? thumbRepresentation('thumb') ??
+              thumbRepresentation('thumb_small') ??
+              thumbRepresentation('thumb_tiny')
+        : representation('medium') ?? representation('large');
+    final String? preview = isVideo
+        ? thumbRepresentation('thumb_small') ??
+              thumbRepresentation('thumb_tiny') ??
+              thumbRepresentation('thumb')
+        : representation('thumb');
 
     return Post(
       id: post('id').asIntOrThrow(),
       file: file,
       sample: sample,
-      preview: post('representations', 'thumb').asStringOrNull(),
+      preview: preview,
       width: width,
       height: height,
       ext: ext,

@@ -285,6 +285,88 @@ class SettingsPage extends StatelessWidget {
                   onChanged: (value) => settings.drawerCollapsed.value = value,
                 ),
               ),
+              // §393: split view, two modes at once on
+              // desktop / large tablets.
+              ListenableBuilder(
+                listenable: Listenable.merge([
+                  settings.splitViewEnabled,
+                  settings.splitViewOrientation,
+                  settings.splitViewMode,
+                  settings.drawerMode,
+                  settings.disabledDrawerModes,
+                  settings.drawerModeOrder,
+                ]),
+                builder: (context, _) {
+                  final bool split = settings.splitViewEnabled.value;
+                  // §394: same mode on another source needs
+                  // only one enabled mode.
+                  final bool canSplit = settings.enabledDrawerModes.isNotEmpty;
+                  final bool horizontal = settings.splitViewHorizontal;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SwitchListTile(
+                        title: const Text('Split view'),
+                        subtitle: Text(
+                          'Two panels at the same time: another '
+                          'mode, or the same mode on another '
+                          'source (desktop / large tablet)',
+                        ),
+                        secondary: const Icon(Icons.view_column_outlined),
+                        value: split && canSplit,
+                        onChanged: canSplit
+                            ? (value) => settings.splitViewEnabled.value = value
+                            : null,
+                      ),
+                      if (split && canSplit) ...[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                          child: SegmentedButton<bool>(
+                            segments: const [
+                              ButtonSegment<bool>(
+                                value: false,
+                                icon: Icon(Icons.view_column_outlined),
+                                label: Text('Vertical'),
+                              ),
+                              ButtonSegment<bool>(
+                                value: true,
+                                icon: Icon(Icons.view_stream_outlined),
+                                label: Text('Horizontal'),
+                              ),
+                            ],
+                            selected: {horizontal},
+                            onSelectionChanged: (selection) =>
+                                settings.splitViewOrientation.value =
+                                    selection.first ? 'horizontal' : 'vertical',
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                          child: Wrap(
+                            spacing: 8,
+                            children: [
+                              // §394: every enabled mode, the
+                              // current one included (same mode,
+                              // another source from the menu
+                              // button beside Collapse menu).
+                              for (final DrawerMode mode
+                                  in settings.enabledDrawerModes)
+                                ChoiceChip(
+                                  avatar: Icon(mode.icon, size: 18),
+                                  label: Text(mode.label),
+                                  selected:
+                                      settings.effectiveSplitViewMode == mode,
+                                  onSelected: (_) =>
+                                      settings.splitViewMode.value = mode,
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
+              ),
               const Divider(),
               const SectionHeader(
                 indent: SectionHeader.listTileIndent,
@@ -372,6 +454,115 @@ class SettingsPage extends StatelessWidget {
               const Divider(),
               const SectionHeader(
                 indent: SectionHeader.listTileIndent,
+                title: 'Notifications',
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: settings.notificationsEnabled,
+                builder: (context, enabled, child) => SwitchListTile(
+                  title: const Text('Notifications'),
+                  subtitle: const Text(
+                    'Opt-in. Only tasks/events, artists, feeds and '
+                    'tags you mark with Notify me.',
+                  ),
+                  secondary: const Icon(Icons.notifications),
+                  value: enabled,
+                  onChanged: (value) async {
+                    if (value) {
+                      final plugin = await NotificationHandler.of(
+                        context,
+                      ).notifications;
+                      final granted = await TaskNotificationService(
+                        plugin,
+                      ).requestPermission();
+                      if (!granted && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Notification permission was not granted.',
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                    settings.notificationsEnabled.value = value;
+                  },
+                ),
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: settings.notificationLarge,
+                builder: (context, large, child) => SwitchListTile(
+                  title: const Text('Large Notification'),
+                  subtitle: Text(
+                    large
+                        ? 'Expanded, with the content image (hover, '
+                              'feed or newest post)'
+                        : 'Small, one line',
+                  ),
+                  secondary: const Icon(Icons.view_agenda),
+                  value: large,
+                  onChanged: (value) =>
+                      settings.notificationLarge.value = value,
+                ),
+              ),
+              ValueListenableBuilder<String>(
+                valueListenable: settings.notificationSoundPath,
+                builder: (context, path, child) => ListTile(
+                  leading: const Icon(Icons.music_note),
+                  title: const Text('Notification sound'),
+                  subtitle: Text(
+                    path.isEmpty ? 'Default sound' : path.split('/').last,
+                  ),
+                  trailing: path.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.clear),
+                          tooltip: 'Use default sound',
+                          onPressed: () =>
+                              settings.notificationSoundPath.value = '',
+                        ),
+                  onTap: () async {
+                    final result = await FilePicker.platform.pickFiles(
+                      type: FileType.audio,
+                    );
+                    final picked = result?.files.single.path;
+                    if (picked != null) {
+                      settings.notificationSoundPath.value = picked;
+                    }
+                  },
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.notifications_active),
+                title: const Text('Send test notification'),
+                subtitle: const Text('Only while notifications are on'),
+                onTap: () async {
+                  if (!settings.notificationsEnabled.value) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Turn notifications on first.'),
+                      ),
+                    );
+                    return;
+                  }
+                  final plugin = await NotificationHandler.of(
+                    context,
+                  ).notifications;
+                  await TaskNotificationService(plugin).showNow(
+                    id: 700000001,
+                    title: displayAppName.value,
+                    body: 'Test notification',
+                    globalEnabled: true,
+                    identity: settings.identity.value,
+                    style: settings.notificationLarge.value
+                        ? NotificationStyle.large
+                        : NotificationStyle.small,
+                    soundPath: settings.notificationSoundPath.value,
+                  );
+                },
+              ),
+              const Divider(),
+              const SectionHeader(
+                indent: SectionHeader.listTileIndent,
                 title: 'Security',
               ),
               if (PlatformCapabilities.hasSecureDisplay)
@@ -442,142 +633,6 @@ class SettingsPage extends StatelessWidget {
               const Divider(),
               const SectionHeader(
                 indent: SectionHeader.listTileIndent,
-                title: 'Notifications',
-              ),
-              ValueListenableBuilder<bool>(
-                valueListenable: settings.notificationsEnabled,
-                builder: (context, enabled, child) => SwitchListTile(
-                  title: const Text('Notifications'),
-                  subtitle: const Text(
-                    'Opt-in. Only tasks/events, artists, feeds and '
-                    'tags you mark with Notify me.',
-                  ),
-                  secondary: const Icon(Icons.notifications),
-                  value: enabled,
-                  onChanged: (value) async {
-                    if (value) {
-                      final plugin = await NotificationHandler.of(
-                        context,
-                      ).notifications;
-                      final granted = await TaskNotificationService(
-                        plugin,
-                      ).requestPermission();
-                      if (!granted && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Notification permission was not granted.',
-                            ),
-                          ),
-                        );
-                      }
-                    }
-                    settings.notificationsEnabled.value = value;
-                  },
-                ),
-              ),
-              ValueListenableBuilder<bool>(
-                valueListenable: settings.notificationLarge,
-                builder: (context, large, child) => SwitchListTile(
-                  title: const Text('Large notifications'),
-                  subtitle: Text(
-                    large
-                        ? 'Expanded, with image when one is set'
-                        : 'Small, one line',
-                  ),
-                  secondary: const Icon(Icons.view_agenda),
-                  value: large,
-                  onChanged: (value) =>
-                      settings.notificationLarge.value = value,
-                ),
-              ),
-              ValueListenableBuilder<String>(
-                valueListenable: settings.notificationSoundPath,
-                builder: (context, path, child) => ListTile(
-                  leading: const Icon(Icons.music_note),
-                  title: const Text('Notification sound'),
-                  subtitle: Text(
-                    path.isEmpty ? 'Default sound' : path.split('/').last,
-                  ),
-                  trailing: path.isEmpty
-                      ? null
-                      : IconButton(
-                          icon: const Icon(Icons.clear),
-                          tooltip: 'Use default sound',
-                          onPressed: () =>
-                              settings.notificationSoundPath.value = '',
-                        ),
-                  onTap: () async {
-                    final result = await FilePicker.platform.pickFiles(
-                      type: FileType.audio,
-                    );
-                    final picked = result?.files.single.path;
-                    if (picked != null) {
-                      settings.notificationSoundPath.value = picked;
-                    }
-                  },
-                ),
-              ),
-              ValueListenableBuilder<String>(
-                valueListenable: settings.notificationImagePath,
-                builder: (context, path, child) => ListTile(
-                  leading: const Icon(Icons.image),
-                  title: const Text('Large notification image'),
-                  subtitle: Text(
-                    path.isEmpty ? 'No image' : path.split('/').last,
-                  ),
-                  trailing: path.isEmpty
-                      ? null
-                      : IconButton(
-                          icon: const Icon(Icons.clear),
-                          tooltip: 'Remove image',
-                          onPressed: () =>
-                              settings.notificationImagePath.value = '',
-                        ),
-                  onTap: () async {
-                    final result = await FilePicker.platform.pickFiles(
-                      type: FileType.image,
-                    );
-                    final picked = result?.files.single.path;
-                    if (picked != null) {
-                      settings.notificationImagePath.value = picked;
-                    }
-                  },
-                ),
-              ),
-              ListTile(
-                leading: const Icon(Icons.notifications_active),
-                title: const Text('Send test notification'),
-                subtitle: const Text('Only while notifications are on'),
-                onTap: () async {
-                  if (!settings.notificationsEnabled.value) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Turn notifications on first.'),
-                      ),
-                    );
-                    return;
-                  }
-                  final plugin = await NotificationHandler.of(
-                    context,
-                  ).notifications;
-                  await TaskNotificationService(plugin).showNow(
-                    id: 700000001,
-                    title: displayAppName.value,
-                    body: 'Test notification',
-                    globalEnabled: true,
-                    identity: settings.identity.value,
-                    style: settings.notificationLarge.value
-                        ? NotificationStyle.large
-                        : NotificationStyle.small,
-                    soundPath: settings.notificationSoundPath.value,
-                    imagePath: settings.notificationImagePath.value,
-                  );
-                },
-              ),
-              const Divider(),
-              const SectionHeader(
-                indent: SectionHeader.listTileIndent,
                 title: 'Dev Tools',
               ),
               DevToolsSettings(settings: settings),
@@ -607,16 +662,23 @@ class SettingsPage extends StatelessWidget {
                     ),
                   ),
                 ),
-                ListTile(
-                  leading: const Icon(Icons.storage),
-                  title: const Text('Database'),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (context) => const DatabaseManagementPage(),
-                    ),
+              ],
+              // §381: shortcut beside Logs at the bottom of
+              // Settings, opening the existing Database page
+              // (sync / import / export live there).
+              ListTile(
+                leading: const Icon(Icons.sync_alt),
+                title: const Text('Sync / Import / Export Data'),
+                subtitle: const Text(
+                  'Database import/export, WebDAV and Google sync',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => const DatabaseManagementPage(),
                   ),
                 ),
-              ],
+              ),
             ],
           ),
         ),

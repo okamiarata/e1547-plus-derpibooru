@@ -260,6 +260,8 @@ void main() {
     await tester.pumpWidget(wrap(const UsefulPagesPage()));
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(find.byTooltip('Page actions').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Page actions').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Edit'));

@@ -1159,6 +1159,26 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     final String tags = query?['tags'] ?? '';
+    // §384: `fav:<user>` is that user's favourites page,
+    // never a search — the params translation drops the
+    // metatag and the query degraded to recent uploads.
+    final String? favUser = furAffinityFavouritesUser(tags);
+    if (favUser != null) {
+      _throwIfFurAffinityGuest('Server-side favorites');
+      _throwIfFurAffinityNoSession('Server-side favorites');
+      final String username = favUser == 'me'
+          ? await _furAffinitySessionUsername(cancelToken: cancelToken) ??
+                identity.username ??
+                ''
+          : favUser;
+      final List<Post> posts = await _faPagedList(
+        key: 'favorites:$username',
+        firstUrl: '/favorites/$username/',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+      return _filterFurAffinity(posts);
+    }
     // Search pages are numbered, not linked: new submissions
     // landing mid-scroll shift results between pages, so the
     // page is deduped by submission id against the earlier pages
@@ -3272,6 +3292,10 @@ class PostClient {
       );
     }
     if (_isPixiv) {
+      // Gallery Favourites capture: R-18 source with NSFW off stays silent here too.
+      if (isPixivR18Host(identity.host) && nsfwHiddenSwitch.value) {
+        return const [];
+      }
       final int? selfId = _pixivSelfId();
       if (selfId == null || !hasPixivSession(identity.headers)) {
         throw const PixivException(
@@ -10668,6 +10692,12 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     String tags = query?['tags'] ?? '';
+    // §395/Gallery Favourites capture: NSFW off hides Pixiv R-18 silently, before
+    // any fav/session resolution can throw its error card
+    // into Gallery Favourites (Okami capture, 2026-12-14).
+    if (isPixivR18Host(identity.host) && nsfwHiddenSwitch.value) {
+      return const [];
+    }
     // Favorites opens fav:<username>; Pixiv bookmarks are
     // keyed by numeric user id (/users/<id>/bookmarks/
     // artworks), resolved from the saved session — never
@@ -10695,9 +10725,10 @@ class PostClient {
       tags = tags.replaceFirst('fav:$name', 'fav:$selfId');
     }
     final bool r18Only = isPixivR18Host(identity.host);
-    if (r18Only && nsfwHiddenSwitch.value) {
-      throw const PixivException('Pixiv R-18 is hidden while NSFW is off.');
-    }
+    // §395: NSFW off hides Pixiv R-18 silently (empty
+    // result, no error notice); the source itself is
+    // already hidden in the switcher/accounts.
+    if (r18Only && nsfwHiddenSwitch.value) return const [];
     final PixivSearchQuery translated = pixivSearchQuery(
       nsfwHiddenSwitch.value ? danbooruSafeOnlyTags(tags) : tags,
       r18Only: r18Only,
@@ -10971,11 +11002,8 @@ class PostClient {
           // session. The general drawer has no separate
           // Hot R-18 entry — the general Hot below combines
           // both rankings instead.
-          if (nsfwHiddenSwitch.value) {
-            throw const PixivException(
-              'Pixiv Hot R-18 is hidden while NSFW is off.',
-            );
-          }
+          // §395: hidden silently while NSFW is off.
+          if (nsfwHiddenSwitch.value) return const [];
           if (!hasPixivSession(identity.headers)) {
             throw const PixivException(
               'Pixiv Hot R-18 needs sign-in. $pixivSessionHelp',

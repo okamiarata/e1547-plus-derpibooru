@@ -176,6 +176,32 @@ String? creatorComicReadDownUrl(CreatorComicPage page) =>
 String? creatorComicFullUrl(CreatorComicPage page) =>
     page.fullUrl ?? page.sampleUrl ?? page.imageUrl ?? page.previewUrl;
 
+/// §388: every chapter title + page image of a comic, for
+/// PDF/Markdown/EPUB export — nothing excluded.
+List<String> creatorComicChapterLines(List<CreatorComicChapter> chapters) => [
+  for (final CreatorComicChapter chapter in chapters) ...[
+    '${chapter.title} (${chapter.pageCount} pages)',
+    ...creatorComicChapterLines(chapter.children),
+  ],
+];
+
+List<String> creatorComicAllPageUrls(CreatorComic comic) {
+  List<String> chapterUrls(List<CreatorComicChapter> chapters) => [
+    for (final CreatorComicChapter chapter in chapters) ...[
+      if (chapter.coverUrl != null) chapter.coverUrl!,
+      for (final CreatorComicPage page in chapter.pages)
+        if (creatorComicReadDownUrl(page) case final String url) url,
+      ...chapterUrls(chapter.children),
+    ],
+  ];
+  return [
+    if (comic.coverUrl != null) comic.coverUrl!,
+    for (final CreatorComicPage page in comic.pages)
+      if (creatorComicReadDownUrl(page) case final String url) url,
+    ...chapterUrls(comic.chapters),
+  ];
+}
+
 /// One chapter: a nested subfolder of a comic (or of another
 /// chapter), with cover/hover, title, NSFW/AI, ordered pages
 /// and ordered subchapters.
@@ -1597,13 +1623,11 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
                         )
                       : GridView.builder(
                           padding: const EdgeInsets.all(12),
-                          gridDelegate:
-                              const SliverGridDelegateWithMaxCrossAxisExtent(
-                                maxCrossAxisExtent: 220,
-                                childAspectRatio: 0.72,
-                                crossAxisSpacing: 12,
-                                mainAxisSpacing: 12,
-                              ),
+                          gridDelegate: customGridDelegate(
+                            context,
+                            aspectRatio: 0.72,
+                            spacing: 12,
+                          ),
                           itemCount: comics.length,
                           itemBuilder: (context, i) {
                             final CreatorComic comic = comics[i];
@@ -1652,6 +1676,44 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
                                           icon: const Icon(Icons.more_vert),
                                           tooltip: 'Comic options',
                                           onSelected: (value) {
+                                            if (value == 'share' ||
+                                                value == 'export') {
+                                              Share.chooseDocument(
+                                                context,
+                                                export: value == 'export',
+                                                title: comic.title,
+                                                subtitle:
+                                                    '${comic.pageCount} pages · '
+                                                    '${comic.publicationStatus.label}',
+                                                body: creatorComicChapterLines(
+                                                  comic.chapters,
+                                                ).join('\n'),
+                                                imageUrls:
+                                                    creatorComicAllPageUrls(
+                                                      comic,
+                                                    ),
+                                                url: comic.coverPostUrl,
+                                              );
+                                              return;
+                                            }
+                                            if (value == 'wallpaper') {
+                                              // §399: comic cover
+                                              // as background.
+                                              final List<String> pages =
+                                                  creatorComicAllPageUrls(
+                                                    comic,
+                                                  );
+                                              if (pages.isNotEmpty) {
+                                                showWallpaperResult(
+                                                  context,
+                                                  setBackgroundFromUrl(
+                                                    pages.first,
+                                                    title: comic.title,
+                                                  ),
+                                                );
+                                              }
+                                              return;
+                                            }
                                             if (value == 'check-updates') {
                                               checkComicForUpdates(
                                                 context,
@@ -1681,6 +1743,12 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
                                                   ),
                                                 ),
                                               ),
+                                            Share.popupMenuItem(),
+                                            Share.exportPopupMenuItem(),
+                                            if (creatorComicAllPageUrls(
+                                              comic,
+                                            ).any(wallpaperImageUrl))
+                                              wallpaperPopupMenuItem(),
                                             for (final ComicPublicationStatus
                                                 status
                                                 in [
@@ -2235,13 +2303,11 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
                       _lateralReader(context, pages),
                     _ => GridView.builder(
                       padding: const EdgeInsets.all(12),
-                      gridDelegate:
-                          const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 220,
-                            childAspectRatio: 0.72,
-                            crossAxisSpacing: 12,
-                            mainAxisSpacing: 12,
-                          ),
+                      gridDelegate: customGridDelegate(
+                        context,
+                        aspectRatio: 0.72,
+                        spacing: 12,
+                      ),
                       itemCount: chapters.length + pages.length,
                       // Pages first; subfolders/chapters at the bottom.
                       itemBuilder: (context, i) => i < pages.length

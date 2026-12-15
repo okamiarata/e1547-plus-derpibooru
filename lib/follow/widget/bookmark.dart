@@ -16,12 +16,21 @@ import 'package:flutter/material.dart';
 /// kept at the bottom with a move-to-Subscriptions action;
 /// they are never converted into fake posts.
 class FollowsBookmarkPage extends StatefulWidget {
-  const FollowsBookmarkPage({super.key, this.embeddedAllSources = false});
+  const FollowsBookmarkPage({
+    super.key,
+    this.embeddedAllSources = false,
+    this.multimediaTab,
+  });
 
   /// §327: embedded in Feeds Gallery Favourites & Bookmarks —
   /// body only (no scaffold/FAB/legacy tags), always every
   /// Gallery source, reusing this same store/grid/search.
   final bool embeddedAllSources;
+
+  /// §384 Multimedia Gallery Favourites & Bookmarks: the
+  /// exact Feeds page filtered to audio/video — 0 Music,
+  /// 1 Video, null every bookmark.
+  final int? multimediaTab;
 
   @override
   State<FollowsBookmarkPage> createState() => _FollowsBookmarkPageState();
@@ -128,7 +137,17 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
                 nsfwHidden: nsfwHidden,
                 query: _search.text,
                 sort: _sort,
-              );
+              )
+              .where(
+                (record) =>
+                    widget.multimediaTab == null ||
+                    (!postIsProhibited(host: record.host, post: record.post) &&
+                        record.post.type ==
+                            (widget.multimediaTab == 0
+                                ? PostType.audio
+                                : PostType.video)),
+              )
+              .toList();
           return TileLayout(
             child: CustomScrollView(
               slivers: [
