@@ -4,6 +4,7 @@ import 'package:e1547/identity/identity.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/user/widget/avatar.dart';
+import 'package:e1547/user/widget/loading.dart';
 import 'package:flutter/material.dart';
 
 class UserDrawerHeader extends StatelessWidget {
@@ -55,7 +56,10 @@ class UserDrawerHeader extends StatelessWidget {
 }
 
 /// §402: profile photo in the collapsed rail, under the
-/// hamburger. Tap opens the accounts/sources page.
+/// hamburger. §418: tap opens the profile (Accounts when
+/// guest/no username). The rail lives above the Navigator,
+/// so navigation goes through [MenuNavigatorScope] —
+/// Navigator.of here threw and the tap did nothing.
 class UserRailAvatar extends StatelessWidget {
   const UserRailAvatar({super.key});
 
@@ -66,9 +70,13 @@ class UserRailAvatar extends StatelessWidget {
       message: identity.usernameOrAnon,
       child: InkWell(
         customBorder: const CircleBorder(),
-        onTap: () => Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (context) => const IdentitiesPage())),
+        onTap: () => MenuNavigatorScope.maybeOf(context)?.push(
+          MaterialPageRoute(
+            builder: (context) => identity.username != null
+                ? UserLoadingPage.name(identity.username!)
+                : const IdentitiesPage(),
+          ),
+        ),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: IdentityAvatar(identity, radius: 16),
@@ -148,7 +156,11 @@ class DrawerModeSwitcher extends StatelessWidget {
                           : colorScheme.onSurfaceVariant,
                     ),
                     onPressed: () {
-                      final NavigatorState navigator = Navigator.of(context);
+                      // §418: in the unrolled menu there is
+                      // no Navigator ancestor; use the menu's.
+                      final NavigatorState? navigator =
+                          MenuNavigatorScope.maybeOf(context);
+                      if (navigator == null) return;
                       final String? currentPath = ModalRoute.of(
                         context,
                       )?.settings.name;
@@ -171,7 +183,15 @@ class DrawerModeSwitcher extends StatelessWidget {
                       // back returning to where the user was
                       // (pushed), and no stacked Homes when
                       // already on one (replaced).
-                      if (currentPath == '/') {
+                      if (drawerCollapsedSwitch.value &&
+                          MenuNavigatorScope.maybeOf(context) != null) {
+                        // §420: mode buttons in the open
+                        // collapsed menu work exactly like
+                        // the rail's: switch + Home reset,
+                        // menu back to rail (already closed
+                        // above), never a stacked Home.
+                        resetNavigatorTo(navigator, '/');
+                      } else if (currentPath == '/') {
                         navigator.pushReplacementNamed('/');
                       } else {
                         navigator.pushNamed('/');

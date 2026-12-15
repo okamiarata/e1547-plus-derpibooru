@@ -150,6 +150,14 @@ class _TagDisplayState extends State<TagDisplay> {
                 ? tag
                 : isFurPic
                 ? furPicTagSearchTag(entry.key, tag)
+                : isSoFurryHost(host)
+                // §423: the artist tag is the handle; a plain
+                // text search for it returned 1 post. The
+                // author gallery (user:) lists every upload,
+                // paginated.
+                ? entry.key == TagCategory.artist.name
+                      ? 'user:$tag'
+                      : tag
                 : isEhentaiFamilyHost(host)
                 ? entry.key == TagCategory.artist.name
                       ? 'artist:$tag'

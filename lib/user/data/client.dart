@@ -133,6 +133,39 @@ class UserClient {
       // follow endpoint (never faked without one).
       (jsonGallerySpecForHost(identity.host)?.hasFollow ?? false);
 
+  /// §423: whether a session that can actually Follow is
+  /// stored. This — not a saved username — gates the
+  /// Follow button: a SoFurry website session with no
+  /// username saved still follows (Okami: Follow missing
+  /// in detail while signed in), and a username with no
+  /// session must not show a Follow that can only fail.
+  /// Mirrors the gates in [artistFollowState].
+  bool get hasArtistFollowSession {
+    if (_isPixiv) return hasPixivSession(identity.headers);
+    if (_isBluesky) return blueskySession.hasSession;
+    if (_isDeviantArt) {
+      return DeviantArtApiClient(dio: dio, store: deviantArtSession).hasSession;
+    }
+    if (_isFurAffinity) return hasFurAffinitySession(identity.headers);
+    if (_isWeasyl) return hasWeasylSession(identity.headers);
+    if (_isItaku) return hasItakuSession(identity.headers);
+    if (_isInkbunny) return hasInkbunnySession(identity.headers);
+    if (_isTailspace) return hasCustomHostSession(identity.headers);
+    if (_isBooth) {
+      return hasPixivFamilySession(identity.headers, identity.host);
+    }
+    if (_isSoFurry) {
+      final String? cookie = soFurryWebsiteCookie(identity.headers);
+      return cookie != null && cookie.isNotEmpty;
+    }
+    if (_isWildDream) return hasWildDreamSession(identity.headers);
+    final JsonGallerySpec? jsonSpec = jsonGallerySpecForHost(identity.host);
+    if (jsonSpec != null && jsonSpec.hasFollow) {
+      return jsonGallerySignedIn(jsonSpec, identity.headers);
+    }
+    return false;
+  }
+
   String get _furAffinityBase =>
       Uri.parse(normalizeHostUrl(identity.host)).origin;
 

@@ -657,7 +657,7 @@ class PixivSessionWarning extends StatelessWidget {
                 : 'Pixiv did not answer — reads may not load. '
                       'Tap to check the account.';
             return InkWell(
-              onTap: () => Navigator.of(context).push(
+              onTap: () => MenuNavigatorScope.maybeOf(context)?.push(
                 MaterialPageRoute(
                   builder: (context) =>
                       IdentityPage(identity: activeClient.identity),
@@ -749,7 +749,7 @@ class RedditAvailabilityWarning extends StatelessWidget {
                               'not load. Tap to check the '
                               'account.';
                     return InkWell(
-                      onTap: () => Navigator.of(context).push(
+                      onTap: () => MenuNavigatorScope.maybeOf(context)?.push(
                         MaterialPageRoute(
                           builder: (context) =>
                               IdentityPage(identity: activeClient.identity),
@@ -1038,7 +1038,7 @@ class TwitterNitterInstanceWarning extends StatelessWidget {
                       'separately.',
               };
               return InkWell(
-                onTap: () => Navigator.of(context).push(
+                onTap: () => MenuNavigatorScope.maybeOf(context)?.push(
                   MaterialPageRoute(
                     builder: (context) => IdentityPage(identity: identity),
                   ),
@@ -1093,7 +1093,7 @@ class FurAffinityWebSessionWarning extends StatelessWidget {
     }
     final String host = linkToDisplay(identity.host);
     return InkWell(
-      onTap: () => Navigator.of(context).push(
+      onTap: () => MenuNavigatorScope.maybeOf(context)?.push(
         MaterialPageRoute(
           builder: (context) => philomenaDesktopWebView
               ? FurAffinityDesktopSessionCapturePage(identity: identity)
@@ -1140,7 +1140,7 @@ class PhilomenaWebSessionWarning extends StatelessWidget {
     }
     final String host = linkToDisplay(identity.host);
     return InkWell(
-      onTap: () => Navigator.of(context).push(
+      onTap: () => MenuNavigatorScope.maybeOf(context)?.push(
         MaterialPageRoute(
           builder: (context) => philomenaDesktopWebView
               ? PhilomenaDesktopSessionCapturePage(identity: identity)
@@ -2169,7 +2169,7 @@ class BlueskySessionWarning extends StatelessWidget {
                 : 'Bluesky did not answer — reads may not load. '
                       'Tap to check the account.';
             return InkWell(
-              onTap: () => Navigator.of(context).push(
+              onTap: () => MenuNavigatorScope.maybeOf(context)?.push(
                 MaterialPageRoute(
                   builder: (context) =>
                       IdentityPage(identity: activeClient.identity),

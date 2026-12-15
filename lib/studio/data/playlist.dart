@@ -11,7 +11,7 @@ import 'package:flutter/foundation.dart';
 /// like the rest of the studio tables (schema v43).
 enum PlaylistMediaKind { audio, video }
 
-enum PlaylistSourceKind { gallery, file, link, radio, streaming }
+enum PlaylistSourceKind { gallery, file, link, radio, podcast, streaming }
 
 @immutable
 class PlaylistFolder {
@@ -39,13 +39,15 @@ class PlaylistFolder {
   final int itemCount;
   final int folderCount;
 
-  /// §252/§368: 'audio', 'video', 'radio' or legacy
-  /// 'mixed' (every section).
+  /// §252/§368/§429: 'audio', 'video', 'radio',
+  /// 'podcast', 'streaming' or legacy 'mixed' (every
+  /// section).
   final String kind;
 
   bool get isAudio => kind == 'audio' || kind == 'mixed';
   bool get isVideo => kind == 'video' || kind == 'mixed';
   bool get isRadio => kind == 'radio' || kind == 'mixed';
+  bool get isPodcast => kind == 'podcast' || kind == 'mixed';
   bool get isStreaming => kind == 'streaming' || kind == 'mixed';
 }
 
@@ -83,6 +85,7 @@ class PlaylistItem {
       'file' => PlaylistSourceKind.file,
       'link' => PlaylistSourceKind.link,
       'radio' => PlaylistSourceKind.radio,
+      'podcast' => PlaylistSourceKind.podcast,
       'streaming' => PlaylistSourceKind.streaming,
       _ => PlaylistSourceKind.gallery,
     },
@@ -152,6 +155,7 @@ class PlaylistItem {
 
   bool get isVideo => mediaKind == PlaylistMediaKind.video;
   bool get isRadio => sourceKind == PlaylistSourceKind.radio;
+  bool get isPodcast => sourceKind == PlaylistSourceKind.podcast;
   bool get isStreaming => sourceKind == PlaylistSourceKind.streaming;
 
   /// What the shared media viewer should play, if anything
@@ -164,7 +168,9 @@ class PlaylistItem {
     bool clearFolder = false,
     String? title,
     String? artist,
+    String? sourceHost,
     String? url,
+    String? filePath,
     String? thumbnailUrl,
     bool? nsfw,
     bool? liked,
@@ -179,10 +185,10 @@ class PlaylistItem {
     mediaKind: mediaKind,
     sourceKind: sourceKind,
     artist: artist ?? this.artist,
-    sourceHost: sourceHost,
+    sourceHost: sourceHost ?? this.sourceHost,
     sourcePostId: sourcePostId,
     url: url ?? this.url,
-    filePath: filePath,
+    filePath: filePath ?? this.filePath,
     thumbnailUrl: thumbnailUrl ?? this.thumbnailUrl,
     nsfw: nsfw ?? this.nsfw,
     liked: liked ?? this.liked,

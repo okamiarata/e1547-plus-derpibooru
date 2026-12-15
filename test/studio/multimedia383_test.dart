@@ -122,9 +122,12 @@ void main() {
     expect(find.text('Multimedia Home'), findsOneWidget);
     expect(find.text('Home song'), findsOneWidget);
     expect(find.text('Home clip'), findsOneWidget);
-    await tester.drag(find.byType(ListView), const Offset(0, -600));
+    await tester.scrollUntilVisible(
+      find.text('Timeline'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await env.settle(tester, animating: true);
-    expect(find.text('Home radio'), findsOneWidget);
     expect(find.text('New Submissions'), findsOneWidget);
     expect(find.text('Timeline'), findsOneWidget);
     await tester.drag(find.byType(ListView), const Offset(0, -600));

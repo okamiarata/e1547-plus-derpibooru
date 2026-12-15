@@ -126,6 +126,13 @@ class TagListActions extends StatelessWidget {
                         children: [
                           ActionButton(
                             compact: compactSubscribe,
+                            // §422: Subscribe white, subscribed
+                            // accent/yellow.
+                            color: profileMode
+                                ? (following
+                                      ? Theme.of(context).colorScheme.primary
+                                      : Colors.white)
+                                : null,
                             icon: following
                                 ? const Icon(Icons.person_remove_alt_1)
                                 : const Icon(Icons.person_add_alt_1),
@@ -331,24 +338,25 @@ class TagListActions extends StatelessWidget {
                     // contact — next to Follow / Bookmark. A pool
                     // tag (`pool:<id>`) is not a character or
                     // artist tag, so the buttons hide for it.
-                    // Icon-only (with tooltips): full labeled buttons
-                    // made the tag dialog's header OverflowBar wrap
-                    // the actions below the title on desktop
-                    // (prompt_test: actions beside the name).
+                    // §425: labelled like every other action
+                    // in the tag sheet (Okami) — icon-only
+                    // pets/person buttons did not say what
+                    // they do. The header actions scroll
+                    // horizontally, so the labels fit.
                     if (!profileMode && !tag.startsWith('pool:')) ...[
-                      IconButton(
+                      ActionButton(
                         icon: const Icon(Icons.pets),
-                        tooltip: 'Add to Characters',
-                        onPressed: () => showAddTagToCharacterDialog(
+                        label: const Text('Characters'),
+                        onTap: () => showAddTagToCharacterDialog(
                           context,
                           tag: tag,
                           host: client.host,
                         ),
                       ),
-                      IconButton(
+                      ActionButton(
                         icon: const Icon(Icons.person_add),
-                        tooltip: 'Add to contact',
-                        onPressed: () => showAddTagToContactDialog(
+                        label: const Text('Contact'),
+                        onTap: () => showAddTagToContactDialog(
                           context,
                           tag: tag,
                           host: client.host,

@@ -199,7 +199,9 @@ class DefaultAppBar extends StatelessWidget implements PreferredSizeWidget {
                 const Skeleton.keep(
                   child: SkeletonIgnore(child: IdentitySwitcherButton()),
                 ),
-              const SizedBox(width: 8),
+              // §425: no dead strip after the source button;
+              // its hit area reaches the screen edge.
+              if (!showSwitcher) const SizedBox(width: 8),
             ];
           }
 
@@ -380,7 +382,7 @@ class DefaultSliverAppBar extends StatelessWidget {
           const Skeleton.keep(
             child: SkeletonIgnore(child: IdentitySwitcherButton()),
           ),
-        const SizedBox(width: 8),
+        if (!showSwitcher) const SizedBox(width: 8),
       ];
     }
 

@@ -2845,29 +2845,25 @@ class _FeedsPageState extends State<FeedsPage> {
   Widget _sourceButton() {
     final FeedSourceFilter source = _source;
     final String? feedUrl = source.feed?.url;
-    return InkWell(
-      borderRadius: const BorderRadius.all(Radius.circular(4)),
+    return DropdownZoneButton(
       onTap: () => _showSourceSheet(),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (source.kind == FeedSourceKind.journals)
-              const Icon(Icons.book, size: 26)
-            else if (source.kind == FeedSourceKind.stories)
-              const Icon(Icons.menu_book, size: 26)
-            else
-              IdentityStatusBadge(
-                status: source.isAll
-                    ? _allFeedsStatus
-                    : _feedStatus(feedUrl ?? ''),
-                child: FeedSourceIcon(feedUrl: feedUrl, size: 26),
-              ),
-            const SizedBox(width: 2),
-            const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
-          ],
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (source.kind == FeedSourceKind.journals)
+            const Icon(Icons.book, size: 26)
+          else if (source.kind == FeedSourceKind.stories)
+            const Icon(Icons.menu_book, size: 26)
+          else
+            IdentityStatusBadge(
+              status: source.isAll
+                  ? _allFeedsStatus
+                  : _feedStatus(feedUrl ?? ''),
+              child: FeedSourceIcon(feedUrl: feedUrl, size: 26),
+            ),
+          const SizedBox(width: 2),
+          const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
+        ],
       ),
     );
   }

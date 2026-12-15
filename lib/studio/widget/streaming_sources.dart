@@ -3,192 +3,148 @@ import 'package:e1547/follow/follow.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
+import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
 
-/// §370 Streaming sources panel: own servers, external
-/// official embeds, adult alternatives, Custom/Dev sources
-/// and Gallery accounts (existing sessions reused, scoped
-/// Music/Video/New/Timeline/Favourites). NSFW sources hide
-/// while NSFW is off. Credentials are local only and never
-/// exported; secret URLs play transiently, never persist.
-class StreamingSourcesPanel extends StatefulWidget {
-  const StreamingSourcesPanel({super.key});
+/// §427: Streaming/Multimedia sources live behind the
+/// sources button at the top, opening the same bottom
+/// sheet as Feeds/Gallery — never as chips inside the
+/// section. Own servers, external official embeds, adult
+/// alternatives, Custom/Dev sources and Gallery accounts
+/// (existing sessions reused, scoped Music/Video/New/
+/// Timeline/Favourites). NSFW sources hide while NSFW is
+/// off. Credentials are local only and never exported;
+/// secret URLs play transiently, never persist.
+/// §427/§428: the sources button at the top of every
+/// Multimedia surface — sections and Multimedia Home
+/// alike — opening the bottom sheet below. One shared
+/// button so Home never drifts from the sections.
+class MultimediaSourcesButton extends StatelessWidget {
+  const MultimediaSourcesButton({super.key});
 
   @override
-  State<StreamingSourcesPanel> createState() => _StreamingSourcesPanelState();
+  Widget build(BuildContext context) {
+    return DropdownZoneButton(
+      tooltip: 'Sources',
+      onTap: () => showMultimediaSourcesSheet(context),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.source_outlined, size: 26),
+          SizedBox(width: 2),
+          Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
+        ],
+      ),
+    );
+  }
 }
 
-class _StreamingSourcesPanelState extends State<StreamingSourcesPanel> {
+Future<void> showMultimediaSourcesSheet(BuildContext context) async {
+  final _SourcesPick? pick = await showModalBottomSheet<_SourcesPick>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (_) => const _MultimediaSourcesSheet(),
+  );
+  if (pick == null || !context.mounted) return;
+  switch (pick) {
+    case _PickStreaming(:final StreamingSource source):
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => StreamingSourceBrowsePage(source: source),
+        ),
+      );
+    case _PickGallery(:final Identity identity):
+      final String? action = await showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        builder: (sheetContext) => SourceMenuSheet(
+          title: '${linkToDisplay(identity.host)} • ${identity.username}',
+          children: [
+            SourceMenuTile(
+              leading: const Icon(Icons.favorite, size: 32),
+              title: 'Music / Video Favourites',
+              onTap: () => Navigator.of(sheetContext).pop('favourites'),
+            ),
+            SourceMenuTile(
+              leading: const Icon(Icons.new_releases_outlined, size: 32),
+              title: 'Music / Video New Submissions',
+              onTap: () => Navigator.of(sheetContext).pop('new'),
+            ),
+            SourceMenuTile(
+              leading: const Icon(Icons.timeline, size: 32),
+              title: 'Music / Video Timeline',
+              onTap: () => Navigator.of(sheetContext).pop('timeline'),
+            ),
+          ],
+        ),
+      );
+      if (action == null || !context.mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => switch (action) {
+            'new' => NewSubmissionsPage(
+              multimediaNewSubmissions: true,
+              scopedIdentityId: identity.id,
+            ),
+            'timeline' => NewSubmissionsPage(
+              multimediaTimeline: true,
+              scopedIdentityId: identity.id,
+            ),
+            _ => NewSubmissionsPage(
+              multimediaFavourites: true,
+              scopedIdentityId: identity.id,
+            ),
+          },
+        ),
+      );
+  }
+}
+
+sealed class _SourcesPick {
+  const _SourcesPick();
+}
+
+class _PickStreaming extends _SourcesPick {
+  const _PickStreaming(this.source);
+  final StreamingSource source;
+}
+
+class _PickGallery extends _SourcesPick {
+  const _PickGallery(this.identity);
+  final Identity identity;
+}
+
+class _MultimediaSourcesSheet extends StatefulWidget {
+  const _MultimediaSourcesSheet();
+
+  @override
+  State<_MultimediaSourcesSheet> createState() =>
+      _MultimediaSourcesSheetState();
+}
+
+class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
   bool _managing = false;
+  late final AppDatabase _sqlite = context.read<AppStorage>().sqlite;
   late final StreamingSourcesRepository _repository =
-      StreamingSourcesRepository(database: context.read<AppStorage>().sqlite);
+      StreamingSourcesRepository(database: _sqlite);
   late Future<(List<StreamingSource>, List<Identity>)> _future = _load();
 
   Future<(List<StreamingSource>, List<Identity>)> _load() async {
     final List<StreamingSource> sources = await _repository.all();
-    final List<Identity> identities = await IdentityRepository(
-      context.read<AppStorage>().sqlite,
-    ).all();
+    final List<Identity> identities = await IdentityRepository(_sqlite).all();
     return (sources, identities);
   }
 
-  void _reload() => setState(() => _future = _load());
-
-  Future<void> _addSource() async {
-    StreamingPreset preset = streamingPresets.first;
-    String auth = preset.authOptions.first;
-    bool nsfw = preset.nsfw;
-    final TextEditingController name = TextEditingController();
-    final TextEditingController base = TextEditingController();
-    final TextEditingController user = TextEditingController();
-    final TextEditingController secret = TextEditingController();
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Add streaming source'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                DropdownButtonFormField<StreamingPreset>(
-                  initialValue: preset,
-                  decoration: const InputDecoration(labelText: 'Source'),
-                  items: [
-                    for (final StreamingPreset item in streamingPresets)
-                      DropdownMenuItem(
-                        value: item,
-                        child: Text('${item.group} • ${item.name}'),
-                      ),
-                  ],
-                  onChanged: (value) {
-                    if (value == null) return;
-                    setDialogState(() {
-                      preset = value;
-                      auth = value.authOptions.first;
-                      nsfw = value.nsfw;
-                    });
-                  },
-                ),
-                const SizedBox(height: 8),
-                Text(preset.note),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: name,
-                  decoration: const InputDecoration(
-                    labelText: 'Name (optional)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: base,
-                  keyboardType: TextInputType.url,
-                  decoration: InputDecoration(
-                    labelText: switch (preset.kind) {
-                      StreamingSourceKind.jellyfin => 'Server URL',
-                      StreamingSourceKind.nextcloud =>
-                        'WebDAV URL (…/remote.php/dav/files/<user>/)',
-                      StreamingSourceKind.ftp => 'FTP URL (ftp://host/path)',
-                      _ => 'Channel / page / server URL',
-                    },
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: auth,
-                  decoration: const InputDecoration(labelText: 'Auth'),
-                  items: [
-                    for (final String option in preset.authOptions)
-                      DropdownMenuItem(value: option, child: Text(option)),
-                  ],
-                  onChanged: (value) =>
-                      setDialogState(() => auth = value ?? auth),
-                ),
-                if (auth != 'none') ...[
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: user,
-                    decoration: InputDecoration(
-                      labelText: preset.kind == StreamingSourceKind.jellyfin
-                          ? 'User ID'
-                          : 'Username',
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: secret,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'API key / token / app password',
-                      helperText:
-                          'Stored only on this device; never exported. '
-                          'Use an app password where offered.',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ],
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('NSFW source'),
-                  subtitle: const Text('Hidden while NSFW is off'),
-                  value: nsfw,
-                  onChanged: (value) => setDialogState(() => nsfw = value),
-                ),
-                const Text(
-                  'Official API/embed/page only. Login, paywall and '
-                  'DRM stay with the service; nothing is bypassed.',
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Add source'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (ok != true || base.text.trim().isEmpty || !mounted) return;
-    await _repository.add(
-      StreamingSource(
-        name: name.text.trim().isEmpty ? preset.name : name.text.trim(),
-        kind: preset.kind,
-        baseUrl: base.text.trim(),
-        username: user.text.trim(),
-        secret: secret.text.trim(),
-        authKind: auth,
-        nsfw: nsfw,
-      ),
-    );
-    _reload();
+  void _reload() {
+    setState(() {
+      _future = _load();
+    });
   }
 
-  void _openGallery(Identity identity, String action) {
-    final NewSubmissionsPage page = switch (action) {
-      'new' => NewSubmissionsPage(
-        multimediaNewSubmissions: true,
-        scopedIdentityId: identity.id,
-      ),
-      'timeline' => NewSubmissionsPage(
-        multimediaTimeline: true,
-        scopedIdentityId: identity.id,
-      ),
-      _ => NewSubmissionsPage(
-        multimediaFavourites: true,
-        scopedIdentityId: identity.id,
-      ),
-    };
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+  Future<void> _addSource() async {
+    final bool added = await showAddStreamingSourceDialog(context, _repository);
+    if (added && mounted) _reload();
   }
 
   @override
@@ -205,117 +161,298 @@ class _StreamingSourcesPanelState extends State<StreamingSourcesPanel> {
           for (final Identity identity in snapshot.data?.$2 ?? const [])
             if ((identity.username ?? '').isNotEmpty) identity,
         ];
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Sources',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                  TextButton.icon(
-                    onPressed: _addSource,
-                    icon: const Icon(Icons.add),
-                    label: const Text('Add source'),
-                  ),
-                  // §400: manage (remove) added sources only
-                  // in manage mode; tapping a source chooses it.
-                  TextButton.icon(
-                    onPressed: () => setState(() => _managing = !_managing),
-                    icon: Icon(_managing ? Icons.check : Icons.tune_outlined),
-                    label: Text(_managing ? 'Done' : 'Manage sources'),
-                  ),
-                ],
-              ),
-              const Text(
+        return SourceMenuSheet(
+          title: 'Sources',
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
                 'My servers, external embeds, adult alternatives, '
                 'Custom/Dev and your Gallery accounts.',
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final StreamingSource source in sources)
-                    InputChip(
-                      avatar: Icon(
-                        source.isOwnServer ? Icons.dns_outlined : Icons.live_tv,
-                        size: 18,
+            ),
+            if (!snapshot.hasData)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: HexagonalLoadingIndicator()),
+              )
+            else ...[
+              // §429: source categories with the same
+              // headings as Gallery sources; every row
+              // carries its type label underneath in the
+              // accent colour, like Gallery's class label.
+              for (final MultimediaSourceCategory category
+                  in MultimediaSourceCategory.values)
+                if (sources.any((source) => source.category == category)) ...[
+                  SourceMenuSection(category.label),
+                  for (final StreamingSource source in sources.where(
+                    (source) => source.category == category,
+                  ))
+                    SourceMenuTile(
+                      leading: SiteFavicon(url: source.baseUrl, size: 32),
+                      title: source.name,
+                      subtitleWidget: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            [
+                              linkToDisplay(source.baseUrl),
+                              if (source.username.isNotEmpty) source.username,
+                              if (source.nsfw) 'NSFW',
+                            ].where((part) => part.isNotEmpty).join(' • '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            category.sourceLabel,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: Theme.of(context).colorScheme.primary,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                          ),
+                        ],
                       ),
-                      label: Text(
-                        '${source.name}'
-                        '${source.nsfw ? ' • NSFW' : ''}',
-                      ),
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              StreamingSourceBrowsePage(source: source),
-                        ),
-                      ),
-                      onDeleted: !_managing || source.id == null
+                      trailing: _managing && source.id != null
+                          ? IconButton(
+                              icon: const Icon(Icons.delete_outline),
+                              tooltip: 'Remove source',
+                              onPressed: () async {
+                                await _repository.delete(source.id!);
+                                if (mounted) _reload();
+                              },
+                            )
+                          : null,
+                      onTap: _managing
                           ? null
-                          : () async {
-                              await _repository.delete(source.id!);
-                              _reload();
-                            },
-                    ),
-                  for (final Identity identity in gallery)
-                    PopupMenuButton<String>(
-                      tooltip: 'Gallery audio/video',
-                      onSelected: (action) => _openGallery(identity, action),
-                      itemBuilder: (context) => const [
-                        PopupMenuItem(
-                          value: 'favourites',
-                          child: Text('Music / Video Favourites'),
-                        ),
-                        PopupMenuItem(
-                          value: 'new',
-                          child: Text('Music / Video New Submissions'),
-                        ),
-                        PopupMenuItem(
-                          value: 'timeline',
-                          child: Text('Music / Video Timeline'),
-                        ),
-                      ],
-                      child: Chip(
-                        avatar: const Icon(Icons.photo_library, size: 18),
-                        label: Text(
-                          '${linkToDisplay(identity.host)} • '
-                          '${identity.username}',
-                        ),
-                      ),
+                          : () => Navigator.of(
+                              context,
+                            ).pop(_PickStreaming(source)),
                     ),
                 ],
-              ),
+              // Gallery accounts keep their Gallery
+              // categories (Furry/Brony/…); in Multimedia
+              // they are music/video sources.
+              for (final MapEntry(key: category, value: hosts)
+                  in groupIdentitiesByCategory(gallery).entries) ...[
+                SourceMenuSection('Gallery • ${category.label}'),
+                for (final Identity identity in [
+                  for (final group in hosts.values) ...group,
+                ])
+                  SourceMenuTile(
+                    leading: IdentityStatusBadgeForIdentity(
+                      identity: identity,
+                      child: IdentityAvatar(identity, radius: 16),
+                    ),
+                    title: identity.usernameOrAnon,
+                    subtitleWidget: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SiteFavicon(url: identity.host, size: 16),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                linkToDisplay(identity.host),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (identitySourceKind(identity)
+                                case final kind?) ...[
+                              const SizedBox(width: 6),
+                              DevSourceLabel(kind: kind),
+                            ],
+                          ],
+                        ),
+                        Text(
+                          'Music / Video source • '
+                          '${sourceDefaultClassLabel(identity.host)}',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: Theme.of(context).colorScheme.primary,
+                                fontWeight: FontWeight.bold,
+                              ),
+                        ),
+                      ],
+                    ),
+                    onTap: _managing
+                        ? null
+                        : () =>
+                              Navigator.of(context).pop(_PickGallery(identity)),
+                  ),
+              ],
             ],
-          ),
+            const Divider(),
+            SourceMenuTile(
+              leading: const Icon(Icons.add, size: 32),
+              title: 'Add source',
+              subtitle: 'Music, radio, podcast, video or streaming',
+              onTap: _addSource,
+            ),
+            SourceMenuTile(
+              leading: Icon(
+                _managing ? Icons.check : Icons.tune_outlined,
+                size: 32,
+              ),
+              title: _managing ? 'Done' : 'Manage sources',
+              subtitle: _managing
+                  ? 'Finish removing sources'
+                  : 'Remove added streaming sources',
+              onTap: () => setState(() => _managing = !_managing),
+            ),
+          ],
         );
       },
     );
   }
 }
 
-/// §400: Sources page reachable from every Multimedia
-/// section: Add source, Manage sources, and choose among
-/// the added streaming/Gallery sources.
-class MultimediaSourcesPage extends StatelessWidget {
-  const MultimediaSourcesPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: TransparentAppBar(
-        child: DefaultAppBar(title: const Text('Sources')),
+/// §427: Add-source dialog shared by the sources sheet.
+Future<bool> showAddStreamingSourceDialog(
+  BuildContext context,
+  StreamingSourcesRepository repository,
+) async {
+  StreamingPreset preset = streamingPresets.first;
+  String auth = preset.authOptions.first;
+  bool nsfw = preset.nsfw;
+  final TextEditingController name = TextEditingController();
+  final TextEditingController base = TextEditingController();
+  final TextEditingController user = TextEditingController();
+  final TextEditingController secret = TextEditingController();
+  final bool? ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setDialogState) => AlertDialog(
+        title: const Text('Add streaming source'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              DropdownButtonFormField<StreamingPreset>(
+                initialValue: preset,
+                decoration: const InputDecoration(labelText: 'Source'),
+                items: [
+                  for (final StreamingPreset item in streamingPresets)
+                    DropdownMenuItem(
+                      value: item,
+                      child: Text('${item.category.label} • ${item.name}'),
+                    ),
+                ],
+                onChanged: (value) {
+                  if (value == null) return;
+                  setDialogState(() {
+                    preset = value;
+                    auth = value.authOptions.first;
+                    nsfw = value.nsfw;
+                  });
+                },
+              ),
+              const SizedBox(height: 8),
+              Text(preset.note),
+              const SizedBox(height: 12),
+              TextField(
+                controller: name,
+                decoration: const InputDecoration(
+                  labelText: 'Name (optional)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: base,
+                keyboardType: TextInputType.url,
+                decoration: InputDecoration(
+                  labelText: switch (preset.kind) {
+                    StreamingSourceKind.jellyfin => 'Server URL',
+                    StreamingSourceKind.nextcloud =>
+                      'WebDAV URL (…/remote.php/dav/files/<user>/)',
+                    StreamingSourceKind.ftp => 'FTP URL (ftp://host/path)',
+                    _ => 'Channel / page / server URL',
+                  },
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: auth,
+                decoration: const InputDecoration(labelText: 'Auth'),
+                items: [
+                  for (final String option in preset.authOptions)
+                    DropdownMenuItem(value: option, child: Text(option)),
+                ],
+                onChanged: (value) =>
+                    setDialogState(() => auth = value ?? auth),
+              ),
+              if (auth != 'none') ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: user,
+                  decoration: InputDecoration(
+                    labelText: preset.kind == StreamingSourceKind.jellyfin
+                        ? 'User ID'
+                        : 'Username',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: secret,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'API key / token / app password',
+                    helperText:
+                        'Stored only on this device; never exported. '
+                        'Use an app password where offered.',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('NSFW source'),
+                subtitle: const Text('Hidden while NSFW is off'),
+                value: nsfw,
+                onChanged: (value) => setDialogState(() => nsfw = value),
+              ),
+              const Text(
+                'Official API/embed/page only. Login, paywall and '
+                'DRM stay with the service; nothing is bypassed.',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Add source'),
+          ),
+        ],
       ),
-      drawer: const RouterDrawer(),
-      body: const SingleChildScrollView(child: StreamingSourcesPanel()),
-    );
-  }
+    ),
+  );
+  if (ok != true || base.text.trim().isEmpty) return false;
+  await repository.add(
+    StreamingSource(
+      name: name.text.trim().isEmpty ? preset.name : name.text.trim(),
+      kind: preset.kind,
+      baseUrl: base.text.trim(),
+      username: user.text.trim(),
+      secret: secret.text.trim(),
+      authKind: auth,
+      nsfw: nsfw,
+    ),
+  );
+  return true;
 }
 
 class StreamingSourceBrowsePage extends StatefulWidget {
@@ -348,13 +485,17 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     final PlaylistItem item = PlaylistItem(
       title: entry.title,
       mediaKind: entry.mediaKind,
-      sourceKind: PlaylistSourceKind.streaming,
+      sourceKind: entry.playlistSourceKind,
       artist: widget.source.name,
       sourceHost: Uri.tryParse(widget.source.baseUrl)?.host ?? '',
       url: entry.url,
       thumbnailUrl: entry.secretUrl ? '' : entry.thumbnailUrl,
       nsfw: entry.nsfw,
-      tags: const ['streaming'],
+      tags: [
+        entry.playlistSourceKind == PlaylistSourceKind.podcast
+            ? 'podcast'
+            : 'streaming',
+      ],
     );
     if (playlistItemDirectlyPlayable(item)) {
       await playPlaylistQueueItem(context, item);
@@ -381,13 +522,17 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       PlaylistItem(
         title: entry.title,
         mediaKind: entry.mediaKind,
-        sourceKind: PlaylistSourceKind.streaming,
+        sourceKind: entry.playlistSourceKind,
         artist: widget.source.name,
         url: streamingResolvedUrl(entry.url),
         thumbnailUrl: entry.thumbnailUrl,
         nsfw: entry.nsfw,
         watchLater: watchLater,
-        tags: const ['streaming'],
+        tags: [
+          entry.playlistSourceKind == PlaylistSourceKind.podcast
+              ? 'podcast'
+              : 'streaming',
+        ],
       ),
     );
     if (!mounted) return;
@@ -429,7 +574,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
               if (!hideNsfw || !entry.nsfw) entry,
           ];
           if (entries.isEmpty) {
-            return const Center(child: Text('No music or video here.'));
+            return const Center(child: Text('Nothing here yet.'));
           }
           return GridView.builder(
             padding: const EdgeInsets.all(12),
@@ -455,6 +600,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                             Icon(
                               entry.isFolder
                                   ? Icons.folder
+                                  : entry.playlistSourceKind ==
+                                        PlaylistSourceKind.podcast
+                                  ? Icons.podcasts_outlined
                                   : entry.mediaKind == PlaylistMediaKind.audio
                                   ? Icons.music_note
                                   : Icons.live_tv,
@@ -516,6 +664,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                         Text(
                           entry.isFolder
                               ? 'Folder'
+                              : entry.playlistSourceKind ==
+                                    PlaylistSourceKind.podcast
+                              ? 'Podcast'
                               : entry.mediaKind == PlaylistMediaKind.audio
                               ? 'Music'
                               : 'Video / Streaming',

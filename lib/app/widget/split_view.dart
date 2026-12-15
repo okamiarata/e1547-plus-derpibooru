@@ -317,19 +317,11 @@ class _SplitPanelHeader extends StatelessWidget {
         height: 44,
         child: Row(
           children: [
-            const SizedBox(width: 12),
-            Icon(mode.icon, size: 20, color: theme.colorScheme.primary),
-            const SizedBox(width: 8),
-            Text(
-              mode.label,
-              style: theme.textTheme.titleSmall?.copyWith(
-                color: theme.colorScheme.primary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+            // §425: icon, label and chevron are one whole
+            // dropdown zone; tapping any of them opens it.
             PopupMenuButton<DrawerMode>(
               tooltip: 'Second panel mode',
-              icon: const Icon(Icons.arrow_drop_down),
+              padding: EdgeInsets.zero,
               onSelected: onModeChanged,
               itemBuilder: (context) => [
                 for (final DrawerMode value in modes)
@@ -344,6 +336,31 @@ class _SplitPanelHeader extends StatelessWidget {
                     ),
                   ),
               ],
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 44),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        mode.icon,
+                        size: 20,
+                        color: theme.colorScheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        mode.label,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: theme.colorScheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const Icon(Icons.arrow_drop_down),
+                    ],
+                  ),
+                ),
+              ),
             ),
             const Spacer(),
             IconButton(

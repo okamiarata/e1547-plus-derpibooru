@@ -7,6 +7,7 @@ import 'package:e1547/shared/data/desktop.dart';
 import 'package:e1547/shared/data/nsfw_switch.dart';
 import 'package:e1547/shared/widget/skeletons.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
 
 class RouterDrawerDestination {
@@ -35,6 +36,36 @@ void resetNavigatorTo(NavigatorState navigator, String path) {
   if (path != '/') {
     navigator.pushNamed(path);
   }
+}
+
+/// §418: the one menu (rail + unrolled form) lives in
+/// MaterialApp's builder, ABOVE the Navigator, so widgets
+/// inside it have no Navigator ancestor: Navigator.of
+/// throws and taps (rail profile photo, header identity,
+/// mode switcher, session warnings) silently did nothing
+/// on Okami's phone. The menu exposes its real Navigator
+/// through this scope; menu children navigate through
+/// [maybeOf], which falls back to the ambient Navigator
+/// in the normal overlay drawer.
+class MenuNavigatorScope extends InheritedWidget {
+  const MenuNavigatorScope({
+    super.key,
+    required this.navigatorKey,
+    required super.child,
+  });
+
+  final GlobalKey<NavigatorState> navigatorKey;
+
+  static NavigatorState? maybeOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<MenuNavigatorScope>()
+          ?.navigatorKey
+          .currentState ??
+      Navigator.maybeOf(context);
+
+  @override
+  bool updateShouldNotify(MenuNavigatorScope oldWidget) =>
+      navigatorKey != oldWidget.navigatorKey;
 }
 
 class NamedRouterDrawerDestination<T extends Widget>
@@ -723,18 +754,21 @@ class RouterDrawerRail extends StatelessWidget {
         ),
       );
     }
-    return Skeleton.keep(
-      child: Material(
-        // §371: rail shares the page/drawer background.
-        color: theme.scaffoldBackgroundColor,
-        child: SizedBox(
-          width: railWidth,
-          child: SafeArea(
-            child: PrimaryScrollController(
-              controller: ScrollController(),
-              child: ListView(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                children: children,
+    return MenuNavigatorScope(
+      navigatorKey: navigatorKey,
+      child: Skeleton.keep(
+        child: Material(
+          // §371: rail shares the page/drawer background.
+          color: theme.scaffoldBackgroundColor,
+          child: SizedBox(
+            width: railWidth,
+            child: SafeArea(
+              child: PrimaryScrollController(
+                controller: ScrollController(),
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  children: children,
+                ),
               ),
             ),
           ),
@@ -742,6 +776,37 @@ class RouterDrawerRail extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The layout sits above the Navigator in MaterialApp's
+/// builder, so rail tooltips have no Overlay ancestor yet.
+/// The menu gets its own Overlay; its single entry paints
+/// the one menu at its current animated size. The entry
+/// is created per mount (§418): reusing one entry across
+/// mounts (collapsed toggled off/on, split view) threw
+/// "OverlayEntry already present in another Overlay".
+class _OneMenuOverlay extends StatefulWidget {
+  const _OneMenuOverlay({required this.form});
+
+  final Widget form;
+
+  @override
+  State<_OneMenuOverlay> createState() => _OneMenuOverlayState();
+}
+
+class _OneMenuOverlayState extends State<_OneMenuOverlay> {
+  late final OverlayEntry _entry = OverlayEntry(
+    builder: (context) => widget.form,
+  );
+
+  @override
+  void didUpdateWidget(_OneMenuOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _entry.markNeedsBuild();
+  }
+
+  @override
+  Widget build(BuildContext context) => Overlay(initialEntries: [_entry]);
 }
 
 /// §373/§374: the ONE menu beside the content. Collapsed
@@ -794,15 +859,6 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
     parent: _animation,
     curve: Curves.easeOutCubic,
     reverseCurve: Curves.easeInCubic,
-  );
-
-  // The layout sits above the Navigator in MaterialApp's
-  // builder, so rail tooltips have no Overlay ancestor yet.
-  // The menu gets its own Overlay; its single entry paints
-  // the one menu at its current animated size.
-  Widget _menuForm = const SizedBox.shrink();
-  late final OverlayEntry _menuEntry = OverlayEntry(
-    builder: (context) => _menuForm,
   );
 
   // §392 desktop hover state. [_hoverOpened] marks an
@@ -909,7 +965,7 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
             final double menuWidth = collapsed
                 ? railWidth + (panelFullWidth - railWidth) * t
                 : 0;
-            _menuForm = _OneMenu(
+            final Widget menuForm = _OneMenu(
               navigatorKey: widget.navigatorKey,
               width: menuWidth,
               fullWidth: panelFullWidth,
@@ -917,9 +973,6 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
               screenSize: media.size,
               expansion: t,
             );
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) _menuEntry.markNeedsBuild();
-            });
             // §392: hover only exists on desktop; on
             // mobile/tablet the menu keeps click-only behavior.
             final Widget menu = DecoratedBox(
@@ -936,7 +989,7 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
               ),
               child: SizedBox(
                 width: menuWidth,
-                child: ClipRect(child: Overlay(initialEntries: [_menuEntry])),
+                child: ClipRect(child: _OneMenuOverlay(form: menuForm)),
               ),
             );
             // §402: only the rail reserves space beside the
@@ -970,6 +1023,21 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
                     ),
                   ),
                 ),
+                // §418: tapping outside the unrolled menu
+                // rolls it back to the rail, like tapping
+                // outside a normal drawer closes it.
+                if (collapsed && t > 0)
+                  PositionedDirectional(
+                    start: menuWidth,
+                    top: 0,
+                    bottom: 0,
+                    end: 0,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => drawerExpandedSwitch.value = false,
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
                 if (collapsed)
                   PositionedDirectional(
                     start: 0,
@@ -1058,6 +1126,32 @@ class _SplitDropTarget extends StatelessWidget {
 
 double _lerp(double a, double b, double t) => a + (b - a) * t;
 
+/// §420: painted scale of collapsed content (1 outside
+/// collapsed mode). Height-derived spacing must multiply
+/// by this: logical height grows by 1/scale, so a raw
+/// `height / 2` minimum painted at full physical height
+/// while the image beside the rail painted scaled —
+/// the gap under the image grew vs normal (Okami).
+class CollapsedContentScaleScope extends InheritedWidget {
+  const CollapsedContentScaleScope({
+    super.key,
+    required this.scale,
+    required super.child,
+  });
+
+  final double scale;
+
+  static double of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<CollapsedContentScaleScope>()
+          ?.scale ??
+      1;
+
+  @override
+  bool updateShouldNotify(CollapsedContentScaleScope oldWidget) =>
+      scale != oldWidget.scale;
+}
+
 /// §391: in collapsed-menu mode the content keeps the
 /// NORMAL layout (same logical width, breakpoints, grids,
 /// segmented buttons, chips and cards) and is only scaled
@@ -1116,40 +1210,153 @@ class CollapsedContentScale extends StatelessWidget {
     return ClipRect(
       child: Align(
         alignment: AlignmentDirectional.topStart,
-        child: Transform.scale(
+        // §402: the logical box is wider/taller than the
+        // space beside the rail; it lays out at full
+        // logical size and paints scaled exactly into the
+        // space (no black strips, Fiction Home).
+        // §424: NOT Transform+OverflowBox — OverflowBox
+        // hit-tests against its own (unscaled, smaller)
+        // size, so after the transform inverse-mapped the
+        // pointer, everything in the end/bottom strip
+        // (Search FAB corner included) fell outside that
+        // size and taps died. _CollapsedScaleBox owns
+        // layout, paint and hit test with one transform.
+        child: _CollapsedScaleBox(
           scale: s,
-          alignment: AlignmentDirectional.topStart,
-          // §402: the logical box is wider/taller than the
-          // space beside the rail. Without OverflowBox the
-          // Expanded constraints clamp it to that space and
-          // the scale then shrinks it a second time, leaving
-          // black strips on the end/bottom (Fiction Home).
-          // OverflowBox lets it lay out at full logical size;
-          // the transform paints it exactly into the space.
-          child: OverflowBox(
-            alignment: AlignmentDirectional.topStart,
-            minWidth: logicalSize.width,
-            maxWidth: logicalSize.width,
-            minHeight: logicalSize.height,
-            maxHeight: logicalSize.height,
-            child: SizedBox(
-              width: logicalSize.width,
-              height: logicalSize.height,
-              child: MediaQuery(
-                data: media.copyWith(
-                  size: logicalSize,
-                  padding: unscale(media.padding),
-                  viewPadding: unscale(media.viewPadding),
-                  viewInsets: unscale(media.viewInsets),
-                  systemGestureInsets: unscale(media.systemGestureInsets),
-                ),
-                child: child,
-              ),
+          logicalSize: logicalSize,
+          alignment: AlignmentDirectional.topStart.resolve(
+            Directionality.of(context),
+          ),
+          child: MediaQuery(
+            data: media.copyWith(
+              size: logicalSize,
+              padding: unscale(media.padding),
+              viewPadding: unscale(media.viewPadding),
+              viewInsets: unscale(media.viewInsets),
+              systemGestureInsets: unscale(media.systemGestureInsets),
             ),
+            child: CollapsedContentScaleScope(scale: s, child: child),
           ),
         ),
       ),
     );
+  }
+}
+
+/// §424: lays [child] out at [logicalSize], paints it
+/// scaled by [scale] into this box, and hit-tests through
+/// the same transform, so the whole painted surface —
+/// end and bottom edges included — stays tappable.
+class _CollapsedScaleBox extends SingleChildRenderObjectWidget {
+  const _CollapsedScaleBox({
+    required this.scale,
+    required this.logicalSize,
+    required this.alignment,
+    required super.child,
+  });
+
+  final double scale;
+  final Size logicalSize;
+  final Alignment alignment;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderCollapsedScaleBox(
+        scale: scale,
+        logicalSize: logicalSize,
+        alignment: alignment,
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderCollapsedScaleBox renderObject,
+  ) {
+    renderObject
+      ..scale = scale
+      ..logicalSize = logicalSize
+      ..alignment = alignment;
+  }
+}
+
+class _RenderCollapsedScaleBox extends RenderProxyBox {
+  _RenderCollapsedScaleBox({
+    required double scale,
+    required Size logicalSize,
+    required Alignment alignment,
+  }) : _scale = scale,
+       _logicalSize = logicalSize,
+       _alignment = alignment;
+
+  double _scale;
+  double get scale => _scale;
+  set scale(double value) {
+    if (_scale == value) return;
+    _scale = value;
+    markNeedsLayout();
+  }
+
+  Size _logicalSize;
+  Size get logicalSize => _logicalSize;
+  set logicalSize(Size value) {
+    if (_logicalSize == value) return;
+    _logicalSize = value;
+    markNeedsLayout();
+  }
+
+  Alignment _alignment;
+  Alignment get alignment => _alignment;
+  set alignment(Alignment value) {
+    if (_alignment == value) return;
+    _alignment = value;
+    markNeedsPaint();
+  }
+
+  Size get _paintedSize =>
+      Size(_logicalSize.width * _scale, _logicalSize.height * _scale);
+
+  Offset get _childOffset => _alignment.alongSize(
+    Size(size.width - _paintedSize.width, size.height - _paintedSize.height),
+  );
+
+  Matrix4 get _transform =>
+      Matrix4.translationValues(_childOffset.dx, _childOffset.dy, 0)
+        ..multiply(Matrix4.diagonal3Values(_scale, _scale, 1));
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      constraints.constrain(_paintedSize);
+
+  @override
+  void performLayout() {
+    size = computeDryLayout(constraints);
+    child?.layout(BoxConstraints.tight(_logicalSize));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null) return;
+    context.pushTransform(
+      needsCompositing,
+      offset,
+      _transform,
+      (context, offset) => context.paintChild(child!, offset),
+    );
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    if (child == null) return false;
+    return result.addWithPaintTransform(
+      transform: _transform,
+      position: position,
+      hitTest: (result, position) => child!.hitTest(result, position: position),
+    );
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    transform.multiply(_transform);
   }
 }
 
@@ -1439,18 +1646,21 @@ class _OneMenu extends StatelessWidget {
         expanded ? row : Tooltip(message: destination.name, child: row),
       );
     }
-    return Skeleton.keep(
-      child: Material(
-        // §371: menu shares the page/drawer background.
-        color: theme.scaffoldBackgroundColor,
-        child: SizedBox(
-          width: width,
-          child: SafeArea(
-            child: PrimaryScrollController(
-              controller: ScrollController(),
-              child: ListView(
-                padding: EdgeInsets.symmetric(vertical: _lerp(8, 0, t)),
-                children: children,
+    return MenuNavigatorScope(
+      navigatorKey: navigatorKey,
+      child: Skeleton.keep(
+        child: Material(
+          // §371: menu shares the page/drawer background.
+          color: theme.scaffoldBackgroundColor,
+          child: SizedBox(
+            width: width,
+            child: SafeArea(
+              child: PrimaryScrollController(
+                controller: ScrollController(),
+                child: ListView(
+                  padding: EdgeInsets.symmetric(vertical: _lerp(8, 0, t)),
+                  children: children,
+                ),
               ),
             ),
           ),

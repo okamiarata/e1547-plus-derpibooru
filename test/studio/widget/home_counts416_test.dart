@@ -14,7 +14,7 @@ import '../../_support/harness.dart';
 /// drops the character-type tag chips for 8 buttons
 /// (Characters, Stories, Comics, Lore, Missions,
 /// Favourites, Watch Later, Readed), 2 rows of 4 on
-/// mobile; Multimedia shows Music/Video/Radio/Streaming.
+/// mobile; Multimedia shows Music/Video/Radio/Podcasts/Streaming.
 void main() {
   testWidgets('§416 HomeCountCard accent icon and selectable', (tester) async {
     int taps = 0;
@@ -175,48 +175,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('§416 Multimedia At a glance Music/Video/Radio/Streaming', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(360, 1200);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(
-      env.app(
-        const MultimediaHomePage(),
-        providers: [Provider<AppStorage>.value(value: storage)],
-      ),
-    );
-    await env.settle(tester, animating: true);
-    expect(tester.takeException(), isNull);
-    expect(find.text('At a glance'), findsOneWidget);
-    const List<String> labels = ['Music', 'Video', 'Radio', 'Streaming'];
-    final List<Rect> rects = [
-      for (final String label in labels)
-        tester.getRect(
-          find
-              .ancestor(
-                of: find.text(label).first,
-                matching: find.byType(HomeCountCard),
-              )
-              .first,
+  testWidgets(
+    '§416 Multimedia At a glance Music/Video/Radio/Podcasts/Streaming',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        env.app(
+          const MultimediaHomePage(),
+          providers: [Provider<AppStorage>.value(value: storage)],
         ),
-    ];
-    for (int i = 1; i < 4; i++) {
-      expect(rects[i].top, closeTo(rects[0].top, 0.5), reason: labels[i]);
-    }
-    // Selectable: Music opens its section.
-    await tester.tap(
-      find
-          .ancestor(
-            of: find.text('Music').first,
-            matching: find.byType(HomeCountCard),
-          )
-          .first,
-    );
-    await env.settle(tester, animating: true);
-    expect(find.text('Home song'), findsWidgets);
-    expect(tester.takeException(), isNull);
-  });
+      );
+      await env.settle(tester, animating: true);
+      expect(tester.takeException(), isNull);
+      expect(find.text('At a glance'), findsOneWidget);
+      const List<String> labels = [
+        'Music',
+        'Video',
+        'Radio',
+        'Podcasts',
+        'Streaming',
+      ];
+      final List<Rect> rects = [
+        for (final String label in labels)
+          tester.getRect(
+            find
+                .ancestor(
+                  of: find.text(label).first,
+                  matching: find.byType(HomeCountCard),
+                )
+                .first,
+          ),
+      ];
+      for (int i = 1; i < labels.length; i++) {
+        expect(rects[i].top, closeTo(rects[0].top, 0.5), reason: labels[i]);
+      }
+      // Selectable: Music opens its section.
+      await tester.tap(
+        find
+            .ancestor(
+              of: find.text('Music').first,
+              matching: find.byType(HomeCountCard),
+            )
+            .first,
+      );
+      await env.settle(tester, animating: true);
+      expect(find.text('Home song'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

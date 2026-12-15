@@ -114,66 +114,86 @@ class PostDetail extends StatelessWidget {
   final PostSummary? summary;
   final VoidCallback? onTapImage;
 
-  Widget image(BuildContext context, Size size) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: ConstrainedBox(
-      constraints: BoxConstraints(
-        // Text posts: compact cover/icon, no huge black area.
-        minHeight: post.ext == 'txt' ? 0 : (size.height / 2),
-        maxHeight: post.ext == 'txt'
-            ? 220
-            : size.width > size.height
-            ? max(400, size.height * 0.8)
-            : double.infinity,
-      ),
-      child: AnimatedSize(
-        duration: defaultAnimationDuration,
-        child: switch (summary) {
-          final PostSummary summary => Skeleton.keep(
-            child: Center(
-              child: ContentHero(
-                tag: PostLinking.getPostLink(summary.id),
-                content: FittedContent(
-                  fit: BoxFit.contain,
-                  aspectRatio: summary.safeAspectRatio,
-                ),
-                child: MediaKindOverlay(
-                  kind: postMediaKind(summary),
-                  prominentVideo: true,
-                  child: PostImageWidget(
-                    post: summary,
-                    size: postDetailImageSize(summary),
-                    fit: BoxFit.cover,
+  Widget image(BuildContext context, Size size) {
+    // §420: compact like Gallery should be — the box is
+    // the media's own height, never half the screen with a
+    // huge black gap under a landscape image before the
+    // artist/Edit row (Creator Me/Edit capture). In
+    // collapsed mode the logical height is taller, so
+    // height-derived caps scale back down and the painted
+    // spacing equals normal spacing scaled.
+    final double scale = CollapsedContentScaleScope.of(context);
+    final double effectiveHeight = size.height * scale;
+    final double expectedHeight = post.ext == 'txt'
+        ? 220
+        : post.type == PostType.audio && post.file != null
+        ? size.width
+        : post.type == PostType.image || post.type == PostType.video
+        ? size.width / post.safeAspectRatio
+        : size.width;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          // Text posts: compact cover/icon, no huge black area.
+          minHeight: post.ext == 'txt'
+              ? 0
+              : min(effectiveHeight / 2, expectedHeight),
+          maxHeight: post.ext == 'txt'
+              ? 220
+              : size.width > size.height
+              ? max(400, effectiveHeight * 0.8)
+              : double.infinity,
+        ),
+        child: AnimatedSize(
+          duration: defaultAnimationDuration,
+          child: switch (summary) {
+            final PostSummary summary => Skeleton.keep(
+              child: Center(
+                child: ContentHero(
+                  tag: PostLinking.getPostLink(summary.id),
+                  content: FittedContent(
+                    fit: BoxFit.contain,
+                    aspectRatio: summary.safeAspectRatio,
+                  ),
+                  child: MediaKindOverlay(
+                    kind: postMediaKind(summary),
+                    prominentVideo: true,
+                    child: PostImageWidget(
+                      post: summary,
+                      size: postDetailImageSize(summary),
+                      fit: BoxFit.cover,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          null => Skeleton.keep(
-            keep: post is! Ghost,
-            child: PostDetailImageDisplay(
-              post: post,
-              onTap: () {
-                PostVideoRoute.of(context).keepPlaying();
-                if (onTapImage != null) {
-                  onTapImage!();
-                } else {
-                  Navigator.of(context).push(
-                    DismissRoute<void>(
-                      builder: (_) => preserveClientRoute(
-                        context,
-                        PostFullscreen(post: post),
+            null => Skeleton.keep(
+              keep: post is! Ghost,
+              child: PostDetailImageDisplay(
+                post: post,
+                onTap: () {
+                  PostVideoRoute.of(context).keepPlaying();
+                  if (onTapImage != null) {
+                    onTapImage!();
+                  } else {
+                    Navigator.of(context).push(
+                      DismissRoute<void>(
+                        builder: (_) => preserveClientRoute(
+                          context,
+                          PostFullscreen(post: post),
+                        ),
                       ),
-                    ),
-                  );
-                }
-              },
+                    );
+                  }
+                },
+              ),
             ),
-          ),
-        },
+          },
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget upperBody(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 20),

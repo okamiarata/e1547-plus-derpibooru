@@ -47,10 +47,22 @@ String _clean(String url) => url
     .replaceAll('&quot;', '"')
     .trim();
 
-bool _isStreamCandidate(String url) {
+bool _isStreamCandidate(String url, {bool explicit = false}) {
   final Uri? uri = Uri.tryParse(url);
   if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
     return false;
+  }
+  final String path = uri.path.toLowerCase();
+  // §426: an explicit player assignment (OnlineRadioBox
+  // `StreamURL='…'`) is trusted even when the mount has no
+  // extension/port shape we recognise — but never a page,
+  // script, style or image the assignment might point at.
+  if (explicit) {
+    return !path.endsWith('/player') &&
+        !path.endsWith('/player/') &&
+        !RegExp(
+          r'\.(?:html?|php|js|css|png|jpe?g|gif|webp|svg)$',
+        ).hasMatch(path);
   }
   return radioUrlLooksLikeDirectStream(url) || radioUrlLooksLikePlaylist(url);
 }
@@ -59,29 +71,37 @@ bool _isStreamCandidate(String url) {
 List<String> extractRadioStreamUrls(String html, {required String baseUrl}) {
   final String text = _clean(html);
   final List<String> found = [];
-  void add(String? raw) {
+  final Set<String> explicit = {};
+  void add(String? raw, {bool trusted = false}) {
     if (raw == null) return;
     String url = _clean(raw);
     if (url.startsWith('//')) url = 'https:$url';
     final Uri? resolved = Uri.tryParse(baseUrl)?.resolve(url);
     if (resolved == null) return;
     url = resolved.toString();
-    if (_isStreamCandidate(url) && !found.contains(url)) found.add(url);
+    if (_isStreamCandidate(url, explicit: trusted)) {
+      if (trusted) explicit.add(url);
+      if (!found.contains(url)) found.add(url);
+    }
   }
 
-  // <audio src>, <source src>, data-stream(-url) attributes.
+  // Explicit player config first: JSON keys AND plain JS
+  // assignments. §426: OnlineRadioBox ships
+  // `StreamURL='https://…';` — assignment, capitalised, no
+  // colon — which the JSON-only patterns missed, so the
+  // saved station kept the player page and never played.
   for (final RegExp pattern in [
+    RegExp(
+      r'''(?:streamURL|stream_url|streamUrl|streamurl)\s*[:=]\s*["']([^"']+)["']''',
+      caseSensitive: false,
+    ),
+    RegExp(r'''"(?:stream|file|src)"\s*:\s*"([^"]+)"''', caseSensitive: false),
+    RegExp(r"""'(?:stream|file|src)'\s*:\s*'([^']+)'""", caseSensitive: false),
     RegExp(r'''<(?:audio|source)[^>]+src=["']([^"']+)["']'''),
     RegExp(r'''data-stream(?:-url)?=["']([^"']+)["']'''),
-    RegExp(
-      r'''"(?:streamURL|stream_url|streamUrl|stream|file|src|url)"\s*:\s*"([^"]+)"''',
-    ),
-    RegExp(
-      r"""'(?:streamURL|stream_url|streamUrl|stream|file|src)'\s*:\s*'([^']+)'""",
-    ),
   ]) {
     for (final RegExpMatch match in pattern.allMatches(text)) {
-      add(match.group(1));
+      add(match.group(1), trusted: true);
     }
   }
   // Any absolute URL that already looks like a stream.
@@ -94,6 +114,7 @@ List<String> extractRadioStreamUrls(String html, {required String baseUrl}) {
   // host beats a same-host fallback path.
   final String baseHost = Uri.tryParse(baseUrl)?.host ?? '';
   int score(String url) =>
+      (explicit.contains(url) ? 0 : 4) +
       (radioUrlLooksLikePlaylist(url) ? 2 : 0) +
       (Uri.tryParse(url)?.host == baseHost ? 1 : 0);
   found.sort((a, b) => score(a).compareTo(score(b)));
@@ -121,6 +142,25 @@ List<String> parseRadioPlaylistUrls(String body) {
   return urls;
 }
 
+/// §426: player sub-page → station page fallback
+/// (`/mx/bronies/player/?cs=…` → `/mx/bronies/`), tried
+/// when the player page itself yields no stream.
+String? radioStationPageFallbackUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null) return null;
+  final List<String> segments = [
+    for (final String s in uri.pathSegments)
+      if (s.isNotEmpty) s,
+  ];
+  if (segments.length < 2 || segments.last != 'player') return null;
+  return Uri(
+    scheme: uri.scheme,
+    host: uri.host,
+    port: uri.hasPort ? uri.port : null,
+    path: '/${segments.take(segments.length - 1).join('/')}/',
+  ).toString();
+}
+
 /// Resolves [url] to a playable stream URL, or null when a
 /// page yields no stream. Direct streams return unchanged.
 Future<String?> resolveRadioStreamUrl(String url, {Dio? dio}) async {
@@ -139,6 +179,18 @@ Future<String?> resolveRadioStreamUrl(String url, {Dio? dio}) async {
           },
         ),
       );
+  try {
+    final String? resolved = await _resolveRadioPage(trimmed, client);
+    if (resolved != null) return resolved;
+    final String? fallback = radioStationPageFallbackUrl(trimmed);
+    if (fallback != null) return await _resolveRadioPage(fallback, client);
+    return null;
+  } on Object {
+    return null;
+  }
+}
+
+Future<String?> _resolveRadioPage(String trimmed, Dio client) async {
   try {
     final Response<String> response = await client.get<String>(
       trimmed,

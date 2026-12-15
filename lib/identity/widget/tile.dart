@@ -57,8 +57,10 @@ class CurrentIdentityTile extends StatelessWidget {
           Expanded(
             child: InkWell(
               borderRadius: const BorderRadius.all(Radius.circular(4)),
+              // §418: header lives above the Navigator in
+              // the unrolled menu; navigate via its scope.
               onTap: identity.username != null
-                  ? () => Navigator.of(context).push(
+                  ? () => MenuNavigatorScope.maybeOf(context)?.push(
                       MaterialPageRoute(
                         builder: (context) =>
                             UserLoadingPage.name(identity.username!),
@@ -110,9 +112,10 @@ class CurrentIdentityTile extends StatelessWidget {
           ),
           InkWell(
             borderRadius: const BorderRadius.all(Radius.circular(4)),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (context) => const IdentitiesPage()),
-            ),
+            // §418: swap arrows open the source selector
+            // (they pushed Accounts through a Navigator
+            // that does not exist above the menu: no-op).
+            onTap: () => showIdentitySwitcherSheet(context),
             child: const Center(
               child: Padding(
                 padding: EdgeInsets.all(16),

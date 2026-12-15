@@ -209,36 +209,26 @@ class _WikiSwitcherButton extends StatelessWidget {
     final bool showLabel =
         Theme.of(context).isDesktop || MediaQuery.sizeOf(context).width >= 600;
     final String label = wiki?.name ?? 'All wikis';
-    return Tooltip(
-      message: label,
-      child: InkWell(
-        borderRadius: const BorderRadius.all(Radius.circular(4)),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (wiki == null)
-                const Icon(Icons.select_all, size: 26)
-              else
-                SiteFavicon(url: wiki!.articleUrl, size: 26),
-              if (showLabel) ...[
-                const SizedBox(width: 8),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 240),
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-              const SizedBox(width: 2),
-              const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
-            ],
-          ),
-        ),
+    return DropdownZoneButton(
+      tooltip: label,
+      onTap: onTap,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (wiki == null)
+            const Icon(Icons.select_all, size: 26)
+          else
+            SiteFavicon(url: wiki!.articleUrl, size: 26),
+          if (showLabel) ...[
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 240),
+              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ],
+          const SizedBox(width: 2),
+          const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
+        ],
       ),
     );
   }

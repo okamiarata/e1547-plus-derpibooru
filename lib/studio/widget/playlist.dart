@@ -300,6 +300,7 @@ Post playlistItemPost(PlaylistItem item) {
       'general': [
         ...item.tags,
         if (item.isRadio) 'radio',
+        if (item.isPodcast) 'podcast',
         if (item.isStreaming) 'streaming',
         if (item.sourceKind == PlaylistSourceKind.file) 'local_file',
         item.isVideo ? 'video' : 'music',
@@ -334,6 +335,41 @@ Post playlistItemPost(PlaylistItem item) {
       children: [],
     ),
   );
+}
+
+/// §426: a saved radio station whose URL is still a
+/// player *page* (Bronies Radio kept the OnlineRadioBox
+/// player link because the resolver missed `StreamURL=`)
+/// re-resolves to the real stream at play time and the
+/// fix is persisted, so the station heals itself instead
+/// of erroring forever. Direct streams pass through.
+Future<PlaylistItem> resolveSavedRadioItem(
+  BuildContext context,
+  PlaylistItem item,
+) async {
+  if (!item.isRadio || item.url.isEmpty) return item;
+  if (radioUrlLooksLikeDirectStream(item.url) ||
+      radioUrlLooksLikePlaylist(item.url)) {
+    return item;
+  }
+  final String? resolved = await resolveRadioStreamUrl(item.url);
+  if (resolved == null || resolved == item.url) return item;
+  final String host = Uri.tryParse(resolved)?.host ?? '';
+  final PlaylistItem fixed = item.copyWith(
+    url: resolved,
+    sourceHost: host,
+    artist: item.artist == item.sourceHost ? host : item.artist,
+  );
+  if (item.id != null && context.mounted) {
+    try {
+      await PlaylistRepository(
+        database: context.read<AppStorage>().sqlite,
+      ).updateItem(fixed);
+    } on Object {
+      // Playback uses the resolved URL either way.
+    }
+  }
+  return fixed;
 }
 
 /// §406: the Creator Music/Video route, shared: resolve
@@ -378,6 +414,8 @@ Future<void> openPlaylistItem(
   PlaylistItem item, {
   void Function()? markPlayed,
 }) async {
+  item = await resolveSavedRadioItem(context, item);
+  if (!context.mounted) return;
   if (!playlistItemDirectlyPlayable(item)) markPlayed?.call();
   if (playlistItemDirectlyPlayable(item)) {
     playPlaylistQueueItem(context, item);
@@ -414,7 +452,15 @@ class PlaylistPlaybackBar extends StatelessWidget {
   const PlaylistPlaybackBar({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      // §426: the bar rides in the app-shell Stack, outside
+      // the Navigator, so it has no Overlay ancestor and
+      // the Slider's OverlayPortal painted "No Overlay
+      // widget found" under Bronies Radio. It brings its
+      // own Overlay; empty areas pass taps through.
+      _BarOverlay(builder: _buildBar);
+
+  Widget _buildBar(BuildContext context) {
     // §386: the menu is ALWAYS above the player. The bar
     // rides over the Navigator, so while the drawer/menu
     // is open or unrolled it steps aside entirely (playback
@@ -469,6 +515,8 @@ class PlaylistPlaybackBar extends StatelessWidget {
                         Icon(
                           item.isStreaming
                               ? Icons.live_tv
+                              : item.isPodcast
+                              ? Icons.podcasts_outlined
                               : item.isRadio
                               ? Icons.radio
                               : item.isVideo
@@ -577,6 +625,39 @@ class PlaylistPlaybackBar extends StatelessWidget {
   }
 }
 
+/// §426: minimal Overlay host for the app-shell playback
+/// bar (see [PlaylistPlaybackBar]).
+class _BarOverlay extends StatefulWidget {
+  const _BarOverlay({required this.builder});
+
+  final WidgetBuilder builder;
+
+  @override
+  State<_BarOverlay> createState() => _BarOverlayState();
+}
+
+class _BarOverlayState extends State<_BarOverlay> {
+  late final OverlayEntry _entry = OverlayEntry(
+    canSizeOverlay: true,
+    builder: (context) => widget.builder(context),
+  );
+
+  @override
+  void didUpdateWidget(covariant _BarOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _entry.markNeedsBuild();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _entry.markNeedsBuild();
+  }
+
+  @override
+  Widget build(BuildContext context) => Overlay(initialEntries: [_entry]);
+}
+
 /// §320/§368 add selector: File / URL / Post / Radio,
 /// one + in the Playlist app bar (root and folders).
 class PlaylistAddMenuSheet extends StatelessWidget {
@@ -586,6 +667,7 @@ class PlaylistAddMenuSheet extends StatelessWidget {
     required this.onUrl,
     required this.onPost,
     required this.onRadio,
+    required this.onPodcast,
     required this.onStreaming,
     this.onManual,
     this.radioOnly = false,
@@ -595,6 +677,7 @@ class PlaylistAddMenuSheet extends StatelessWidget {
   final VoidCallback onUrl;
   final VoidCallback onPost;
   final VoidCallback onRadio;
+  final VoidCallback onPodcast;
   final VoidCallback onStreaming;
 
   /// §408: Add manually (Creator dialog reused, no Medio,
@@ -617,7 +700,7 @@ class PlaylistAddMenuSheet extends StatelessWidget {
               leading: const Icon(Icons.add_circle_outline),
               title: const Text('Add manually'),
               subtitle: const Text(
-                'Audio, video, radio or streaming by URL or file',
+                'Audio, video, radio, podcast or streaming by URL or file',
               ),
               onTap: onManual,
             ),
@@ -657,6 +740,13 @@ class PlaylistAddMenuSheet extends StatelessWidget {
                 'Live stream URL with your own station name and logo',
               ),
               onTap: onRadio,
+            ),
+          if (!radioOnly && onManual == null)
+            ListTile(
+              leading: const Icon(Icons.podcasts_outlined),
+              title: const Text('Podcast'),
+              subtitle: const Text('Podcast episode by URL or file'),
+              onTap: onPodcast,
             ),
           if (!radioOnly && onManual == null)
             ListTile(
@@ -726,6 +816,7 @@ enum PlaylistSection {
   audio,
   video,
   radio,
+  podcast,
   streaming,
   favourites,
   history,
@@ -737,6 +828,7 @@ extension PlaylistSectionLabel on PlaylistSection {
     PlaylistSection.audio => 'Music',
     PlaylistSection.video => 'Video',
     PlaylistSection.radio => 'Radio',
+    PlaylistSection.podcast => 'Podcasts',
     PlaylistSection.streaming => 'Streaming',
     PlaylistSection.favourites => 'Favourites',
     PlaylistSection.history => 'History',
@@ -777,10 +869,11 @@ Map<PlaylistSection, List<PlaylistItem>> multimediaHomeSections(
         ..sort((a, b) => b.lastPlayedAt!.compareTo(a.lastPlayedAt!));
   return {
     PlaylistSection.audio: recent(
-      (i) => !i.isVideo && !i.isRadio && !i.isStreaming,
+      (i) => !i.isVideo && !i.isRadio && !i.isPodcast && !i.isStreaming,
     ),
     PlaylistSection.video: recent((i) => i.isVideo && !i.isStreaming),
     PlaylistSection.radio: recent((i) => i.isRadio),
+    PlaylistSection.podcast: recent((i) => i.isPodcast),
     PlaylistSection.streaming: recent((i) => i.isStreaming),
     PlaylistSection.favourites: recent((i) => i.liked),
     PlaylistSection.history: history.take(cap).toList(),
@@ -822,6 +915,12 @@ Future<void> showAddMultimediaMenu(BuildContext context) async {
         icon: Icons.radio,
         title: 'Radio',
         subtitle: 'Add a radio station by stream or player URL',
+      ),
+      HomeAddEntry(
+        value: 'podcast',
+        icon: Icons.podcasts_outlined,
+        title: 'Podcasts',
+        subtitle: 'Add a podcast episode manually, by file or link',
       ),
       HomeAddEntry(
         value: 'streaming',
@@ -914,6 +1013,7 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
     PlaylistSection.audio => Icons.music_note,
     PlaylistSection.video => Icons.play_circle_outline,
     PlaylistSection.radio => Icons.radio,
+    PlaylistSection.podcast => Icons.podcasts_outlined,
     PlaylistSection.streaming => Icons.live_tv,
     PlaylistSection.favourites => Icons.favorite,
     PlaylistSection.history => Icons.history,
@@ -950,7 +1050,13 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
     final bool hideNsfw = context.watch<Settings>().hideNsfwPublished.value;
     return Scaffold(
       appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Multimedia Home')),
+        child: DefaultAppBar(
+          title: Text('Multimedia Home'),
+          // §428: sources button at the top of Multimedia
+          // Home too, same bottom sheet as the sections
+          // (§427) — it was only inside the sections.
+          actions: [MultimediaSourcesButton()],
+        ),
       ),
       drawer: const RouterDrawer(),
       // §413: Multimedia Home gets the same "+" as Fiction/
@@ -971,6 +1077,7 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
             PlaylistSection.audio,
             PlaylistSection.video,
             PlaylistSection.radio,
+            PlaylistSection.podcast,
             PlaylistSection.streaming,
           ];
           const List<PlaylistSection> marks = [
@@ -1005,6 +1112,8 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
                     return _PlaylistTile(
                       icon: item.isStreaming
                           ? Icons.live_tv
+                          : item.isPodcast
+                          ? Icons.podcasts_outlined
                           : item.isRadio
                           ? Icons.radio
                           : item.isVideo
@@ -1018,6 +1127,7 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
                           PlaylistSourceKind.file => 'File',
                           PlaylistSourceKind.link => 'Link',
                           PlaylistSourceKind.radio => 'Radio',
+                          PlaylistSourceKind.podcast => 'Podcast',
                           PlaylistSourceKind.streaming => 'Streaming',
                         },
                       ].where((part) => part.isNotEmpty).join(' • '),
@@ -1051,6 +1161,10 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
               ),
               const SizedBox(height: 8),
               HomeCountGrid(
+                // §429: five Multimedia sections in one
+                // mobile row (Music/Video/Radio/Podcasts/
+                // Streaming), like Creator's one row.
+                mobileColumns: order.length,
                 cards: [
                   for (final PlaylistSection section in order)
                     HomeCountCard(
@@ -1064,10 +1178,12 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
                                   PlaylistSection.audio =>
                                     !item.isVideo &&
                                         !item.isRadio &&
+                                        !item.isPodcast &&
                                         !item.isStreaming,
                                   PlaylistSection.video =>
                                     item.isVideo && !item.isStreaming,
                                   PlaylistSection.radio => item.isRadio,
+                                  PlaylistSection.podcast => item.isPodcast,
                                   PlaylistSection.streaming => item.isStreaming,
                                   _ => false,
                                 },
@@ -1113,7 +1229,7 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
                   padding: EdgeInsets.all(24),
                   child: Text(
                     'Nothing in Multimedia yet. Add music, video, '
-                    'radio or a stream from its section, and the '
+                    'radio, podcast or a stream from its section, and the '
                     'recent items of every section appear here.',
                     textAlign: TextAlign.center,
                   ),
@@ -1335,6 +1451,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
             PlaylistSection.audio => 'audio',
             PlaylistSection.video => 'video',
             PlaylistSection.radio => 'radio',
+            PlaylistSection.podcast => 'podcast',
             PlaylistSection.streaming => 'streaming',
             _ => null,
           };
@@ -1363,6 +1480,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
                   onTap: () => Navigator.of(context).pop('radio'),
                 ),
                 ListTile(
+                  leading: const Icon(Icons.podcasts_outlined),
+                  title: const Text('Podcast folder'),
+                  onTap: () => Navigator.of(context).pop('podcast'),
+                ),
+                ListTile(
                   leading: const Icon(Icons.live_tv),
                   title: const Text('Streaming folder'),
                   onTap: () => Navigator.of(context).pop('streaming'),
@@ -1380,6 +1502,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
         () => _section = switch (kind) {
           'video' => PlaylistSection.video,
           'radio' => PlaylistSection.radio,
+          'podcast' => PlaylistSection.podcast,
           'streaming' => PlaylistSection.streaming,
           _ => PlaylistSection.audio,
         },
@@ -1406,6 +1529,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
             initialContentType: switch (_section) {
               PlaylistSection.video => 'video',
               PlaylistSection.radio => 'radio',
+              PlaylistSection.podcast => 'podcast',
               PlaylistSection.streaming => 'streaming',
               _ => 'music',
             },
@@ -1413,6 +1537,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
         );
     if (source == null || !mounted) return;
     final bool radio = source.contentType == 'radio';
+    final bool podcast = source.contentType == 'podcast';
     final bool streaming = source.contentType == 'streaming';
     final PlaylistMediaKind kind = source.contentType == 'video' || streaming
         ? PlaylistMediaKind.video
@@ -1446,16 +1571,22 @@ class _PlaylistPageState extends State<PlaylistPage> {
           mediaKind: kind,
           sourceKind: radio
               ? PlaylistSourceKind.radio
+              : podcast
+              ? PlaylistSourceKind.podcast
               : streaming
               ? PlaylistSourceKind.streaming
               : PlaylistSourceKind.file,
           filePath: file.path,
           coverPath: cover,
           nsfw: source.nsfw,
-          tags: [if (radio) 'radio', if (streaming) 'streaming'],
+          tags: [
+            if (radio) 'radio',
+            if (podcast) 'podcast',
+            if (streaming) 'streaming',
+          ],
         ),
       );
-    } else if (radio || streaming) {
+    } else if (radio || podcast || streaming) {
       String url = source.url.trim();
       if (radio) {
         final String? resolved = await resolveRadioStreamUrl(url);
@@ -1481,13 +1612,21 @@ class _PlaylistPageState extends State<PlaylistPage> {
           mediaKind: kind,
           sourceKind: streaming
               ? PlaylistSourceKind.streaming
+              : podcast
+              ? PlaylistSourceKind.podcast
               : PlaylistSourceKind.radio,
           artist: host,
           sourceHost: host,
           url: url,
           thumbnailUrl: source.thumbnailUrl ?? '',
           nsfw: source.nsfw || (streaming && streamingUrlIsNsfwService(url)),
-          tags: [streaming ? 'streaming' : 'radio'],
+          tags: [
+            streaming
+                ? 'streaming'
+                : podcast
+                ? 'podcast'
+                : 'radio',
+          ],
         ),
       );
     } else if (source.postId != null) {
@@ -1541,7 +1680,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
           artist: host,
           sourceHost: host,
           url: source.url,
-          filePath: isDirectAudioUrl(source.url) || isDirectVideoUrl(source.url)
+          filePath: podcast && isDirectAudioUrl(source.url)
+              ? source.url
+              : isDirectAudioUrl(source.url) || isDirectVideoUrl(source.url)
               ? source.url
               : '',
           nsfw: source.nsfw,
@@ -1552,6 +1693,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
       setState(
         () => _section = radio
             ? PlaylistSection.radio
+            : podcast
+            ? PlaylistSection.podcast
             : streaming
             ? PlaylistSection.streaming
             : _sectionFor(kind),
@@ -1667,6 +1810,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
         ).pop(_section == PlaylistSection.radio ? 'radio' : 'url'),
         onPost: () => Navigator.of(sheetContext).pop('post'),
         onRadio: () => Navigator.of(sheetContext).pop('radio'),
+        onPodcast: () => Navigator.of(sheetContext).pop('podcast'),
         onStreaming: () => Navigator.of(sheetContext).pop('streaming'),
         onManual: () => Navigator.of(sheetContext).pop('manual'),
       ),
@@ -1683,6 +1827,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
         await _addPost();
       case 'radio':
         await _addRadio();
+      case 'podcast':
+        await _addManual();
       case 'streaming':
         await _addRadio(streaming: true);
     }
@@ -2353,7 +2499,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     final TextEditingController streamUrl = TextEditingController(
       text: item.url,
     );
-    final bool isRadio = item.isRadio || item.isStreaming;
+    final bool isRadio = item.isRadio || item.isPodcast || item.isStreaming;
     String? editError;
     String coverPath = item.coverPath;
     bool nsfw = item.nsfw;
@@ -2538,6 +2684,26 @@ class _PlaylistPageState extends State<PlaylistPage> {
       ),
     );
     if (ok != true || !mounted) return;
+    // §426: editing a station to a player page resolves
+    // to the real stream, same as adding it.
+    String editedUrl = streamUrl.text.trim();
+    if (item.isRadio) {
+      final String? resolved = await resolveRadioStreamUrl(editedUrl);
+      if (!mounted) return;
+      if (resolved == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            duration: Duration(seconds: 6),
+            content: Text(
+              'Could not find a playable stream on that page. '
+              'Paste the direct stream URL instead.',
+            ),
+          ),
+        );
+        return;
+      }
+      editedUrl = resolved;
+    }
     await _repository.updateItem(
       item.copyWith(
         title: title.text.trim().isEmpty ? item.title : title.text.trim(),
@@ -2547,7 +2713,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
             .map((tag) => tag.trim())
             .where((tag) => tag.isNotEmpty)
             .toList(),
-        url: isRadio ? streamUrl.text.trim() : item.url,
+        url: isRadio ? editedUrl : item.url,
+        sourceHost: item.isRadio
+            ? (Uri.tryParse(editedUrl)?.host ?? item.sourceHost)
+            : item.sourceHost,
         thumbnailUrl: coverUrl.text.trim(),
         coverPath: coverPath,
         nsfw: nsfw,
@@ -2575,17 +2744,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
         child: DefaultAppBar(
           title: Text(widget.title),
           actions: [
-            // §400: Sources (Add/Manage) in every Multimedia
-            // section, not only Streaming.
-            IconButton(
-              icon: const Icon(Icons.source_outlined),
-              tooltip: 'Sources',
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const MultimediaSourcesPage(),
-                ),
-              ),
-            ),
+            // §400/§427/§428: shared Sources button at the
+            // top in every Multimedia section and Home,
+            // opening the bottom sheet like Feeds/Gallery
+            // (Add/Manage inside).
+            const MultimediaSourcesButton(),
             IconButton(
               icon: const Icon(Icons.create_new_folder_outlined),
               tooltip: 'New playlist folder',
@@ -2604,8 +2767,6 @@ class _PlaylistPageState extends State<PlaylistPage> {
         children: [
           // §248: Currently Playing at the top of Playlist.
           const _CurrentlyPlayingSection(),
-          if (_section == PlaylistSection.streaming && widget.folderId == null)
-            const StreamingSourcesPanel(),
           // §249: search (name/tag/folder), sort, favorites.
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
@@ -2757,6 +2918,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
                             PlaylistPlayback.instance.item?.id == item.id,
                         icon: item.isStreaming
                             ? Icons.live_tv
+                            : item.isPodcast
+                            ? Icons.podcasts_outlined
                             : item.isRadio
                             ? Icons.radio
                             : item.isVideo
@@ -2774,6 +2937,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                             PlaylistSourceKind.file => 'File',
                             PlaylistSourceKind.link => 'Link',
                             PlaylistSourceKind.radio => 'Radio',
+                            PlaylistSourceKind.podcast => 'Podcast',
                             PlaylistSourceKind.streaming => 'Streaming',
                           },
                         ].where((part) => part.isNotEmpty).join(' • '),
@@ -2834,6 +2998,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
                       final Set<int> radioFolderIds = folderIdsFor(
                         (item) => item.isRadio,
                       );
+                      final Set<int> podcastFolderIds = folderIdsFor(
+                        (item) => item.isPodcast,
+                      );
                       final Set<int> streamingFolderIds = folderIdsFor(
                         (item) => item.isStreaming,
                       );
@@ -2867,7 +3034,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
                           items
                               .where(
                                 (i) =>
-                                    !i.isVideo && !i.isRadio && !i.isStreaming,
+                                    !i.isVideo &&
+                                    !i.isRadio &&
+                                    !i.isPodcast &&
+                                    !i.isStreaming,
                               )
                               .toList(),
                         ),
@@ -2885,6 +3055,16 @@ class _PlaylistPageState extends State<PlaylistPage> {
                               )
                               .toList(),
                           items.where((i) => i.isRadio).toList(),
+                        ),
+                        PlaylistSection.podcast => (
+                          folders
+                              .where(
+                                (f) =>
+                                    f.isPodcast ||
+                                    podcastFolderIds.contains(f.id),
+                              )
+                              .toList(),
+                          items.where((i) => i.isPodcast).toList(),
                         ),
                         PlaylistSection.streaming => (
                           folders
@@ -2919,7 +3099,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
                       };
                       final bool queueSection =
                           _section == PlaylistSection.audio ||
-                          _section == PlaylistSection.video;
+                          _section == PlaylistSection.video ||
+                          _section == PlaylistSection.podcast;
                       final List<PlaylistItem> visibleQueue = !queueSection
                           ? const []
                           : playlistVisibleQueue(
@@ -2961,7 +3142,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                                                 PlaylistSection.favourites =>
                                                   'No favourites yet. Tap '
                                                       'the heart on a song, '
-                                                      'video, radio or stream.',
+                                                      'video, radio, podcast or stream.',
                                                 PlaylistSection.history =>
                                                   'Nothing played yet. '
                                                       'What you play in '
@@ -3096,6 +3277,8 @@ class _CurrentlyPlayingSection extends StatelessWidget {
                     Icon(
                       item.isStreaming
                           ? Icons.live_tv
+                          : item.isPodcast
+                          ? Icons.podcasts_outlined
                           : item.isRadio
                           ? Icons.radio
                           : item.isVideo
@@ -3221,8 +3404,9 @@ class _PlaylistTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final Color accent = Theme.of(context).colorScheme.primary;
     // §414 unified Creator-style element tile: translucent
-    // strip, like top-left, section icon top-right, play in
-    // the corner (never centered over the cover).
+    // strip, like top-left, section icon top-right.
+    // §421: no play icon on Multimedia tiles — the section
+    // icon at the top is enough (Okami).
     return ElementTile(
       cover: coverPath.isEmpty && thumbnailUrl.isEmpty
           ? ColoredBox(
@@ -3247,8 +3431,6 @@ class _PlaylistTile extends StatelessWidget {
       sectionIcon: icon,
       liked: liked,
       onLike: onLike,
-      playable: true,
-      playing: playing,
       onTap: onTap,
       onLongPress: onMenu,
       onMenu: onMenu,

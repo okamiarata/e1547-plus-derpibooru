@@ -2578,7 +2578,7 @@ soFurryBrowsePage(
   // The scroll request itself is browse.data with the route
   // named; without _routes the first answer defers
   // resultsPromise to a second turbo-stream line.
-  final List<String> routes = const [
+  const List<String> routes = [
     '/browse.data',
     '/browse',
     '/api/browse',
@@ -2586,86 +2586,82 @@ soFurryBrowsePage(
     '/api/search',
     '/search.data',
   ];
-  for (final String route in routes) {
-    try {
-      final Object? payload = await soFurryJsonGet(
-        dio,
-        "$soFurryBaseUrl$route",
-        queryParameters: route == '/browse.data'
-            ? {
-                ...params,
-                '_json': '1',
-                '_routes': 'features/browse/routes/browse',
-              }
-            : params,
-        session: session,
-        websiteCookie: websiteCookie,
-        cancelToken: cancelToken,
-        preferSession: true,
-      );
-      final parsed = payload is String
-          ? soFurryListPageFromHtml(payload)
-          : soFurryListPageFromJson(payload);
-      if (parsed.foundList) {
-        return _soFurryAnnotateBrowseCategory(parsed, category);
+
+  // One pass over the routes with one credential choice.
+  // §425: an empty list is NOT accepted from the first
+  // route that answers it — a stale website session/PAT
+  // makes browse answer 200 with an empty submissions
+  // list (Home read "No posts" while the same song/profile
+  // opened fine through the detail's guest retry). Keep
+  // trying the other routes, then the guest pass below;
+  // only a search/category/end page may stay empty.
+  Future<({List<Post> posts, bool hasNextPage, bool foundList})?> pass({
+    required SoFurrySession? passSession,
+    required String? passCookie,
+  }) async {
+    ({List<Post> posts, bool hasNextPage, bool foundList})? empty;
+    for (final String route in routes) {
+      try {
+        final Object? payload = await soFurryJsonGet(
+          dio,
+          '$soFurryBaseUrl$route',
+          queryParameters: route == '/browse.data'
+              ? {
+                  ...params,
+                  '_json': '1',
+                  '_routes': 'features/browse/routes/browse',
+                }
+              : params,
+          session: passSession,
+          websiteCookie: passCookie,
+          cancelToken: cancelToken,
+          preferSession: true,
+        );
+        final parsed = payload is String
+            ? soFurryListPageFromHtml(payload)
+            : soFurryListPageFromJson(payload);
+        if (!parsed.foundList) continue;
+        if (parsed.posts.isNotEmpty) {
+          return _soFurryAnnotateBrowseCategory(parsed, category);
+        }
+        empty ??= _soFurryAnnotateBrowseCategory(parsed, category);
+        // An empty continuation page is the honest end.
+        if (page > 1) return empty;
+      } on SoFurryException {
+        // Try the next route; the last failure is reported
+        // below as one readable browse/search error.
+        continue;
       }
-    } on SoFurryException {
-      // Try the next route; the last failure is reported
-      // below as one readable browse/search error.
-      continue;
     }
+    return empty;
   }
-  // Real browse surface: the server-rendered page itself.
-  try {
-    final Object? payload = await soFurryJsonGet(
-      dio,
-      '$soFurryBaseUrl/browse',
-      queryParameters: params,
-      session: session,
-      websiteCookie: websiteCookie,
-      cancelToken: cancelToken,
-      preferSession: true,
-    );
-    if (payload is String) {
-      final parsed = soFurryListPageFromHtml(payload);
-      if (parsed.foundList) {
-        return _soFurryAnnotateBrowseCategory(parsed, category);
-      }
-    } else {
-      final parsed = soFurryListPageFromJson(payload);
-      if (parsed.foundList) {
-        return _soFurryAnnotateBrowseCategory(parsed, category);
-      }
-    }
-  } on SoFurryException {
-    // Fall through to the retry below.
+
+  final bool hasCredential =
+      session != null || (websiteCookie != null && websiteCookie.isNotEmpty);
+  var result = await pass(passSession: session, passCookie: websiteCookie);
+  if ((result == null || result.posts.isEmpty) && page <= 1 && hasCredential) {
+    // Session-first browse came back empty/unreadable:
+    // retry as guest, like the submission detail does.
+    final guest = await pass(passSession: null, passCookie: null);
+    if (guest != null && guest.posts.isNotEmpty) return guest;
+    result ??= guest;
   }
-  // Hot/category reads fail transiently on the phone while
-  // the same route answers a moment later (2026-12-09):
-  // one retry of the primary surface before the honest
-  // error, never a loop.
-  try {
-    final Object? payload = await soFurryJsonGet(
-      dio,
-      '$soFurryBaseUrl${routes.first}',
-      queryParameters: {
-        ...params,
-        '_json': '1',
-        '_routes': 'features/browse/routes/browse',
-      },
-      session: session,
-      websiteCookie: websiteCookie,
-      cancelToken: cancelToken,
-      preferSession: true,
+  if (result != null && result.posts.isNotEmpty) return result;
+  if (result != null) {
+    // Empty is honest for a text search, a category with
+    // nothing in it, or a continuation page — never for
+    // the global Home, which always has posts. Home empty
+    // after every route (and the guest pass) is a session/
+    // route failure, said honestly with a Sign in button
+    // instead of a bare "No posts".
+    if (text.isNotEmpty || category != null || page > 1) return result;
+    throw SoFurryException(
+      hasCredential
+          ? 'SoFurry browse answered with no posts. Your '
+                'website session may have expired — sign in '
+                'again to reconnect it, then retry.'
+          : soFurryBrowseFailedHelp,
     );
-    final parsed = payload is String
-        ? soFurryListPageFromHtml(payload)
-        : soFurryListPageFromJson(payload);
-    if (parsed.foundList) {
-      return _soFurryAnnotateBrowseCategory(parsed, category);
-    }
-  } on SoFurryException {
-    // Fall through to the readable error.
   }
   throw const SoFurryException(soFurryBrowseFailedHelp);
 }

@@ -28,9 +28,28 @@ enum StreamingSourceKind {
   vimeo,
   soundcloud,
   bandcamp,
+  podcastRss,
+  spotifyPodcast,
   iwara,
   custom,
   dev,
+}
+
+/// §429: Multimedia source categories, presented with
+/// the same section headings + accent label under the
+/// name as Gallery sources. The category says what kind
+/// of source it is, not where it came from.
+enum MultimediaSourceCategory {
+  music('Music', 'Music source'),
+  radio('Radio', 'Radio source'),
+  podcast('Podcasts', 'Podcast source'),
+  video('Video', 'Video source'),
+  streaming('Streaming', 'Streaming source');
+
+  const MultimediaSourceCategory(this.label, this.sourceLabel);
+
+  final String label;
+  final String sourceLabel;
 }
 
 class StreamingPreset {
@@ -38,6 +57,7 @@ class StreamingPreset {
     required this.kind,
     required this.name,
     required this.group,
+    required this.category,
     required this.note,
     this.nsfw = false,
     this.authOptions = const ['none'],
@@ -46,6 +66,7 @@ class StreamingPreset {
   final StreamingSourceKind kind;
   final String name;
   final String group;
+  final MultimediaSourceCategory category;
   final String note;
   final bool nsfw;
   final List<String> authOptions;
@@ -54,6 +75,7 @@ class StreamingPreset {
 const List<StreamingPreset> streamingPresets = [
   StreamingPreset(
     kind: StreamingSourceKind.jellyfin,
+    category: MultimediaSourceCategory.streaming,
     name: 'Jellyfin',
     group: 'My servers',
     note: 'Official Jellyfin API. Server URL, user ID and API key/token.',
@@ -61,6 +83,7 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.nextcloud,
+    category: MultimediaSourceCategory.streaming,
     name: 'Nextcloud',
     group: 'My servers',
     note: 'WebDAV files. Use an app password, never your main password.',
@@ -68,6 +91,7 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.webdav,
+    category: MultimediaSourceCategory.streaming,
     name: 'WebDAV',
     group: 'My servers',
     note: 'Browse and play audio/video from a WebDAV server.',
@@ -75,6 +99,7 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.ftp,
+    category: MultimediaSourceCategory.streaming,
     group: 'My servers',
     name: 'FTP',
     note: 'Browse and play media from an FTP server you control.',
@@ -82,6 +107,7 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.picarto,
+    category: MultimediaSourceCategory.streaming,
     name: 'Picarto',
     group: 'External',
     note:
@@ -90,6 +116,7 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.youtube,
+    category: MultimediaSourceCategory.video,
     name: 'YouTube',
     group: 'External',
     note: 'Official youtube-nocookie embed for watch/live/shorts links.',
@@ -97,6 +124,7 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.bilibili,
+    category: MultimediaSourceCategory.video,
     name: 'Bilibili',
     group: 'External',
     note: 'Official Bilibili player embed for BV links.',
@@ -104,6 +132,7 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.twitch,
+    category: MultimediaSourceCategory.streaming,
     name: 'Twitch',
     group: 'External',
     note: 'Official channel page; subscriptions and login stay Twitch\'s.',
@@ -111,6 +140,7 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.vimeo,
+    category: MultimediaSourceCategory.video,
     name: 'Vimeo',
     group: 'External',
     note: 'Official Vimeo player embed.',
@@ -118,6 +148,7 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.soundcloud,
+    category: MultimediaSourceCategory.music,
     name: 'SoundCloud',
     group: 'External',
     note: 'Official track/set page and embed links.',
@@ -125,13 +156,34 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.bandcamp,
+    category: MultimediaSourceCategory.music,
     name: 'Bandcamp',
     group: 'External',
     note: 'Official album/track page; purchases stay Bandcamp\'s.',
     authOptions: ['web'],
   ),
   StreamingPreset(
+    kind: StreamingSourceKind.podcastRss,
+    category: MultimediaSourceCategory.podcast,
+    name: 'Podcast RSS',
+    group: 'Podcasts',
+    note:
+        'A podcast RSS/Atom feed; episodes play from their '
+        'official enclosure links.',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.spotifyPodcast,
+    category: MultimediaSourceCategory.podcast,
+    name: 'Spotify Podcasts',
+    group: 'Podcasts',
+    note:
+        'Official Spotify show/episode page. Episodes open '
+        'in Spotify; no in-app playback is faked.',
+    authOptions: ['oauth'],
+  ),
+  StreamingPreset(
     kind: StreamingSourceKind.iwara,
+    category: MultimediaSourceCategory.video,
     name: 'Iwara',
     group: 'Adult / NSFW',
     note: 'Adult anime video. Hidden while NSFW is off; account rules apply.',
@@ -140,6 +192,7 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.custom,
+    category: MultimediaSourceCategory.streaming,
     name: 'Custom Host',
     group: 'Custom / Dev Tools',
     note: 'Any Custom Host with audio/video. Auth is chosen per source.',
@@ -147,6 +200,7 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.dev,
+    category: MultimediaSourceCategory.streaming,
     name: 'Dev Tools source',
     group: 'Custom / Dev Tools',
     note: 'Dev Tools JSON/API source. Secrets are never exported in specs.',
@@ -195,6 +249,8 @@ class StreamingSource {
   final String authKind;
   final bool nsfw;
 
+  MultimediaSourceCategory get category => streamingPreset(kind).category;
+
   bool get isOwnServer => switch (kind) {
     StreamingSourceKind.jellyfin ||
     StreamingSourceKind.nextcloud ||
@@ -213,6 +269,7 @@ class StreamingEntry {
     this.thumbnailUrl = '',
     this.nsfw = false,
     this.secretUrl = false,
+    this.playlistSourceKind = PlaylistSourceKind.streaming,
   });
 
   final String title;
@@ -226,6 +283,10 @@ class StreamingEntry {
   /// FTP password): play it transiently, never persist it in
   /// Playlist/Watch Later or exports.
   final bool secretUrl;
+
+  /// §429: podcast episodes file under Podcasts, not
+  /// Streaming, when played/saved from a podcast source.
+  final PlaylistSourceKind playlistSourceKind;
 }
 
 class StreamingSourcesRepository {
@@ -369,15 +430,99 @@ Future<List<StreamingEntry>> browseStreamingSource(
       return _browseWebDav(source, path: path, dio: dio);
     case StreamingSourceKind.ftp:
       return _browseFtp(source, path: path);
+    case StreamingSourceKind.podcastRss:
+      return _browsePodcastRss(source, dio: dio);
     default:
       return [
         StreamingEntry(
           title: source.name,
           url: streamingResolvedUrl(source.baseUrl),
+          mediaKind:
+              source.category == MultimediaSourceCategory.music ||
+                  source.category == MultimediaSourceCategory.podcast ||
+                  source.category == MultimediaSourceCategory.radio
+              ? PlaylistMediaKind.audio
+              : PlaylistMediaKind.video,
           nsfw: source.nsfw || streamingPreset(source.kind).nsfw,
+          playlistSourceKind:
+              source.category == MultimediaSourceCategory.podcast
+              ? PlaylistSourceKind.podcast
+              : PlaylistSourceKind.streaming,
         ),
       ];
   }
+}
+
+Future<List<StreamingEntry>> _browsePodcastRss(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final Dio client = dio ?? Dio();
+  final Response<String> response = await client.get<String>(
+    source.baseUrl,
+    options: Options(responseType: ResponseType.plain),
+  );
+  return parsePodcastRss(response.data ?? '', source);
+}
+
+/// §429: podcast RSS/Atom episodes from their official
+/// enclosure (or media:content / link) URLs. No scraping
+/// beyond the feed the user added.
+List<StreamingEntry> parsePodcastRss(String xml, StreamingSource source) {
+  String clean(String raw) => raw
+      .replaceAll(RegExp(r'<!\[CDATA\[(.*?)\]\]>', dotAll: true), r'$1')
+      .replaceAll(RegExp(r'<[^>]+>'), '')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'")
+      .trim();
+  String? tag(String body, String name) {
+    final RegExpMatch? match = RegExp(
+      '<$name[^>]*>(.*?)</$name>',
+      dotAll: true,
+      caseSensitive: false,
+    ).firstMatch(body);
+    return match == null ? null : clean(match.group(1)!);
+  }
+
+  String? attr(String body, String element, String attribute) {
+    final RegExpMatch? match = RegExp(
+      '<$element[^>]*\\s$attribute="([^"]+)"',
+      caseSensitive: false,
+    ).firstMatch(body);
+    return match?.group(1)?.replaceAll('&amp;', '&');
+  }
+
+  final List<StreamingEntry> entries = [];
+  for (final RegExpMatch item in RegExp(
+    r'<(?:item|entry)\b[^>]*>(.*?)</(?:item|entry)>',
+    dotAll: true,
+    caseSensitive: false,
+  ).allMatches(xml)) {
+    final String body = item.group(1)!;
+    final String? url =
+        attr(body, 'enclosure', 'url') ??
+        attr(body, 'media:content', 'url') ??
+        attr(body, 'link', 'href') ??
+        tag(body, 'link');
+    if (url == null || url.isEmpty) continue;
+    final String title = tag(body, 'title') ?? source.name;
+    final String thumbnail =
+        attr(body, 'itunes:image', 'href') ??
+        attr(body, 'media:thumbnail', 'url') ??
+        '';
+    entries.add(
+      StreamingEntry(
+        title: title.isEmpty ? source.name : title,
+        url: url,
+        mediaKind: PlaylistMediaKind.audio,
+        thumbnailUrl: thumbnail,
+        nsfw: source.nsfw,
+        playlistSourceKind: PlaylistSourceKind.podcast,
+      ),
+    );
+  }
+  return entries;
 }
 
 Future<List<StreamingEntry>> _browseJellyfin(

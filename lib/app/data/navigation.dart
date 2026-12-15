@@ -1166,6 +1166,18 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     visible: _visibleInMultimedia,
   ),
   NamedRouterDrawerDestination(
+    path: '/multimedia/podcasts',
+    name: 'Podcasts',
+    icon: const Icon(Icons.podcasts_outlined),
+    builder: (context) => const PlaylistPage(
+      title: 'Podcasts',
+      initialSection: PlaylistSection.podcast,
+    ),
+    unique: true,
+    group: _drawerMultimediaGroup,
+    visible: _visibleInMultimedia,
+  ),
+  NamedRouterDrawerDestination(
     path: '/multimedia/streaming',
     name: 'Streaming',
     icon: const Icon(Icons.live_tv),

@@ -23,6 +23,65 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
   // hosts only: e621 has no galleries).
   bool _galleries = false;
 
+  // §425: Pools · My Pools — local pools created from a
+  // Gallery multiple selection, shown for every source
+  // (they are local, not the source's pools).
+  bool _myPools = false;
+
+  Widget _myPoolsSwitch() {
+    return Material(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+        child: ValueListenableBuilder<int>(
+          valueListenable: LocalPools.instance.version,
+          builder: (context, _, _) {
+            final int count = LocalPools.instance.all().length;
+            return SegmentedButton<bool>(
+              expandedInsets: EdgeInsets.zero,
+              segments: [
+                const ButtonSegment(
+                  value: false,
+                  icon: Icon(Icons.collections),
+                  label: Text('Pools'),
+                ),
+                ButtonSegment(
+                  value: true,
+                  icon: const Icon(Icons.folder_special_outlined),
+                  label: Text(count == 0 ? 'My Pools' : 'My Pools ($count)'),
+                ),
+              ],
+              selected: {_myPools},
+              onSelectionChanged: (selected) =>
+                  setState(() => _myPools = selected.first),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    LocalPools.instance.load();
+    return Column(
+      children: [
+        _myPoolsSwitch(),
+        Expanded(
+          child: _myPools
+              ? AdaptiveScaffold(
+                  appBar: const DefaultAppBar(
+                    title: Text('Pools'),
+                    actions: [ContextDrawerButton()],
+                  ),
+                  drawer: const RouterDrawer(),
+                  body: LimitedWidthLayout(child: const MyLocalPoolsView()),
+                )
+              : _buildSourcePools(context),
+        ),
+      ],
+    );
+  }
+
   Widget _scaffold({
     required String title,
     required Widget body,
@@ -50,8 +109,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildSourcePools(BuildContext context) {
     final client = context.watch<Client>();
     if (isBlueskyHost(client.host)) {
       // Bluesky has no pools: the Pools page lists custom feeds

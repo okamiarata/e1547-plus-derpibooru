@@ -15,7 +15,8 @@ class DescriptionDisplay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String host = context.read<Client>().host;
+    final bool synthetic = MultimediaDetailScope.isSynthetic(context);
+    final String host = synthetic ? '' : context.read<Client>().host;
     final bool readableText =
         post.ext == 'txt' &&
         (isFurAffinityHost(host) ||
@@ -24,11 +25,14 @@ class DescriptionDisplay extends StatelessWidget {
             isSoFurryHost(host)) &&
         post.sources.isNotEmpty;
     final CreatorDetailData? creator = CreatorDetailScope.of(context);
+    // §426: synthetic Multimedia detail is already in
+    // Multimedia — no Save/Listen/Watch duplicate, and no
+    // Gallery-source actions (readable text, F-List).
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (creator == null && readableText) ...[
+        if (!synthetic && creator == null && readableText) ...[
           _ReadableTextActions(sourceUrl: post.sources.first),
           const SizedBox(height: 8),
         ],
@@ -42,14 +46,15 @@ class DescriptionDisplay extends StatelessWidget {
             label: const Text('Edit'),
           ),
           const SizedBox(height: 8),
-        ] else if (post.type == PostType.audio ||
-            post.type == PostType.video) ...[
+        ] else if (!synthetic &&
+            (post.type == PostType.audio || post.type == PostType.video)) ...[
           // §401: Gallery video/song gets a visible Save to
           // Multimedia button, like Export character.
           _SaveToMultimediaActions(post: post, host: host),
           const SizedBox(height: 8),
         ],
-        if (creator == null &&
+        if (!synthetic &&
+            creator == null &&
             isFListHost(host) &&
             post.sources.isNotEmpty) ...[
           _ExportCharacterActions(
@@ -60,7 +65,7 @@ class DescriptionDisplay extends StatelessWidget {
         ],
         if (post.description.trim().isNotEmpty)
           _DescriptionCard(text: post.description),
-        if (isFListHost(host) && post.sources.isNotEmpty)
+        if (!synthetic && isFListHost(host) && post.sources.isNotEmpty)
           _FListCharacterDescription(
             profileUrl: post.sources.first,
             postDescription: post.description,
@@ -482,41 +487,35 @@ class _SaveToMultimediaActionsState extends State<_SaveToMultimediaActions> {
   @override
   Widget build(BuildContext context) {
     final bool video = widget.post.type == PostType.video;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        FilledButton.icon(
+    // §422: already in Multimedia, the button is Listen/
+    // Watch on Multimedia — no Save again.
+    return FutureBuilder<bool>(
+      future: _savedFuture,
+      builder: (context, snapshot) {
+        if (snapshot.data == true) {
+          return FilledButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (context) => PlaylistPage(
+                  title: video ? 'Video' : 'Music',
+                  initialSection: video
+                      ? PlaylistSection.video
+                      : PlaylistSection.audio,
+                ),
+              ),
+            ),
+            icon: Icon(video ? Icons.play_circle_outline : Icons.music_note),
+            label: Text(video ? 'Watch on Multimedia' : 'Listen on Multimedia'),
+          );
+        }
+        return FilledButton.icon(
           onPressed: _save,
           icon: Icon(
             video ? Icons.video_library_outlined : Icons.library_music,
           ),
           label: const Text('Save to Multimedia'),
-        ),
-        FutureBuilder<bool>(
-          future: _savedFuture,
-          builder: (context, snapshot) {
-            if (snapshot.data != true) return const SizedBox.shrink();
-            return Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: FilledButton.tonalIcon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (context) => PlaylistPage(
-                      title: video ? 'Video' : 'Music',
-                      initialSection: video
-                          ? PlaylistSection.video
-                          : PlaylistSection.audio,
-                    ),
-                  ),
-                ),
-                icon: const Icon(Icons.open_in_new),
-                label: Text(video ? 'Open in Video' : 'Open in Music'),
-              ),
-            );
-          },
-        ),
-      ],
+        );
+      },
     );
   }
 }

@@ -227,12 +227,20 @@ void main() {
           tags: const ['wolf'],
         ),
       );
+      final int siblingId = await repository.insertManualPublished(
+        ManualPublishedWork(
+          title: 'Sibling song',
+          kind: PublishedWorkKind.musicVideo,
+          contentType: 'music',
+          thumbnailUrl: 'https://example.com/sibling.jpg',
+        ),
+      );
       await SectionFoldersStore.add(
         SectionFolder(
           id: 'folder-409',
           section: publishedFolderSection(PublishedWorkKind.musicVideo),
           title: 'My album',
-          itemIds: ['$id', '999'],
+          itemIds: ['$id', '$siblingId', '999'],
         ),
       );
       final ManualPublishedWork entry = (await repository.getManualPublished(
@@ -255,6 +263,12 @@ void main() {
       await env.settle(tester, animating: true);
       expect(find.text('Parent'), findsOneWidget);
       expect(find.text('Children'), findsOneWidget);
+      // §419: real sibling title/thumbnail, never the
+      // folder/post id; deleted ids paint nothing.
+      expect(find.text('Sibling song'), findsOneWidget);
+      expect(find.text('$siblingId'), findsNothing);
+      expect(find.text('999'), findsNothing);
+      expect(find.byType(Image), findsWidgets);
       await scrollTo(tester, find.text('Pool'));
       await env.settle(tester, animating: true);
       expect(find.text('Pool'), findsOneWidget);

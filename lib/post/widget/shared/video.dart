@@ -119,6 +119,7 @@ class VideoBar extends StatefulWidget {
     required this.player,
     this.showFullscreen = true,
     this.frameBound = true,
+    this.showValueIndicator = true,
   });
 
   final VideoPlayer player;
@@ -129,6 +130,11 @@ class VideoBar extends StatefulWidget {
   /// the frame left fullscreen audio with no player at all
   /// (phone evidence 2026-12-09).
   final bool frameBound;
+
+  /// §426: false where the bar has no Overlay ancestor
+  /// (the app-shell playback bar): the Slider value
+  /// indicator needs an Overlay and error-boxed there.
+  final bool showValueIndicator;
 
   @override
   State<VideoBar> createState() => _VideoBarState();
@@ -247,41 +253,48 @@ class _VideoBarState extends State<VideoBar> {
               const SizedBox(width: 4),
               time(position),
               Flexible(
-                child: Slider(
-                  // §386: duration is zero until the stream
-                  // loads; a zero max grey-screened the
-                  // player bar over the whole app.
-                  max: duration.inMilliseconds > 0
-                      ? duration.inMilliseconds.toDouble()
-                      : 1.0,
-                  value: position.inMilliseconds.toDouble().clamp(
-                    0.0,
-                    duration.inMilliseconds > 0
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    showValueIndicator: widget.showValueIndicator
+                        ? null
+                        : ShowValueIndicator.never,
+                  ),
+                  child: Slider(
+                    // §386: duration is zero until the stream
+                    // loads; a zero max grey-screened the
+                    // player bar over the whole app.
+                    max: duration.inMilliseconds > 0
                         ? duration.inMilliseconds.toDouble()
                         : 1.0,
+                    value: position.inMilliseconds.toDouble().clamp(
+                      0.0,
+                      duration.inMilliseconds > 0
+                          ? duration.inMilliseconds.toDouble()
+                          : 1.0,
+                    ),
+                    secondaryTrackValue: buffer.inMilliseconds.toDouble().clamp(
+                      0.0,
+                      duration.inMilliseconds > 0
+                          ? duration.inMilliseconds.toDouble()
+                          : 1.0,
+                    ),
+                    onChangeStart: (e) {
+                      seeking = true;
+                      ScaffoldFrame.maybeOf(context)?.toggleFrame(shown: true);
+                    },
+                    onChanged: duration.inMilliseconds > 0
+                        ? (e) {
+                            setState(() {
+                              position = Duration(milliseconds: e ~/ 1);
+                            });
+                          }
+                        : null,
+                    onChangeEnd: (e) {
+                      seeking = false;
+                      widget.player.seek(Duration(milliseconds: e ~/ 1));
+                      ScaffoldFrame.maybeOf(context)?.toggleFrame(shown: false);
+                    },
                   ),
-                  secondaryTrackValue: buffer.inMilliseconds.toDouble().clamp(
-                    0.0,
-                    duration.inMilliseconds > 0
-                        ? duration.inMilliseconds.toDouble()
-                        : 1.0,
-                  ),
-                  onChangeStart: (e) {
-                    seeking = true;
-                    ScaffoldFrame.maybeOf(context)?.toggleFrame(shown: true);
-                  },
-                  onChanged: duration.inMilliseconds > 0
-                      ? (e) {
-                          setState(() {
-                            position = Duration(milliseconds: e ~/ 1);
-                          });
-                        }
-                      : null,
-                  onChangeEnd: (e) {
-                    seeking = false;
-                    widget.player.seek(Duration(milliseconds: e ~/ 1));
-                    ScaffoldFrame.maybeOf(context)?.toggleFrame(shown: false);
-                  },
                 ),
               ),
               time(duration),

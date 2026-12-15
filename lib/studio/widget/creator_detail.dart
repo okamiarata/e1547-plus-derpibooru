@@ -1,9 +1,11 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:e1547/traits/traits.dart';
@@ -152,6 +154,8 @@ Post creatorManualPost(
   String? coverPath,
   String? localText,
   int fileSize = 0,
+  int? mediaWidth,
+  int? mediaHeight,
 }) {
   String ext = _extOf(localFilePath ?? entry.localFile ?? entry.url);
   const Set<String> known = {
@@ -222,8 +226,12 @@ Post creatorManualPost(
     file: file,
     sample: cover,
     preview: cover,
-    width: 800,
-    height: 800,
+    // §420: real media dimensions when decoded; a fixed
+    // square box left a huge gap under landscape images
+    // before Me/Edit. Music covers stay square, video
+    // defaults 16:9, image square only as last resort.
+    width: mediaWidth ?? (entry.contentType == 'video' ? 1280 : 800),
+    height: mediaHeight ?? (entry.contentType == 'video' ? 720 : 800),
     ext: ext,
     size: fileSize,
     variants: null,
@@ -505,12 +513,36 @@ class _CreatorManualDetailPageState extends State<CreatorManualDetailPage> {
           coverPath ??= coverFile?.path;
         } on Object {}
       }
+      // §420: decode the real image/cover size so the
+      // detail box hugs the media like Gallery.
+      int? mediaWidth;
+      int? mediaHeight;
+      final String? sizePath = entry.contentType == 'image'
+          ? (localPath ?? coverPath)
+          : coverPath;
+      if (sizePath != null) {
+        try {
+          final ui.Codec codec = await ui.instantiateImageCodec(
+            await File(sizePath).readAsBytes(),
+          );
+          final ui.FrameInfo frame = await codec.getNextFrame();
+          mediaWidth = frame.image.width;
+          mediaHeight = frame.image.height;
+          frame.image.dispose();
+          codec.dispose();
+        } on Object {
+          mediaWidth = null;
+          mediaHeight = null;
+        }
+      }
       post = creatorManualPost(
         entry,
         localFilePath: localPath,
         coverPath: coverPath,
         localText: localText,
         fileSize: size,
+        mediaWidth: mediaWidth,
+        mediaHeight: mediaHeight,
       );
       // Imported by link but unresolved: still not "Me" if the
       // entry knows its host; a manual file is Me (§409).
@@ -639,10 +671,12 @@ class _CreatorManualDetailPageState extends State<CreatorManualDetailPage> {
           relationshipBuilder: (_) => CreatorFolderRelationshipSection(
             kind: entry.kind,
             folderItemId: '${entry.id}',
+            repository: widget.repository,
           ),
           poolBuilder: (_) => CreatorFolderPoolSection(
             kind: entry.kind,
             folderItemId: '${entry.id}',
+            repository: widget.repository,
           ),
           extraBuilder: (_) => _CreatorManualExtra(
             entry: entry,
@@ -784,11 +818,15 @@ class _CreatorSourceDetailPageState extends State<_CreatorSourceDetailPage> {
           : (_) => CreatorFolderRelationshipSection(
               kind: _kind!,
               folderItemId: itemKey,
+              repository: widget.repository,
             ),
       poolBuilder: _kind == null
           ? (_) => const SizedBox.shrink()
-          : (_) =>
-                CreatorFolderPoolSection(kind: _kind!, folderItemId: itemKey),
+          : (_) => CreatorFolderPoolSection(
+              kind: _kind!,
+              folderItemId: itemKey,
+              repository: widget.repository,
+            ),
     );
     return _creatorDetailShell(context, post: post, data: data, client: client);
   }
@@ -1229,17 +1267,217 @@ Future<SectionFolder?> _creatorFolderOf(
       .firstOrNull;
 }
 
+/// §419: one folder element resolved to its real title and
+/// thumbnail. Folder item ids are internal (`999`,
+/// `post:host:123`) and must never paint: Children showed
+/// the raw id with a generic icon (Okami capture).
+class _CreatorFolderChild {
+  const _CreatorFolderChild({
+    required this.title,
+    this.thumbnailUrl,
+    this.cover,
+    this.localImagePath,
+    this.entry,
+    this.post,
+    this.host,
+  });
+
+  final String title;
+  final String? thumbnailUrl;
+  final NoteImage? cover;
+  final String? localImagePath;
+  final ManualPublishedWork? entry;
+  final Post? post;
+  final String? host;
+
+  bool get hasThumbnail =>
+      cover != null ||
+      (thumbnailUrl != null && thumbnailUrl!.isNotEmpty) ||
+      (localImagePath != null && localImagePath!.isNotEmpty);
+}
+
+Future<_CreatorFolderChild?> _resolveCreatorFolderChild({
+  required String itemId,
+  required StudioRepository repository,
+  required bool hideNsfw,
+  required IdentityClient? identities,
+  required AppStorage? storage,
+  required ClientFactory? factory,
+}) async {
+  final int? manualId = int.tryParse(itemId);
+  if (manualId != null) {
+    final ManualPublishedWork? entry = await repository.getManualPublished(
+      manualId,
+    );
+    if (entry == null) return null;
+    if (hideNsfw && entry.nsfw) return null;
+    String? localImagePath;
+    if (entry.cover == null &&
+        (entry.thumbnailUrl == null ||
+            manualThumbnailIsMediaFile(entry.thumbnailUrl)) &&
+        entry.localFile != null &&
+        entry.localFile!.isNotEmpty) {
+      final File? file = await repository.localManualFile(entry.localFile!);
+      if (file != null) {
+        localImagePath = entry.contentType == 'image'
+            ? file.path
+            : await saveEmbeddedMediaCover(
+                file.path,
+                video: entry.contentType == 'video',
+              );
+      }
+    }
+    final String? thumb =
+        entry.thumbnailUrl != null &&
+            !manualThumbnailIsMediaFile(entry.thumbnailUrl)
+        ? entry.thumbnailUrl
+        : (entry.url.isNotEmpty && isDirectImageUrl(entry.url)
+              ? entry.url
+              : null);
+    return _CreatorFolderChild(
+      title: entry.title.trim().isEmpty ? entry.kind.label : entry.title,
+      thumbnailUrl: thumb,
+      cover: entry.cover,
+      localImagePath: localImagePath,
+      entry: entry,
+    );
+  }
+  if (itemId.startsWith('post:')) {
+    final int split = itemId.lastIndexOf(':');
+    final String host = itemId.substring(5, split);
+    final int? postId = int.tryParse(itemId.substring(split + 1));
+    if (host.isEmpty || postId == null) return null;
+    // Real post through the saved identity on that host;
+    // no identity/failure keeps an honest host label, never
+    // the raw folder/post id.
+    if (identities == null || storage == null || factory == null) {
+      return _CreatorFolderChild(title: 'Published work · $host');
+    }
+    try {
+      Identity? identity;
+      for (final Identity candidate in await identities.all()) {
+        if (publishedHostKey(candidate.host) == publishedHostKey(host)) {
+          identity = candidate;
+          break;
+        }
+      }
+      if (identity == null) {
+        return _CreatorFolderChild(title: 'Published work · $host');
+      }
+      final (
+        TraitsClient traits,
+        Client client,
+      ) = await createClientForIdentity(
+        identity: identity,
+        storage: storage,
+        factory: factory,
+        identities: identities,
+      );
+      try {
+        final Post post = await client.posts.get(id: postId);
+        if (hideNsfw && post.rating != Rating.s) return null;
+        return _CreatorFolderChild(
+          title: publishedPostTitle(post, host),
+          thumbnailUrl:
+              manualPostThumbnailUrl(post) ??
+              (post.file != null && isDirectImageUrl(post.file!)
+                  ? post.file
+                  : null),
+          post: post,
+          host: host,
+        );
+      } finally {
+        client.dispose();
+        traits.dispose();
+      }
+    } on Object {
+      return _CreatorFolderChild(title: 'Published work · $host');
+    }
+  }
+  return null;
+}
+
+Future<({SectionFolder folder, List<_CreatorFolderChild> children})?>
+_loadCreatorFolder(
+  BuildContext context, {
+  required PublishedWorkKind kind,
+  required String folderItemId,
+  required StudioRepository repository,
+}) async {
+  bool hideNsfw = false;
+  IdentityClient? identities;
+  AppStorage? storage;
+  ClientFactory? factory;
+  try {
+    hideNsfw = context.read<Settings>().hideNsfwPublished.value;
+  } on Object {
+    hideNsfw = false;
+  }
+  try {
+    identities = context.read<IdentityClient>();
+    storage = context.read<AppStorage>();
+    factory = context.read<ClientFactory>();
+  } on Object {
+    identities = null;
+    storage = null;
+    factory = null;
+  }
+  final SectionFolder? folder = await _creatorFolderOf(kind, folderItemId);
+  if (folder == null) return null;
+  final List<_CreatorFolderChild> children = [];
+  for (final String id in folder.itemIds) {
+    if (id == folderItemId) continue;
+    final _CreatorFolderChild? child = await _resolveCreatorFolderChild(
+      itemId: id,
+      repository: repository,
+      hideNsfw: hideNsfw,
+      identities: identities,
+      storage: storage,
+      factory: factory,
+    );
+    if (child != null) children.add(child);
+  }
+  return (folder: folder, children: children);
+}
+
+Widget _creatorChildThumbnail(_CreatorFolderChild? child) {
+  if (child?.cover != null) {
+    return CoverImage(image: child!.cover!, interactive: false);
+  }
+  if (child?.localImagePath != null && child!.localImagePath!.isNotEmpty) {
+    return Image.file(
+      File(child.localImagePath!),
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) =>
+          const Center(child: Icon(Icons.image_outlined, size: 32)),
+    );
+  }
+  if (child?.thumbnailUrl != null && child!.thumbnailUrl!.isNotEmpty) {
+    return Image.network(
+      child.thumbnailUrl!,
+      fit: BoxFit.cover,
+      headers: mediaHttpHeaders(child.thumbnailUrl!),
+      errorBuilder: (_, _, _) =>
+          const Center(child: Icon(Icons.broken_image_outlined, size: 32)),
+    );
+  }
+  return const Center(child: Icon(Icons.folder_outlined, size: 32));
+}
+
 /// §409 Parent/Children only inside a Creator folder:
 /// Parent is the folder, Children are its other elements.
+/// §419: real thumbnails/titles, never folder/post ids.
 class CreatorFolderRelationshipSection extends StatefulWidget {
   const CreatorFolderRelationshipSection({
     super.key,
     required this.kind,
     required this.folderItemId,
+    required this.repository,
   });
 
   final PublishedWorkKind kind;
   final String folderItemId;
+  final StudioRepository repository;
 
   @override
   State<CreatorFolderRelationshipSection> createState() =>
@@ -1248,15 +1486,24 @@ class CreatorFolderRelationshipSection extends StatefulWidget {
 
 class _CreatorFolderRelationshipSectionState
     extends State<CreatorFolderRelationshipSection> {
-  late Future<SectionFolder?> _future = _creatorFolderOf(
-    widget.kind,
-    widget.folderItemId,
-  );
+  late Future<({SectionFolder folder, List<_CreatorFolderChild> children})?>
+  _future;
 
   @override
   void initState() {
     super.initState();
     SectionFoldersStore.version.addListener(_refresh);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _future = _loadCreatorFolder(
+      context,
+      kind: widget.kind,
+      folderItemId: widget.folderItemId,
+      repository: widget.repository,
+    );
   }
 
   @override
@@ -1268,7 +1515,12 @@ class _CreatorFolderRelationshipSectionState
   void _refresh() {
     if (mounted) {
       setState(
-        () => _future = _creatorFolderOf(widget.kind, widget.folderItemId),
+        () => _future = _loadCreatorFolder(
+          context,
+          kind: widget.kind,
+          folderItemId: widget.folderItemId,
+          repository: widget.repository,
+        ),
       );
     }
   }
@@ -1285,24 +1537,60 @@ class _CreatorFolderRelationshipSectionState
     );
   }
 
+  void _openChild(_CreatorFolderChild child, SectionFolder folder) {
+    if (child.entry != null) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => CreatorManualDetailPage(
+            entry: child.entry!,
+            repository: widget.repository,
+          ),
+        ),
+      );
+    } else if (child.post != null && child.host != null) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => _CreatorSourceDetailPage(
+            host: child.host!,
+            post: child.post!,
+            repository: widget.repository,
+            kind: widget.kind,
+          ),
+        ),
+      );
+    } else {
+      _openFolder(folder);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<SectionFolder?>(
+    return FutureBuilder<
+      ({SectionFolder folder, List<_CreatorFolderChild> children})?
+    >(
       future: _future,
       builder: (context, snapshot) {
-        final SectionFolder? folder = snapshot.data;
-        if (folder == null) return const SizedBox.shrink();
-        final List<String> children = [
-          for (final String id in folder.itemIds)
-            if (id != widget.folderItemId) id,
-        ];
+        final loaded = snapshot.data;
+        if (loaded == null) return const SizedBox.shrink();
+        final SectionFolder folder = loaded.folder;
+        final List<_CreatorFolderChild> children = loaded.children;
+        final _CreatorFolderChild? firstThumb = children
+            .where((child) => child.hasThumbnail)
+            .firstOrNull;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text('Parent', style: Theme.of(context).textTheme.titleMedium),
             Card(
+              clipBehavior: Clip.antiAlias,
               child: ListTile(
-                leading: const Icon(Icons.folder_outlined),
+                leading: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: folder.cover != null
+                      ? CoverImage(image: folder.cover!, interactive: false)
+                      : _creatorChildThumbnail(firstThumb),
+                ),
                 title: Text(folder.title),
                 subtitle: Text(widget.kind.label),
                 trailing: const Icon(Icons.chevron_right),
@@ -1323,28 +1611,36 @@ class _CreatorFolderRelationshipSectionState
                   childAspectRatio: 1,
                 ),
                 itemCount: children.length,
-                itemBuilder: (context, index) => Card(
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => _openFolder(folder),
-                    child: Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                itemBuilder: (context, index) {
+                  final _CreatorFolderChild child = children[index];
+                  return Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => _openChild(child, folder),
+                      child: Stack(
+                        fit: StackFit.expand,
                         children: [
-                          const Icon(Icons.image_outlined, size: 32),
-                          const SizedBox(height: 8),
-                          Text(
-                            children[index],
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
+                          _creatorChildThumbnail(child),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: Container(
+                              color: Colors.black.withValues(alpha: 0.55),
+                              padding: const EdgeInsets.all(6),
+                              child: Text(
+                                child.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                            ),
                           ),
                         ],
                       ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
             ],
             const Divider(),
@@ -1356,15 +1652,20 @@ class _CreatorFolderRelationshipSectionState
 }
 
 /// §409 Pool is the Creator folder the element is filed in.
+/// §419: leading thumbnail is the folder cover or the first
+/// element's real thumbnail, never a bare folder icon when
+/// an element image exists.
 class CreatorFolderPoolSection extends StatefulWidget {
   const CreatorFolderPoolSection({
     super.key,
     required this.kind,
     required this.folderItemId,
+    required this.repository,
   });
 
   final PublishedWorkKind kind;
   final String folderItemId;
+  final StudioRepository repository;
 
   @override
   State<CreatorFolderPoolSection> createState() =>
@@ -1372,15 +1673,24 @@ class CreatorFolderPoolSection extends StatefulWidget {
 }
 
 class _CreatorFolderPoolSectionState extends State<CreatorFolderPoolSection> {
-  late Future<SectionFolder?> _future = _creatorFolderOf(
-    widget.kind,
-    widget.folderItemId,
-  );
+  late Future<({SectionFolder folder, List<_CreatorFolderChild> children})?>
+  _future;
 
   @override
   void initState() {
     super.initState();
     SectionFoldersStore.version.addListener(_refresh);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _future = _loadCreatorFolder(
+      context,
+      kind: widget.kind,
+      folderItemId: widget.folderItemId,
+      repository: widget.repository,
+    );
   }
 
   @override
@@ -1392,18 +1702,29 @@ class _CreatorFolderPoolSectionState extends State<CreatorFolderPoolSection> {
   void _refresh() {
     if (mounted) {
       setState(
-        () => _future = _creatorFolderOf(widget.kind, widget.folderItemId),
+        () => _future = _loadCreatorFolder(
+          context,
+          kind: widget.kind,
+          folderItemId: widget.folderItemId,
+          repository: widget.repository,
+        ),
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<SectionFolder?>(
+    return FutureBuilder<
+      ({SectionFolder folder, List<_CreatorFolderChild> children})?
+    >(
       future: _future,
       builder: (context, snapshot) {
-        final SectionFolder? folder = snapshot.data;
-        if (folder == null) return const SizedBox.shrink();
+        final loaded = snapshot.data;
+        if (loaded == null) return const SizedBox.shrink();
+        final SectionFolder folder = loaded.folder;
+        final _CreatorFolderChild? firstThumb = loaded.children
+            .where((child) => child.hasThumbnail)
+            .firstOrNull;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1411,16 +1732,13 @@ class _CreatorFolderPoolSectionState extends State<CreatorFolderPoolSection> {
             Card(
               clipBehavior: Clip.antiAlias,
               child: ListTile(
-                leading: folder.cover == null
-                    ? const Icon(Icons.folder_outlined)
-                    : SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: CoverImage(
-                          image: folder.cover!,
-                          interactive: false,
-                        ),
-                      ),
+                leading: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: folder.cover != null
+                      ? CoverImage(image: folder.cover!, interactive: false)
+                      : _creatorChildThumbnail(firstThumb),
+                ),
                 title: Text(folder.title),
                 subtitle: Text(
                   '${folder.itemIds.length} elements · ${widget.kind.label}',

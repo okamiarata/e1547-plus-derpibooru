@@ -238,34 +238,51 @@ class IdentitySwitcherButton extends StatelessWidget {
       children: [
         Tooltip(
           message: label,
-          child: InkWell(
-            borderRadius: const BorderRadius.all(Radius.circular(4)),
+          // §425: the whole top-end zone is the button —
+          // favicon, chevron and the padding around them —
+          // with a large hit area (at least 76×56, the full
+          // app-bar height), never just the little icon.
+          // Ripple is a faint circle like the ⋮ button,
+          // never a small rectangle over the icon.
+          child: InkResponse(
+            key: const Key('identity-switcher-button'),
+            highlightShape: BoxShape.circle,
             onTap: () => showIdentitySwitcherSheet(context),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IdentityStatusBadgeForIdentity(
-                    identity: identity,
-                    child: SiteFavicon(url: identity.host, size: 26),
-                  ),
-                  if (showLabel) ...[
-                    const SizedBox(width: 8),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 240),
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 76, minHeight: 56),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                child: Center(
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IdentityStatusBadgeForIdentity(
+                        identity: identity,
+                        child: SiteFavicon(url: identity.host, size: 26),
                       ),
-                    ),
-                  ],
-                  const SizedBox(width: 2),
-                  const Dimmed(
-                    child: Icon(Icons.keyboard_arrow_down, size: 18),
+                      if (showLabel) ...[
+                        const SizedBox(width: 8),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 240),
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 2),
+                      const Dimmed(
+                        child: Icon(Icons.keyboard_arrow_down, size: 18),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -379,6 +396,10 @@ class GlobalContentSwitches extends StatelessWidget {
 /// Host stays manual (no preset/recommendation).
 Future<void> showAddSourceSheet(BuildContext context) {
   final Settings settings = context.read<Settings>();
+  // §418: from the menu header there is no Navigator
+  // ancestor; open the sheet on the menu's Navigator.
+  final BuildContext sheetHost =
+      MenuNavigatorScope.maybeOf(context)?.context ?? context;
   final List<SourcePreset> presets = sourcePresets
       .where(
         (preset) =>
@@ -391,7 +412,7 @@ Future<void> showAddSourceSheet(BuildContext context) {
       )
       .toList();
   return showModalBottomSheet<void>(
-    context: context,
+    context: sheetHost,
     isScrollControlled: true,
     showDragHandle: true,
     builder: (sheetContext) => SourceMenuSheet(
@@ -432,7 +453,7 @@ Future<void> showAddSourceSheet(BuildContext context) {
                 ),
                 onTap: () {
                   Navigator.of(sheetContext).pop();
-                  Navigator.of(context).push(
+                  MenuNavigatorScope.maybeOf(context)?.push(
                     MaterialPageRoute(
                       builder: (context) =>
                           IdentityPage(initialHost: preset.host),
@@ -453,7 +474,7 @@ Future<void> showAddSourceSheet(BuildContext context) {
               subtitle: source.host,
               onTap: () {
                 Navigator.of(sheetContext).pop();
-                Navigator.of(context).push(
+                MenuNavigatorScope.maybeOf(context)?.push(
                   MaterialPageRoute(
                     builder: (context) =>
                         IdentityPage(initialHost: source.baseUrl),
@@ -467,7 +488,7 @@ Future<void> showAddSourceSheet(BuildContext context) {
             subtitle: 'Add a compatible site by its host URL',
             onTap: () {
               Navigator.of(sheetContext).pop();
-              Navigator.of(context).push(
+              MenuNavigatorScope.maybeOf(context)?.push(
                 MaterialPageRoute(builder: (context) => const IdentityPage()),
               );
             },
@@ -480,8 +501,12 @@ Future<void> showAddSourceSheet(BuildContext context) {
 
 /// Opens the source switcher sheet for [context].
 Future<void> showIdentitySwitcherSheet(BuildContext context) {
+  // §418: swap arrows in the menu header live above the
+  // Navigator; open the selector on the menu's Navigator.
+  final BuildContext sheetHost =
+      MenuNavigatorScope.maybeOf(context)?.context ?? context;
   return showModalBottomSheet<void>(
-    context: context,
+    context: sheetHost,
     showDragHandle: true,
     // The builder's context is the sheet's own context — the sheet
     // needs the opener's context to navigate after it closes, so
@@ -541,7 +566,7 @@ class IdentitySwitcherSheet extends StatelessWidget {
                 title: 'Manage accounts',
                 onTap: () {
                   Navigator.of(context).pop();
-                  Navigator.of(parentContext).push(
+                  MenuNavigatorScope.maybeOf(parentContext)?.push(
                     MaterialPageRoute(
                       builder: (context) => const IdentitiesPage(),
                     ),
@@ -682,26 +707,23 @@ class RedditSubredditSwitcherButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String selected = redditConfiguredSubreddit(identity.headers);
-    return InkWell(
-      borderRadius: const BorderRadius.all(Radius.circular(4)),
+    return DropdownZoneButton(
+      minWidth: 64,
       onTap: () => showRedditSubredditSheet(context, identity),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 110),
-              child: Text(
-                'r/$selected',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 110),
+            child: Text(
+              'r/$selected',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-            const SizedBox(width: 2),
-            const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
-          ],
-        ),
+          ),
+          const SizedBox(width: 2),
+          const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
+        ],
       ),
     );
   }

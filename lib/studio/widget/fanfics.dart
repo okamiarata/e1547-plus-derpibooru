@@ -1763,33 +1763,23 @@ class _FanficSourceButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool showLabel =
         Theme.of(context).isDesktop || MediaQuery.sizeOf(context).width >= 600;
-    return Tooltip(
-      message: label,
-      child: InkWell(
-        borderRadius: const BorderRadius.all(Radius.circular(4)),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              icon,
-              if (showLabel) ...[
-                const SizedBox(width: 8),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 240),
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-              const SizedBox(width: 2),
-              const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
-            ],
-          ),
-        ),
+    return DropdownZoneButton(
+      tooltip: label,
+      onTap: onTap,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          icon,
+          if (showLabel) ...[
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 240),
+              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ],
+          const SizedBox(width: 2),
+          const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
+        ],
       ),
     );
   }

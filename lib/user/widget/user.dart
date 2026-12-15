@@ -745,8 +745,11 @@ class _ArtistFollowButtonState extends State<ArtistFollowButton> {
     final Client client = context.watch<Client>();
     // §345: Follow only on follow-compatible sources and
     // only signed in; guests see Subscribe (local) alone.
+    // §423: signed in means a stored follow session, not
+    // a saved username (SoFurry website session alone
+    // follows; username alone cannot).
     if (!client.users.supportsArtistFollow ||
-        (client.identity.username ?? '').isEmpty) {
+        !client.users.hasArtistFollowSession) {
       return const SizedBox.shrink();
     }
     final bool following = _following ?? false;

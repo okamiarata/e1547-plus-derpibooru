@@ -1103,6 +1103,72 @@ void main() {
     });
 
     test(
+      '§425 home empty with session retries guest, never No posts',
+      () async {
+        const Identity signedIn = Identity(
+          id: 3,
+          host: 'https://sofurry.com',
+          username: 'okamiarata',
+          headers: {soFurryWebsiteCookieHeader: 'session=fake'},
+        );
+        final _FakeAdapter adapter = _FakeAdapter([
+          (
+            (options) =>
+                options.uri.path == '/browse.data' &&
+                options.headers.containsKey('Cookie'),
+            (_) => _json({
+              'submissions': {'data': <Object?>[], 'hasNextPage': false},
+            }),
+          ),
+          (
+            (options) => options.uri.path == '/browse.data',
+            (_) => _json({
+              'submissions': {
+                'data': [item('aaa111')],
+                'hasNextPage': false,
+              },
+            }),
+          ),
+        ]);
+        final List<Post> home = await client(
+          adapter,
+          identity: signedIn,
+        ).page();
+        expect(home.single.uploaderName, 'somewolf');
+      },
+    );
+
+    test('§425 home empty everywhere is honest session error', () async {
+      const Identity signedIn = Identity(
+        id: 3,
+        host: 'https://sofurry.com',
+        username: 'okamiarata',
+        headers: {soFurryWebsiteCookieHeader: 'session=fake'},
+      );
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) =>
+              options.uri.path.contains('browse') ||
+              options.uri.path.contains('search') ||
+              options.uri.path.contains('submissions'),
+          (_) => _json({
+            'submissions': {'data': <Object?>[], 'hasNextPage': false},
+          }),
+        ),
+      ]);
+      await expectLater(
+        client(adapter, identity: signedIn).page(),
+        throwsA(
+          isA<SoFurryException>().having(
+            (e) => e.message,
+            'message',
+            contains('sign in again'),
+          ),
+        ),
+      );
+    });
+
+    test(
       'PAT Bearer only on api.sofurry.com; web routes carry no Bearer',
       () async {
         const Identity signedIn = Identity(

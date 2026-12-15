@@ -33,22 +33,41 @@ class CategorySegmentedButton<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Widget button = SegmentedButton<T>(
-      segments: [
-        for (final (int index, CategorySegment<T> segment) in segments.indexed)
-          ButtonSegment<T>(
-            value: segment.value,
-            icon: segment.icon == null
-                ? null
-                : CharacterGlyphIcon(segment.icon!),
-            label: counts?[index] == null
-                ? Text(segment.label)
-                : SegmentCountLabel(segment.label, counts![index]!),
-          ),
-      ],
-      selected: {selected},
-      onSelectionChanged: (selection) => onChanged(selection.single),
+    // §425 mobile: category row spans the full width
+    // under the search bar; many categories scroll
+    // horizontally at a readable segment width.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final bool mobile = constraints.maxWidth < 600;
+        final double width = mobile
+            ? (segments.length * 96.0).clamp(
+                constraints.maxWidth,
+                double.infinity,
+              )
+            : 0;
+        final Widget button = SegmentedButton<T>(
+          expandedInsets: mobile ? EdgeInsets.zero : null,
+          segments: [
+            for (final (int index, CategorySegment<T> segment)
+                in segments.indexed)
+              ButtonSegment<T>(
+                value: segment.value,
+                icon: segment.icon == null
+                    ? null
+                    : CharacterGlyphIcon(segment.icon!),
+                label: counts?[index] == null
+                    ? Text(segment.label)
+                    : SegmentCountLabel(segment.label, counts![index]!),
+              ),
+          ],
+          selected: {selected},
+          onSelectionChanged: (selection) => onChanged(selection.single),
+        );
+        final Widget sized = mobile
+            ? SizedBox(width: width, child: button)
+            : button;
+        return scrollable ? HorizontalWheelScrollView(child: sized) : sized;
+      },
     );
-    return scrollable ? HorizontalWheelScrollView(child: button) : button;
   }
 }

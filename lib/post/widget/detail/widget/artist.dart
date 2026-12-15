@@ -12,6 +12,19 @@ import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+/// §423: the artist handle for by-handle sources. Some
+/// SoFurry posts reach detail with no uploaderName but an
+/// artist tag carrying the handle; tapping the artist then
+/// fell back to a tag search (1 post) instead of opening
+/// the profile, and Follow got an empty name. The artist
+/// tag IS the handle on those sources.
+String artistHandleFor(Post post) {
+  final String uploader = post.uploaderName ?? '';
+  if (uploader.isNotEmpty) return uploader;
+  final List<String> artists = filterArtists(post.tags['artist'] ?? []);
+  return artists.isEmpty ? '' : artists.first;
+}
+
 class ArtistDisplay extends StatelessWidget {
   const ArtistDisplay({super.key, required this.post});
 
@@ -36,6 +49,38 @@ class ArtistDisplay extends StatelessWidget {
                 Flexible(
                   child: Text(
                     creator.artistName,
+                    overflow: TextOverflow.fade,
+                    style: const TextStyle(fontSize: 14),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(),
+        ],
+      );
+    }
+    // §426 synthetic Multimedia detail (radio/local/
+    // streaming): plain name only. Follow/Subscribe/id
+    // belong to the active Gallery source, which this
+    // item is not part of (Bronies Radio showed Follow
+    // for p.onlineradiobox.com).
+    if (MultimediaDetailScope.isSynthetic(context)) {
+      final String name = artistHandleFor(post);
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(4),
+            child: Row(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(right: 8),
+                  child: Icon(Icons.account_circle),
+                ),
+                Flexible(
+                  child: Text(
+                    name.isEmpty ? 'Multimedia' : name,
                     overflow: TextOverflow.fade,
                     style: const TextStyle(fontSize: 14),
                   ),
@@ -93,9 +138,7 @@ class ArtistDisplay extends StatelessWidget {
                 compact: true,
                 user: User(
                   id: post.uploaderId,
-                  name: isPixiv
-                      ? '${post.uploaderId}'
-                      : post.uploaderName ?? '',
+                  name: isPixiv ? '${post.uploaderId}' : artistHandleFor(post),
                   avatarId: null,
                   about: null,
                   stats: null,
@@ -109,9 +152,7 @@ class ArtistDisplay extends StatelessWidget {
                     ? filterArtists(post.tags['artist'] ?? []).first
                     : uploaderSearchTag(
                         host,
-                        isPixiv
-                            ? '${post.uploaderId}'
-                            : post.uploaderName ?? '',
+                        isPixiv ? '${post.uploaderId}' : artistHandleFor(post),
                       ),
                 showComicsActions: false,
                 profileMode: true,
@@ -158,7 +199,7 @@ class ArtistDisplay extends StatelessWidget {
                                   params: PostParams(tags: 'user:$yerfSlug'),
                                 )
                               : byHandle
-                              ? UserLoadingPage.name(post.uploaderName ?? '')
+                              ? UserLoadingPage.name(artistHandleFor(post))
                               : UserLoadingPage(post.uploaderId),
                         ),
                       ),
@@ -174,7 +215,7 @@ class ArtistDisplay extends StatelessWidget {
                             child: Text(
                               yerfSlug ??
                                   (byHandle || isPixiv
-                                      ? post.uploaderName ?? ''
+                                      ? artistHandleFor(post)
                                       : post.uploaderId.toString()),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -411,12 +452,14 @@ class _ArtistNameState extends State<ArtistName> {
         isSoFurryHost(host)) {
       // Big artist name is tappable too (Okami 2026-12-08):
       // same profile/uploads navigation as the small button.
+      // §423: handle falls back to the artist tag.
+      final String handle = artistHandleFor(post);
       final String? avatarUrl = isSoFurryHost(host)
-          ? soFurryAvatarForHandle(post.uploaderName)
+          ? soFurryAvatarForHandle(handle)
           : isTailspaceHost(host)
-          ? tailspaceAvatarForArtist(post.uploaderName)
+          ? tailspaceAvatarForArtist(handle)
           // §279: JSON/spec/override profile image.
-          : authorAvatarFor(host: host, username: post.uploaderName);
+          : authorAvatarFor(host: host, username: handle);
       final Widget row = Padding(
         padding: const EdgeInsets.all(4),
         child: Row(
@@ -450,24 +493,23 @@ class _ArtistNameState extends State<ArtistName> {
             ),
             Flexible(
               child: Text(
-                post.uploaderName ?? '',
+                handle,
                 overflow: TextOverflow.fade,
                 style: const TextStyle(fontSize: 14),
               ),
             ),
             // §279: no profile image in the JSON -> offer
             // file/URL for Profile, right in the artist row.
-            if (isCustomHostGalleryHost(host) &&
-                (post.uploaderName ?? '').isNotEmpty)
+            if (isCustomHostGalleryHost(host) && handle.isNotEmpty)
               IconButton(
                 icon: const Icon(Icons.add_a_photo_outlined, size: 18),
                 tooltip: 'Set profile image (file or URL)',
-                onPressed: () => _setProfileImage(host, post.uploaderName!),
+                onPressed: () => _setProfileImage(host, handle),
               ),
           ],
         ),
       );
-      if ((post.uploaderName ?? '').isEmpty && !isPixivHost(host)) {
+      if (handle.isEmpty && !isPixivHost(host)) {
         return row;
       }
       return InkWell(
@@ -479,10 +521,8 @@ class _ArtistNameState extends State<ArtistName> {
               child: isPixivHost(host)
                   ? UserLoadingPage(post.uploaderId)
                   : isTailspaceHost(host)
-                  ? PostsPage(
-                      params: PostParams(tags: 'user:${post.uploaderName}'),
-                    )
-                  : UserLoadingPage.name(post.uploaderName ?? ''),
+                  ? PostsPage(params: PostParams(tags: 'user:$handle'))
+                  : UserLoadingPage.name(handle),
             ),
           ),
         ),

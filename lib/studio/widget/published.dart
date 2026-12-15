@@ -2848,7 +2848,7 @@ class _AddManualDialogState extends State<AddManualDialog> {
   bool _nsfw = false;
 
   /// Content type (§143): image/video/music/writing, or
-  /// §408 Multimedia music/video/radio/streaming.
+  /// §408/§429 Multimedia music/video/radio/podcast/streaming.
   late String _contentType =
       widget.initialContentType ?? (widget.multimedia ? 'music' : 'image');
 
@@ -2951,8 +2951,15 @@ class _AddManualDialogState extends State<AddManualDialog> {
         dialogTitle: 'Pick a file to add',
         type: FileType.custom,
         allowedExtensions: switch (_contentType) {
-          'music' ||
-          'radio' => const ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac'],
+          'music' || 'radio' || 'podcast' => const [
+            'mp3',
+            'm4a',
+            'aac',
+            'ogg',
+            'opus',
+            'wav',
+            'flac',
+          ],
           'video' || 'streaming' => const ['mp4', 'webm', 'mov', 'm4v', 'mkv'],
           'writing' => const ['txt', 'md', 'pdf', 'epub', 'docx', 'odt'],
           _ => studioImagePickerExtensions,
@@ -3026,26 +3033,30 @@ class _AddManualDialogState extends State<AddManualDialog> {
               ),
               const SizedBox(height: 16),
             ],
-            SegmentedButton<String>(
-              segments: widget.multimedia
-                  ? const [
-                      ButtonSegment(value: 'music', label: Text('Audio')),
-                      ButtonSegment(value: 'video', label: Text('Video')),
-                      ButtonSegment(value: 'radio', label: Text('Radio')),
-                      ButtonSegment(
-                        value: 'streaming',
-                        label: Text('Streaming'),
-                      ),
-                    ]
-                  : const [
-                      ButtonSegment(value: 'image', label: Text('Image')),
-                      ButtonSegment(value: 'video', label: Text('Video')),
-                      ButtonSegment(value: 'music', label: Text('Music')),
-                      ButtonSegment(value: 'writing', label: Text('Writing')),
-                    ],
-              selected: {_contentType},
-              onSelectionChanged: (selection) =>
-                  setState(() => _contentType = selection.single),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SegmentedButton<String>(
+                segments: widget.multimedia
+                    ? const [
+                        ButtonSegment(value: 'music', label: Text('Audio')),
+                        ButtonSegment(value: 'video', label: Text('Video')),
+                        ButtonSegment(value: 'radio', label: Text('Radio')),
+                        ButtonSegment(value: 'podcast', label: Text('Podcast')),
+                        ButtonSegment(
+                          value: 'streaming',
+                          label: Text('Streaming'),
+                        ),
+                      ]
+                    : const [
+                        ButtonSegment(value: 'image', label: Text('Image')),
+                        ButtonSegment(value: 'video', label: Text('Video')),
+                        ButtonSegment(value: 'music', label: Text('Music')),
+                        ButtonSegment(value: 'writing', label: Text('Writing')),
+                      ],
+                selected: {_contentType},
+                onSelectionChanged: (selection) =>
+                    setState(() => _contentType = selection.single),
+              ),
             ),
             const SizedBox(height: 16),
             // §408: no Medio in Multimedia.
