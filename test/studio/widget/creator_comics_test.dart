@@ -1,3 +1,5 @@
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart' show tailspacePostSyntheticId;
 import 'package:e1547/studio/widget/creator_comics.dart';
 import 'package:e1547/studio/widget/manual_editor.dart';
 import 'package:flutter/material.dart';
@@ -409,5 +411,385 @@ void main() {
       applyComicUpdate(updated, pages: fresh).pageCount,
       updated.pageCount,
     );
+  });
+
+  test('§410 pool source parser: full URL, legacy bare, chapter', () {
+    // Identity.host is a full URL, so current imports persist
+    // pool:https://<host>:<poolKey> — the old regex captured
+    // "https" as the host ("no saved source for https").
+    expect(parseComicPoolSource('pool:https://derpibooru.org:123'), (
+      host: 'https://derpibooru.org',
+      poolKey: '123',
+    ));
+    expect(parseComicPoolSource('pool:https://derpibooru.org:comic:foo_bar'), (
+      host: 'https://derpibooru.org',
+      poolKey: 'comic:foo_bar',
+    ));
+    expect(
+      parseComicPoolSource(
+        'chapter:pool:https://derpibooru.org:comic:duncan_eddie',
+      ),
+      (host: 'https://derpibooru.org', poolKey: 'comic:duncan_eddie'),
+    );
+    // Legacy bare hostname keys keep parsing as before.
+    expect(parseComicPoolSource('pool:e621.net:123'), (
+      host: 'e621.net',
+      poolKey: '123',
+    ));
+    expect(parseComicPoolSource('chapter:pool:derpibooru.org:comic:foo'), (
+      host: 'derpibooru.org',
+      poolKey: 'comic:foo',
+    ));
+    // Folder/parent/tailspace keys survive intact on both shapes.
+    expect(
+      parseComicPoolSource('pool:https://furaffinity.net:fa-folder:artist:7'),
+      (host: 'https://furaffinity.net', poolKey: 'fa-folder:artist:7'),
+    );
+    expect(parseComicPoolSource('pool:sofurry.com:sf-folder:artist:abc'), (
+      host: 'sofurry.com',
+      poolKey: 'sf-folder:artist:abc',
+    ));
+    expect(parseComicPoolSource('pool:https://tailspace.com:tailspace:42'), (
+      host: 'https://tailspace.com',
+      poolKey: 'tailspace:42',
+    ));
+    expect(parseComicPoolSource('pool:https://e621.net:parent:99'), (
+      host: 'https://e621.net',
+      poolKey: 'parent:99',
+    ));
+    // A port in the host URL is not the pool key.
+    expect(parseComicPoolSource('pool:https://example.com:8080:123'), (
+      host: 'https://example.com:8080',
+      poolKey: '123',
+    ));
+    expect(parseComicPoolSource('pool:example.com:8080:comic:foo'), (
+      host: 'example.com:8080',
+      poolKey: 'comic:foo',
+    ));
+    // Malformed keys have no usable host/pool-key split.
+    expect(parseComicPoolSource('pool:https:123'), isNull);
+    expect(parseComicPoolSource('pool:https://derpibooru.org'), isNull);
+    expect(parseComicPoolSource('pool:'), isNull);
+    expect(parseComicPoolSource('not-a-pool'), isNull);
+    expect(parseComicPoolSource(null), isNull);
+    // Bare-host derivation never yields a scheme for real hosts.
+    expect(comicBareHost('https://derpibooru.org'), 'derpibooru.org');
+    expect(comicBareHost('https://www.furaffinity.net'), 'furaffinity.net');
+    expect(comicBareHost('e621.net'), 'e621.net');
+    expect(comicBareHost('example.com:8080'), 'example.com');
+  });
+
+  test('§410 backfill repairs full-URL pool and https-stamped pages', () {
+    const CreatorComic comic = CreatorComic(
+      id: 'pool:https://derpibooru.org:123',
+      title: 'Duncan Eddie',
+      sourceKey: 'pool:https://derpibooru.org:123',
+      pages: [CreatorComicPage(title: 'Post 3942850')],
+      chapters: [
+        CreatorComicChapter(
+          id: 'chapter:pool:https://derpibooru.org:comic:foo',
+          title: 'Chapter',
+          pages: [
+            CreatorComicPage(
+              title: 'Post 3942851',
+              host: 'https',
+              postUrl: 'https://https/',
+            ),
+          ],
+        ),
+      ],
+    );
+    final CreatorComic fixed = backfillCreatorComic(comic);
+    expect(fixed.pages.single.host, 'https://derpibooru.org');
+    expect(fixed.pages.single.sourcePostId, 3942850);
+    expect(fixed.pages.single.postUrl, 'https://derpibooru.org/images/3942850');
+    final CreatorComicPage chapterPage = fixed.chapters.single.pages.single;
+    expect(chapterPage.host, 'https://derpibooru.org');
+    expect(chapterPage.postUrl, 'https://derpibooru.org/images/3942851');
+  });
+
+  test('§410 update sources fall back to page/cover post', () {
+    // Missing sourceKey: derive host + post:<id> from the page.
+    const CreatorComic missing = CreatorComic(
+      id: 'manual-1',
+      title: 'Imported without key',
+      pages: [
+        CreatorComicPage(
+          title: 'Page 1',
+          host: 'https://derpibooru.org',
+          sourcePostId: 3942850,
+          postUrl: 'https://derpibooru.org/images/3942850',
+        ),
+      ],
+    );
+    List<ComicUpdateSource> sources = comicUpdateSources(missing);
+    expect(sources.single.host, 'derpibooru.org');
+    expect(sources.single.poolKey, 'post:3942850');
+    expect(sources.single.chapterId, isNull);
+
+    // Host + sourcePostId alone (postUrl is just the image CDN).
+    const CreatorComic hostOnly = CreatorComic(
+      id: 'manual-2',
+      title: 'Host only',
+      pages: [
+        CreatorComicPage(
+          title: 'Page 1',
+          imageUrl: 'https://derpicdn.net/img/3942850.jpg',
+          host: 'https://derpibooru.org',
+          sourcePostId: 3942850,
+        ),
+      ],
+    );
+    sources = comicUpdateSources(hostOnly);
+    expect(sources.single.host, 'https://derpibooru.org');
+    expect(sources.single.poolKey, 'post:3942850');
+
+    // Malformed sourceKey, valid id: the id origin wins.
+    const CreatorComic malformedKey = CreatorComic(
+      id: 'pool:https://derpibooru.org:comic:foo',
+      title: 'Malformed key',
+      sourceKey: 'pool:https:123',
+      pages: [CreatorComicPage(title: 'Post 1')],
+    );
+    sources = comicUpdateSources(malformedKey);
+    expect(sources.single.host, 'https://derpibooru.org');
+    expect(sources.single.poolKey, 'comic:foo');
+
+    // Malformed key and id: fall back to the cover post URL.
+    const CreatorComic malformedBoth = CreatorComic(
+      id: 'pool:https:123',
+      title: 'Malformed both',
+      sourceKey: 'pool:https:123',
+      coverPostUrl: 'https://e621.net/posts/6861371',
+      pages: [CreatorComicPage(title: 'Local', fileName: 'a.png')],
+    );
+    sources = comicUpdateSources(malformedBoth);
+    expect(sources.single.host, 'e621.net');
+    expect(sources.single.poolKey, 'post:6861371');
+
+    // Malformed chapter import id falls back from its pages;
+    // a manual chapter is not an origin of its own.
+    const CreatorComic chapters = CreatorComic(
+      id: 'pool:e621.net:42',
+      title: 'Root pool',
+      sourceKey: 'pool:e621.net:42',
+      chapters: [
+        CreatorComicChapter(
+          id: 'chapter:pool:https:9',
+          title: 'Broken chapter',
+          pages: [
+            CreatorComicPage(
+              title: 'Page',
+              postUrl: 'https://derpibooru.org/images/3942850',
+            ),
+          ],
+        ),
+        CreatorComicChapter(
+          id: 'manual-chapter',
+          title: 'Manual chapter',
+          pages: [
+            CreatorComicPage(
+              title: 'Page',
+              postUrl: 'https://e621.net/posts/1',
+            ),
+          ],
+        ),
+      ],
+    );
+    sources = comicUpdateSources(chapters);
+    expect(sources, hasLength(2));
+    expect(sources.first.poolKey, '42');
+    expect(sources.last.chapterId, 'chapter:pool:https:9');
+    expect(sources.last.host, 'derpibooru.org');
+    expect(sources.last.poolKey, 'post:3942850');
+
+    // No pool key and no source post anywhere: nothing to check.
+    expect(
+      comicUpdateSources(
+        const CreatorComic(
+          id: 'local',
+          title: 'Local only',
+          pages: [CreatorComicPage(title: 'P', fileName: 'p.png')],
+        ),
+      ),
+      isEmpty,
+    );
+    // A bogus https host never becomes a fallback origin.
+    expect(
+      comicFallbackUpdateSource(
+        const CreatorComic(
+          id: 'bogus',
+          title: 'Bogus',
+          pages: [
+            CreatorComicPage(
+              title: 'Post 3942850',
+              host: 'https',
+              sourcePostId: 3942850,
+            ),
+          ],
+        ),
+      ),
+      isNull,
+    );
+  });
+
+  test('§410 pool key derivation from a fetched post', () {
+    Post make({
+      int id = 410001,
+      List<int>? pools,
+      Map<String, List<String>> tags = const {},
+      Relationships rel = const Relationships(
+        parentId: null,
+        hasChildren: false,
+        hasActiveChildren: null,
+        children: [],
+      ),
+    }) => Post(
+      id: id,
+      file: null,
+      sample: null,
+      preview: null,
+      width: 1,
+      height: 1,
+      ext: 'jpg',
+      size: 0,
+      variants: null,
+      tags: tags,
+      uploaderId: 0,
+      uploaderName: null,
+      createdAt: DateTime.utc(2026),
+      updatedAt: null,
+      score: 0,
+      vote: null,
+      isDeleted: false,
+      rating: Rating.s,
+      favCount: 0,
+      isFavorited: false,
+      commentCount: 0,
+      description: '',
+      sources: const [],
+      pools: pools,
+      relationships: rel,
+    );
+    expect(
+      comicPoolKeyForPost(make(pools: [9]), host: 'https://e621.net'),
+      '9',
+    );
+    expect(
+      comicPoolKeyForPost(
+        make(
+          tags: const {
+            'general': ['comic:duncan_eddie'],
+          },
+        ),
+        host: 'https://derpibooru.org',
+      ),
+      'comic:duncan_eddie',
+    );
+    expect(
+      comicPoolKeyForPost(
+        make(
+          rel: const Relationships(
+            parentId: 77,
+            hasChildren: false,
+            hasActiveChildren: null,
+            children: [],
+          ),
+        ),
+        host: 'https://e621.net',
+      ),
+      'parent:77',
+    );
+    expect(
+      comicPoolKeyForPost(
+        make(
+          rel: const Relationships(
+            parentId: null,
+            hasChildren: true,
+            hasActiveChildren: true,
+            children: [410002],
+          ),
+        ),
+        host: 'https://e621.net',
+      ),
+      'parent:410001',
+    );
+    expect(comicPoolKeyForPost(make(), host: 'https://e621.net'), isNull);
+
+    // FurAffinity / SoFurry folders registered by the detail fetch.
+    registerFurAffinityFoldersForPost(410101, const [
+      FurAffinityFolder(
+        id: 7,
+        username: 'artist',
+        title: 'Comic',
+        url: 'https://www.furaffinity.net/gallery/artist/folder/7/',
+      ),
+    ]);
+    expect(
+      comicPoolKeyForPost(make(id: 410101), host: 'https://furaffinity.net'),
+      'fa-folder:artist:7',
+    );
+    registerSoFurryFoldersForPost(410102, const [
+      SoFurryFolderPool(
+        id: 'abc',
+        username: 'artist',
+        title: 'Comic',
+        url: 'https://sofurry.com/u/artist/gallery?folder=abc',
+      ),
+    ]);
+    expect(
+      comicPoolKeyForPost(make(id: 410102), host: 'https://sofurry.com'),
+      'sf-folder:artist:abc',
+    );
+
+    // Tailspace: a comic page resolves to its comic; a regular
+    // post (synthetic id, no parent/pool) is not a comic.
+    expect(
+      comicPoolKeyForPost(
+        make(
+          id: 410103,
+          rel: const Relationships(
+            parentId: 6096,
+            hasChildren: false,
+            hasActiveChildren: null,
+            children: [],
+          ),
+        ),
+        host: 'https://tailspace.com',
+      ),
+      'tailspace:6096',
+    );
+    expect(
+      comicPoolKeyForPost(
+        make(id: tailspacePostSyntheticId(123)),
+        host: 'https://tailspace.com',
+      ),
+      isNull,
+    );
+  });
+
+  test('§410 guest temp client only for safe known sources', () {
+    expect(
+      comicGuestIdentityForHost('https://derpibooru.org')?.host,
+      'https://derpibooru.org',
+    );
+    expect(comicGuestIdentityForHost('derpibooru.org')?.username, isNull);
+    expect(
+      comicGuestIdentityForHost('tailspace.com')?.host,
+      'https://tailspace.com',
+    );
+    // Known Philomena booru without a preset still reads as guest.
+    expect(
+      comicGuestIdentityForHost('ponybooru.org')?.host,
+      'https://ponybooru.org',
+    );
+    // Login-only / own-key / unknown custom hosts: no guest,
+    // the caller reports the correct host instead.
+    expect(comicGuestIdentityForHost('https://furaffinity.net'), isNull);
+    expect(comicGuestIdentityForHost('https://rule34.xxx'), isNull);
+    expect(comicGuestIdentityForHost('https://unknown.example'), isNull);
+    expect(comicGuestIdentityForHost('https'), isNull);
+    expect(comicGuestClientSafe('https://e621.net'), isTrue);
+    expect(comicGuestClientSafe('https://furaffinity.net'), isFalse);
   });
 }

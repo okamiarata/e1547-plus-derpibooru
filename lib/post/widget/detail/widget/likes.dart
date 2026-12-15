@@ -43,6 +43,49 @@ class LikeDisplay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §405 synthetic Multimedia post: no server like/vote.
+    if (MultimediaDetailScope.isSynthetic(context)) {
+      return const SizedBox.shrink();
+    }
+    // §409 Creator: likes/dislikes only for an element with
+    // a published post link, never for a manual local file.
+    final CreatorDetailData? creator = CreatorDetailScope.of(context);
+    if (creator != null && !creator.publishedLink) {
+      return const SizedBox.shrink();
+    }
+    if (creator != null && !creator.clientMatches) {
+      // The published post is known but its source is not
+      // the client in scope: show its numbers read-only
+      // instead of voting on the wrong source.
+      return Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text('${post.score}'),
+              ),
+              Row(
+                children: [
+                  Text(post.favCount.toString()),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Icon(
+                      Icons.favorite,
+                      color: post.isFavorited
+                          ? Colors.pinkAccent
+                          : IconTheme.of(context).color,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const Divider(),
+        ],
+      );
+    }
     final client = context.watch<Client>();
     final messenger = ScaffoldMessenger.of(context);
     // FurAffinity, Twitter, DeviantArt, Yerf and Bluesky have no
@@ -158,6 +201,16 @@ class FavoriteButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §405 synthetic Multimedia post: no server favorite.
+    if (MultimediaDetailScope.isSynthetic(context)) {
+      return const SizedBox.shrink();
+    }
+    // §409 Creator: favourite only for a published link on
+    // its own source.
+    final CreatorDetailData? creator = CreatorDetailScope.of(context);
+    if (creator != null && (!creator.publishedLink || !creator.clientMatches)) {
+      return const SizedBox.shrink();
+    }
     final client = context.watch<Client>();
     if (!supportsPostFavorite(
       client.identity.host,

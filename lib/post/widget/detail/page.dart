@@ -5,6 +5,103 @@ import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
+/// §405: marks a Multimedia item (local file, radio,
+/// streaming, direct link) shown in the full Gallery
+/// detail from a synthetic post: artist/tags/player/file/
+/// source render exactly like Gallery, but server actions
+/// (like/favorite, recommendations) stay off because there
+/// is no such post on the active source.
+class MultimediaDetailScope extends InheritedWidget {
+  const MultimediaDetailScope({
+    super.key,
+    required this.synthetic,
+    required super.child,
+  });
+
+  final bool synthetic;
+
+  static bool isSynthetic(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<MultimediaDetailScope>()
+          ?.synthetic ??
+      false;
+
+  @override
+  bool updateShouldNotify(MultimediaDetailScope oldWidget) =>
+      synthetic != oldWidget.synthetic;
+}
+
+/// §409: a Creator element opened in the Gallery detail.
+/// The media, artist row, description, tags, file and source
+/// sections are the Gallery ones; Creator only swaps the
+/// pieces Okami named: Edit where Save to Multimedia sits,
+/// Notes instead of Comments, references inside From the
+/// artist, folder Parent/Children and Pool, and likes only
+/// for a published post link. Builders are supplied by the
+/// Creator layer so this page stays source-shaped.
+class CreatorDetailData {
+  const CreatorDetailData({
+    required this.itemKey,
+    required this.artistName,
+    required this.publishedLink,
+    required this.synthetic,
+    required this.clientMatches,
+    required this.onEdit,
+    this.onDelete,
+    this.shareUrl,
+    this.notesBuilder,
+    this.fromArtistBuilder,
+    this.relationshipBuilder,
+    this.poolBuilder,
+    this.extraBuilder,
+  });
+
+  /// Stable Creator identity (`manual:<id>` or
+  /// `post:<host>:<id>`), used to link notes/references.
+  final String itemKey;
+
+  /// Artist of the imported post, or `Me` for a manual file.
+  final String artistName;
+
+  /// True only when the element carries a published post
+  /// link; likes/dislikes/favourites never show without it.
+  final bool publishedLink;
+
+  /// True for a local/direct-media element with no source
+  /// post behind it.
+  final bool synthetic;
+
+  /// Whether the Client in scope is the published post's
+  /// own source, so server actions are safe to offer.
+  final bool clientMatches;
+
+  final VoidCallback onEdit;
+  final VoidCallback? onDelete;
+  final String? shareUrl;
+  final WidgetBuilder? notesBuilder;
+  final WidgetBuilder? fromArtistBuilder;
+  final WidgetBuilder? relationshipBuilder;
+  final WidgetBuilder? poolBuilder;
+  final WidgetBuilder? extraBuilder;
+}
+
+class CreatorDetailScope extends InheritedWidget {
+  const CreatorDetailScope({
+    super.key,
+    required this.data,
+    required super.child,
+  });
+
+  final CreatorDetailData data;
+
+  static CreatorDetailData? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<CreatorDetailScope>()?.data;
+
+  @override
+  bool updateShouldNotify(CreatorDetailScope oldWidget) =>
+      data != oldWidget.data;
+}
+
 class PostDetail extends StatelessWidget {
   const PostDetail({
     super.key,
@@ -91,25 +188,50 @@ class PostDetail extends StatelessWidget {
     ),
   );
 
-  Widget middleBody(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 20),
-    child: Column(children: [CommentDisplay(post: post)]),
-  );
+  Widget middleBody(BuildContext context) {
+    final CreatorDetailData? creator = CreatorDetailScope.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Column(
+        children: [
+          // §409: Creator shows Notes where Gallery shows
+          // Comments, on phone and in the wide layout alike.
+          if (creator?.notesBuilder != null)
+            creator!.notesBuilder!(context)
+          else
+            CommentDisplay(post: post),
+        ],
+      ),
+    );
+  }
 
-  Widget lowerBody(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 20),
-    child: Column(
-      children: [
-        RelationshipDisplay(post: post),
-        PoolDisplay(post: post),
-        ArtistRecommendations(post: post),
-        DenylistTagDisplay(post: post),
-        TagDisplay(post: post),
-        FileDisplay(post: post),
-        SourceDisplay(post: post),
-      ],
-    ),
-  );
+  Widget lowerBody(BuildContext context) {
+    final CreatorDetailData? creator = CreatorDetailScope.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Column(
+        children: [
+          if (creator?.relationshipBuilder != null)
+            creator!.relationshipBuilder!(context)
+          else
+            RelationshipDisplay(post: post),
+          if (creator?.poolBuilder != null)
+            creator!.poolBuilder!(context)
+          else
+            PoolDisplay(post: post),
+          if (creator?.fromArtistBuilder != null)
+            creator!.fromArtistBuilder!(context)
+          else
+            ArtistRecommendations(post: post),
+          DenylistTagDisplay(post: post),
+          TagDisplay(post: post),
+          FileDisplay(post: post),
+          SourceDisplay(post: post),
+          if (creator?.extraBuilder != null) creator!.extraBuilder!(context),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -194,9 +316,15 @@ class PostDetail extends StatelessWidget {
                                         ),
                                       ),
                                       DismissSliverFade(
-                                        sliver: SliverPostCommentSection(
-                                          postId: post.id,
-                                        ),
+                                        sliver:
+                                            CreatorDetailScope.of(context) !=
+                                                null
+                                            ? SliverToBoxAdapter(
+                                                child: middleBody(context),
+                                              )
+                                            : SliverPostCommentSection(
+                                                postId: post.id,
+                                              ),
                                       ),
                                     ],
                                   ),

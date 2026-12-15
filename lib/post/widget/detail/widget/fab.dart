@@ -46,34 +46,45 @@ class PostDetailActions extends StatelessWidget {
   final Post post;
 
   @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.end,
-    children: [
-      PostDetailQuickSave(post: post),
-      const SizedBox(height: 12),
-      FloatingActionButton.small(
-        heroTag: null,
-        clipBehavior: Clip.antiAlias,
-        backgroundColor: Theme.of(context).cardColor,
-        foregroundColor: Theme.of(context).iconTheme.color,
-        tooltip: 'Bookmark locally',
-        onPressed: () {},
-        child: LocalBookmarkButton(post: post),
-      ),
-      // F-List's heart is the character bookmark; its identity
-      // may carry only the website session, no username.
-      if ((context.read<Client>().hasLogin ||
-              hasFListSession(context.read<Client>().identity.headers)) &&
-          supportsPostFavorite(
-            context.read<Client>().identity.host,
-            headers: context.read<Client>().identity.headers,
-          )) ...[
+  Widget build(BuildContext context) {
+    // §409 Creator local/direct element: no quick-save,
+    // bookmark or favourite pretending it is a source post.
+    final CreatorDetailData? creator = CreatorDetailScope.of(context);
+    if (creator != null &&
+        (creator.synthetic ||
+            !creator.publishedLink ||
+            !creator.clientMatches)) {
+      return const SizedBox.shrink();
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        PostDetailQuickSave(post: post),
         const SizedBox(height: 12),
-        PostDetailFab(post: post),
+        FloatingActionButton.small(
+          heroTag: null,
+          clipBehavior: Clip.antiAlias,
+          backgroundColor: Theme.of(context).cardColor,
+          foregroundColor: Theme.of(context).iconTheme.color,
+          tooltip: 'Bookmark locally',
+          onPressed: () {},
+          child: LocalBookmarkButton(post: post),
+        ),
+        // F-List's heart is the character bookmark; its identity
+        // may carry only the website session, no username.
+        if ((context.read<Client>().hasLogin ||
+                hasFListSession(context.read<Client>().identity.headers)) &&
+            supportsPostFavorite(
+              context.read<Client>().identity.host,
+              headers: context.read<Client>().identity.headers,
+            )) ...[
+          const SizedBox(height: 12),
+          PostDetailFab(post: post),
+        ],
       ],
-    ],
-  );
+    );
+  }
 }
 
 /// The "+" quick-save button: a small FAB that opens a menu of

@@ -5,6 +5,7 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/links.dart';
+import 'package:e1547/studio/widget/inline_links.dart';
 import 'package:e1547/studio/widget/pdf_viewer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -117,6 +118,7 @@ Future<void> openMediaViewer(
   String? posterUrl,
   String? caption,
   String? referer,
+  String? sourceUrl,
   String title = 'Media',
 }) {
   return Navigator.of(context).push(
@@ -129,6 +131,7 @@ Future<void> openMediaViewer(
         posterUrl: posterUrl,
         caption: caption,
         referer: referer,
+        sourceUrl: sourceUrl,
         title: title,
       ),
     ),
@@ -145,6 +148,7 @@ class MediaViewerPage extends StatelessWidget {
     this.posterUrl,
     this.caption,
     this.referer,
+    this.sourceUrl,
     this.title = 'Media',
   });
 
@@ -155,6 +159,11 @@ class MediaViewerPage extends StatelessWidget {
   final String? posterUrl;
   final String? caption;
   final String? referer;
+
+  /// §404: the Gallery post page this media came from; the
+  /// top open button opens it in the internal Gallery
+  /// detail instead of sending the file to the browser.
+  final String? sourceUrl;
   final String title;
 
   @override
@@ -165,7 +174,13 @@ class MediaViewerPage extends StatelessWidget {
         child: DefaultAppBar(
           title: Text(title),
           actions: [
-            if (externalUrl != null && externalUrl.isNotEmpty)
+            if (sourceUrl != null && sourceUrl!.isNotEmpty)
+              IconButton(
+                icon: const Icon(Icons.open_in_new),
+                tooltip: 'Open in Gallery',
+                onPressed: () => openInlineLink(context, sourceUrl!),
+              )
+            else if (externalUrl != null && externalUrl.isNotEmpty)
               IconButton(
                 icon: const Icon(Icons.open_in_new),
                 tooltip: 'Open original',

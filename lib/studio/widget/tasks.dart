@@ -1390,7 +1390,10 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
             ? null
             : await _repository.getManualPublished(id);
         if (manual != null) {
-          page = ManualWorkViewerPage(entry: manual, repository: _repository);
+          page = CreatorManualDetailPage(
+            entry: manual,
+            repository: _repository,
+          );
         }
       case 'service':
         page = const ServicesPage();

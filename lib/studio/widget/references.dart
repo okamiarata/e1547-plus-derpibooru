@@ -53,11 +53,26 @@ List<StudioReference> filterReferences(
 StudioReferenceCategory initialReferenceCategory({
   StudioReference? reference,
   int? workId,
+  String? creatorItemKey,
 }) {
   if (reference != null) return reference.categoryType;
+  if (creatorItemKey != null && creatorItemKey.isNotEmpty) {
+    return StudioReferenceCategory.creator;
+  }
   if (workId != null) return StudioReferenceCategory.work;
   return StudioReferenceCategory.custom;
 }
+
+/// §409: references linked to one Creator element.
+List<StudioReference> creatorReferences(
+  List<StudioReference> references,
+  String itemKey,
+) => [
+  for (final StudioReference reference in references)
+    if (reference.categoryType == StudioReferenceCategory.creator &&
+        reference.categoryValue == itemKey)
+      reference,
+];
 
 /// Whether [path] is an openable http(s) URL — as opposed to a
 /// local file name stored for a file reference or a local video
@@ -533,12 +548,17 @@ class _ReferencesPageState extends State<ReferencesPage> {
 class ReferencePickerPage extends StatefulWidget {
   const ReferencePickerPage({
     super.key,
-    required this.workId,
+    this.workId,
+    this.creatorItemKey,
     this.linkResolver,
-  });
+  }) : assert(workId != null || creatorItemKey != null);
 
   /// The work the chosen references are linked to.
-  final int workId;
+  final int? workId;
+
+  /// §409: the Creator element the chosen references are
+  /// linked to instead of a work.
+  final String? creatorItemKey;
 
   /// Test seam: resolves link references to gallery posts.
   /// Production passes nothing and the page creates its own
@@ -588,10 +608,10 @@ class _ReferencePickerPageState extends State<ReferencePickerPage> {
 
   Future<({List<StudioReference> all, List<StudioReference> linked})>
   _load() async {
-    final (List<StudioReference> all, List<StudioReference> linked) = await (
-      _repository.allReferences(),
-      _repository.allReferences(workId: widget.workId),
-    ).wait;
+    final List<StudioReference> all = await _repository.allReferences();
+    final List<StudioReference> linked = widget.creatorItemKey != null
+        ? creatorReferences(all, widget.creatorItemKey!)
+        : await _repository.allReferences(workId: widget.workId);
     return (all: all, linked: linked);
   }
 
@@ -655,11 +675,17 @@ class _ReferencePickerPageState extends State<ReferencePickerPage> {
           (reference) => reference.id == id,
         );
         await _repository.updateReference(
-          reference.copyWith(
-            workId: widget.workId,
-            categoryType: StudioReferenceCategory.work,
-            categoryValue: '',
-          ),
+          widget.creatorItemKey != null
+              ? reference.copyWith(
+                  clearWorkId: true,
+                  categoryType: StudioReferenceCategory.creator,
+                  categoryValue: widget.creatorItemKey!,
+                )
+              : reference.copyWith(
+                  workId: widget.workId,
+                  categoryType: StudioReferenceCategory.work,
+                  categoryValue: '',
+                ),
         );
       }
       if (!mounted) return;
@@ -1056,6 +1082,7 @@ Future<void> pushResolvedPostDetail(
   BuildContext context,
   Post post, {
   Client? clientOverride,
+  bool syntheticMultimedia = false,
 }) async {
   // A FurAffinity list partial resolved on the FurAffinity source
   // itself still needs its full submission fetch.
@@ -1076,7 +1103,10 @@ Future<void> pushResolvedPostDetail(
           params: null,
           filter: filter,
           client: clientOverride ?? client,
-          child: PostDetail(post: post),
+          child: MultimediaDetailScope(
+            synthetic: syntheticMultimedia,
+            child: PostDetail(post: post),
+          ),
         ),
       ),
     ),
@@ -1276,6 +1306,7 @@ class _ReferenceCaption extends StatelessWidget {
       StudioReferenceCategory.work => 'Work',
       StudioReferenceCategory.tag => '#${reference.categoryValue}',
       StudioReferenceCategory.custom => reference.categoryValue,
+      StudioReferenceCategory.creator => 'Creator',
     };
     final String detail = [
       if (category.isNotEmpty) category,
@@ -1942,6 +1973,7 @@ class ReferenceViewerPage extends StatelessWidget {
                       StudioReferenceCategory.tag =>
                         '#${reference.categoryValue}',
                       StudioReferenceCategory.custom => reference.categoryValue,
+                      StudioReferenceCategory.creator => 'Creator',
                     }),
                   ),
                   ListTile(
@@ -2209,13 +2241,21 @@ class _ReferenceVideoPlayer extends StatelessWidget {
 /// source, or a YouTube link — the tile opens the link in the
 /// browser.
 class ReferenceEditorPage extends StatefulWidget {
-  const ReferenceEditorPage({super.key, this.reference, this.workId});
+  const ReferenceEditorPage({
+    super.key,
+    this.reference,
+    this.workId,
+    this.creatorItemKey,
+  });
 
   final StudioReference? reference;
 
   /// Pre-links the new reference to this work (opened from a work
   /// detail page).
   final int? workId;
+
+  /// §409: pre-links the new reference to this Creator element.
+  final String? creatorItemKey;
 
   @override
   State<ReferenceEditorPage> createState() => _ReferenceEditorPageState();
@@ -2236,7 +2276,9 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
     text: widget.reference?.note ?? '',
   );
   late final TextEditingController _categoryValueController =
-      TextEditingController(text: widget.reference?.categoryValue ?? '');
+      TextEditingController(
+        text: widget.reference?.categoryValue ?? widget.creatorItemKey ?? '',
+      );
 
   late final Future<List<StudioWork>> _worksFuture = _repository.allWorks();
 
@@ -2246,6 +2288,7 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
   late StudioReferenceCategory _category = initialReferenceCategory(
     reference: widget.reference,
     workId: widget.workId,
+    creatorItemKey: widget.creatorItemKey,
   );
 
   late int? _workId = widget.reference?.workId ?? widget.workId;
@@ -2439,6 +2482,19 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
         categoryValue = _categoryValueController.text.trim();
         if (categoryValue.isEmpty) {
           setState(() => _formError = 'Write the custom category first.');
+          return;
+        }
+      case StudioReferenceCategory.creator:
+        categoryValue =
+            widget.creatorItemKey ??
+            (widget.reference?.categoryType == StudioReferenceCategory.creator
+                ? widget.reference!.categoryValue
+                : _categoryValueController.text.trim());
+        if (categoryValue.isEmpty) {
+          setState(
+            () => _formError =
+                'Open this reference from a Creator element to link it.',
+          );
           return;
         }
     }
@@ -2951,6 +3007,14 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
                   border: OutlineInputBorder(),
                 ),
                 enabled: !_saving,
+              ),
+              StudioReferenceCategory.creator => const ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.brush_outlined),
+                title: Text('Linked to this Creator element'),
+                subtitle: Text(
+                  'It will appear in From the artist on that element.',
+                ),
               ),
             },
             if (_formError != null) ...[

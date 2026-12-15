@@ -1,10 +1,30 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+
+/// §409: a Creator/Multimedia synthetic post can carry a
+/// local file path (or file:// URI) as its image; the
+/// Gallery viewer paints it from disk instead of treating
+/// the path as a network URL.
+File? postImageLocalFile(String? value) {
+  if (value == null || value.isEmpty) return null;
+  if (value.startsWith('file://')) {
+    try {
+      return File(Uri.parse(value).toFilePath());
+    } on Object {
+      return null;
+    }
+  }
+  if (value.startsWith('/') || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(value)) {
+    return File(value);
+  }
+  return null;
+}
 
 class PostImageWidget extends StatelessWidget {
   /// Displays the image of a post.
@@ -358,6 +378,11 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
 
   void _hold() {
     final String? url = _url;
+    if (postImageLocalFile(url) != null) {
+      _loaded = true;
+      _timeoutTimer?.cancel();
+      return;
+    }
     if (url == null) {
       _stream?.removeListener(_listener);
       _stream = null;
@@ -429,6 +454,15 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       return widget.post.ext == 'txt'
           ? const Center(child: Icon(Icons.menu_book))
           : const SizedBox.shrink();
+    }
+    final File? localFile = postImageLocalFile(url);
+    if (localFile != null) {
+      return Image.file(
+        localFile,
+        fit: widget.fit,
+        errorBuilder: (context, error, stackTrace) =>
+            defaultErrorBuilder(context, url, error),
+      );
     }
     if (_timedOut && !_loaded) {
       return Center(

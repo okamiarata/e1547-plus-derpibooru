@@ -1482,13 +1482,10 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
       open: (context) async {
         if (entry.nsfw && !await passNsfwGate(context)) return;
         if (!context.mounted) return;
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => ManualWorkEditorPage(
-              repository: _studioRepository,
-              existing: entry,
-            ),
-          ),
+        await openCreatorManualDetail(
+          context,
+          entry: entry,
+          repository: _studioRepository,
         );
       },
     );
@@ -1616,7 +1613,14 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                   final Identity? identity =
                       identityByHost[publishedHostKey(mark.host)];
                   if (identity == null) {
-                    await pushResolvedPostDetail(context, post);
+                    await openCreatorSourceDetail(
+                      context,
+                      host: mark.host,
+                      post: post,
+                      kind: kind,
+                      mark: mark,
+                      repository: _studioRepository,
+                    );
                     return;
                   }
                   final (
@@ -1630,10 +1634,16 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                   );
                   try {
                     if (!context.mounted) return;
-                    await pushResolvedPostDetail(
+                    await openCreatorSourceDetail(
                       context,
-                      post,
+                      host: mark.host,
+                      post: post,
+                      kind: kind,
+                      mark: mark,
+                      repository: _studioRepository,
                       clientOverride: client,
+                      renamedTitle:
+                          renamed['${publishedHostKey(mark.host)}:${mark.postId}'],
                     );
                   } finally {
                     client.dispose();
@@ -1642,13 +1652,10 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                   return;
                 }
                 if (metadata != null) {
-                  await Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => ManualWorkEditorPage(
-                        repository: _studioRepository,
-                        existing: metadata,
-                      ),
-                    ),
+                  await openCreatorManualDetail(
+                    context,
+                    entry: metadata,
+                    repository: _studioRepository,
                   );
                   return;
                 }

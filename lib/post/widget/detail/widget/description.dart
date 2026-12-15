@@ -23,21 +23,35 @@ class DescriptionDisplay extends StatelessWidget {
             isPixivHost(host) ||
             isSoFurryHost(host)) &&
         post.sources.isNotEmpty;
+    final CreatorDetailData? creator = CreatorDetailScope.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (readableText) ...[
+        if (creator == null && readableText) ...[
           _ReadableTextActions(sourceUrl: post.sources.first),
           const SizedBox(height: 8),
         ],
-        // §401: Gallery video/song gets a visible Save to
-        // Multimedia button, like Export character.
-        if (post.type == PostType.audio || post.type == PostType.video) ...[
+        // §409 Creator: Edit sits exactly where Gallery puts
+        // Save to Multimedia; the media itself already plays
+        // at the top, so there is no separate Play button.
+        if (creator != null) ...[
+          FilledButton.icon(
+            onPressed: creator.onEdit,
+            icon: const Icon(Icons.edit),
+            label: const Text('Edit'),
+          ),
+          const SizedBox(height: 8),
+        ] else if (post.type == PostType.audio ||
+            post.type == PostType.video) ...[
+          // §401: Gallery video/song gets a visible Save to
+          // Multimedia button, like Export character.
           _SaveToMultimediaActions(post: post, host: host),
           const SizedBox(height: 8),
         ],
-        if (isFListHost(host) && post.sources.isNotEmpty) ...[
+        if (creator == null &&
+            isFListHost(host) &&
+            post.sources.isNotEmpty) ...[
           _ExportCharacterActions(
             profileUrl: post.sources.first,
             characterName: post.uploaderName ?? '',

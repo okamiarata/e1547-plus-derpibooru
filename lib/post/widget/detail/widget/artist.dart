@@ -17,6 +17,36 @@ class ArtistDisplay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §409 Creator: the imported post's artist, or Me for a
+    // manual file — no Follow/Subscribe/id of the active
+    // source, which may not be this element's source at all.
+    final CreatorDetailData? creator = CreatorDetailScope.of(context);
+    if (creator != null) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(4),
+            child: Row(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(right: 8),
+                  child: Icon(Icons.account_circle),
+                ),
+                Flexible(
+                  child: Text(
+                    creator.artistName,
+                    overflow: TextOverflow.fade,
+                    style: const TextStyle(fontSize: 14),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(),
+        ],
+      );
+    }
     // FurAffinity, Twitter, DeviantArt and Bluesky authors are
     // looked up by handle, and the handle is shown instead of a
     // numeric id (Bluesky's is a DID hash). Pixiv shows the

@@ -135,9 +135,13 @@ class PlaylistPlayback extends ChangeNotifier {
 
   void watchErrors(VideoPlayer player, PlaylistItem playing) {
     unawaited(_errorSubscription?.cancel());
-    _errorSubscription = player.stream.error.listen((message) {
+    // §404: stream errors AND load failures/timeouts (a
+    // stalled SoFurry file never emits a stream error, it
+    // just loads forever) both become the honest bar error.
+    _errorSubscription = player.loadErrors.listen((message) {
       reportError(playing);
     });
+    if (player.failed) reportError(playing);
   }
 }
 
@@ -263,6 +267,130 @@ bool playPlaylistQueueItem(
     return false;
   }
   return true;
+}
+
+/// §405: the full Gallery detail post for a Multimedia
+/// item with no resolvable Gallery post (local file, radio,
+/// streaming, direct link): same viewer, artist, tags,
+/// player, file and source sections as Gallery, built from
+/// what Multimedia knows about the item.
+Post playlistItemPost(PlaylistItem item) {
+  final String playable = item.playableUrl;
+  final String path = Uri.tryParse(playable)?.path ?? playable;
+  final int dot = path.lastIndexOf('.');
+  String ext = dot > 0 ? path.substring(dot + 1).toLowerCase() : '';
+  if (!RegExp(r'^[a-z0-9]{2,5}$').hasMatch(ext)) {
+    ext = item.isVideo || item.isStreaming ? 'mp4' : 'mp3';
+  }
+  final String cover = item.thumbnailUrl.isNotEmpty
+      ? item.thumbnailUrl
+      : item.coverPath;
+  return Post(
+    id: -(item.id ?? playable.hashCode.abs() + 1),
+    file: playable.isEmpty ? null : playable,
+    sample: cover.isEmpty ? null : cover,
+    preview: cover.isEmpty ? null : cover,
+    width: 400,
+    height: 400,
+    ext: ext,
+    size: 0,
+    variants: null,
+    tags: {
+      if (item.artist.trim().isNotEmpty) 'artist': [item.artist.trim()],
+      'general': [
+        ...item.tags,
+        if (item.isRadio) 'radio',
+        if (item.isStreaming) 'streaming',
+        if (item.sourceKind == PlaylistSourceKind.file) 'local_file',
+        item.isVideo ? 'video' : 'music',
+      ],
+    },
+    uploaderId: 0,
+    uploaderName: item.artist.trim().isNotEmpty
+        ? item.artist.trim()
+        : item.sourceHost.isNotEmpty
+        ? item.sourceHost
+        : null,
+    createdAt: item.createdAt ?? DateTime.now(),
+    updatedAt: null,
+    score: 0,
+    vote: null,
+    isDeleted: false,
+    rating: item.nsfw ? Rating.e : Rating.s,
+    favCount: item.liked ? 1 : 0,
+    isFavorited: item.liked,
+    commentCount: 0,
+    description: [
+      item.title,
+      if (item.artist.isNotEmpty) item.artist,
+      if (item.sourceHost.isNotEmpty) item.sourceHost,
+    ].join('\n'),
+    sources: [if (item.url.isNotEmpty) item.url],
+    pools: null,
+    relationships: const Relationships(
+      parentId: null,
+      hasChildren: false,
+      hasActiveChildren: false,
+      children: [],
+    ),
+  );
+}
+
+/// §406: the Creator Music/Video route, shared: resolve
+/// the item's post link and open the full Gallery detail
+/// (that route never grey-screens, unlike the separate
+/// player page). Returns false when the link no longer
+/// resolves, so callers fall back to the synthetic detail
+/// — never the browser.
+Future<bool> openPlaylistItemInGallery(
+  BuildContext context,
+  PlaylistItem item,
+) async {
+  if (item.url.isEmpty) return false;
+  try {
+    final String? cookie = isFurAffinityHost(Uri.tryParse(item.url)?.host ?? '')
+        ? await furAffinitySessionCookie(context)
+        : null;
+    final PublicationLinkResolution result = await resolvePublicationLink(
+      item.url,
+      furAffinityCookie: cookie,
+    );
+    if (!context.mounted) return true;
+    if (result is PublicationLinkResolved) {
+      await pushResolvedPostDetail(context, result.post);
+      return true;
+    }
+  } on Object {
+    return false;
+  }
+  return false;
+}
+
+/// §405: opening a song/video in Multimedia reuses the
+/// full Gallery viewer (artist, tags, player, everything)
+/// for every kind: a Gallery item resolves its real post
+/// internally, and local/radio/streaming/link items open
+/// the same detail from [playlistItemPost]. Playback starts
+/// under the shared bar either way, so queue controls keep
+/// working while the detail is open.
+Future<void> openPlaylistItem(
+  BuildContext context,
+  PlaylistItem item, {
+  void Function()? markPlayed,
+}) async {
+  if (!playlistItemDirectlyPlayable(item)) markPlayed?.call();
+  if (playlistItemDirectlyPlayable(item)) {
+    playPlaylistQueueItem(context, item);
+  }
+  if (item.sourceKind == PlaylistSourceKind.gallery && item.url.isNotEmpty) {
+    if (await openPlaylistItemInGallery(context, item)) return;
+  }
+  if (!context.mounted) return;
+  await pushResolvedPostDetail(
+    context,
+    playlistItemPost(item),
+    syntheticMultimedia: true,
+  );
 }
 
 void _playlistStep(BuildContext context, int delta) {
@@ -459,6 +587,7 @@ class PlaylistAddMenuSheet extends StatelessWidget {
     required this.onPost,
     required this.onRadio,
     required this.onStreaming,
+    this.onManual,
     this.radioOnly = false,
   });
 
@@ -467,6 +596,11 @@ class PlaylistAddMenuSheet extends StatelessWidget {
   final VoidCallback onPost;
   final VoidCallback onRadio;
   final VoidCallback onStreaming;
+
+  /// §408: Add manually (Creator dialog reused, no Medio,
+  /// Audio/Video/Radio/Streaming buttons). When set, it
+  /// replaces the separate File/URL/Radio/Streaming rows.
+  final VoidCallback? onManual;
 
   /// §400: in the Radio section the + offers only File/URL
   /// (URL = station stream or player page, resolved).
@@ -478,25 +612,36 @@ class PlaylistAddMenuSheet extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ListTile(
-            leading: const Icon(Icons.audio_file_outlined),
-            title: const Text('File'),
-            subtitle: const Text(
-              'Audio or video file from this device, '
-              'with its embedded cover',
+          if (onManual != null)
+            ListTile(
+              leading: const Icon(Icons.add_circle_outline),
+              title: const Text('Add manually'),
+              subtitle: const Text(
+                'Audio, video, radio or streaming by URL or file',
+              ),
+              onTap: onManual,
             ),
-            onTap: onFile,
-          ),
-          ListTile(
-            leading: const Icon(Icons.link),
-            title: const Text('URL'),
-            subtitle: Text(
-              radioOnly
-                  ? 'Station stream URL or player page link'
-                  : 'Direct audio/video link, YouTube or Vimeo',
+          if (onManual == null)
+            ListTile(
+              leading: const Icon(Icons.audio_file_outlined),
+              title: const Text('File'),
+              subtitle: const Text(
+                'Audio or video file from this device, '
+                'with its embedded cover',
+              ),
+              onTap: onFile,
             ),
-            onTap: onUrl,
-          ),
+          if (onManual == null)
+            ListTile(
+              leading: const Icon(Icons.link),
+              title: const Text('URL'),
+              subtitle: Text(
+                radioOnly
+                    ? 'Station stream URL or player page link'
+                    : 'Direct audio/video link, YouTube or Vimeo',
+              ),
+              onTap: onUrl,
+            ),
           if (!radioOnly)
             ListTile(
               leading: const Icon(Icons.queue_music),
@@ -504,7 +649,7 @@ class PlaylistAddMenuSheet extends StatelessWidget {
               subtitle: const Text('Audio/video post from a Gallery source'),
               onTap: onPost,
             ),
-          if (!radioOnly)
+          if (!radioOnly && onManual == null)
             ListTile(
               leading: const Icon(Icons.radio),
               title: const Text('Radio'),
@@ -513,7 +658,7 @@ class PlaylistAddMenuSheet extends StatelessWidget {
               ),
               onTap: onRadio,
             ),
-          if (!radioOnly)
+          if (!radioOnly && onManual == null)
             ListTile(
               leading: const Icon(Icons.live_tv),
               title: const Text('Streaming'),
@@ -651,6 +796,56 @@ Map<PlaylistSection, List<PlaylistItem>> multimediaHomeSections(
 /// New Submissions, Timeline and Gallery Favourites are
 /// Gallery-fed, so their recent entry opens the section
 /// page that loads them with its session/NSFW rules.
+
+/// §413 Multimedia Home "+" menu, same unified design as
+/// Fiction/Creator: choosing a section opens it with its
+/// add menu already open.
+Future<void> showAddMultimediaMenu(BuildContext context) async {
+  final String? choice = await showHomeAddMenu(
+    context,
+    title: 'Add to Multimedia',
+    entries: const [
+      HomeAddEntry(
+        value: 'audio',
+        icon: Icons.music_note,
+        title: 'Music',
+        subtitle: 'Add a song manually, by file, link or post',
+      ),
+      HomeAddEntry(
+        value: 'video',
+        icon: Icons.play_circle_outline,
+        title: 'Video',
+        subtitle: 'Add a video manually, by file, link or post',
+      ),
+      HomeAddEntry(
+        value: 'radio',
+        icon: Icons.radio,
+        title: 'Radio',
+        subtitle: 'Add a radio station by stream or player URL',
+      ),
+      HomeAddEntry(
+        value: 'streaming',
+        icon: Icons.live_tv,
+        title: 'Streaming',
+        subtitle: 'Add a live stream with your own name and logo',
+      ),
+    ],
+  );
+  if (choice == null || !context.mounted) return;
+  final PlaylistSection section = PlaylistSection.values.firstWhere(
+    (s) => s.name == choice,
+  );
+  await Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => PlaylistPage(
+        title: section.label,
+        initialSection: section,
+        autoAdd: true,
+      ),
+    ),
+  );
+}
+
 class MultimediaHomePage extends StatefulWidget {
   const MultimediaHomePage({
     super.key,
@@ -704,32 +899,14 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
   }
 
   void _play(PlaylistItem item) {
-    if (item.id != null && !playlistItemDirectlyPlayable(item)) {
-      unawaited(_repository.markPlayed(item.id!));
-    }
-    if (playlistItemDirectlyPlayable(item)) {
-      playPlaylistQueueItem(context, item);
-      if (!item.isVideo) return;
-    }
-    if (item.sourceKind == PlaylistSourceKind.file) {
-      openMediaViewer(
+    unawaited(
+      openPlaylistItem(
         context,
-        file: File(item.filePath),
-        title: item.title,
-        caption: item.artist.isEmpty ? null : item.artist,
-      );
-      return;
-    }
-    openMediaViewer(
-      context,
-      audioUrl: item.isVideo ? null : item.playableUrl,
-      videoUrl: item.isVideo ? item.playableUrl : null,
-      posterUrl: item.thumbnailUrl.isEmpty ? null : item.thumbnailUrl,
-      title: item.title,
-      caption: [
-        if (item.artist.isNotEmpty) item.artist,
-        if (item.sourceHost.isNotEmpty) item.sourceHost,
-      ].join(' • '),
+        item,
+        markPlayed: item.id == null
+            ? null
+            : () => unawaited(_repository.markPlayed(item.id!)),
+      ),
     );
   }
 
@@ -748,19 +925,7 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
     IconData icon,
     String title,
     VoidCallback? onSeeAll,
-  ) {
-    return Row(
-      children: [
-        Icon(icon, color: Theme.of(context).colorScheme.primary),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(title, style: Theme.of(context).textTheme.titleMedium),
-        ),
-        if (onSeeAll != null)
-          TextButton(onPressed: onSeeAll, child: const Text('See all')),
-      ],
-    );
-  }
+  ) => HomeSectionHeader(icon: icon, title: title, onSeeAll: onSeeAll);
 
   Widget _remoteEntry(
     BuildContext context,
@@ -788,6 +953,12 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
         child: DefaultAppBar(title: Text('Multimedia Home')),
       ),
       drawer: const RouterDrawer(),
+      // §413: Multimedia Home gets the same "+" as Fiction/
+      // Creator Home, with the unified Home add menu.
+      floatingActionButton: HomeAddFab(
+        tooltip: 'Add to Multimedia',
+        onPressed: () => showAddMultimediaMenu(context),
+      ),
       body: FutureBuilder<List<PlaylistItem>>(
         future: _future,
         builder: (context, snapshot) {
@@ -871,6 +1042,42 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
             padding: const EdgeInsets.all(12),
             children: [
               const _CurrentlyPlayingSection(),
+              // §416: quantities use the shared At a glance
+              // design (accent icon, count, selectable):
+              // Music, Video, Radio, Streaming.
+              const HomeSectionHeader(
+                icon: Icons.dashboard_outlined,
+                title: 'At a glance',
+              ),
+              const SizedBox(height: 8),
+              HomeCountGrid(
+                cards: [
+                  for (final PlaylistSection section in order)
+                    HomeCountCard(
+                      icon: _sectionIcon(section),
+                      label: section.label,
+                      count: snapshot.data!
+                          .where(
+                            (item) =>
+                                (!hideNsfw || !item.nsfw) &&
+                                switch (section) {
+                                  PlaylistSection.audio =>
+                                    !item.isVideo &&
+                                        !item.isRadio &&
+                                        !item.isStreaming,
+                                  PlaylistSection.video =>
+                                    item.isVideo && !item.isStreaming,
+                                  PlaylistSection.radio => item.isRadio,
+                                  PlaylistSection.streaming => item.isStreaming,
+                                  _ => false,
+                                },
+                          )
+                          .length,
+                      onTap: () => _openSection(section),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 24),
               for (final PlaylistSection section in order)
                 sectionBlock(section),
               _header(context, Icons.fiber_new, 'New Submissions', null),
@@ -926,7 +1133,12 @@ class PlaylistPage extends StatefulWidget {
     this.title = 'Playlist',
     this.folderKind = 'mixed',
     this.initialSection,
+    this.autoAdd = false,
   });
+
+  /// §413: open this section's add menu on arrival
+  /// (Multimedia Home "+" selector).
+  final bool autoAdd;
 
   final int? folderId;
   final String title;
@@ -1057,6 +1269,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
   void initState() {
     super.initState();
     PlaylistRepository.version.addListener(_refresh);
+    if (widget.autoAdd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showAddMenu();
+      });
+    }
   }
 
   @override
@@ -1105,37 +1322,55 @@ class _PlaylistPageState extends State<PlaylistPage> {
   }
 
   Future<void> _createFolder() async {
+    // §417: inside a Multimedia section the folder is
+    // created directly as that section's type, without
+    // asking (Music→audio, Video→video, Radio→radio,
+    // Streaming→streaming; inside a typed folder, its
+    // kind). Only the mark sections (Favourites/History/
+    // Watch Later) at root still ask the type.
+    final String? directKind =
+        widget.folderId != null && widget.folderKind != 'mixed'
+        ? widget.folderKind
+        : switch (_section) {
+            PlaylistSection.audio => 'audio',
+            PlaylistSection.video => 'video',
+            PlaylistSection.radio => 'radio',
+            PlaylistSection.streaming => 'streaming',
+            _ => null,
+          };
     // §252/§311/§368: folders belong to Audio, Video or Radio.
-    final String? kind = await showModalBottomSheet<String>(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.music_note),
-              title: const Text('Audio folder'),
-              onTap: () => Navigator.of(context).pop('audio'),
+    final String? kind =
+        directKind ??
+        await showModalBottomSheet<String>(
+          context: context,
+          builder: (context) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.music_note),
+                  title: const Text('Audio folder'),
+                  onTap: () => Navigator.of(context).pop('audio'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.play_circle_outline),
+                  title: const Text('Video folder'),
+                  onTap: () => Navigator.of(context).pop('video'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.radio),
+                  title: const Text('Radio folder'),
+                  onTap: () => Navigator.of(context).pop('radio'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.live_tv),
+                  title: const Text('Streaming folder'),
+                  onTap: () => Navigator.of(context).pop('streaming'),
+                ),
+              ],
             ),
-            ListTile(
-              leading: const Icon(Icons.play_circle_outline),
-              title: const Text('Video folder'),
-              onTap: () => Navigator.of(context).pop('video'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.radio),
-              title: const Text('Radio folder'),
-              onTap: () => Navigator.of(context).pop('radio'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.live_tv),
-              title: const Text('Streaming folder'),
-              onTap: () => Navigator.of(context).pop('streaming'),
-            ),
-          ],
-        ),
-      ),
-    );
+          ),
+        );
     if (kind == null || !mounted) return;
     final String? name = await _askText('New playlist folder', 'Folder name');
     if (name == null || name.isEmpty || !mounted) return;
@@ -1150,6 +1385,179 @@ class _PlaylistPageState extends State<PlaylistPage> {
         },
       );
     }
+  }
+
+  /// §408: Multimedia manual add reuses Creator's Add
+  /// manually dialog without Medio, with
+  /// Audio/Video/Radio/Streaming buttons; the collected
+  /// source saves as the matching Playlist item.
+  Future<void> _addManual() async {
+    final StudioRepository studio = StudioRepository(
+      database: context.read<AppStorage>().sqlite,
+    );
+    final ManualWorkPendingSource? source =
+        await showDialog<ManualWorkPendingSource>(
+          context: context,
+          builder: (context) => AddManualDialog(
+            initialKind: PublishedWorkKind.musicVideo,
+            repository: studio,
+            resolvePost: (host, postId) async => null,
+            multimedia: true,
+            initialContentType: switch (_section) {
+              PlaylistSection.video => 'video',
+              PlaylistSection.radio => 'radio',
+              PlaylistSection.streaming => 'streaming',
+              _ => 'music',
+            },
+          ),
+        );
+    if (source == null || !mounted) return;
+    final bool radio = source.contentType == 'radio';
+    final bool streaming = source.contentType == 'streaming';
+    final PlaylistMediaKind kind = source.contentType == 'video' || streaming
+        ? PlaylistMediaKind.video
+        : PlaylistMediaKind.audio;
+    void snack(String message) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+      }
+    }
+
+    if (source.isLocalFile) {
+      final File? file = await studio.localManualFile(source.localFile!);
+      if (file == null) {
+        snack('That file could not be read.');
+        return;
+      }
+      final String cover =
+          await saveEmbeddedMediaCover(
+            file.path,
+            video: kind == PlaylistMediaKind.video,
+          ) ??
+          '';
+      await _repository.addItem(
+        PlaylistItem(
+          folderId: widget.folderId,
+          title: source.titleSuggestion.isEmpty
+              ? p.basenameWithoutExtension(file.path)
+              : source.titleSuggestion,
+          mediaKind: kind,
+          sourceKind: radio
+              ? PlaylistSourceKind.radio
+              : streaming
+              ? PlaylistSourceKind.streaming
+              : PlaylistSourceKind.file,
+          filePath: file.path,
+          coverPath: cover,
+          nsfw: source.nsfw,
+          tags: [if (radio) 'radio', if (streaming) 'streaming'],
+        ),
+      );
+    } else if (radio || streaming) {
+      String url = source.url.trim();
+      if (radio) {
+        final String? resolved = await resolveRadioStreamUrl(url);
+        if (!mounted) return;
+        if (resolved == null) {
+          snack(
+            'Could not find a playable stream on that page. '
+            'Paste the direct stream URL instead.',
+          );
+          return;
+        }
+        url = resolved;
+      } else {
+        url = streamingResolvedUrl(url);
+      }
+      final String host = Uri.tryParse(url)?.host ?? '';
+      await _repository.addItem(
+        PlaylistItem(
+          folderId: widget.folderId,
+          title: source.titleSuggestion.isNotEmpty
+              ? source.titleSuggestion
+              : host,
+          mediaKind: kind,
+          sourceKind: streaming
+              ? PlaylistSourceKind.streaming
+              : PlaylistSourceKind.radio,
+          artist: host,
+          sourceHost: host,
+          url: url,
+          thumbnailUrl: source.thumbnailUrl ?? '',
+          nsfw: source.nsfw || (streaming && streamingUrlIsNsfwService(url)),
+          tags: [streaming ? 'streaming' : 'radio'],
+        ),
+      );
+    } else if (source.postId != null) {
+      // Gallery post: resolve the real file/artist/cover,
+      // like Add Post; a failed resolve still saves the
+      // link so opening it can retry in Gallery.
+      PlaylistItem item = PlaylistItem(
+        folderId: widget.folderId,
+        title: source.titleSuggestion,
+        mediaKind: kind,
+        sourceKind: PlaylistSourceKind.gallery,
+        sourceHost: source.host,
+        sourcePostId: source.postId,
+        url: source.url,
+        thumbnailUrl: source.thumbnailUrl ?? '',
+        nsfw: source.nsfw,
+      );
+      try {
+        final PublicationLinkResolution resolution =
+            await resolvePublicationLink(source.url);
+        if (resolution is PublicationLinkResolved) {
+          final post = resolution.post;
+          item = PlaylistItem(
+            folderId: widget.folderId,
+            title: item.title,
+            mediaKind: post.type == PostType.video
+                ? PlaylistMediaKind.video
+                : PlaylistMediaKind.audio,
+            sourceKind: PlaylistSourceKind.gallery,
+            artist: (post.tags['artist'] ?? const <String>[]).firstOrNull ?? '',
+            sourceHost: resolution.host,
+            sourcePostId: post.id,
+            url: source.url,
+            filePath: post.file ?? '',
+            thumbnailUrl: manualPostThumbnailUrl(post) ?? '',
+            nsfw: source.nsfw || post.rating != Rating.s,
+          );
+        }
+      } on Object {
+        // Keep the link item above.
+      }
+      await _repository.addItem(item);
+    } else {
+      final String host = Uri.tryParse(source.url)?.host ?? '';
+      await _repository.addItem(
+        PlaylistItem(
+          folderId: widget.folderId,
+          title: host.isEmpty ? 'Link' : host,
+          mediaKind: kind,
+          sourceKind: PlaylistSourceKind.link,
+          artist: host,
+          sourceHost: host,
+          url: source.url,
+          filePath: isDirectAudioUrl(source.url) || isDirectVideoUrl(source.url)
+              ? source.url
+              : '',
+          nsfw: source.nsfw,
+        ),
+      );
+    }
+    if (mounted && widget.folderId == null) {
+      setState(
+        () => _section = radio
+            ? PlaylistSection.radio
+            : streaming
+            ? PlaylistSection.streaming
+            : _sectionFor(kind),
+      );
+    }
+    snack('Added to Playlist');
   }
 
   Future<void> _addFiles() async {
@@ -1260,10 +1668,13 @@ class _PlaylistPageState extends State<PlaylistPage> {
         onPost: () => Navigator.of(sheetContext).pop('post'),
         onRadio: () => Navigator.of(sheetContext).pop('radio'),
         onStreaming: () => Navigator.of(sheetContext).pop('streaming'),
+        onManual: () => Navigator.of(sheetContext).pop('manual'),
       ),
     );
     if (!mounted || choice == null) return;
     switch (choice) {
+      case 'manual':
+        await _addManual();
       case 'file':
         await _addFiles();
       case 'url':
@@ -1826,7 +2237,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
             if (item.url.isNotEmpty)
               ListTile(
                 leading: const Icon(Icons.open_in_new),
-                title: const Text('Open original'),
+                title: const Text('Open in Gallery'),
                 onTap: () => Navigator.of(context).pop('open'),
               ),
             ListTile(
@@ -1869,7 +2280,17 @@ class _PlaylistPageState extends State<PlaylistPage> {
           filePath: item.filePath.isEmpty ? null : item.filePath,
         );
       case 'open':
-        await launch(item.url);
+        // §404/§406: Creator route — Gallery detail
+        // internally, synthetic detail as fallback, never
+        // the browser.
+        if (!await openPlaylistItemInGallery(context, item) &&
+            context.mounted) {
+          await pushResolvedPostDetail(
+            context,
+            playlistItemPost(item),
+            syntheticMultimedia: true,
+          );
+        }
       case 'delete':
         await _repository.deleteItem(item.id!);
       case 'move':
@@ -2135,37 +2556,14 @@ class _PlaylistPageState extends State<PlaylistPage> {
   }
 
   void _play(PlaylistItem item) {
-    if (item.id != null && !playlistItemDirectlyPlayable(item)) {
-      unawaited(_repository.markPlayed(item.id!));
-    }
-    // §247: direct media plays under the bottom playback
-    // bar. Audio stays in Playlist (the bar controls it);
-    // video also opens the viewer, with the bar below.
-    // Embed/link items without a direct file keep the
-    // viewer-only path (nothing local to control).
-    if (playlistItemDirectlyPlayable(item)) {
-      playPlaylistQueueItem(context, item);
-      if (!item.isVideo) return;
-    }
-    if (item.sourceKind == PlaylistSourceKind.file) {
-      openMediaViewer(
+    unawaited(
+      openPlaylistItem(
         context,
-        file: File(item.filePath),
-        title: item.title,
-        caption: item.artist.isEmpty ? null : item.artist,
-      );
-      return;
-    }
-    openMediaViewer(
-      context,
-      audioUrl: item.isVideo ? null : item.playableUrl,
-      videoUrl: item.isVideo ? item.playableUrl : null,
-      posterUrl: item.thumbnailUrl.isEmpty ? null : item.thumbnailUrl,
-      title: item.title,
-      caption: [
-        if (item.artist.isNotEmpty) item.artist,
-        if (item.sourceHost.isNotEmpty) item.sourceHost,
-      ].join(' • '),
+        item,
+        markPlayed: item.id == null
+            ? null
+            : () => unawaited(_repository.markPlayed(item.id!)),
+      ),
     );
   }
 
@@ -2710,6 +3108,24 @@ class _CurrentlyPlayingSection extends StatelessWidget {
                       'Currently Playing',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
+                    const Spacer(),
+                    if (item.url.isNotEmpty)
+                      IconButton(
+                        icon: const Icon(Icons.open_in_new),
+                        tooltip: 'Open in Gallery',
+                        // §404/§406: Creator route — internal
+                        // Gallery detail, never the browser.
+                        onPressed: () async {
+                          if (!await openPlaylistItemInGallery(context, item) &&
+                              context.mounted) {
+                            await pushResolvedPostDetail(
+                              context,
+                              playlistItemPost(item),
+                              syntheticMultimedia: true,
+                            );
+                          }
+                        },
+                      ),
                   ],
                 ),
                 ListTile(
@@ -2804,125 +3220,38 @@ class _PlaylistTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Color accent = Theme.of(context).colorScheme.primary;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onMenu,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: coverPath.isEmpty && thumbnailUrl.isEmpty
-                  ? Center(child: Icon(icon, size: 56, color: accent))
-                  : Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (coverPath.isNotEmpty)
-                          Image.file(
-                            File(coverPath),
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) =>
-                                Center(child: Icon(icon, size: 56)),
-                          )
-                        else
-                          CachedNetworkImage(
-                            imageUrl: thumbnailUrl,
-                            fit: BoxFit.cover,
-                            errorWidget: (context, url, error) =>
-                                Center(child: Icon(icon, size: 56)),
-                          ),
-                        Center(
-                          child: Icon(
-                            icon,
-                            size: 44,
-                            color: Colors.white,
-                            shadows: const [
-                              Shadow(blurRadius: 8, color: Color(0xFF000000)),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
+    // §414 unified Creator-style element tile: translucent
+    // strip, like top-left, section icon top-right, play in
+    // the corner (never centered over the cover).
+    return ElementTile(
+      cover: coverPath.isEmpty && thumbnailUrl.isEmpty
+          ? ColoredBox(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: Center(child: Icon(icon, size: 56, color: accent)),
+            )
+          : coverPath.isNotEmpty
+          ? Image.file(
+              File(coverPath),
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) =>
+                  Center(child: Icon(icon, size: 56)),
+            )
+          : CachedNetworkImage(
+              imageUrl: thumbnailUrl,
+              fit: BoxFit.cover,
+              errorWidget: (context, url, error) =>
+                  Center(child: Icon(icon, size: 56)),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (playing)
-                          Row(
-                            children: [
-                              Icon(Icons.graphic_eq, size: 16, color: accent),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  'Playing',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: accent,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        Text(
-                          title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                        if (subtitle.isNotEmpty)
-                          Text(
-                            subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (onLike != null)
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 36,
-                        height: 36,
-                      ),
-                      icon: Icon(
-                        liked ? Icons.favorite : Icons.favorite_border,
-                        color: liked
-                            ? Theme.of(context).colorScheme.primary
-                            : null,
-                      ),
-                      tooltip: liked ? 'Remove from favorites' : 'Like',
-                      onPressed: onLike,
-                    ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 36,
-                      height: 36,
-                    ),
-                    icon: const Icon(Icons.more_vert),
-                    tooltip: 'Options',
-                    onPressed: onMenu,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
+      title: title,
+      subtitle: playing ? 'Playing · $subtitle' : subtitle,
+      sectionIcon: icon,
+      liked: liked,
+      onLike: onLike,
+      playable: true,
+      playing: playing,
+      onTap: onTap,
+      onLongPress: onMenu,
+      onMenu: onMenu,
     );
   }
 }

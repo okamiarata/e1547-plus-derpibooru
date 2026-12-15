@@ -957,18 +957,11 @@ class _LinkBlockEditorState extends State<_LinkBlockEditor> {
                 SizedBox(
                   width: 48,
                   height: 48,
-                  child:
-                      usefulPageFaviconUrl(_urlController.text.trim()) == null
-                      ? const Icon(Icons.link, size: 40)
-                      : CachedNetworkImage(
-                          imageUrl: usefulPageFaviconUrl(
-                            _urlController.text.trim(),
-                          )!,
-                          cacheManager: context.read<BaseCacheManager>(),
-                          fit: BoxFit.contain,
-                          errorWidget: (context, url, error) =>
-                              const Icon(Icons.link, size: 40),
-                        ),
+                  child: SiteLinkFavicon(
+                    url: _urlController.text.trim(),
+                    size: 48,
+                    fallbackSize: 40,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -2203,7 +2196,7 @@ Future<void> _openCreatorItem(BuildContext context, JournalBlock block) async {
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) =>
-              ManualWorkViewerPage(entry: manual, repository: repository),
+              CreatorManualDetailPage(entry: manual, repository: repository),
         ),
       );
     default:

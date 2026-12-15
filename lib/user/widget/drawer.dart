@@ -3,6 +3,7 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/user/widget/avatar.dart';
 import 'package:flutter/material.dart';
 
 class UserDrawerHeader extends StatelessWidget {
@@ -48,6 +49,30 @@ class UserDrawerHeader extends StatelessWidget {
           const PixivSessionWarning(),
           const RedditAvailabilityWarning(),
         ],
+      ),
+    );
+  }
+}
+
+/// §402: profile photo in the collapsed rail, under the
+/// hamburger. Tap opens the accounts/sources page.
+class UserRailAvatar extends StatelessWidget {
+  const UserRailAvatar({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final identity = context.watch<IdentityClient>().identity;
+    return Tooltip(
+      message: identity.usernameOrAnon,
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: () => Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (context) => const IdentitiesPage())),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: IdentityAvatar(identity, radius: 16),
+        ),
       ),
     );
   }

@@ -1551,7 +1551,6 @@ class _LinkBlockCard extends StatelessWidget {
     final String? description = block.linkDescription?.trim().isEmpty == true
         ? null
         : block.linkDescription?.trim();
-    final String? faviconUrl = usefulPageFaviconUrl(url);
     return Card(
       child: InkWell(
         onTap: url.isEmpty ? null : () => _open(context),
@@ -1562,15 +1561,7 @@ class _LinkBlockCard extends StatelessWidget {
               SizedBox(
                 width: 48,
                 height: 48,
-                child: faviconUrl == null
-                    ? const Icon(Icons.link, size: 40)
-                    : CachedNetworkImage(
-                        imageUrl: faviconUrl,
-                        cacheManager: context.read<BaseCacheManager>(),
-                        fit: BoxFit.contain,
-                        errorWidget: (context, url, error) =>
-                            const Icon(Icons.link, size: 40),
-                      ),
+                child: SiteLinkFavicon(url: url, size: 48, fallbackSize: 40),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -2099,8 +2090,10 @@ class _CreatorItemBlockTile extends StatelessWidget {
           cover: cover,
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(
-              builder: (_) =>
-                  ManualWorkViewerPage(entry: manual, repository: repository),
+              builder: (_) => CreatorManualDetailPage(
+                entry: manual,
+                repository: repository,
+              ),
             ),
           ),
         );

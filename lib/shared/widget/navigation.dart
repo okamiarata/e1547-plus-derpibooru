@@ -68,7 +68,11 @@ class NamedRouterDrawerDestination<T extends Widget>
 }
 
 class RouterDrawerController extends ChangeNotifier {
-  RouterDrawerController({required this.destinations, this.drawerHeader}) {
+  RouterDrawerController({
+    required this.destinations,
+    this.drawerHeader,
+    this.drawerRailAvatar,
+  }) {
     routes = {for (final e in destinations) e.path: e.builder};
   }
 
@@ -76,6 +80,10 @@ class RouterDrawerController extends ChangeNotifier {
   late Map<String, WidgetBuilder> routes;
 
   final WidgetBuilder? drawerHeader;
+
+  /// §402: profile photo shown in the collapsed rail, under
+  /// the hamburger (the full header only fits unrolled).
+  final WidgetBuilder? drawerRailAvatar;
 
   String? _drawerSelection;
 
@@ -193,12 +201,14 @@ class NavigationProvider
     super.key,
     required List<RouterDrawerDestination> destinations,
     WidgetBuilder? drawerHeader,
+    WidgetBuilder? drawerRailAvatar,
     super.child,
     super.builder,
   }) : super(
          create: (context) => RouterDrawerController(
            destinations: destinations,
            drawerHeader: drawerHeader,
+           drawerRailAvatar: drawerRailAvatar,
          ),
        );
 }
@@ -631,7 +641,8 @@ class RouterDrawerRail extends StatelessWidget {
     final RouterDrawerController controller = context
         .watch<RouterDrawerController>();
     final ThemeData theme = Theme.of(context);
-    // §371: every rail glyph keeps the theme accent.
+    // §402: rail glyphs are white; only the current
+    // section takes the accent.
     final Color accent = theme.colorScheme.primary;
     final Size screenSize = MediaQuery.sizeOf(context);
     final double railWidth = widthForSize(screenSize);
@@ -673,9 +684,10 @@ class RouterDrawerRail extends StatelessWidget {
           message: destination.name,
           child: IconButton(
             icon: IconTheme(
-              data: IconTheme.of(
-                context,
-              ).copyWith(size: iconSize, color: accent),
+              data: IconTheme.of(context).copyWith(
+                size: iconSize,
+                color: selected ? accent : Colors.white,
+              ),
               child: SizedBox(
                 width: iconSize,
                 height: iconSize,
@@ -687,11 +699,11 @@ class RouterDrawerRail extends StatelessWidget {
             iconSize: iconSize,
             constraints: tapTarget,
             padding: EdgeInsets.zero,
-            color: accent,
-            disabledColor: accent.withValues(alpha: 0.38),
+            color: selected ? accent : Colors.white,
+            disabledColor: Colors.white.withValues(alpha: 0.38),
             style: IconButton.styleFrom(
-              foregroundColor: accent,
-              disabledForegroundColor: accent.withValues(alpha: 0.38),
+              foregroundColor: selected ? accent : Colors.white,
+              disabledForegroundColor: Colors.white.withValues(alpha: 0.38),
               backgroundColor: selected
                   ? accent.withValues(alpha: 0.18)
                   : Colors.transparent,
@@ -878,60 +890,103 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
       originalWidth:
           DrawerTheme.of(context).width ?? RouterDrawerRail.fullWidth,
     );
-    return AnimatedBuilder(
-      animation: _curve,
-      builder: (context, _) {
-        final double t = _curve.value;
-        final double menuWidth = collapsed
-            ? railWidth + (fullWidth - railWidth) * t
-            : 0;
-        _menuForm = _OneMenu(
-          navigatorKey: widget.navigatorKey,
-          width: menuWidth,
-          fullWidth: fullWidth,
-          railWidth: railWidth,
-          screenSize: media.size,
-          expansion: t,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Panel size (split view primary panel included);
+        // form factor still follows the real screen.
+        final Size panelSize =
+            constraints.hasBoundedWidth && constraints.hasBoundedHeight
+            ? constraints.biggest
+            : media.size;
+        final double panelFullWidth = RouterDrawerRail.fullWidthForSize(
+          panelSize,
+          originalWidth: fullWidth,
         );
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _menuEntry.markNeedsBuild();
-        });
-        // §392: hover only exists on desktop; on
-        // mobile/tablet the menu keeps click-only behavior.
-        final Widget menu = SizedBox(
-          width: menuWidth,
-          child: ClipRect(child: Overlay(initialEntries: [_menuEntry])),
-        );
-        return Row(
-          children: [
-            if (collapsed && Theme.of(context).isDesktop)
-              MouseRegion(
-                onEnter: (_) => _onHoverEnter(),
-                onExit: (_) => _onHoverExit(),
-                child: menu,
-              )
-            else if (collapsed)
-              menu,
-            Expanded(
-              // §394: on desktop, dropping a mode icon
-              // dragged out of the menu onto the content
-              // activates split view with that mode.
-              child: _SplitDropTarget(
-                child: collapsed
-                    // §391: collapsed mode keeps the normal
-                    // content layout, scaled down beside the
-                    // rail; normal mode is untouched.
-                    ? CollapsedContentScale(
-                        screenSize: media.size,
-                        railWidth: railWidth,
-                        menuWidth: menuWidth,
-                        expansion: t,
-                        child: widget.child,
-                      )
-                    : widget.child,
+        return AnimatedBuilder(
+          animation: _curve,
+          builder: (context, _) {
+            final double t = _curve.value;
+            final double menuWidth = collapsed
+                ? railWidth + (panelFullWidth - railWidth) * t
+                : 0;
+            _menuForm = _OneMenu(
+              navigatorKey: widget.navigatorKey,
+              width: menuWidth,
+              fullWidth: panelFullWidth,
+              railWidth: railWidth,
+              screenSize: media.size,
+              expansion: t,
+            );
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _menuEntry.markNeedsBuild();
+            });
+            // §392: hover only exists on desktop; on
+            // mobile/tablet the menu keeps click-only behavior.
+            final Widget menu = DecoratedBox(
+              decoration: BoxDecoration(
+                boxShadow: t <= 0
+                    ? null
+                    : [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.35 * t),
+                          blurRadius: 16 * t,
+                          offset: Offset(4 * t, 0),
+                        ),
+                      ],
               ),
-            ),
-          ],
+              child: SizedBox(
+                width: menuWidth,
+                child: ClipRect(child: Overlay(initialEntries: [_menuEntry])),
+              ),
+            );
+            // §402: only the rail reserves space beside the
+            // content. Unrolling the one menu overlays the
+            // content; it never pushes or squashes it, so the
+            // content keeps its rail-scaled layout untouched
+            // while the menu opens and closes above it.
+            return Stack(
+              children: [
+                Positioned.fill(
+                  child: Padding(
+                    padding: EdgeInsetsDirectional.only(
+                      start: collapsed ? railWidth : 0,
+                    ),
+                    // §394: on desktop, dropping a mode icon
+                    // dragged out of the menu onto the content
+                    // activates split view with that mode.
+                    child: _SplitDropTarget(
+                      child: collapsed
+                          // §391: collapsed mode keeps the normal
+                          // content layout, scaled down beside the
+                          // rail; normal mode is untouched.
+                          ? CollapsedContentScale(
+                              screenSize: panelSize,
+                              railWidth: railWidth,
+                              menuWidth: railWidth,
+                              expansion: 0,
+                              child: widget.child,
+                            )
+                          : widget.child,
+                    ),
+                  ),
+                ),
+                if (collapsed)
+                  PositionedDirectional(
+                    start: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: menuWidth,
+                    child: Theme.of(context).isDesktop
+                        ? MouseRegion(
+                            onEnter: (_) => _onHoverEnter(),
+                            onExit: (_) => _onHoverExit(),
+                            child: menu,
+                          )
+                        : menu,
+                  ),
+              ],
+            );
+          },
         );
       },
     );
@@ -1064,18 +1119,32 @@ class CollapsedContentScale extends StatelessWidget {
         child: Transform.scale(
           scale: s,
           alignment: AlignmentDirectional.topStart,
-          child: SizedBox(
-            width: logicalSize.width,
-            height: logicalSize.height,
-            child: MediaQuery(
-              data: media.copyWith(
-                size: logicalSize,
-                padding: unscale(media.padding),
-                viewPadding: unscale(media.viewPadding),
-                viewInsets: unscale(media.viewInsets),
-                systemGestureInsets: unscale(media.systemGestureInsets),
+          // §402: the logical box is wider/taller than the
+          // space beside the rail. Without OverflowBox the
+          // Expanded constraints clamp it to that space and
+          // the scale then shrinks it a second time, leaving
+          // black strips on the end/bottom (Fiction Home).
+          // OverflowBox lets it lay out at full logical size;
+          // the transform paints it exactly into the space.
+          child: OverflowBox(
+            alignment: AlignmentDirectional.topStart,
+            minWidth: logicalSize.width,
+            maxWidth: logicalSize.width,
+            minHeight: logicalSize.height,
+            maxHeight: logicalSize.height,
+            child: SizedBox(
+              width: logicalSize.width,
+              height: logicalSize.height,
+              child: MediaQuery(
+                data: media.copyWith(
+                  size: logicalSize,
+                  padding: unscale(media.padding),
+                  viewPadding: unscale(media.viewPadding),
+                  viewInsets: unscale(media.viewInsets),
+                  systemGestureInsets: unscale(media.systemGestureInsets),
+                ),
+                child: child,
               ),
-              child: child,
             ),
           ),
         ),
@@ -1141,8 +1210,12 @@ class _OneMenu extends StatelessWidget {
       t,
     );
     final double leadingWidth = _lerp(railWidth, 56, t);
+    // §402: rail icons are white; only the current
+    // section/mode takes the accent. Unrolled, icons return
+    // to the theme color (selected still accent).
     final Color iconColor =
-        Color.lerp(accent, theme.iconTheme.color ?? accent, t) ?? accent;
+        Color.lerp(Colors.white, theme.iconTheme.color ?? accent, t) ??
+        Colors.white;
 
     void navigate(NamedRouterDrawerDestination destination) {
       if (expanded) drawerExpandedSwitch.value = false;
@@ -1177,6 +1250,102 @@ class _OneMenu extends StatelessWidget {
         ),
       ),
     ];
+    // §402: profile photo at the top of the rail, under
+    // the hamburger; folds away as the header unrolls.
+    if (controller.drawerRailAvatar != null && t < 1) {
+      children.add(
+        ClipRect(
+          child: Align(
+            alignment: AlignmentDirectional.topStart,
+            heightFactor: 1 - t,
+            child: Opacity(
+              opacity: 1 - t,
+              child: SizedBox(
+                width: leadingWidth,
+                child: Center(child: controller.drawerRailAvatar!(context)),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    // §402: mode icons vertical in the rail, under the
+    // hamburger, so modes switch without unrolling first.
+    // They fold away as the menu unrolls (the header's
+    // horizontal switcher takes over there).
+    final Settings? settings = Provider.of<Settings?>(context, listen: false);
+    if (settings != null && t < 1) {
+      final DrawerModeScope? scope = DrawerModeScope.maybeOf(context);
+      children.add(
+        ClipRect(
+          child: Align(
+            alignment: AlignmentDirectional.topStart,
+            heightFactor: 1 - t,
+            child: Opacity(
+              opacity: 1 - t,
+              child: ListenableBuilder(
+                listenable: Listenable.merge([
+                  settings.drawerMode,
+                  settings.splitViewMode,
+                  settings.disabledDrawerModes,
+                  settings.drawerModeOrder,
+                ]),
+                builder: (context, _) {
+                  final DrawerMode current =
+                      scope?.mode ?? settings.drawerMode.value;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final DrawerMode mode in settings.enabledDrawerModes)
+                        SizedBox(
+                          width: leadingWidth,
+                          height: rowHeight,
+                          child: Center(
+                            child: Tooltip(
+                              message: mode.label,
+                              child: IconButton(
+                                icon: Icon(
+                                  mode == current
+                                      ? mode.icon
+                                      : mode.outlinedIcon,
+                                ),
+                                iconSize: iconSize,
+                                color: mode == current ? accent : Colors.white,
+                                style: IconButton.styleFrom(
+                                  backgroundColor: mode == current
+                                      ? accent.withValues(alpha: 0.18)
+                                      : Colors.transparent,
+                                ),
+                                onPressed: () {
+                                  if (scope != null) {
+                                    scope.onModeChanged(mode);
+                                  } else {
+                                    settings.drawerMode.value = mode;
+                                  }
+                                  controller.refresh();
+                                  final NavigatorState? navigator =
+                                      navigatorKey.currentState;
+                                  if (navigator != null &&
+                                      controller.destinations.any(
+                                        (d) => d.path == '/',
+                                      )) {
+                                    resetNavigatorTo(navigator, '/');
+                                  }
+                                },
+                              ),
+                            ),
+                          ),
+                        ),
+                      Divider(color: theme.dividerColor),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (controller.drawerHeader != null) {
       children.add(_reveal(controller.drawerHeader!(context)));
     }

@@ -32,6 +32,10 @@ class PoolDisplay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §409 Creator Pool is the folder holding the element.
+    if (CreatorDetailScope.of(context) != null) {
+      return const SizedBox.shrink();
+    }
     final Client client = context.watch<Client>();
     if (isPixivHost(client.host)) {
       // A multi-page Pixiv work is a pool (Okami 2026-12-11):

@@ -117,6 +117,55 @@ void registerFlutterErrorHandler(
     return false;
   };
   FlutterError.onError = (details) => handler(details.exception, details.stack);
+  // §404 anti-grey: a build/layout crash in release used to
+  // paint Flutter's plain grey ErrorWidget, and in the
+  // bottom player bar its box expanded over the whole
+  // screen. Show a small honest error surface instead; the
+  // exception itself still goes to the log handler above.
+  ErrorWidget.builder = (details) => ColoredBox(
+    color: const Color(0xFF2A2A2E),
+    child: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: Color(0xFFFFC107),
+              ),
+              alignment: Alignment.center,
+              child: const Text(
+                '!',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF2A2A2E),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'This part could not be shown.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Color(0xFFFFFFFF), fontSize: 14),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${details.exception}'.split('\n').first,
+              textAlign: TextAlign.center,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Color(0xFFBDBDBD), fontSize: 11),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 /// Initializes the storages used by the app with default production values.

@@ -1462,15 +1462,16 @@ class _LinkedContentChip extends StatelessWidget {
           avatar: null,
           onTap: manual == null
               ? null
-              : () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => ManualWorkViewerPage(
-                      entry: manual,
-                      repository: repository,
-                    ),
-                  ),
+              : () => openCreatorManualDetail(
+                  context,
+                  entry: manual,
+                  repository: repository,
                 ),
         );
+      case 'creator':
+        // §409 source-post Creator element; the note lives on
+        // that element's detail, the chip just names it.
+        return (label: 'Creator work', avatar: null, onTap: null);
       case 'character':
         final StudioCharacter? character = link.targetId == null
             ? null
@@ -1710,20 +1711,13 @@ class _LinkedContentChip extends StatelessWidget {
     if (host == null || host.isEmpty) {
       return const Icon(Icons.menu_book, size: 18);
     }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(4),
-      child: Image.network(
-        'https://$host/favicon.ico',
-        width: 18,
-        height: 18,
-        errorBuilder: (context, _, _) => const Icon(Icons.menu_book, size: 18),
-      ),
-    );
+    return SiteLinkFavicon(url: url, size: 18, fallbackIcon: Icons.menu_book);
   }
 
   IconData _linkIcon(String type) => switch (type) {
     'work' => Icons.work,
     'manual' => Icons.photo,
+    'creator' => Icons.brush_outlined,
     'character' => Icons.person,
     'contact' => Icons.contacts,
     'reference' => Icons.bookmark,
@@ -1753,6 +1747,7 @@ class NoteEditorPage extends StatefulWidget {
     this.note,
     this.workId,
     this.initialType,
+    this.initialLinks = const [],
     this.linkResolver,
   });
 
@@ -1765,6 +1760,9 @@ class NoteEditorPage extends StatefulWidget {
   /// The type a new note is created as (the create flow asks
   /// first); an existing note keeps its own type.
   final StudioNoteType? initialType;
+
+  /// §409: links a new note starts with (Creator element).
+  final List<NoteLink> initialLinks;
 
   final PublicationLinkResolver? linkResolver;
 
@@ -1809,7 +1807,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       ? displayBlocksForNote(widget.note!)
       : widget.note!.blocks;
 
-  late List<NoteLink> _links = widget.note?.links ?? const [];
+  late List<NoteLink> _links = widget.note?.links ?? widget.initialLinks;
 
   late List<NoteImage> _images = widget.note?.images ?? const [];
 

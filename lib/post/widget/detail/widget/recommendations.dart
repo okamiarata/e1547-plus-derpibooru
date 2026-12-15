@@ -74,6 +74,21 @@ class ArtistRecommendations extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §405 synthetic Multimedia post: nothing to recommend
+    // from the active source.
+    if (MultimediaDetailScope.isSynthetic(context)) {
+      return const SizedBox.shrink();
+    }
+    // §409 Creator: real artist uploads only for a published
+    // post read through its own source; references are added
+    // by the Creator From-the-artist section around this.
+    final CreatorDetailData? creator = CreatorDetailScope.of(context);
+    if (creator != null &&
+        (creator.synthetic ||
+            !creator.publishedLink ||
+            !creator.clientMatches)) {
+      return const SizedBox.shrink();
+    }
     final Client client = context.watch<Client>();
     final List<String> queries = artistUploadQueries(
       host: client.host,

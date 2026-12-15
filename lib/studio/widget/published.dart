@@ -608,7 +608,7 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
           host: host,
           postId: postId,
         ),
-        thumbnailUrl: post.preview ?? post.sample,
+        thumbnailUrl: manualPostThumbnailUrl(post),
       );
     } on Object {
       return null;
@@ -625,7 +625,7 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
     final ManualWorkPendingSource? source =
         await showDialog<ManualWorkPendingSource>(
           context: context,
-          builder: (context) => _AddManualDialog(
+          builder: (context) => AddManualDialog(
             initialKind: widget.kind ?? PublishedWorkKind.artwork,
             repository: _repository,
             resolvePost: _resolveManualPost,
@@ -1501,7 +1501,20 @@ class _PublishedSourceTileState extends State<_PublishedSourceTile> {
         return Stack(
           fit: StackFit.expand,
           children: [
-            PostTile(post: post),
+            PostTile(
+              post: post,
+              // §409: Creator detail (Gallery shape), keeping
+              // this section's own source client.
+              onTap: () => openCreatorSourceDetail(
+                context,
+                host: widget.host,
+                post: post,
+                kind: mark?.kind,
+                mark: mark,
+                renamedTitle: widget.renamedTitle,
+                clientOverride: context.read<Client?>(),
+              ),
+            ),
             Positioned(
               top: 4,
               right: 4,
@@ -2188,6 +2201,27 @@ class _ManualSection extends StatelessWidget {
   }
 }
 
+/// §407: a stored thumbnail that is itself the music/video
+/// file can never paint as an image — Creator Music/Video
+/// tiles showed the broken-image placeholder for those.
+bool manualThumbnailIsMediaFile(String? url) {
+  if (url == null || url.isEmpty) return false;
+  return isDirectVideoUrl(url) || isDirectAudioUrl(url);
+}
+
+/// §407: the image thumbnail of a resolved post: preview
+/// first, then sample, skipping music/video file URLs.
+String? manualPostThumbnailUrl(Post post) {
+  for (final String? candidate in [post.preview, post.sample]) {
+    if (candidate != null &&
+        candidate.isNotEmpty &&
+        !manualThumbnailIsMediaFile(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 /// One manually added work: its thumbnail (or the local file, or
 /// a placeholder), title and host at the bottom, the kind badge
 /// menu at the top right and delete + edit buttons at the top
@@ -2232,7 +2266,56 @@ class ManualPublishedTile extends StatefulWidget {
 }
 
 class _ManualPublishedTileState extends State<ManualPublishedTile> {
-  bool _resolving = false;
+  /// §407 cached cover/frame and resolved-thumbnail loads,
+  /// keyed so scrolling/rebuilds never re-extract/re-fetch.
+  String? _coverKey;
+  Future<String?>? _coverFuture;
+  String? _thumbKey;
+  Future<String?>? _thumbFuture;
+
+  Future<String?> _localCover(ManualPublishedWork entry) {
+    final String key = entry.localFile ?? '';
+    if (_coverKey != key) {
+      _coverKey = key;
+      _coverFuture = () async {
+        final File? file = await widget.repository.localManualFile(key);
+        if (file == null) return null;
+        // Embedded cover, else a real frame for video
+        // (Android retriever), shared with Multimedia.
+        return saveEmbeddedMediaCover(
+          file.path,
+          video: entry.contentType == 'video',
+        );
+      }();
+    }
+    return _coverFuture!;
+  }
+
+  Future<String?> _resolvedThumbnail(ManualPublishedWork entry) {
+    final String key = entry.url;
+    if (_thumbKey != key) {
+      _thumbKey = key;
+      _thumbFuture = () async {
+        try {
+          final String? cookie = isFurAffinityHost(entry.host)
+              ? await _faCookie()
+              : null;
+          final PublicationLinkResolution result =
+              await (widget.linkResolver?.resolve(
+                    entry.url,
+                    furAffinityCookie: cookie,
+                  ) ??
+                  resolvePublicationLink(entry.url, furAffinityCookie: cookie));
+          return result is PublicationLinkResolved
+              ? manualPostThumbnailUrl(result.post)
+              : null;
+        } on Object {
+          return null;
+        }
+      }();
+    }
+    return _thumbFuture!;
+  }
 
   /// §147: the folder of its own section this work is filed
   /// in, if any — the ⋮ menu below (Comics pattern) offers
@@ -2279,66 +2362,16 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
     }
   }
 
-  /// Whether [entry] carries manual metadata the viewer should
-  /// show instead of the source post: tags, a description,
-  /// publication links, or a requester. Such an entry opens the
-  /// manual-data viewer even when its primary URL resolves.
-  bool _hasManualMetadata(ManualPublishedWork entry) =>
-      entry.tags.isNotEmpty ||
-      entry.description.isNotEmpty ||
-      entry.publicationLinks.isNotEmpty ||
-      entry.requesterName != null ||
-      entry.requesterContactId != null;
-
   Future<void> _open() async {
-    final ManualPublishedWork entry = widget.entry;
-    // Local files, direct image URLs and entries whose manual
-    // data should win open the manual-data viewer; a plain post
-    // URL entry still opens the gallery post detail below.
-    if (entry.isLocalFile ||
-        (entry.postId == null && isDirectImageUrl(entry.url)) ||
-        _hasManualMetadata(entry)) {
-      if (!mounted) return;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => ManualWorkViewerPage(
-            entry: entry,
-            repository: widget.repository,
-            linkResolver: widget.linkResolver,
-          ),
-        ),
-      );
-      return;
-    }
-    if (entry.url.isNotEmpty) {
-      if (_resolving) return;
-      setState(() => _resolving = true);
-      try {
-        // The cookies only ride on FurAffinity resolutions: the
-        // same resolver may resolve links on other hosts, and the
-        // cookies belong to FurAffinity.
-        final String? cookie = isFurAffinityHost(entry.host)
-            ? await _faCookie()
-            : null;
-        final PublicationLinkResolution result =
-            await (widget.linkResolver?.resolve(
-                  entry.url,
-                  furAffinityCookie: cookie,
-                ) ??
-                resolvePublicationLink(entry.url, furAffinityCookie: cookie));
-        if (!mounted) return;
-        switch (result) {
-          case PublicationLinkResolved(:final post):
-            pushResolvedPostDetail(context, post);
-          case PublicationLinkFailed():
-          case PublicationLinkUnsupported():
-            await launch(entry.url);
-        }
-      } finally {
-        if (mounted) setState(() => _resolving = false);
-      }
-      return;
-    }
+    // §409: every Creator element opens the Gallery-shaped
+    // Creator detail (Edit/Notes/references/folder Pool),
+    // manual file or published link alike.
+    await openCreatorManualDetail(
+      context,
+      entry: widget.entry,
+      repository: widget.repository,
+      linkResolver: widget.linkResolver,
+    );
   }
 
   Future<void> _edit() async {
@@ -2408,6 +2441,32 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
           );
         },
       );
+    } else if (entry.localFile != null &&
+        (entry.contentType == 'video' || entry.contentType == 'music')) {
+      // §407: local video/music shows its embedded cover or
+      // a real frame, not the placeholder icon.
+      image = FutureBuilder<String?>(
+        future: _localCover(entry),
+        builder: (context, snapshot) {
+          final String? cover = snapshot.data;
+          if (cover == null || cover.isEmpty) {
+            return _ManualTilePlaceholder(
+              icon: entry.contentType == 'video'
+                  ? Icons.video_library
+                  : Icons.music_note,
+            );
+          }
+          return Image.file(
+            File(cover),
+            fit: BoxFit.cover,
+            errorBuilder: (context, _, _) => _ManualTilePlaceholder(
+              icon: entry.contentType == 'video'
+                  ? Icons.video_library
+                  : Icons.music_note,
+            ),
+          );
+        },
+      );
     } else if (youtubeThumbnailUrl(entry.url) != null) {
       image = Image.network(
         youtubeThumbnailUrl(entry.url)!,
@@ -2415,13 +2474,42 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
         errorBuilder: (context, _, _) =>
             const _ManualTilePlaceholder(icon: Icons.video_library),
       );
-    } else if (entry.thumbnailUrl != null) {
+    } else if (entry.thumbnailUrl != null &&
+        !manualThumbnailIsMediaFile(entry.thumbnailUrl)) {
       image = Image.network(
         entry.thumbnailUrl!,
         headers: mediaHttpHeaders(entry.thumbnailUrl!),
         fit: BoxFit.cover,
         errorBuilder: (context, _, _) =>
             const _ManualTilePlaceholder(icon: Icons.broken_image),
+      );
+    } else if (entry.url.isNotEmpty &&
+        (entry.contentType == 'video' || entry.contentType == 'music')) {
+      // §407: no usable stored thumbnail (missing, or the
+      // video/music file itself): resolve the post link
+      // like Creator open does and show its real cover.
+      image = FutureBuilder<String?>(
+        future: _resolvedThumbnail(entry),
+        builder: (context, snapshot) {
+          final String? thumb = snapshot.data;
+          if (thumb == null || thumb.isEmpty) {
+            return _ManualTilePlaceholder(
+              icon: entry.contentType == 'video'
+                  ? Icons.video_library
+                  : Icons.music_note,
+            );
+          }
+          return Image.network(
+            thumb,
+            headers: mediaHttpHeaders(thumb),
+            fit: BoxFit.cover,
+            errorBuilder: (context, _, _) => _ManualTilePlaceholder(
+              icon: entry.contentType == 'video'
+                  ? Icons.video_library
+                  : Icons.music_note,
+            ),
+          );
+        },
       );
     } else {
       image = _ManualTilePlaceholder(
@@ -2444,11 +2532,9 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
       fit: StackFit.expand,
       children: [
         InkWell(onTap: _open, child: image),
+        // §414: play in the corner, never centered.
         if (entry.contentType == 'music' || entry.contentType == 'video')
-          const IgnorePointer(
-            child: Center(child: CircleAvatar(child: Icon(Icons.play_arrow))),
-          ),
-        if (_resolving) const Center(child: CircularProgressIndicator()),
+          const ElementPlayCorner(),
         Positioned(
           left: 0,
           right: 0,
@@ -2726,14 +2812,23 @@ class _ManualTilePlaceholder extends StatelessWidget {
 /// `studio_manual/` folder via [StudioRepository.storeLocalManualFile]
 /// and the title suggestion is the file name without its
 /// extension.
-class _AddManualDialog extends StatefulWidget {
-  const _AddManualDialog({
+/// §408: shared by Creator and Multimedia. Creator keeps
+/// category + Image/Video/Music/Writing + Medio; Multimedia
+/// drops category and Medio and its buttons are
+/// Audio/Video/Radio/Streaming.
+class AddManualDialog extends StatefulWidget {
+  const AddManualDialog({
+    super.key,
     required this.initialKind,
     required this.repository,
     required this.resolvePost,
+    this.multimedia = false,
+    this.initialContentType,
   });
 
   final PublishedWorkKind initialKind;
+  final bool multimedia;
+  final String? initialContentType;
 
   final StudioRepository repository;
 
@@ -2744,16 +2839,18 @@ class _AddManualDialog extends StatefulWidget {
   resolvePost;
 
   @override
-  State<_AddManualDialog> createState() => _AddManualDialogState();
+  State<AddManualDialog> createState() => _AddManualDialogState();
 }
 
-class _AddManualDialogState extends State<_AddManualDialog> {
+class _AddManualDialogState extends State<AddManualDialog> {
   late PublishedWorkKind _kind = widget.initialKind;
 
   bool _nsfw = false;
 
-  /// Content type (§143): image/video/music/writing.
-  String _contentType = 'image';
+  /// Content type (§143): image/video/music/writing, or
+  /// §408 Multimedia music/video/radio/streaming.
+  late String _contentType =
+      widget.initialContentType ?? (widget.multimedia ? 'music' : 'image');
 
   /// Optional medium for the new entry (null = unset).
   StudioMedium? _medium;
@@ -2854,8 +2951,9 @@ class _AddManualDialogState extends State<_AddManualDialog> {
         dialogTitle: 'Pick a file to add',
         type: FileType.custom,
         allowedExtensions: switch (_contentType) {
-          'music' => const ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac'],
-          'video' => const ['mp4', 'webm', 'mov', 'm4v', 'mkv'],
+          'music' ||
+          'radio' => const ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac'],
+          'video' || 'streaming' => const ['mp4', 'webm', 'mov', 'm4v', 'mkv'],
           'writing' => const ['txt', 'md', 'pdf', 'epub', 'docx', 'odt'],
           _ => studioImagePickerExtensions,
         },
@@ -2921,35 +3019,49 @@ class _AddManualDialogState extends State<_AddManualDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            CreatorCategoryDropdown(
-              value: _kind,
-              onChanged: (value) => setState(() => _kind = value),
-            ),
-            const SizedBox(height: 16),
+            if (!widget.multimedia) ...[
+              CreatorCategoryDropdown(
+                value: _kind,
+                onChanged: (value) => setState(() => _kind = value),
+              ),
+              const SizedBox(height: 16),
+            ],
             SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'image', label: Text('Image')),
-                ButtonSegment(value: 'video', label: Text('Video')),
-                ButtonSegment(value: 'music', label: Text('Music')),
-                ButtonSegment(value: 'writing', label: Text('Writing')),
-              ],
+              segments: widget.multimedia
+                  ? const [
+                      ButtonSegment(value: 'music', label: Text('Audio')),
+                      ButtonSegment(value: 'video', label: Text('Video')),
+                      ButtonSegment(value: 'radio', label: Text('Radio')),
+                      ButtonSegment(
+                        value: 'streaming',
+                        label: Text('Streaming'),
+                      ),
+                    ]
+                  : const [
+                      ButtonSegment(value: 'image', label: Text('Image')),
+                      ButtonSegment(value: 'video', label: Text('Video')),
+                      ButtonSegment(value: 'music', label: Text('Music')),
+                      ButtonSegment(value: 'writing', label: Text('Writing')),
+                    ],
               selected: {_contentType},
               onSelectionChanged: (selection) =>
                   setState(() => _contentType = selection.single),
             ),
             const SizedBox(height: 16),
-            DropdownButtonFormField<StudioMedium?>(
-              initialValue: _medium,
-              decoration: const InputDecoration(labelText: 'Medio'),
-              items: [
-                const DropdownMenuItem<StudioMedium?>(
-                  child: Text('Sin definir'),
-                ),
-                for (final StudioMedium medium in StudioMedium.values)
-                  DropdownMenuItem(value: medium, child: Text(medium.label)),
-              ],
-              onChanged: (value) => setState(() => _medium = value),
-            ),
+            // §408: no Medio in Multimedia.
+            if (!widget.multimedia)
+              DropdownButtonFormField<StudioMedium?>(
+                initialValue: _medium,
+                decoration: const InputDecoration(labelText: 'Medio'),
+                items: [
+                  const DropdownMenuItem<StudioMedium?>(
+                    child: Text('Sin definir'),
+                  ),
+                  for (final StudioMedium medium in StudioMedium.values)
+                    DropdownMenuItem(value: medium, child: Text(medium.label)),
+                ],
+                onChanged: (value) => setState(() => _medium = value),
+              ),
             CheckboxListTile(
               title: const Text('NSFW'),
               subtitle: const Text('Hide this work when NSFW works are hidden'),

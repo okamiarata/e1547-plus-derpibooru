@@ -34,6 +34,7 @@ class App extends StatelessWidget {
           NavigationProvider(
             destinations: rootDestintations,
             drawerHeader: (context) => const UserDrawerHeader(),
+            drawerRailAvatar: (context) => const UserRailAvatar(),
           ),
         ],
         builder: (context, child) {

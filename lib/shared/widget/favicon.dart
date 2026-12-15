@@ -1,5 +1,10 @@
+import 'dart:async';
+
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 /// §296/§318: built-in sources whose real favicon is not
 /// bundled (WikiFur answered 403 from the VM; Fanlore was
@@ -101,6 +106,168 @@ class SiteFavicon extends StatelessWidget {
         errorBuilder: (context, _, _) =>
             Icon(Icons.public, size: size, color: dimTextColor(context)),
       ),
+    );
+  }
+}
+
+/// §403: standard favicon candidates for a saved link, in
+/// order. Many sites declare their icon at a custom path or
+/// only ship a PNG/apple-touch icon, so `/favicon.ico` alone
+/// left Useful Sites/Pages cards with the generic link glyph.
+List<String> siteFaviconCandidates(String url) {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null ||
+      !uri.hasAuthority ||
+      uri.host.isEmpty ||
+      (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return const [];
+  }
+  final String origin = uri.origin;
+  final List<String> candidates = [
+    ...?networkFaviconCandidates[uri.host.toLowerCase()],
+    '$origin/favicon.ico',
+    '$origin/favicon.png',
+    '$origin/apple-touch-icon.png',
+    '$origin/apple-touch-icon-precomposed.png',
+  ];
+  return candidates.toSet().toList();
+}
+
+/// §403: resolves the icon a site declares in its own HTML
+/// (`<link rel="icon">`), cached per origin for the session
+/// (failures included, so a dead host is asked once). Only
+/// consulted after the standard candidates all fail, and at
+/// most four origins resolve at once so a grid of saved
+/// links does not stampede their hosts.
+class SiteFaviconResolver {
+  SiteFaviconResolver._();
+
+  static final Map<String, Future<String?>> _cache = {};
+  static int _active = 0;
+  static final List<Completer<void>> _waiting = [];
+
+  static Future<String?> declaredIcon(String url) {
+    final Uri? uri = Uri.tryParse(url);
+    if (uri == null ||
+        !uri.hasAuthority ||
+        uri.host.isEmpty ||
+        (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return Future<String?>.value();
+    }
+    return _cache.putIfAbsent(uri.origin, () => _resolve(uri.origin));
+  }
+
+  static Future<String?> _resolve(String origin) async {
+    if (_active >= 4) {
+      final Completer<void> gate = Completer<void>();
+      _waiting.add(gate);
+      await gate.future;
+    }
+    _active++;
+    try {
+      final Response<String> response = await Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 6),
+          responseType: ResponseType.plain,
+          headers: const {'Accept': 'text/html'},
+        ),
+      ).get<String>('$origin/');
+      final String? declared = jsonGalleryFaviconFromHtml(
+        response.data ?? '',
+        '$origin/',
+      );
+      // Flutter cannot paint SVG favicons; a declared SVG
+      // alone keeps the fallback glyph.
+      if (declared == null ||
+          Uri.tryParse(declared)?.path.toLowerCase().endsWith('.svg') == true) {
+        return null;
+      }
+      return declared;
+    } on Object catch (_) {
+      return null;
+    } finally {
+      _active--;
+      if (_waiting.isNotEmpty) _waiting.removeAt(0).complete();
+    }
+  }
+}
+
+/// §403: a saved link's site icon with the full fallback
+/// chain — bundled favicon, known network candidates,
+/// standard `/favicon.*` candidates (disk-cached through
+/// CachedNetworkImage), the icon declared in the site's
+/// HTML, and only then [fallbackIcon]. Shared by Useful
+/// Sites/Pages, Resources, link cards and feed icons so a
+/// link never shows the generic glyph while its site has
+/// a reachable icon.
+class SiteLinkFavicon extends StatelessWidget {
+  const SiteLinkFavicon({
+    super.key,
+    required this.url,
+    this.size = 64,
+    this.fallbackIcon = Icons.link,
+    this.fallbackSize,
+  });
+
+  final String url;
+  final double size;
+  final IconData fallbackIcon;
+  final double? fallbackSize;
+
+  Widget _fallback() => Icon(fallbackIcon, size: fallbackSize ?? size);
+
+  BaseCacheManager? _cacheManager(BuildContext context) {
+    try {
+      return context.read<BaseCacheManager>();
+    } on Object catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<String> candidates = siteFaviconCandidates(url);
+    if (candidates.isEmpty) return _fallback();
+
+    Widget declared() => FutureBuilder<String?>(
+      future: SiteFaviconResolver.declaredIcon(url),
+      builder: (context, snapshot) {
+        final String? icon = snapshot.data;
+        if (icon == null || candidates.contains(icon)) return _fallback();
+        return CachedNetworkImage(
+          cacheManager: _cacheManager(context),
+          imageUrl: icon,
+          width: size,
+          height: size,
+          fit: BoxFit.contain,
+          placeholder: (context, url) => _fallback(),
+          errorWidget: (context, url, error) => _fallback(),
+        );
+      },
+    );
+
+    Widget attempt(int index) {
+      if (index >= candidates.length) return declared();
+      return CachedNetworkImage(
+        cacheManager: _cacheManager(context),
+        imageUrl: candidates[index],
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        placeholder: (context, url) => _fallback(),
+        errorWidget: (context, url, error) => attempt(index + 1),
+      );
+    }
+
+    final String? bundled = getFaviconHost(url);
+    if (bundled == null) return attempt(0);
+    return Image.asset(
+      'assets/icon/favicons/$bundled.png',
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      errorBuilder: (context, _, _) => attempt(0),
     );
   }
 }

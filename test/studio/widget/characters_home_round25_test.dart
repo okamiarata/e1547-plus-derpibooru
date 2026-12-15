@@ -96,19 +96,45 @@ void main() {
 
     // The list tile is gone from the Home (Search still uses it).
     expect(find.byType(CharacterListTile), findsNothing);
-    // One grid for Recently updated, one for Mainstream.
-    expect(find.byType(GridView), findsNWidgets(2));
+    // Grids for Recently updated, Mainstream, Stories, Lore.
+    expect(find.byType(GridView), findsNWidgets(4));
     // Mainstream characters appear in both grids.
     expect(find.text('Legoshi'), findsNWidgets(2));
     expect(find.text('Haru'), findsNWidgets(2));
     expect(find.text('My OC'), findsOneWidget);
   });
 
-  testWidgets('type chips include mainstream with its count', (tester) async {
+  testWidgets('§416 At a glance buttons replace type chips', (tester) async {
     await pumpHome(tester);
 
-    expect(find.text('Media Character • 2'), findsOneWidget);
-    expect(find.text('OC • 1'), findsOneWidget);
+    // Character-type tag chips are gone; quantities are the
+    // 8 selectable At a glance buttons.
+    expect(find.text('Your characters'), findsNothing);
+    expect(find.byType(Chip), findsNothing);
+    expect(find.text('At a glance'), findsOneWidget);
+    for (final String label in [
+      'Characters',
+      'Stories',
+      'Comics',
+      'Lore',
+      'Missions',
+      'Favourites',
+      'Watch Later',
+      'Readed',
+    ]) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+    // 3 characters, 2 stories, 1 lore entry.
+    expect(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('Characters'),
+          matching: find.byType(HomeCountCard),
+        ),
+        matching: find.text('3'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('mainstream, stories and lore sections show', (tester) async {
@@ -117,9 +143,9 @@ void main() {
     expect(find.text('Media Characters'), findsOneWidget);
     expect(find.text('Stories / Fanfics'), findsOneWidget);
     expect(find.text('Beastars fic'), findsOneWidget);
-    expect(find.text('Fan Fic'), findsOneWidget);
+    expect(find.textContaining('Fan Fic'), findsOneWidget);
     expect(find.text('Original tale'), findsOneWidget);
-    expect(find.text('Story'), findsOneWidget);
+    expect(find.textContaining('Story'), findsWidgets);
     expect(find.text('Lore / Wiki'), findsOneWidget);
     expect(find.text('Cherryton lore'), findsOneWidget);
   });
@@ -128,10 +154,24 @@ void main() {
     await pumpHome(tester);
     await tester.tap(find.byTooltip('Add to Fiction'));
     await env.settle(tester, animating: true);
-    expect(find.text('Character'), findsOneWidget);
-    expect(find.text('Stories / Fanfics'), findsWidgets);
-    expect(find.text('Comics'), findsOneWidget);
-    expect(find.text('Lore / Wiki'), findsWidgets);
+    // §412: the sheet's own labels (the Home behind it has
+    // similarly named section headers).
+    for (final String label in [
+      'Character',
+      'Story / Fanfic',
+      'Comic',
+      'Lore / Wiki',
+      'Mission / Quest',
+    ]) {
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(label),
+        ),
+        findsOneWidget,
+        reason: label,
+      );
+    }
   });
 
   testWidgets('tapping a story opens its detail page', (tester) async {

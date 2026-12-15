@@ -61,7 +61,11 @@ PlaylistItem? downloadedMediaPlaylistItem(StudioDownload download) {
     sourceHost: download.source,
     sourcePostId: postId,
     url: download.metadata['post_url']?.toString() ?? download.url,
-    filePath: download.url,
+    // §404: a downloaded song/video plays from the local
+    // file already on disk; the remote URL was only the
+    // fallback and re-stalled on hotlink-protected CDNs
+    // (SoFurry) even though the download had succeeded.
+    filePath: download.filePath.isNotEmpty ? download.filePath : download.url,
     thumbnailUrl:
         download.metadata['image_url']?.toString() ??
         download.metadata['sample_url']?.toString() ??
@@ -83,7 +87,8 @@ Future<int> syncDownloadedMediaToMultimedia({
         (item.sourcePostId != null &&
             other.sourcePostId == item.sourcePostId &&
             other.sourceHost == item.sourceHost) ||
-        (item.filePath.isNotEmpty && other.filePath == item.filePath),
+        (item.filePath.isNotEmpty && other.filePath == item.filePath) ||
+        (item.url.isNotEmpty && other.url == item.url),
   );
   int added = 0;
   for (final StudioDownload download in downloads) {

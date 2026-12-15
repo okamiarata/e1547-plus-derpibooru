@@ -20,11 +20,13 @@ enum StudioReferenceKind {
 }
 
 /// What a reference is filed under: the work it belongs to, a
-/// tag, or a free-text custom category.
+/// tag, a free-text custom category, or one Creator element
+/// (§409 — [StudioReference.categoryValue] is its item key).
 enum StudioReferenceCategory {
   work('Work'),
   tag('Tag'),
-  custom('Custom');
+  custom('Custom'),
+  creator('Creator');
 
   const StudioReferenceCategory(this.label);
 
@@ -191,6 +193,7 @@ class StudioReference {
     /// null on its own).
     bool clearMedium = false,
     bool clearThumbnail = false,
+    bool clearWorkId = false,
   }) => StudioReference(
     id: id ?? this.id,
     title: title ?? this.title,
@@ -198,7 +201,7 @@ class StudioReference {
     path: path ?? this.path,
     note: note ?? this.note,
     medium: clearMedium ? null : (medium ?? this.medium),
-    workId: workId ?? this.workId,
+    workId: clearWorkId ? null : (workId ?? this.workId),
     categoryType: categoryType ?? this.categoryType,
     categoryValue: categoryValue ?? this.categoryValue,
     thumbnailPath: clearThumbnail

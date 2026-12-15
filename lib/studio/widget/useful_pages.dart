@@ -1,10 +1,8 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 /// The Useful Pages grid: the user's own saved links (table
 /// `useful_pages`, schema v18), in the drawer just above
@@ -425,21 +423,8 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
   /// The page's favicon (its own `/favicon.ico`), large and
   /// centered. Any page without a reachable favicon shows the
   /// link icon instead — never a broken tile.
-  Widget _favicon(UsefulPage page) {
-    final String? faviconUrl = usefulPageFaviconUrl(page.url);
-    if (faviconUrl == null) return _faviconFallback();
-    return CachedNetworkImage(
-      imageUrl: faviconUrl,
-      width: 64,
-      height: 64,
-      fit: BoxFit.contain,
-      cacheManager: context.read<BaseCacheManager>(),
-      placeholder: (context, url) => _faviconFallback(),
-      errorWidget: (context, url, error) => _faviconFallback(),
-    );
-  }
-
-  Widget _faviconFallback() => const Icon(Icons.link, size: 48);
+  Widget _favicon(UsefulPage page) =>
+      SiteLinkFavicon(url: page.url, size: 64, fallbackSize: 48);
 
   Future<void> _importList() async {
     await showTask6ImportDialog(

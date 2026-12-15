@@ -160,12 +160,16 @@ Future<void> showAddCharacterMenu(
 }
 
 class CharactersPage extends StatefulWidget {
-  const CharactersPage({super.key, this.section});
+  const CharactersPage({super.key, this.section, this.autoAdd = false});
 
   /// When set, only this section's characters show and new
   /// characters default to its type. Null keeps the legacy
   /// all-characters gallery (deep links/tests).
   final CharacterSection? section;
+
+  /// §412: open the add-character menu on arrival (Fiction
+  /// Home selector), mirroring Stories/Lore `autoAdd`.
+  final bool autoAdd;
 
   @override
   State<CharactersPage> createState() => _CharactersPageState();
@@ -193,6 +197,11 @@ class _CharactersPageState extends State<CharactersPage> {
   void initState() {
     super.initState();
     CharacterRepository.version.addListener(_refresh);
+    if (widget.autoAdd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showAddMenu();
+      });
+    }
   }
 
   @override
@@ -436,70 +445,32 @@ class _CharactersPageState extends State<CharactersPage> {
   /// broken tile.
   Widget _characterTile(StudioCharacter character) {
     final CharacterImage? mainImage = character.mainImage;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _openDetail(character),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: mainImage == null
-                  ? ColoredBox(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.surfaceContainerHighest,
-                      child: const Icon(Icons.pets, size: 48),
-                    )
-                  : CharacterImageView(
-                      repository: _repository,
-                      image: mainImage,
-                    ),
+    // §414 unified Creator-style tile: translucent strip,
+    // section (type) icon top-right.
+    return ElementTile(
+      cover: mainImage == null
+          ? ColoredBox(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: const Icon(Icons.pets, size: 48),
+            )
+          : CharacterImageView(repository: _repository, image: mainImage),
+      title: character.name,
+      subtitle:
+          character.type == CharacterType.mainstream &&
+              character.franchise != null &&
+              character.franchise!.isNotEmpty
+          ? '${character.type.label} • ${character.franchise!}'
+          : character.type.label,
+      sectionIcon: characterTypeIcon(character.type),
+      onTap: () => _openDetail(character),
+      menuWidget: character.id == null
+          ? null
+          : SectionFolderItemMenuButton(
+              section: 'characters',
+              label: 'Characters',
+              itemId: '${character.id}',
+              compact: true,
             ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          character.name,
-                          style: Theme.of(context).textTheme.titleMedium,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          // A mainstream character shows its franchise
-                          // under its name, like the fan-art character
-                          // cards (name + franchise).
-                          character.type == CharacterType.mainstream &&
-                                  character.franchise != null &&
-                                  character.franchise!.isNotEmpty
-                              ? '${character.type.label} • ${character.franchise!}'
-                              : character.type.label,
-                          style: Theme.of(context).textTheme.bodySmall,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (character.id != null)
-                    SectionFolderItemMenuButton(
-                      section: 'characters',
-                      label: 'Characters',
-                      itemId: '${character.id}',
-                      compact: true,
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

@@ -2,9 +2,7 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:provider/provider.dart';
 
-import '../_support/environment.dart';
 import '../_support/harness.dart';
 import '../_support/video.dart';
 
@@ -60,6 +58,9 @@ void main() {
     drawerExpandedSwitch.value = false;
     await tester.pump();
     expect(find.text('Grey song'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    // §404 load watchdog (25s) must not leak past the test.
+    await tester.pump(const Duration(seconds: 26));
     expect(tester.takeException(), isNull);
   });
 }

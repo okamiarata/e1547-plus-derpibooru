@@ -11,15 +11,19 @@ import 'package:rxdart/rxdart.dart';
 export 'package:media_kit_video/media_kit_video.dart';
 
 class VideoPlayer extends Player {
-  VideoPlayer({super.platformPlayer}) {
+  VideoPlayer({
+    super.platformPlayer,
+    this.loadTimeout = const Duration(seconds: 25),
+  }) {
     _subscriptions.addAll([
       stream.videoParams.listen((event) {
         _hasParams = event.w != null && event.h != null;
         _update();
       }),
-      stream.error.listen((_) {
+      stream.error.listen((event) {
         _failed = true;
         _update();
+        if (!_loadErrors.isClosed) _loadErrors.add(event);
       }),
       // Audio has no video params or first frame: a known
       // duration is its initialized signal.
@@ -28,18 +32,32 @@ class VideoPlayer extends Player {
         _update();
       }),
     ]);
-    unawaited(
-      controller.waitUntilFirstFrameRendered
-          .then((_) {
-            _rendered = true;
-            _update();
-          })
-          .catchError((_) {}),
-    );
   }
 
-  late final VideoController _controller = VideoController(this);
-  VideoController get controller => _controller;
+  // §406: the video controller (and its texture) is only
+  // created when a video surface actually asks for it.
+  // Creating it in the constructor for every audio player
+  // touched WidgetsBinding/native video before any frame
+  // existed — the grey/crash path Creator Music/Video
+  // never took because it opens the Gallery detail route.
+  VideoController? _controller;
+  VideoController get controller {
+    final VideoController existing = _controller ??= VideoController(this);
+    if (!_frameWatchAttached) {
+      _frameWatchAttached = true;
+      unawaited(
+        existing.waitUntilFirstFrameRendered
+            .then((_) {
+              _rendered = true;
+              _update();
+            })
+            .catchError((_) {}),
+      );
+    }
+    return existing;
+  }
+
+  bool _frameWatchAttached = false;
 
   final List<StreamSubscription> _subscriptions = [];
 
@@ -47,6 +65,16 @@ class VideoPlayer extends Player {
   Stream<bool> get initialized => _initialized.stream;
 
   bool get isInitialized => _initialized.value;
+
+  /// §404: a stream that never initializes (dead CDN,
+  /// hotlink stall, login redirect) must fail honestly
+  /// instead of spinning in loading forever.
+  final Duration loadTimeout;
+  Timer? _loadWatchdog;
+  final StreamController<String> _loadErrors =
+      StreamController<String>.broadcast();
+  Stream<String> get loadErrors => _loadErrors.stream;
+  bool get failed => _failed;
 
   bool _rendered = false;
   bool _hasParams = false;
@@ -63,6 +91,7 @@ class VideoPlayer extends Player {
   void _update() {
     if (_initialized.isClosed) return;
     bool value = _failed || (_rendered && _hasParams) || _hasDuration;
+    if (value) _loadWatchdog?.cancel();
     if (_initialized.value == value) return;
     _initialized.add(value);
   }
@@ -70,16 +99,56 @@ class VideoPlayer extends Player {
   Future<void> load(String media) async {
     _media = media;
     _failed = false;
+    _rendered = false;
     _hasParams = false;
     _hasDuration = false;
     _update();
-    if (platform case NativePlayer native) {
-      await native.setProperty('stream-buffer-size', '32MiB');
+    _loadWatchdog?.cancel();
+    // §404: only web media can stall on the network; a
+    // local file either opens or errors right away.
+    final Uri? uri = Uri.tryParse(media);
+    final bool web =
+        uri != null && (uri.scheme == 'http' || uri.scheme == 'https');
+    if (web) {
+      _loadWatchdog = Timer(loadTimeout, () {
+        if (_media != media || _initialized.value) return;
+        _failed = true;
+        _update();
+        if (!_loadErrors.isClosed) {
+          _loadErrors.add('Timed out loading $media');
+        }
+      });
     }
-    await open(Media(media), play: false);
+    try {
+      if (platform case NativePlayer native) {
+        await native.setProperty('stream-buffer-size', '32MiB');
+      }
+      // §404: play with the same URL resolution and headers
+      // images get (Inkbunny sid, SoFurry/Pixiv/FA Referer,
+      // session/API-key headers) plus a browser User-Agent:
+      // bare libmpv requests are the ones CDNs stall or 403.
+      final String resolved = resolveMediaUrl(media);
+      final Map<String, String> headers = {
+        ...?mediaHttpHeaders(resolved),
+        if (web)
+          'User-Agent':
+              'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+              '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
+      };
+      await open(
+        Media(resolved, httpHeaders: headers.isEmpty ? null : headers),
+        play: false,
+      );
+    } on Object catch (error) {
+      if (_media != media) return;
+      _failed = true;
+      _update();
+      if (!_loadErrors.isClosed) _loadErrors.add('$error');
+    }
   }
 
   Future<void> unload() async {
+    _loadWatchdog?.cancel();
     _media = null;
     _failed = false;
     _hasParams = false;
@@ -90,6 +159,8 @@ class VideoPlayer extends Player {
 
   @override
   Future<void> dispose() async {
+    _loadWatchdog?.cancel();
+    await _loadErrors.close();
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }
@@ -159,8 +230,9 @@ class VideoService extends ChangeNotifier {
     _videos[key] = player;
     player.setPlaylistMode(PlaylistMode.single);
     player.setVolume(_muteVideos ? 0 : 100);
-    // TODO: this is missing client auth headers
-    player.load(key);
+    // §404 headers/resolution live in load(); a failed open
+    // surfaces through loadErrors, never an unhandled future.
+    unawaited(player.load(key));
     _logger.debug('Loaded {video}', {'video': key});
     return player;
   }

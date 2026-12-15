@@ -251,10 +251,9 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       // lives in it): without it the hamburger button never shows
       // on this first route and the menu is unreachable.
       drawer: const RouterDrawer(),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => showAddCreatorMenu(context),
+      floatingActionButton: HomeAddFab(
         tooltip: 'Add to Creator',
-        child: const Icon(Icons.add),
+        onPressed: () => showAddCreatorMenu(context),
       ),
       body: LimitedWidthLayout.builder(
         builder: (context) => ValueListenableBuilder<int>(
@@ -375,16 +374,20 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                       context,
                     ).padding.add(defaultActionListPadding),
                     children: [
-                      Text(
-                        'At a glance',
-                        style: Theme.of(context).textTheme.titleMedium,
+                      const HomeSectionHeader(
+                        icon: Icons.dashboard_outlined,
+                        title: 'At a glance',
                       ),
                       const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          _SummaryCard(
+                      // §411/§416: shared At a glance cards,
+                      // one single row at phone width
+                      // (including the fifth Artist Requests
+                      // card when present), accent icons,
+                      // every card selectable.
+                      HomeCountGrid(
+                        mobileColumns: 5,
+                        cards: [
+                          HomeCountCard(
                             icon: Icons.mark_email_unread_outlined,
                             label: 'Open Requests',
                             count: openRequests,
@@ -401,7 +404,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                               ),
                             ),
                           ),
-                          _SummaryCard(
+                          HomeCountCard(
                             icon: Icons.assignment_outlined,
                             label: 'Open Projects',
                             count: openProjects,
@@ -414,7 +417,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                               ),
                             ),
                           ),
-                          _SummaryCard(
+                          HomeCountCard(
                             icon: Icons.check_circle,
                             label: 'Finished',
                             count: finishedWorks,
@@ -424,7 +427,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                               ),
                             ),
                           ),
-                          _SummaryCard(
+                          HomeCountCard(
                             icon: Icons.collections_bookmark,
                             label: 'References',
                             count: data.references.length,
@@ -434,14 +437,12 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                               ),
                             ),
                           ),
-                          // Only when outgoing requests exist at
-                          // all — per-source-sections-only-when-
-                          // non-empty. There is no artist-requests
-                          // list page; the requests live on their
-                          // artist's contact detail, reached from
-                          // the contact list.
+                          // Only when outgoing requests exist
+                          // at all. There is no artist-requests
+                          // list page; the requests live on
+                          // their artist's contact detail.
                           if (data.artistRequests.isNotEmpty)
-                            _SummaryCard(
+                            HomeCountCard(
                               icon: Icons.outgoing_mail,
                               label: 'Artist Requests',
                               count: data.artistRequests.length,
@@ -456,7 +457,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                       ),
                       if (urgent.isNotEmpty || overdueRequests.isNotEmpty) ...[
                         const SizedBox(height: 24),
-                        _sectionHeader(context, 'Urgent'),
+                        _sectionHeader(context, Icons.priority_high, 'Urgent'),
                         const SizedBox(height: 8),
                         for (final StudioWork work in urgent)
                           _workTile(
@@ -471,7 +472,11 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                       ],
                       if (dueThisWeek.isNotEmpty) ...[
                         const SizedBox(height: 24),
-                        _sectionHeader(context, 'Due this week'),
+                        _sectionHeader(
+                          context,
+                          Icons.calendar_today,
+                          'Due this week',
+                        ),
                         const SizedBox(height: 8),
                         for (final StudioWork work in dueThisWeek)
                           _workTile(
@@ -509,9 +514,9 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                       ..._recentMaterialsSection(context, data, hideNsfw),
                       ..._recentReferencesSection(context, data, hideNsfw),
                       const SizedBox(height: 24),
-                      Text(
-                        'Recent activity',
-                        style: Theme.of(context).textTheme.titleMedium,
+                      const HomeSectionHeader(
+                        icon: Icons.history,
+                        title: 'Recent activity',
                       ),
                       const SizedBox(height: 8),
                       if (recent.isEmpty)
@@ -540,19 +545,14 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
 
   Widget _recentSectionHeader(
     BuildContext context,
+    IconData icon,
     String title,
     WidgetBuilder page,
-  ) => Row(
-    children: [
-      Expanded(
-        child: Text(title, style: Theme.of(context).textTheme.titleMedium),
-      ),
-      TextButton(
-        onPressed: () =>
-            Navigator.of(context).push(MaterialPageRoute(builder: page)),
-        child: const Text('See all'),
-      ),
-    ],
+  ) => HomeSectionHeader(
+    icon: icon,
+    title: title,
+    onSeeAll: () =>
+        Navigator.of(context).push(MaterialPageRoute(builder: page)),
   );
 
   List<Widget> _recentComicsSection(
@@ -569,6 +569,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       const SizedBox(height: 24),
       _recentSectionHeader(
         context,
+        Icons.auto_stories,
         'Recent Comics',
         (context) => const CreatorComicsPage(),
       ),
@@ -613,6 +614,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       const SizedBox(height: 24),
       _recentSectionHeader(
         context,
+        Icons.folder_outlined,
         'Recent Folders',
         (context) => _CreatorFoldersPage(folders: data.folders),
       ),
@@ -651,6 +653,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       const SizedBox(height: 24),
       _recentSectionHeader(
         context,
+        Icons.inventory_2,
         'Recent Materials',
         (context) => const MaterialsPage(),
       ),
@@ -708,6 +711,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       const SizedBox(height: 24),
       _recentSectionHeader(
         context,
+        Icons.collections_bookmark,
         'Recent References',
         (context) => const ReferencesPage(),
       ),
@@ -897,8 +901,8 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
     return 'Due ${DateFormatting.named(due)}';
   }
 
-  Widget _sectionHeader(BuildContext context, String title) {
-    return Text(title, style: Theme.of(context).textTheme.titleMedium);
+  Widget _sectionHeader(BuildContext context, IconData icon, String title) {
+    return HomeSectionHeader(icon: icon, title: title);
   }
 
   /// The header of a "Recent <kind>" grid, with a "See all" that
@@ -912,23 +916,12 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       PublishedWorkKind.ych => 'YCH',
       _ => kind.label,
     };
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            'Recent $title',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (context) => PublishedWorksPage(kind: kind),
-            ),
-          ),
-          child: const Text('See all'),
-        ),
-      ],
+    return HomeSectionHeader(
+      icon: publishedWorkKindIcon(kind),
+      title: 'Recent $title',
+      onSeeAll: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (context) => PublishedWorksPage(kind: kind)),
+      ),
     );
   }
 
@@ -978,103 +971,78 @@ Future<void> showAddCreatorMenu(BuildContext context) async {
     PublishedWorkKind.fanArt => 'Fan Arts',
     _ => kind.label,
   };
-  final String? choice = await showDialog<String>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Add to Creator'),
-      contentPadding: const EdgeInsets.symmetric(vertical: 8),
-      content: SizedBox(
-        width: 420,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-          ),
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              for (final PublishedWorkKind kind in kinds)
-                ListTile(
-                  dense: true,
-                  leading: kind.custom != null
-                      ? CustomCategoryIcon(category: kind.custom!)
-                      : Icon(publishedWorkKindIcon(kind)),
-                  title: Text(plural(kind)),
-                  subtitle: const Text('Add or import a work'),
-                  onTap: () =>
-                      Navigator.of(context).pop('published:${kind.name}'),
-                ),
-              const Divider(),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.mark_email_unread_outlined),
-                title: const Text('Requests'),
-                subtitle: const Text(
-                  'Create a request, trade or personal work',
-                ),
-                onTap: () => Navigator.of(context).pop('requests'),
-              ),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.assignment_outlined),
-                title: const Text('Projects'),
-                subtitle: const Text('Create a project'),
-                onTap: () => Navigator.of(context).pop('projects'),
-              ),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.auto_stories),
-                title: const Text('Comics'),
-                subtitle: const Text('Create or import a comic'),
-                onTap: () => Navigator.of(context).pop('comics'),
-              ),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.collections_bookmark),
-                title: const Text('References'),
-                subtitle: const Text('Add a file, image, link or post'),
-                onTap: () => Navigator.of(context).pop('references'),
-              ),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.note),
-                title: const Text('Journal / Notes'),
-                subtitle: const Text('Create a note or journal entry'),
-                onTap: () => Navigator.of(context).pop('journal'),
-              ),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.inventory_2),
-                title: const Text('Materials'),
-                subtitle: const Text('Add a material'),
-                onTap: () => Navigator.of(context).pop('materials'),
-              ),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.request_page),
-                title: const Text('Custom Templates'),
-                subtitle: const Text('Create a template'),
-                onTap: () => Navigator.of(context).pop('templates'),
-              ),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.task_alt),
-                title: const Text('Tasks'),
-                subtitle: const Text('Create a task'),
-                onTap: () => Navigator.of(context).pop('tasks'),
-              ),
-              const Divider(),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.add),
-                title: const Text('Create new category…'),
-                subtitle: const Text('Pick an available icon or import one'),
-                onTap: () => Navigator.of(context).pop('create-category'),
-              ),
-            ],
-          ),
+  // §413: same unified Home "+" menu design as Fiction and
+  // Multimedia (shared showHomeAddMenu).
+  final String? choice = await showHomeAddMenu(
+    context,
+    title: 'Add to Creator',
+    entries: [
+      for (final PublishedWorkKind kind in kinds)
+        HomeAddEntry(
+          value: 'published:${kind.name}',
+          leading: kind.custom != null
+              ? CustomCategoryIcon(category: kind.custom!)
+              : Icon(publishedWorkKindIcon(kind)),
+          title: plural(kind),
+          subtitle: 'Add or import a work',
         ),
+      const HomeAddEntry(
+        value: 'requests',
+        icon: Icons.mark_email_unread_outlined,
+        title: 'Requests',
+        subtitle: 'Create a request, trade or personal work',
+        dividerBefore: true,
       ),
-    ),
+      const HomeAddEntry(
+        value: 'projects',
+        icon: Icons.assignment_outlined,
+        title: 'Projects',
+        subtitle: 'Create a project',
+      ),
+      const HomeAddEntry(
+        value: 'comics',
+        icon: Icons.auto_stories,
+        title: 'Comics',
+        subtitle: 'Create or import a comic',
+      ),
+      const HomeAddEntry(
+        value: 'references',
+        icon: Icons.collections_bookmark,
+        title: 'References',
+        subtitle: 'Add a file, image, link or post',
+      ),
+      const HomeAddEntry(
+        value: 'journal',
+        icon: Icons.note,
+        title: 'Journal / Notes',
+        subtitle: 'Create a note or journal entry',
+      ),
+      const HomeAddEntry(
+        value: 'materials',
+        icon: Icons.inventory_2,
+        title: 'Materials',
+        subtitle: 'Add a material',
+      ),
+      const HomeAddEntry(
+        value: 'templates',
+        icon: Icons.request_page,
+        title: 'Custom Templates',
+        subtitle: 'Create a template',
+      ),
+      const HomeAddEntry(
+        value: 'tasks',
+        icon: Icons.task_alt,
+        title: 'Tasks',
+        subtitle: 'Create a task',
+      ),
+      const HomeAddEntry(
+        value: 'create-category',
+        icon: Icons.add,
+        title: 'Create new category…',
+        subtitle: 'Pick an available icon or import one',
+        dividerBefore: true,
+      ),
+    ],
   );
   if (!context.mounted || choice == null) return;
   if (choice.startsWith('published:')) {
@@ -1170,53 +1138,6 @@ Future<void> showAddCreatorMenu(BuildContext context) async {
           ),
         ),
       );
-  }
-}
-
-class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({
-    required this.icon,
-    required this.label,
-    required this.count,
-    this.subtitle,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final int count;
-
-  /// A second line under the label (e.g. the notes/journals
-  /// split of the Journal / Notes card).
-  final String? subtitle;
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon),
-              const SizedBox(height: 4),
-              Text(
-                count.toString(),
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              Text(label, style: Theme.of(context).textTheme.bodySmall),
-              if (subtitle != null)
-                Text(subtitle!, style: Theme.of(context).textTheme.bodySmall),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }
 
@@ -1412,56 +1333,18 @@ class _HomeTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (cover == null)
-                    ColoredBox(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.surfaceContainerHighest,
-                      child: Icon(fallbackIcon, size: 40),
-                    )
-                  else
-                    CoverImage(image: cover!, interactive: false),
-                  if (badge != null)
-                    Positioned(
-                      top: 0,
-                      right: 0,
-                      child: MediaKindBadge(kind: badge!),
-                    ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(text: '$title\n'),
-                    TextSpan(
-                      text: subtitle,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    ),
-                  ],
-                ),
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-      ),
+    // §414 unified Creator-style element tile.
+    return ElementTile(
+      cover: cover == null
+          ? ColoredBox(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: Icon(fallbackIcon, size: 40),
+            )
+          : CoverImage(image: cover!, interactive: false),
+      title: title,
+      subtitle: subtitle,
+      sectionIcon: fallbackIcon,
+      onTap: onTap,
     );
   }
 }

@@ -13,29 +13,40 @@ List<PopupMenuItem<VoidCallback>> postMenuPostActions(
   BuildContext context,
   Post post,
 ) {
+  final CreatorDetailData? creator = CreatorDetailScope.of(context);
+  final String? shareUrl =
+      creator?.shareUrl ??
+      (creator == null
+          ? postPageUrl(post: post, host: context.read<Client>().identity.host)
+          : null);
   return [
-    PopupMenuTile(
-      value: () async => Share.text(
-        context,
-        postPageUrl(post: post, host: context.read<Client>().identity.host),
-      ),
-      title: 'Share',
-      icon: Icons.share,
-    ),
-    PopupMenuTile(
-      value: () async => Share.content(
-        context,
-        export: true,
-        title: 'Post #${post.id}',
-        url: postPageUrl(
-          post: post,
-          host: context.read<Client>().identity.host,
+    if (creator != null) ...[
+      PopupMenuTile(value: creator.onEdit, title: 'Edit', icon: Icons.edit),
+      if (creator.onDelete != null)
+        PopupMenuTile(
+          value: creator.onDelete!,
+          title: 'Delete',
+          icon: Icons.delete,
         ),
+    ],
+    if (shareUrl != null) ...[
+      PopupMenuTile(
+        value: () async => Share.text(context, shareUrl),
+        title: 'Share',
+        icon: Icons.share,
       ),
-      title: 'Export',
-      icon: Icons.file_download_outlined,
-    ),
-    if (post.file != null)
+      PopupMenuTile(
+        value: () async => Share.content(
+          context,
+          export: true,
+          title: creator == null ? 'Post #${post.id}' : 'Creator work',
+          url: shareUrl,
+        ),
+        title: 'Export',
+        icon: Icons.file_download_outlined,
+      ),
+    ],
+    if (creator == null && post.file != null)
       PopupMenuTile(
         value: () => postDownloadingNotification(context, {post}),
         title: 'Download',
@@ -55,32 +66,29 @@ List<PopupMenuItem<VoidCallback>> postMenuPostActions(
         title: 'Set as background',
         icon: Icons.wallpaper_outlined,
       ),
-    PopupMenuTile(
-      value: () async => launch(
-        postPageUrl(post: post, host: context.read<Client>().identity.host),
+    if (shareUrl != null)
+      PopupMenuTile(
+        value: () async => launch(shareUrl),
+        title: 'Browse',
+        icon: Icons.open_in_browser,
       ),
-      title: 'Browse',
-      icon: Icons.open_in_browser,
-    ),
-    PopupMenuTile(
-      value: () async {
-        final String url = postPageUrl(
-          post: post,
-          host: context.read<Client>().identity.host,
-        );
-        await Clipboard.setData(ClipboardData(text: url));
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              duration: const Duration(seconds: 2),
-              content: Text('Copied URL: $url'),
-            ),
-          );
-        }
-      },
-      title: 'Copy URL',
-      icon: Icons.link,
-    ),
+    if (shareUrl != null)
+      PopupMenuTile(
+        value: () async {
+          final String url = shareUrl;
+          await Clipboard.setData(ClipboardData(text: url));
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                duration: const Duration(seconds: 2),
+                content: Text('Copied URL: $url'),
+              ),
+            );
+          }
+        },
+        title: 'Copy URL',
+        icon: Icons.link,
+      ),
   ];
 }
 
@@ -88,6 +96,9 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
   BuildContext context,
   Post post,
 ) {
+  // §409 Creator has its own Edit and Notes; no server
+  // edit/comment/report actions on a Creator element.
+  if (CreatorDetailScope.of(context) != null) return [];
   final cacheSize = context.read<ImageCacheSize?>()?.size;
   final String host = context.read<Client>().identity.host;
   // Bluesky, Twitter, DeviantArt and Yerf have no post editing,

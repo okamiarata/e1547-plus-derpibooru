@@ -841,7 +841,12 @@ class _ResourcesPageState extends State<ResourcesPage> {
                 color: Theme.of(context).colorScheme.surfaceContainerHighest,
                 child: Center(
                   child: r.imageUrl.isEmpty
-                      ? Icon(resourceKindIcon(r.kind), size: 48)
+                      ? SiteLinkFavicon(
+                          url: r.url,
+                          size: 64,
+                          fallbackIcon: resourceKindIcon(r.kind),
+                          fallbackSize: 48,
+                        )
                       : CachedNetworkImage(
                           imageUrl: r.imageUrl,
                           width: 64,
@@ -850,8 +855,12 @@ class _ResourcesPageState extends State<ResourcesPage> {
                           cacheManager: context.read<BaseCacheManager>(),
                           placeholder: (context, url) =>
                               Icon(resourceKindIcon(r.kind), size: 48),
-                          errorWidget: (context, url, error) =>
-                              Icon(resourceKindIcon(r.kind), size: 48),
+                          errorWidget: (context, url, error) => SiteLinkFavicon(
+                            url: r.url,
+                            size: 64,
+                            fallbackIcon: resourceKindIcon(r.kind),
+                            fallbackSize: 48,
+                          ),
                         ),
                 ),
               ),
@@ -995,7 +1004,11 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
           children: [
             Row(
               children: [
-                Icon(resourceKindIcon(r.kind), size: 40),
+                SiteLinkFavicon(
+                  url: r.url,
+                  size: 40,
+                  fallbackIcon: resourceKindIcon(r.kind),
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(

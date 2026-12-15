@@ -39,6 +39,10 @@ class CommentDisplay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §409 Creator replaces Comments with Notes.
+    if (CreatorDetailScope.of(context) != null) {
+      return const SizedBox.shrink();
+    }
     // anthro.art comments need an account this guest source
     // does not use: no comments button, no section below.
     // db.fursuit.me has no comments at all.
@@ -96,6 +100,9 @@ class SliverPostCommentSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (CreatorDetailScope.of(context) != null) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
     final client = context.watch<Client>();
     // Thread sources (Bluesky/Twitter/Reddit) show their
     // replies from the COMMENTS button, not inline below.

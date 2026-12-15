@@ -1407,16 +1407,10 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
     // MLP Fictions / FSE / JSON hosts have no bundled
     // favicon: try the site's own, then the book glyph the old
     // segmented selector used — never a broken image.
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(4),
-      child: Image.network(
-        'https://$host/favicon.ico',
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        errorBuilder: (context, _, _) =>
-            Icon(Icons.menu_book_outlined, size: size),
-      ),
+    return SiteLinkFavicon(
+      url: url,
+      size: size,
+      fallbackIcon: Icons.menu_book_outlined,
     );
   }
 

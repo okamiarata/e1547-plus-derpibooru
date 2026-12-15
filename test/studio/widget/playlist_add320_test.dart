@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// separate file/link buttons; it offers File / URL / Post /
 /// Radio (§368).
 void main() {
+  manual408();
   testWidgets('add selector offers File, URL, Post and Radio', (tester) async {
     String? choice;
     await tester.pumpWidget(
@@ -36,5 +37,31 @@ void main() {
     expect(choice, 'radio');
     await tester.tap(find.text('Streaming'));
     expect(choice, 'streaming');
+  });
+}
+
+void manual408() {
+  testWidgets('§408 Multimedia add is Add manually + Post', (tester) async {
+    String? choice;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PlaylistAddMenuSheet(
+            onFile: () => choice = 'file',
+            onUrl: () => choice = 'url',
+            onPost: () => choice = 'post',
+            onRadio: () => choice = 'radio',
+            onStreaming: () => choice = 'streaming',
+            onManual: () => choice = 'manual',
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Add manually'), findsOneWidget);
+    expect(find.text('Post'), findsOneWidget);
+    expect(find.text('File'), findsNothing);
+    expect(find.text('URL'), findsNothing);
+    await tester.tap(find.text('Add manually'));
+    expect(choice, 'manual');
   });
 }

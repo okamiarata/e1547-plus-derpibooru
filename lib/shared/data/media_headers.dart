@@ -116,6 +116,16 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // the single feed-card image loaded. Referer only:
     // the website session cookie is never sent here.
     fallback = 'https://tailspace.com/';
+  } else if (host == 'sofurry.com' ||
+      host == 'www.sofurry.com' ||
+      host == 'sofurryfiles.com' ||
+      host.endsWith('.sofurryfiles.com')) {
+    // §404 SoFurry music/video files live on sofurryfiles.com
+    // and are only ever hotlinked from sofurry.com pages; a
+    // bare player request (libmpv, no Referer) stalls in
+    // loading forever on the phone (imported Pokemon song,
+    // 2026-12-15) while the same file plays in the browser.
+    fallback = 'https://sofurry.com/';
   } else if (host == 'ych.commishes.com' || host == 'www.ych.commishes.com') {
     fallback = 'https://ych.commishes.com/';
   } else if (host == 'preview.redd.it' ||

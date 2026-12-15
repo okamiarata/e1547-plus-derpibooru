@@ -371,7 +371,7 @@ Future<_ActivityTarget?> _resolveActivityTarget(
                     ? null
                     : coverOf(NoteImage.url(work.thumbnailUrl!)))
               : coverOf(work.cover),
-          page: ManualWorkViewerPage(entry: work, repository: repo),
+          page: CreatorManualDetailPage(entry: work, repository: repo),
         );
       case 'lore':
         final List<LoreEntry> entries = await repo.allLoreEntries();

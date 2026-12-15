@@ -10,6 +10,10 @@ class RelationshipDisplay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §409 Creator Parent/Children come from its folder.
+    if (CreatorDetailScope.of(context) != null) {
+      return const SizedBox.shrink();
+    }
     final int? parentId = post.relationships.parentId;
     final List<int> children = (post.relationships.hasActiveChildren ?? true)
         ? post.relationships.children

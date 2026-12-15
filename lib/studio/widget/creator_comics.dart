@@ -100,17 +100,19 @@ class CreatorComicPage {
     int? sourcePostId,
     int? width,
     int? height,
+    bool clearHost = false,
+    bool clearPostUrl = false,
   }) => CreatorComicPage(
     title: title ?? this.title,
     imageUrl: imageUrl ?? this.imageUrl,
-    postUrl: postUrl ?? this.postUrl,
+    postUrl: clearPostUrl ? postUrl : (postUrl ?? this.postUrl),
     fileName: fileName ?? this.fileName,
     manualWorkId: clearManualWork ? null : (manualWorkId ?? this.manualWorkId),
     previewUrl: previewUrl ?? this.previewUrl,
     sampleUrl: sampleUrl ?? this.sampleUrl,
     fullUrl: fullUrl ?? this.fullUrl,
     artist: artist ?? this.artist,
-    host: host ?? this.host,
+    host: clearHost ? host : (host ?? this.host),
     sourcePostId: sourcePostId ?? this.sourcePostId,
     width: width ?? this.width,
     height: height ?? this.height,
@@ -491,44 +493,90 @@ CreatorComicPage creatorComicPageFromPost(
 }
 
 /// Backfills pages of comics imported before media tiers were
-/// persisted: a `pool:<host>:<id>` comic whose pages are only
-/// "Post <id>" titles gains host, source id and the canonical
-/// post URL, so the grid resolver can show the real thumbnail.
-/// Order, chapters and relations are untouched.
+/// persisted: a `pool:<host>:<poolKey>` comic whose pages are
+/// only "Post <id>" titles gains host, source id and the
+/// canonical post URL, so the grid resolver can show the real
+/// thumbnail. §410: the host may be a full URL
+/// (`pool:https://derpibooru.org:123`, because Identity.host
+/// is a full URL) or a legacy bare hostname, and a page an
+/// earlier broken backfill stamped with host `https` (and a
+/// `https://https/…` post URL) is repaired from the pool
+/// origin or its own post link. Order, chapters and relations
+/// are untouched.
 CreatorComic backfillCreatorComic(CreatorComic comic) {
-  final RegExpMatch? poolKey = RegExp(
-    r'^pool:([^:]+):(\d+)$',
-  ).firstMatch(comic.sourceKey ?? comic.id);
-  CreatorComicPage fix(CreatorComicPage page) {
-    if (page.previewUrl != null || page.postUrl != null) return page;
+  final String? rootHost =
+      (parseComicPoolSource(comic.sourceKey) ?? parseComicPoolSource(comic.id))
+          ?.host;
+  CreatorComicPage fix(CreatorComicPage page, String? inheritedHost) {
+    final bool bogusHost = page.host != null && !_isUsableComicHost(page.host);
+    final bool bogusPostUrl =
+        page.postUrl != null &&
+        const {
+          'http',
+          'https',
+        }.contains(comicBareHost(Uri.tryParse(page.postUrl!)?.host ?? ''));
+    if (page.previewUrl != null &&
+        page.postUrl != null &&
+        !bogusHost &&
+        !bogusPostUrl) {
+      return page;
+    }
     final RegExpMatch? titleMatch = RegExp(
       r'^Post (\d+)$',
     ).firstMatch(page.title.trim());
+    final ({String host, int postId})? fromUrl = bogusPostUrl
+        ? null
+        : comicPostRefFromUrl(page.postUrl);
     final int? postId =
         page.sourcePostId ??
+        fromUrl?.postId ??
         (titleMatch == null ? null : int.tryParse(titleMatch.group(1)!));
-    final String? host = page.host ?? poolKey?.group(1);
-    if (postId == null || host == null) return page;
+    final String? host = !bogusHost && page.host != null
+        ? page.host
+        : inheritedHost ?? fromUrl?.host;
+    if (postId == null || host == null) {
+      // Nothing trustworthy to derive from: at least drop a
+      // bogus `https` host / post URL instead of keeping the
+      // broken stamp for the update fallback to trip over.
+      if (!bogusHost && !bogusPostUrl) return page;
+      return page.copyWith(clearHost: bogusHost, clearPostUrl: bogusPostUrl);
+    }
+    final String url = manualPublishedUrl(host: host, postId: postId);
+    final bool usableUrl = url.isNotEmpty && !url.endsWith('/');
     return page.copyWith(
       host: host,
       sourcePostId: postId,
-      postUrl: manualPublishedUrl(host: host, postId: postId),
+      postUrl: page.postUrl != null && !bogusPostUrl
+          ? page.postUrl
+          : usableUrl
+          ? url
+          : null,
+      clearPostUrl: bogusPostUrl && !usableUrl,
     );
   }
 
-  List<CreatorComicChapter> fixChapters(List<CreatorComicChapter> chapters) => [
+  List<CreatorComicChapter> fixChapters(
+    List<CreatorComicChapter> chapters,
+    String? inheritedHost,
+  ) => [
     for (final CreatorComicChapter chapter in chapters)
       chapter.copyWith(
-        pages: [for (final CreatorComicPage p in chapter.pages) fix(p)],
-        children: fixChapters(chapter.children),
+        pages: [
+          for (final CreatorComicPage p in chapter.pages)
+            fix(p, parseComicPoolSource(chapter.id)?.host ?? inheritedHost),
+        ],
+        children: fixChapters(
+          chapter.children,
+          parseComicPoolSource(chapter.id)?.host ?? inheritedHost,
+        ),
       ),
   ];
   final List<CreatorComicPage> pages = [
-    for (final CreatorComicPage p in comic.pages) fix(p),
+    for (final CreatorComicPage p in comic.pages) fix(p, rootHost),
   ];
   return comic.copyWith(
     pages: pages,
-    chapters: fixChapters(comic.chapters),
+    chapters: fixChapters(comic.chapters, rootHost),
     coverUrl:
         comic.coverUrl ??
         pages.firstOrNull?.previewUrl ??
@@ -590,16 +638,105 @@ CreatorComic mergeCreatorComicImport(
   );
 }
 
+/// §410: the bare hostname of a stored host value, which may
+/// be a full URL (`https://derpibooru.org`, how Identity.host
+/// is stored), a bare hostname, or either with `www.` / a
+/// port. Never returns a scheme: `https` alone stays `https`
+/// so callers can reject it instead of treating it as a host
+/// (the "no saved source for https" bug).
+String comicBareHost(String host) {
+  String name = host.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first.split(':').first;
+  }
+  if (name.startsWith('www.')) name = name.substring(4);
+  return name;
+}
+
+bool _isUsableComicHost(String? host) {
+  if (host == null) return false;
+  final String bare = comicBareHost(host);
+  return bare.isNotEmpty &&
+      bare != 'http' &&
+      bare != 'https' &&
+      !bare.contains(' ') &&
+      (bare.contains('.') || bare == 'localhost');
+}
+
+/// Pool keys the update fetch knows how to read back, plus a
+/// bare numeric pool id. Used to tell where the host ends and
+/// the pool key begins in a persisted source key.
+bool _isKnownComicPoolKey(String key) => RegExp(
+  r'^(\d+|(comic|series|pool|parent|tailspace|tailspace-collection|'
+  r'sf-folder|fa-folder|yerf-artist|flist-character|pixiv-collection|'
+  r'booth-item|json-gallery|wilddream-folder|post):.+)$',
+  dotAll: true,
+).hasMatch(key);
+
+bool _isComicHostCandidate(String host) {
+  if (host.isEmpty || host.contains(' ')) return false;
+  final String lower = host.toLowerCase();
+  if (lower.startsWith('http://') || lower.startsWith('https://')) {
+    final String authority = host
+        .substring(host.indexOf('://') + 3)
+        .split('/')
+        .first;
+    return RegExp(r'^[A-Za-z0-9.-]+(:\d+)?$').hasMatch(authority) &&
+        comicBareHost(host) != 'http' &&
+        comicBareHost(host) != 'https';
+  }
+  if (lower == 'http' || lower == 'https') return false;
+  // Legacy bare hostname, optionally with a numeric port; a
+  // purely numeric candidate is a pool id, not a host.
+  return RegExp(r'^[A-Za-z0-9.-]+(:\d+)?$').hasMatch(host) &&
+      !RegExp(r'^\d+$').hasMatch(comicBareHost(host));
+}
+
 /// §161 (Okami 2026-12-12): Check for updates on a comic
 /// imported from a pool. The origin is the persisted
 /// `pool:<host>:<poolKey>` sourceKey (root comic) or a
 /// `chapter:pool:<host>:<poolKey>` chapter id (pool sent into
 /// an existing comic as a chapter).
+///
+/// §410: <host> is whatever Identity.host held at import
+/// time — a full URL (`pool:https://derpibooru.org:123`,
+/// `pool:https://derpibooru.org:comic:foo`) for current
+/// imports, a bare hostname (`pool:e621.net:123`) for legacy
+/// ones. The old `^pool:([^:]+):(.+)$` captured `https` as
+/// the host of every full-URL key, so the update check looked
+/// for a saved source named "https". Every `:` in the key is
+/// tried as the host/pool-key split: the first split whose
+/// pool key has a known shape wins (so a port in the host URL
+/// is not mistaken for the pool key), otherwise the last
+/// plausible split (so a generic key containing `:` keeps the
+/// longest host). A key with no usable host/pool-key split —
+/// `pool:https:123`, `pool:https://derpibooru.org` — is
+/// malformed and returns null, which sends the caller to the
+/// page/post fallback below.
 ({String host, String poolKey})? parseComicPoolSource(String? key) {
   if (key == null) return null;
-  final RegExpMatch? match = RegExp(r'^pool:([^:]+):(.+)$').firstMatch(key);
-  if (match == null) return null;
-  return (host: match.group(1)!, poolKey: match.group(2)!);
+  String value = key.trim();
+  if (value.startsWith('chapter:')) value = value.substring(8).trim();
+  if (!value.startsWith('pool:')) return null;
+  final String rest = value.substring(5).trim();
+  if (rest.isEmpty) return null;
+  ({String host, String poolKey})? generic;
+  for (int i = 0; i < rest.length; i++) {
+    if (rest[i] != ':') continue;
+    final String host = rest.substring(0, i).trim();
+    final String poolKey = rest.substring(i + 1).trim();
+    if (poolKey.isEmpty || !_isComicHostCandidate(host)) continue;
+    if (_isKnownComicPoolKey(poolKey)) {
+      return (host: host, poolKey: poolKey);
+    }
+    if (!poolKey.contains(RegExp(r'[\s/]'))) {
+      generic = (host: host, poolKey: poolKey);
+    }
+  }
+  return generic;
 }
 
 typedef ComicUpdateSource = ({
@@ -609,34 +746,125 @@ typedef ComicUpdateSource = ({
   String title,
 });
 
+/// A source post a comic page/cover still points at: the
+/// §410 fallback origin when the persisted pool sourceKey is
+/// missing or malformed.
+typedef ComicPostRef = ({String host, int postId});
+
+/// The post ref of a stored post/cover URL, or null when
+/// [url] is not a post on a supported source (a direct image
+/// CDN link, a folder tile, …). Parsing registers the ref
+/// for sources whose ids need it (Tailspace comic links,
+/// SoFurry submissions), exactly like the link resolver.
+ComicPostRef? comicPostRefFromUrl(String? url) {
+  if (url == null || url.trim().isEmpty) return null;
+  final ({String host, int? postId, String url})? parsed =
+      parsePublishedPostUrl(url.trim());
+  if (parsed?.postId == null) return null;
+  return (host: parsed!.host, postId: parsed.postId!);
+}
+
+/// The post ref of one comic page: its post URL first (the
+/// exact canonical link), then its stored host +
+/// sourcePostId, then host + a legacy "Post <id>" title. A
+/// bogus stored host (`https`, from the §410 backfill bug)
+/// never counts.
+ComicPostRef? comicPostRefFromPage(CreatorComicPage page) {
+  final ComicPostRef? fromUrl = comicPostRefFromUrl(page.postUrl);
+  if (fromUrl != null) return fromUrl;
+  if (!_isUsableComicHost(page.host)) return null;
+  final int? postId =
+      page.sourcePostId ??
+      int.tryParse(
+        RegExp(r'^Post (\d+)$').firstMatch(page.title.trim())?.group(1) ?? '',
+      );
+  if (postId == null || postId == 0) return null;
+  return (host: page.host!.trim(), postId: postId);
+}
+
+/// §410 fallback update source for the comic root
+/// ([chapterId] null) or one chapter: a `post:<id>` pool key
+/// on the host of the first page (or the cover post) that
+/// still points at a source post. The fetch resolves that
+/// post to its real pool/tag/folder/parent before reading
+/// pages. Null when no page/cover carries a source post.
+ComicUpdateSource? comicFallbackUpdateSource(
+  CreatorComic comic, {
+  String? chapterId,
+  String? title,
+}) {
+  final CreatorComicChapter? chapter = chapterId == null
+      ? null
+      : findCreatorChapter(comic.chapters, chapterId);
+  if (chapterId != null && chapter == null) return null;
+  final List<CreatorComicPage> pages = chapter?.pages ?? comic.pages;
+  final String? coverPostUrl = chapter?.coverPostUrl ?? comic.coverPostUrl;
+  ComicPostRef? ref;
+  for (final CreatorComicPage page in pages) {
+    ref = comicPostRefFromPage(page);
+    if (ref != null) break;
+  }
+  ref ??= comicPostRefFromUrl(coverPostUrl);
+  if (ref == null) return null;
+  return (
+    host: ref.host,
+    poolKey: 'post:${ref.postId}',
+    chapterId: chapterId,
+    title: title ?? chapter?.title ?? comic.title,
+  );
+}
+
 /// Every checkable pool origin of [comic]: its own sourceKey
-/// plus each chapter imported from a pool.
+/// (or id) plus each chapter imported from a pool. §410:
+/// when the root sourceKey/id is missing or malformed, the
+/// root falls back to a `post:<id>` source derived from its
+/// pages/cover; a malformed `chapter:pool:…` chapter id
+/// falls back the same way from that chapter's pages/cover.
+/// A manual chapter (no `chapter:` import id) is not an
+/// origin of its own — its pages belong to the comic root.
 List<ComicUpdateSource> comicUpdateSources(CreatorComic comic) {
   final List<ComicUpdateSource> sources = [];
-  final ({String host, String poolKey})? root = parseComicPoolSource(
-    comic.sourceKey ?? comic.id,
-  );
+  final Set<String> seen = {};
+  void add(ComicUpdateSource? source) {
+    if (source == null) return;
+    final String key =
+        '${source.chapterId ?? ''}|${comicBareHost(source.host)}|'
+        '${source.poolKey}';
+    if (seen.add(key)) sources.add(source);
+  }
+
+  final ({String host, String poolKey})? root =
+      parseComicPoolSource(comic.sourceKey) ?? parseComicPoolSource(comic.id);
   if (root != null) {
-    sources.add((
+    add((
       host: root.host,
       poolKey: root.poolKey,
       chapterId: null,
       title: comic.title,
     ));
+  } else {
+    add(comicFallbackUpdateSource(comic));
   }
   void walk(List<CreatorComicChapter> chapters) {
     for (final CreatorComicChapter chapter in chapters) {
-      final String id = chapter.id;
-      final ({String host, String poolKey})? source = id.startsWith('chapter:')
-          ? parseComicPoolSource(id.substring(8))
-          : null;
+      final ({String host, String poolKey})? source = parseComicPoolSource(
+        chapter.id,
+      );
       if (source != null) {
-        sources.add((
+        add((
           host: source.host,
           poolKey: source.poolKey,
           chapterId: chapter.id,
           title: chapter.title,
         ));
+      } else if (chapter.id.startsWith('chapter:')) {
+        add(
+          comicFallbackUpdateSource(
+            comic,
+            chapterId: chapter.id,
+            title: chapter.title,
+          ),
+        );
       }
       walk(chapter.children);
     }
@@ -645,6 +873,78 @@ List<ComicUpdateSource> comicUpdateSources(CreatorComic comic) {
   walk(comic.chapters);
   return sources;
 }
+
+/// §410: the real pool key behind a fetched source [post] on
+/// [host], mirroring the comic grouping the timelines use
+/// (comicKeyForPost): a FurAffinity / SoFurry folder the
+/// detail fetch registered, a Tailspace comic, a numeric
+/// pool, a `comic:`/`series:` (or `pool:`) tag, then the
+/// parent/children chain. Null when the post is in none of
+/// those — the update check then says so honestly instead of
+/// inventing a pool.
+String? comicPoolKeyForPost(Post post, {required String host}) {
+  final List<FurAffinityFolder> faFolders = furAffinityFoldersForPost(post.id);
+  if (faFolders.isNotEmpty) return faFolders.first.poolKey;
+  final List<SoFurryFolderPool> sfFolders = soFurryFoldersForPost(post.id);
+  if (sfFolders.isNotEmpty) return sfFolders.first.poolKey;
+  if (isTailspaceHost(host)) {
+    // A regular post's synthetic id also decodes as a child
+    // id, so it must be ruled out before the child decode:
+    // only a parent link makes a regular post a comic page.
+    final int? comicId =
+        post.relationships.parentId ??
+        (isTailspacePostId(post.id)
+            ? null
+            : tailspaceDecodeChildPostId(post.id)?.comicId ??
+                  post.pools?.firstOrNull ??
+                  post.id);
+    return comicId != null && comicId > 0 ? 'tailspace:$comicId' : null;
+  }
+  if (post.pools?.isNotEmpty ?? false) return '${post.pools!.first}';
+  for (final String tag in post.allTags) {
+    if (tag.startsWith('comic:') || tag.startsWith('series:')) return tag;
+  }
+  for (final String tag in post.allTags) {
+    if (tag.startsWith('pool:')) return tag;
+  }
+  if (post.relationships.parentId != null) {
+    return 'parent:${post.relationships.parentId}';
+  }
+  if (post.relationships.children.isNotEmpty) return 'parent:${post.id}';
+  return null;
+}
+
+/// §410: a temporary guest identity for [host], only where
+/// guest reading is a documented, complete mode of a known
+/// source: a preset host (its canonical preset URL), a known
+/// Philomena booru, or Tailspace (guest public reads, session
+/// optional). Login-only / own-key sources (FurAffinity,
+/// Rule34) and unknown custom hosts return null — the update
+/// check then reports the correct host as having no saved
+/// source instead of guessing an adapter or a session. The
+/// identity is never persisted; its negative id only keys
+/// the query cache apart from saved identities.
+Identity? comicGuestIdentityForHost(String host) {
+  final String bare = comicBareHost(host);
+  if (!_isUsableComicHost(host) ||
+      isFurAffinityHost(host) ||
+      isRule34Host(host)) {
+    return null;
+  }
+  final String? guestHost =
+      sourcePresetForHost(host)?.host ??
+      (isTailspaceHost(host)
+          ? 'https://tailspace.com'
+          : isPhilomenaHost(host)
+          ? 'https://$bare'
+          : null);
+  if (guestHost == null) return null;
+  return Identity(id: -410, host: guestHost, username: null, headers: null);
+}
+
+/// Whether a temporary guest client may read [host] (§410).
+bool comicGuestClientSafe(String host) =>
+    comicGuestIdentityForHost(host) != null;
 
 Set<String> _allComicPageKeys(CreatorComic comic) {
   final Set<String> keys = {for (final p in comic.pages) _comicPageKey(p)};
@@ -720,6 +1020,66 @@ Future<List<Post>> fetchPoolTagPosts(Client client, String tag) async {
   return all;
 }
 
+/// Current pages of a `parent:<rootId>` chain (§410): the
+/// root post plus its children in reading order. FurAffinity
+/// chains walk the next-page link (`children.first`) like
+/// the synthetic pool reader, capped the same way; other
+/// sources read the `parent:` search, falling back to the
+/// root's listed children when the search answers nothing.
+/// Tailspace `parent:` already lists the comic pages, and
+/// its root is the comic cover, not a page, so it is not
+/// prepended there.
+Future<List<Post>> _fetchComicParentPosts(
+  Client client, {
+  required String host,
+  required int rootId,
+}) async {
+  if (rootId == 0) return const [];
+  if (isTailspaceHost(host)) {
+    try {
+      final List<Post> pages = await fetchPoolTagPosts(
+        client,
+        'parent:$rootId',
+      );
+      if (pages.isNotEmpty) return pages;
+    } on Object {
+      // Fall through to the comic parent post below.
+    }
+    return client.posts.byIds(ids: [rootId]);
+  }
+  final Post root = await client.posts.get(id: rootId);
+  if (isFurAffinityHost(host)) {
+    final List<Post> posts = [root];
+    final Set<int> seen = {root.id};
+    int? next = root.relationships.children.firstOrNull;
+    while (next != null && posts.length < 200 && seen.add(next)) {
+      final Post post = await client.posts.get(id: next);
+      posts.add(post);
+      next = post.relationships.children.firstOrNull;
+    }
+    return posts;
+  }
+  List<Post> children = const [];
+  try {
+    children = await fetchPoolTagPosts(client, 'parent:$rootId');
+  } on Object {
+    children = const [];
+  }
+  if (children.isEmpty && root.relationships.children.isNotEmpty) {
+    try {
+      children = await client.posts.byIds(ids: root.relationships.children);
+    } on Object {
+      children = const [];
+    }
+  }
+  final Set<int> seen = {root.id};
+  return [
+    root,
+    for (final Post child in children)
+      if (seen.add(child.id)) child,
+  ];
+}
+
 /// Current pages of the origin pool [poolKey] on [client],
 /// mirroring the Send to Comics import branches so an update
 /// reads the pool exactly the way it was imported.
@@ -729,6 +1089,33 @@ Future<List<CreatorComicPage>> fetchComicPoolPages(
   required String poolKey,
   required String title,
 }) async {
+  // §410 fallback origin: fetch the source post itself and
+  // derive its real pool/tag/folder/parent, then read that
+  // pool exactly like an explicit sourceKey would.
+  if (poolKey.startsWith('post:')) {
+    final int? postId = int.tryParse(poolKey.substring(5));
+    if (postId == null || postId == 0) {
+      throw StateError(
+        'cannot check for updates from malformed post reference '
+        '"$poolKey" on ${comicBareHost(host)}',
+      );
+    }
+    final Post post = await client.posts.get(id: postId);
+    final String? derived = comicPoolKeyForPost(post, host: host);
+    if (derived == null) {
+      throw StateError(
+        'post $postId on ${comicBareHost(host)} is not in a pool, '
+        'comic tag, folder or parent chain that can be checked '
+        'for updates',
+      );
+    }
+    return fetchComicPoolPages(
+      client,
+      host: host,
+      poolKey: derived,
+      title: title,
+    );
+  }
   List<Post> posts = const [];
   final int? numericId = int.tryParse(poolKey);
   if (numericId != null) {
@@ -747,15 +1134,27 @@ Future<List<CreatorComicPage>> fetchComicPoolPages(
       poolKey.startsWith('series:') ||
       poolKey.startsWith('pool:')) {
     posts = await fetchPoolTagPosts(client, poolKey);
-  } else if (poolKey.startsWith('tailspace:') ||
-      poolKey.startsWith('parent:')) {
+  } else if (poolKey.startsWith('tailspace:')) {
     final int id = int.tryParse(poolKey.split(':').last) ?? 0;
-    posts = await client.posts.byIds(ids: [id]);
+    // The comic's pages, in reading order — byIds([id]) alone
+    // only re-reads the comic parent post, so an update check
+    // could never see a new page. The parent post stays the
+    // fallback when the pages query answers nothing.
+    try {
+      posts = await fetchPoolTagPosts(client, 'parent:$id');
+    } on Object {
+      posts = const [];
+    }
+    if (posts.isEmpty) posts = await client.posts.byIds(ids: [id]);
+  } else if (poolKey.startsWith('parent:')) {
+    final int id = int.tryParse(poolKey.split(':').last) ?? 0;
+    posts = await _fetchComicParentPosts(client, host: host, rootId: id);
   } else if (poolKey.startsWith('sf-folder:')) {
     final List<String> parts = poolKey.split(':');
     if (parts.length >= 3) {
       final SoFurryFolderPool? folder = parseSoFurryFolderUrl(
-        'https://sofurry.com/u/${parts[1]}/gallery?folder=${parts[2]}',
+        'https://sofurry.com/u/${parts[1]}/gallery?folder='
+        '${parts.sublist(2).join(':')}',
         title: title,
       );
       if (folder != null) {
@@ -766,7 +1165,8 @@ Future<List<CreatorComicPage>> fetchComicPoolPages(
     final List<String> parts = poolKey.split(':');
     if (parts.length >= 3) {
       final FurAffinityFolder? folder = parseFurAffinityFolderUrl(
-        'https://www.furaffinity.net/gallery/${parts[1]}/folder/${parts[2]}/',
+        'https://www.furaffinity.net/gallery/${parts[1]}/folder/'
+        '${parts.sublist(2).join(':')}/',
         title: title,
       );
       if (folder != null) {
@@ -788,6 +1188,11 @@ Future<List<CreatorComicPage>> fetchComicPoolPages(
     if (pool != null) {
       posts = (await client.posts.fListCharacterPool(pool: pool)).posts;
     }
+  } else {
+    throw StateError(
+      'checking for updates for "$poolKey" on ${comicBareHost(host)} '
+      'is not supported yet',
+    );
   }
   if (posts.isEmpty) {
     throw StateError('the original pool returned no pages');
@@ -800,28 +1205,31 @@ Future<List<CreatorComicPage>> fetchComicPoolPages(
 /// The client for the saved identity on [host] (the active
 /// one when it already is that source), so updates read the
 /// pool with its own session, never the selected source's.
+/// §410: with no saved identity for the host, a temporary
+/// guest client is built through the same factory when guest
+/// reading is safe for that known source
+/// ([comicGuestIdentityForHost]); otherwise null, and the
+/// caller reports the correct bare host — never `https`.
 Future<Client?> _clientForComicHost(BuildContext context, String host) async {
   final Client? active = context.read<Client?>();
-  String bare(String h) {
-    final String parsed = Uri.tryParse(h)?.host ?? h;
-    return parsed.startsWith('www.') ? parsed.substring(4) : parsed;
-  }
-
-  if (active != null && bare(active.identity.host) == bare(host)) {
+  if (active != null &&
+      comicBareHost(active.identity.host) == comicBareHost(host)) {
     return active;
   }
   final List<Identity> all = await context.read<IdentityClient>().all();
   Identity? match;
   for (final Identity e in all) {
-    if (bare(e.host) != bare(host)) continue;
+    if (comicBareHost(e.host) != comicBareHost(host)) continue;
     if (match == null || (e.username != null && match.username == null)) {
       match = e;
     }
   }
-  if (match == null || !context.mounted) return null;
+  if (!context.mounted) return null;
+  final Identity? identity = match ?? comicGuestIdentityForHost(host);
+  if (identity == null) return null;
   return context.read<ClientFactory>().create(
     ClientConfig(
-      identity: match,
+      identity: identity,
       traits: context.read<TraitsClient>().notifier,
       storage: context.read<AppStorage>(),
     ),
@@ -841,7 +1249,11 @@ Future<void> checkComicForUpdates(
   final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
   if (sources.isEmpty) {
     messenger.showSnackBar(
-      const SnackBar(content: Text('This comic was not imported from a pool')),
+      const SnackBar(
+        content: Text(
+          'No pool or source post found to check this comic for updates',
+        ),
+      ),
     );
     return;
   }
@@ -864,19 +1276,38 @@ Future<void> checkComicForUpdates(
   final List<String> errors = [];
   for (final ComicUpdateSource source in sources) {
     try {
-      final Client? client = context.mounted
+      ComicUpdateSource effective = source;
+      Client? client = context.mounted
           ? await _clientForComicHost(context, source.host)
           : null;
+      if (client == null && context.mounted) {
+        // §410: the persisted origin's host has no saved (or
+        // safe guest) source — resolve by the pages' own
+        // post/host instead when that points somewhere
+        // readable, before giving up on this origin.
+        final ComicUpdateSource? fallback = comicFallbackUpdateSource(
+          comic,
+          chapterId: source.chapterId,
+          title: source.title,
+        );
+        if (fallback != null &&
+            (comicBareHost(fallback.host) != comicBareHost(source.host) ||
+                fallback.poolKey != source.poolKey)) {
+          client = await _clientForComicHost(context, fallback.host);
+          if (client != null) effective = fallback;
+        }
+      }
       if (client == null) {
         throw StateError(
-          'no saved source for ${source.host}; add or select it first',
+          'no saved source for ${comicBareHost(source.host)}; '
+          'add or select it first',
         );
       }
       final List<CreatorComicPage> pages = await fetchComicPoolPages(
         client,
-        host: source.host,
-        poolKey: source.poolKey,
-        title: source.title,
+        host: effective.host,
+        poolKey: effective.poolKey,
+        title: effective.title,
       );
       final List<CreatorComicPage> fresh = newComicUpdatePages(current, pages);
       if (fresh.isNotEmpty) {

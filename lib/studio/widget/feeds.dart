@@ -3528,18 +3528,11 @@ class FeedSourceIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String? faviconUrl = feedUrl == null
-        ? null
-        : usefulPageFaviconUrl(feedUrl!);
-    if (faviconUrl == null) return Icon(Icons.rss_feed, size: size);
-    return CachedNetworkImage(
-      imageUrl: faviconUrl,
-      width: size,
-      height: size,
-      fit: BoxFit.contain,
-      cacheManager: context.read<BaseCacheManager>(),
-      placeholder: (context, url) => Icon(Icons.rss_feed, size: size),
-      errorWidget: (context, url, error) => Icon(Icons.rss_feed, size: size),
+    if (feedUrl == null) return Icon(Icons.rss_feed, size: size);
+    return SiteLinkFavicon(
+      url: feedUrl!,
+      size: size,
+      fallbackIcon: Icons.rss_feed,
     );
   }
 }

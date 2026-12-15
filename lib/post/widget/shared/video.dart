@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
@@ -715,21 +716,32 @@ class PostAudioCover extends StatelessWidget {
             : Icon(fallbackIcon, size: 96, color: dimTextColor(context)),
       ),
     );
-    Widget coverAt(int index, double width, double height) =>
-        index >= covers.length
-        ? fallback()
-        : Image.network(
-            covers[index],
-            fit: fit ?? BoxFit.cover,
-            // Finite display size always: width/height
-            // infinity under the detail list's unbounded
-            // height made ImageSizeInfo compute Infinity/NaN
-            // bytes (log evidence 2026-12-09, ~690 errors).
-            width: width,
-            height: height,
-            headers: mediaHttpHeaders(covers[index]),
-            errorBuilder: (_, _, _) => coverAt(index + 1, width, height),
-          );
+    Widget coverAt(int index, double width, double height) {
+      if (index >= covers.length) return fallback();
+      final File? local = postImageLocalFile(covers[index]);
+      if (local != null) {
+        return Image.file(
+          local,
+          fit: fit ?? BoxFit.cover,
+          width: width,
+          height: height,
+          errorBuilder: (_, _, _) => coverAt(index + 1, width, height),
+        );
+      }
+      return Image.network(
+        covers[index],
+        fit: fit ?? BoxFit.cover,
+        // Finite display size always: width/height
+        // infinity under the detail list's unbounded
+        // height made ImageSizeInfo compute Infinity/NaN
+        // bytes (log evidence 2026-12-09, ~690 errors).
+        width: width,
+        height: height,
+        headers: mediaHttpHeaders(covers[index]),
+        errorBuilder: (_, _, _) => coverAt(index + 1, width, height),
+      );
+    }
+
     // A surface behind a contained cover: never a black
     // void around a thumbnail/avatar (2026-12-09).
     return LayoutBuilder(
