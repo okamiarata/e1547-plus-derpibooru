@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_sub/flutter_sub.dart';
 import 'package:rxdart/rxdart.dart';
@@ -546,8 +548,17 @@ class PostVideoRouteState extends State<PostVideoRoute> {
   VideoService? _videos;
   bool _wasPlaying = false;
   bool _keepPlaying = false;
+  StreamSubscription<bool>? _playingSubscription;
 
   void keepPlaying() => _keepPlaying = true;
+
+  /// §506: this player is the one the shared playback
+  /// bar owns; leaving its detail (pop, swipe to the
+  /// next post, another route on top) must keep it
+  /// sounding in the background, never pause it here.
+  bool _inPlaybackBar(VideoPlayer held) =>
+      PlaylistPlayback.instance.item != null &&
+      PlaylistPlayback.instance.playerKey == _videos?.keyOf(held);
 
   @override
   void didChangeDependencies() {
@@ -565,15 +576,51 @@ class PostVideoRouteState extends State<PostVideoRoute> {
     VideoPlayer? next = widget.post.getVideo(context);
     if (next == player) return;
     if (player case VideoPlayer previous) {
-      if (!_keepPlaying) previous.pause();
+      // §506: a song/video adopted by the playback bar
+      // keeps sounding in the background when this route
+      // leases another post or goes offstage under a new
+      // route; only the bar (or playing something else)
+      // stops it.
+      if (!_keepPlaying && !_inPlaybackBar(previous)) previous.pause();
       _keepPlaying = false;
       _videos?.release(previous);
     }
     player = next;
     _wasPlaying = false;
+    unawaited(_playingSubscription?.cancel());
+    _playingSubscription = null;
     if (next != null) {
       _videos = context.read<VideoService>();
       _videos!.acquire(next);
+      // §505/§506: Music AND video activate the shared
+      // playback bar. A Gallery song/video only ever
+      // played inside its detail, so the bar (Playlist
+      // items only) never appeared and leaving the
+      // detail stopped it. Fullscreen (stopOnDispose
+      // false) does not adopt on its own: the detail
+      // underneath does, and swiping fullscreen away
+      // still pauses as before.
+      if (widget.stopOnDispose &&
+          (widget.post.type == PostType.audio ||
+              widget.post.type == PostType.video)) {
+        final Post post = widget.post;
+        final VideoService videos = _videos!;
+        String host = '';
+        try {
+          host = context.read<Client>().identity.host;
+        } on Object {
+          host = '';
+        }
+        void adopt(bool playing) {
+          if (!playing) return;
+          final String? key = videos.keyOf(next);
+          if (key == null) return;
+          registerGalleryMediaPlayback(post, playerKey: key, host: host);
+        }
+
+        adopt(next.state.playing);
+        _playingSubscription = next.stream.playing.listen(adopt);
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && player == next) _wasPlaying = next.state.playing;
       });
@@ -582,14 +629,22 @@ class PostVideoRouteState extends State<PostVideoRoute> {
 
   @override
   void dispose() {
+    unawaited(_playingSubscription?.cancel());
     // The lease outlives this state by a frame, so that pausing cannot land
     // on a player that has already been recycled for another video.
     if (player case VideoPlayer held) {
-      bool stop = widget.stopOnDispose && !_wasPlaying;
+      // §505/§506: a song/video adopted by the playback
+      // bar keeps sounding in the background while
+      // navigating; the bar owns stopping. The old
+      // `!held.isLeased` pause ran even for the bar's
+      // player once this route released its lease, so
+      // leaving the detail stopped it anyway.
+      final bool inBar = _inPlaybackBar(held);
+      bool stop = widget.stopOnDispose && !_wasPlaying && !inBar;
       VideoService? videos = _videos;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         videos?.release(held);
-        if (stop || !held.isLeased) held.pause();
+        if (!inBar && (stop || !held.isLeased)) held.pause();
       });
     }
     super.dispose();

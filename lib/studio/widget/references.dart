@@ -118,7 +118,10 @@ ReferenceDocument referenceDocument(
     StudioReferenceCategory.work => 'Work',
     StudioReferenceCategory.tag => '#${reference.categoryValue}',
     StudioReferenceCategory.custom => reference.categoryValue,
-    StudioReferenceCategory.creator => 'Creator',
+    StudioReferenceCategory.creator =>
+      reference.categoryValue.isEmpty
+          ? 'Creator'
+          : 'Creator: ${reference.categoryValue}',
   };
   final bool openable = isOpenableReferencePath(reference.path);
   final List<String> parts = [];
@@ -131,6 +134,10 @@ ReferenceDocument referenceDocument(
       if (category.isNotEmpty) 'Category: $category',
       if (reference.medium != null) 'Medium: ${reference.medium!.label}',
       if (workTitle != null && workTitle.isNotEmpty) 'Work: $workTitle',
+      if (reference.workId != null) 'Work ID: ${reference.workId}',
+      if (reference.thumbnailPath != null &&
+          reference.thumbnailPath!.isNotEmpty)
+        'Thumbnail: ${reference.thumbnailPath}',
       if (reference.createdAt.millisecondsSinceEpoch != 0)
         'Saved: ${reference.createdAt.toLocal().toString().split('.').first}',
     ].join('\n'),
@@ -140,13 +147,19 @@ ReferenceDocument referenceDocument(
       '## Source\n\n${openable ? Share.sanitizeUrl(reference.path.trim()) : 'Local file: ${reference.path.trim()}'}',
     );
   }
+  // §513: thumbnail/cover first so the export image is on
+  // top (§510), an http thumbnail travels too (it was
+  // dropped), then the reference image itself.
   final List<String> images = {
+    if (thumbnailFilePath != null && thumbnailFilePath.isNotEmpty)
+      thumbnailFilePath,
+    if (reference.thumbnailPath != null &&
+        isOpenableReferencePath(reference.thumbnailPath!))
+      Share.sanitizeUrl(reference.thumbnailPath!.trim()),
     if (reference.kind == StudioReferenceKind.url && openable)
       Share.sanitizeUrl(reference.path.trim()),
     if (!openable && localFilePath != null && _isImagePath(reference.path))
       localFilePath,
-    if (thumbnailFilePath != null && thumbnailFilePath.isNotEmpty)
-      thumbnailFilePath,
   }.toList();
   final String subtitle = [
     reference.kind.label,
@@ -252,6 +265,10 @@ ReferenceDocument referencesCollectionDocument(
     parts.add(
       [
         '## ${document.title}',
+        // §513: each reference image right under its
+        // heading, not after all its text.
+        for (final String image in document.imageUrls)
+          '![${document.title}]($image)',
         if (document.subtitle != null && document.subtitle!.isNotEmpty)
           document.subtitle!,
         if (document.body.isNotEmpty) document.body,
@@ -259,8 +276,6 @@ ReferenceDocument referencesCollectionDocument(
           'Original: ${document.url}',
         if (document.filePath != null && document.filePath!.isNotEmpty)
           'File: ${document.filePath}',
-        for (final String image in document.imageUrls)
-          '![${document.title}]($image)',
       ].join('\n\n'),
     );
   }

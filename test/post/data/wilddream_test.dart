@@ -453,6 +453,30 @@ void main() {
         ),
         isFalse,
       );
+      // §504: cold wdlogin 500 needs the www-home fallback;
+      // a normal login page / www page does not.
+      expect(wildDreamHomeUrl, 'https://www.wilddream.net/');
+      expect(
+        wildDreamCaptureNeedsHomeFallback(
+          pageHtml: '<h1>500 Internal Server Error</h1>',
+          pageUrl: wildDreamLoginUrl,
+        ),
+        isTrue,
+      );
+      expect(
+        wildDreamCaptureNeedsHomeFallback(
+          pageHtml: '<form>Log in</form>',
+          pageUrl: wildDreamLoginUrl,
+        ),
+        isFalse,
+      );
+      expect(
+        wildDreamCaptureNeedsHomeFallback(
+          pageHtml: '<h1>500 Internal Server Error</h1>',
+          pageUrl: wildDreamHomeUrl,
+        ),
+        isFalse,
+      );
     });
   });
 

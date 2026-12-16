@@ -344,19 +344,40 @@ class StudioNote {
             }
           }
         default:
+          // §512: character/post/reference/video/music/file/
+          // work/manual blocks export all their readable
+          // data, not only a title.
           final String label =
               block.data['title'] as String? ??
               block.data['name'] as String? ??
-              '';
-          final String value = block.imageValue;
-          if (label.isNotEmpty) parts.add('**$label**');
-          if (value.isNotEmpty && value != label) parts.add(value);
+              block.type.label;
+          final List<String> values = [
+            for (final MapEntry<String, Object?> entry in block.data.entries)
+              if (entry.value != null &&
+                  '${entry.value}'.trim().isNotEmpty &&
+                  entry.key != 'title' &&
+                  entry.key != 'name')
+                '${entry.key}: ${entry.value}',
+          ];
+          parts.add(['**$label**', ...values].join('\n'));
       }
     }
-    if (parts.isEmpty && body.trim().isNotEmpty) parts.add(body.trim());
+    // §512: plain body travels even beside blocks (it was
+    // dropped whenever blocks existed), and every link
+    // travels with its type/id, not only feed links.
+    if (body.trim().isNotEmpty &&
+        !parts.any((part) => part.trim() == body.trim())) {
+      parts.insert(0, body.trim());
+    }
     for (final NoteLink link in links) {
+      final String label = [
+        link.targetType,
+        if (link.targetId != null) '#${link.targetId}',
+      ].join(' ');
       if (link.targetLink?.isNotEmpty ?? false) {
-        parts.add('[${link.targetType}](${link.targetLink})');
+        parts.add('[$label](${link.targetLink})');
+      } else if (label.trim().isNotEmpty) {
+        parts.add(label);
       }
     }
     return parts.join('\n\n');
@@ -373,6 +394,9 @@ class StudioNote {
       if (block.type == JournalBlockType.grid)
         for (final JournalBlock element in block.gridImages)
           if (element.imageValue.isNotEmpty) element.imageValue,
+      if (block.type == JournalBlockType.video &&
+          (block.videoPoster?.isNotEmpty ?? false))
+        block.videoPoster!,
     ],
   }.toList();
 

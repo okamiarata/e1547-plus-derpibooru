@@ -347,9 +347,9 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
           }
         }
       } else if (isRule34Host(host)) {
-        // Own api_key + user_id (§210/§211): pasted whole, or
-        // saved by the website sign-in (Google on
-        // rule34.xxx). Empty fields keep whatever the
+        // Own api_key + user_id (§210/§502): pasted whole, or
+        // saved by the r34-react Preferences sign-in. Empty
+        // fields keep whatever the
         // capture already stored — saving the form must not
         // erase the session/key the manual check just saved.
         headers.remove(HttpHeaders.authorizationHeader);

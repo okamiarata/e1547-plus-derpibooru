@@ -373,12 +373,35 @@ class PoolClient {
     CancelToken? cancelToken,
   }) async {
     if ((page ?? 1) > 1) return const [];
+    final String apiKey = _itchApiKeyOrThrow;
     final List<ItchCollection> collections = await itchApiCollections(
       dio,
-      apiKey: _itchApiKeyOrThrow,
+      apiKey: apiKey,
       cancelToken: cancelToken,
     );
-    return [for (final ItchCollection c in collections) _itchPool(c, const [])];
+    // §505: the tile cover is the first game of the
+    // collection; with no post id every tile painted gray.
+    // One game per non-empty collection, in parallel; a
+    // single failure never sinks the whole list.
+    final List<int?> covers = await Future.wait([
+      for (final ItchCollection c in collections)
+        if (c.gamesCount <= 0)
+          Future<int?>.value(null)
+        else
+          itchApiCollectionGames(
+                dio,
+                apiKey: apiKey,
+                collectionId: c.id,
+                perPage: 1,
+                cancelToken: cancelToken,
+              )
+              .then((posts) => posts.firstOrNull?.id)
+              .catchError((Object _) => null),
+    ]);
+    return [
+      for (int i = 0; i < collections.length; i++)
+        _itchPool(collections[i], [?covers[i]]),
+    ];
   }
 
   Future<Pool> _getItchCollection({
@@ -394,12 +417,21 @@ class PoolClient {
     final ItchCollection? match = collections
         .where((c) => c.id == id)
         .firstOrNull;
-    final List<Post> games = await itchApiCollectionGames(
-      dio,
-      apiKey: apiKey,
-      collectionId: id,
-      cancelToken: cancelToken,
-    );
+    // §505: every game, not just the first API page —
+    // collections run past 100 (Artbook 105, 281…).
+    final List<Post> games = [];
+    for (int page = 1; ; page++) {
+      final List<Post> batch = await itchApiCollectionGames(
+        dio,
+        apiKey: apiKey,
+        collectionId: id,
+        page: page,
+        perPage: 500,
+        cancelToken: cancelToken,
+      );
+      games.addAll(batch);
+      if (batch.length < 500) break;
+    }
     return _itchPool(
       match ??
           ItchCollection(

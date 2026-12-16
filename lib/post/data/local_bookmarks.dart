@@ -183,6 +183,27 @@ class LocalPostBookmarks {
     await _save();
   }
 
+  /// §499: a bookmark saved while its file URLs were null
+  /// (e621 hidden file: guest/safe-mode fetch) paints black
+  /// forever from the stored copy. Refetching from the exact
+  /// source replaces the stored post in place, keeping the
+  /// bookmark date and identity.
+  Future<void> replacePost(LocalPostBookmark record, Post post) async {
+    await load();
+    if (!_records.containsKey(record.key) || post.id != record.post.id) {
+      return;
+    }
+    if (postIsProhibited(host: record.host, post: post)) return;
+    _records[record.key] = LocalPostBookmark(
+      host: record.host,
+      url: record.url,
+      bookmarkedAt: record.bookmarkedAt,
+      post: post,
+    );
+    version.value++;
+    await _save();
+  }
+
   List<LocalPostBookmark> get all => _records.values.toList();
 
   /// Pure filter/sort for the Bookmarks section (and tests):

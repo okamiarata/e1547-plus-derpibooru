@@ -147,10 +147,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   // there, not in cookies). Saved only on the manual tap.
   Map<String, String> _webStorage = const {};
 
-  // Rule34 (§211, §254): credentials read from the
-  // r34-react Preferences login or Account options page at
-  // the last readiness probe. Saved only on the manual
-  // check tap, never by itself.
+  // Rule34 (§502): credentials read only from the r34-react
+  // Preferences page at the last readiness probe. Saved only
+  // on the manual check tap, never by itself.
   ({String userId, String apiKey})? _rule34Credentials;
   final Map<String, int> _httpsUpgradeAttempts = {};
 
@@ -213,6 +212,12 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             final Uri? uri = Uri.tryParse(request.url);
             if (uri == null) return NavigationDecision.navigate;
             final String navHost = uri.host.toLowerCase();
+            // §502: the Rule34 sign-in is r34-react only. A
+            // link out of Preferences must never take this
+            // capture to rule34.xxx.
+            if (isRule34Host(_targetHost) && isRule34Host(navHost)) {
+              return NavigationDecision.prevent;
+            }
             if (navHost == 'accounts.google.com' ||
                 navHost == 'appleid.apple.com' ||
                 (navHost.endsWith('.google.com') &&
@@ -335,9 +340,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   /// null when it cannot be read. `outerHTML` comes back
   /// JSON-encoded on Android (see [_decodeJavaScriptString]).
   Future<String?> _readCapturePageHtml([String? pageUrl]) async {
-    // §351: never probe an external auth page (Google/Apple)
-    // for Rule34 — no password, cookie or storage reading
-    // there at all; only rule34.xxx / r34-react pages.
+    // §502: never probe an external auth page (Google/Apple)
+    // or rule34.xxx for Rule34 — no password, cookie or
+    // storage reading there at all; only r34-react pages.
     if (isRule34Host(_targetHost) && pageUrl != null) {
       final Uri? uri = Uri.tryParse(pageUrl);
       if (uri == null || !isRule34CapturePageUrl(uri)) return null;
@@ -448,15 +453,12 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     if (isRule34Host(_targetHost)) {
       final ({String userId, String apiKey})? credentials = _rule34Credentials;
       if (credentials == null) return false;
+      // §502: save only the pair read from r34-react
+      // Preferences; no rule34.xxx cookies are harvested.
       return saveRule34CredentialsToIdentity(
         client: client,
         target: target,
         credentials: credentials,
-        cookieHeader: mergeCapturedCookies(
-          existing: null,
-          captured: cookies,
-          captureAllCookies: true,
-        ),
         userAgent: userAgent,
       );
     }
@@ -605,10 +607,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             pageUrl: url,
           );
         } else if (isRule34Host(host)) {
-          // §211/§351: ready only when Account options (or a
-          // Preferences page where the user typed them) shows
-          // the complete credentials; Google sign-in alone
-          // never lights the check.
+          // §502: ready only when r34-react Preferences shows
+          // the complete credentials entered/saved there;
+          // Google sign-in alone never lights the check.
           _rule34Credentials = parseRule34CredentialsFromPage(
             html,
             pageUrl: url,
@@ -616,11 +617,10 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
           ready = _rule34Credentials != null;
           // §351 anti-grey: blank/grey return from Google, a
           // Google WebView block, or landing back on
-          // Preferences after Google (which syncs r34-react
-          // preferences only, no credentials) raises an
-          // honest banner with Retry / Account options /
-          // Preferences and the manual fallback — never a
-          // grey page forever.
+          // Preferences after Google without the credential
+          // pair raises an honest banner with Preferences /
+          // Reload and the manual fallback — never a grey
+          // page forever and never rule34.xxx.
           final bool returnedToPreferences =
               _sawExternalAuth &&
               url != null &&
@@ -636,12 +636,12 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
                 () => _loadError =
                     'This page is blank or Google sign-in did '
                     'not provide Rule34 credentials — Google '
-                    'only syncs r34-react preferences. Tap '
-                    'Account options to sign in on rule34.xxx '
-                    'and show your user_id and api_key, tap '
-                    'Reload to retry, or go back and paste '
-                    'user_id + api_key manually in Edit '
-                    'account. Nothing was saved.',
+                    'only syncs r34-react preferences. Stay in '
+                    'r34-react Preferences and enter or save '
+                    'your user_id and api_key there, tap Reload '
+                    'to retry, or go back and paste user_id + '
+                    'api_key manually in Edit account. Nothing '
+                    'was saved.',
               );
             }
           } else {
@@ -672,6 +672,20 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             pageHtml: html,
             pageUrl: url,
           );
+          // §504: wdlogin answering 500 is a dead end with an
+          // opaque check; offer the www home route instead.
+          if (_pageFinished &&
+              wildDreamCaptureNeedsHomeFallback(pageHtml: html, pageUrl: url) &&
+              mounted &&
+              _loadError == null) {
+            setState(
+              () => _loadError =
+                  'WildDream login answered 500. Tap WildDream '
+                  'Home and use Log in or Register there — '
+                  'opening the login page directly fails. '
+                  'Nothing was saved.',
+            );
+          }
         } else if (isCustomHostWebsiteSessionHost(host) ||
             isSoFurryHost(host) ||
             isTailspaceHost(host) ||
@@ -905,17 +919,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             LinearProgressIndicator(value: _loadProgress / 100),
           if (_loadError != null)
             MaterialBanner(
-              content: Text(_loadError!),
+              content: Text(context.tr(_loadError!)),
               actions: [
-                if (isRule34Host(_targetHost)) ...[
-                  TextButton(
-                    onPressed: () => unawaited(
-                      controller.loadRequest(
-                        Uri.parse(rule34AccountOptionsUrl),
-                      ),
-                    ),
-                    child: Text(context.tr('Account options')),
-                  ),
+                if (isRule34Host(_targetHost))
                   TextButton(
                     onPressed: () => unawaited(
                       controller.loadRequest(
@@ -924,7 +930,13 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
                     ),
                     child: Text(context.tr('Preferences')),
                   ),
-                ],
+                if (isWildDreamHost(_targetHost))
+                  TextButton(
+                    onPressed: () => unawaited(
+                      controller.loadRequest(Uri.parse(wildDreamHomeUrl)),
+                    ),
+                    child: Text(context.tr('WildDream Home')),
+                  ),
                 TextButton(
                   onPressed: () => unawaited(_clearThenLoad(controller)),
                   child: Text(context.tr('Reload')),
@@ -1017,13 +1029,12 @@ Future<bool> saveCapturedCookiesToIdentity({
   return true;
 }
 
-/// Saves Rule34 credentials read from the r34-react
-/// Preferences login (§254) or Account options (§211) into
-/// [target]: username becomes the numeric user_id, the api_key goes to its device-only
-/// header (sent only to api.rule34.xxx, stripped from base
-/// Dio headers), and the website cookies — harvested only
-/// from rule34.xxx itself, never from the Google detour —
-/// merge into the stored `Cookie` header. Called only from
+/// Saves Rule34 credentials read from r34-react Preferences
+/// (§502) into [target]: username becomes the numeric
+/// user_id and the api_key goes to its device-only header
+/// (sent only to api.rule34.xxx, stripped from base Dio
+/// headers). [cookieHeader] remains only for legacy/manual
+/// callers; the sign-in captures pass none. Called only from
 /// the manual check/Confirm tap. Returns whether the save
 /// landed (read back before reporting success).
 Future<bool> saveRule34CredentialsToIdentity({
@@ -1217,8 +1228,8 @@ List<String> captureUrlsForHost(String host, {String? currentUrl}) {
     // Cookies only ever come from the source's own host (and
     // its www. variant): an OAuth detour to Google/Discord or
     // a portfolio subdomain must not be harvested. Rule34
-    // (§211) signs in with Google on rule34.xxx itself; no
-    // Google cookie is ever read or saved.
+    // (§502) signs in only on r34-react Preferences and saves
+    // no website cookies at all.
     return urls;
   }
   if (currentUrl != null) {
@@ -1259,8 +1270,8 @@ List<Cookie> scopeCaptureHarvest(
         Uri.tryParse(harvest.origin)?.host.toLowerCase() ?? '';
     final bool isTarget = originHost == targetHost;
     for (final Cookie cookie in harvest.cookies) {
-      // Rule34 (§211): only rule34.xxx's own cookies save —
-      // the Google sign-in detour contributes nothing.
+      // Rule34 legacy scope: only its own cookies could save;
+      // §502 sign-in passes no cookie header at all.
       if (isRule34Host(targetHost) && !isRule34Host(originHost)) continue;
       // §260 EH family: forum/sibling origins contribute
       // only the session cookies, never their whole jar.

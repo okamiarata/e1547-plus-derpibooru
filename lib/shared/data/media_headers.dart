@@ -163,10 +163,81 @@ String? mediaRefererForUrl(String url, {String? referer}) =>
 /// session id as `?sid=` at load time. The sid lives only
 /// in memory here: posts/cache/share/download keep the
 /// bare URL, and the image cache key stays the bare URL.
+///
+/// §503 (Okami, 2026-12-15: Inkbunny images fail): several
+/// sessions can exist at once (search, pools, account check,
+/// a guest link fetch). A guest sid registered last used to
+/// replace the signed-in sid, and an expired sid was retried
+/// forever — private images then failed while the API calls
+/// themselves worked. Signed-in sids now win over guest
+/// ones, and the image layer can ask for one fresh login
+/// (see [refreshInkbunnyMediaSid]) instead of retrying a
+/// dead sid.
 String? _inkbunnyMediaSid;
+bool _inkbunnyMediaSidSignedIn = false;
+Future<String?> Function()? _inkbunnyMediaSidRefresher;
+bool _inkbunnyRefresherSignedIn = false;
+Future<bool>? _inkbunnyRefreshInFlight;
 
-void registerInkbunnyMediaSid(String? sid) {
-  _inkbunnyMediaSid = (sid == null || sid.isEmpty) ? null : sid;
+void registerInkbunnyMediaSid(
+  String? sid, {
+  bool signedIn = false,
+  Future<String?> Function()? refresher,
+}) {
+  if ((sid == null || sid.isEmpty) && refresher == null) {
+    _inkbunnyMediaSid = null;
+    _inkbunnyMediaSidSignedIn = false;
+    _inkbunnyMediaSidRefresher = null;
+    _inkbunnyRefresherSignedIn = false;
+  } else if (signedIn || !_inkbunnyMediaSidSignedIn) {
+    _inkbunnyMediaSid = sid;
+    _inkbunnyMediaSidSignedIn = signedIn;
+  }
+  if (refresher != null && (signedIn || !_inkbunnyRefresherSignedIn)) {
+    _inkbunnyMediaSidRefresher = refresher;
+    _inkbunnyRefresherSignedIn = signedIn;
+  }
+}
+
+/// Whether [url] is Inkbunny media that needs a sid.
+bool isInkbunnyPrivateMediaUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null) return false;
+  final String host = uri.host.toLowerCase();
+  return (host == 'inkbunny.net' || host == 'www.inkbunny.net') &&
+      uri.path.contains('/private_files/');
+}
+
+/// Whether [url] needs a sid and none is registered yet
+/// (e.g. a bookmark restored after an app restart, before
+/// any Inkbunny API call logged in).
+bool inkbunnyMediaSidMissing(String url) =>
+    isInkbunnyPrivateMediaUrl(url) &&
+    (_inkbunnyMediaSid == null || _inkbunnyMediaSid!.isEmpty);
+
+/// One fresh Inkbunny login for media, deduplicated across
+/// every tile that asks at once. [force] re-logs in even
+/// when a sid is registered (it may be the expired one the
+/// image just failed with). Returns whether a sid is now
+/// registered. Never throws: a failed login just leaves the
+/// image layer to its normal retry/fallback.
+Future<bool> refreshInkbunnyMediaSid({bool force = false}) {
+  if (!force && _inkbunnyMediaSid != null) {
+    return Future<bool>.value(true);
+  }
+  final Future<String?> Function()? refresher = _inkbunnyMediaSidRefresher;
+  if (refresher == null) return Future<bool>.value(false);
+  return _inkbunnyRefreshInFlight ??= () async {
+    try {
+      final String? sid = await refresher();
+      if (sid != null && sid.isNotEmpty) {
+        registerInkbunnyMediaSid(sid, signedIn: _inkbunnyRefresherSignedIn);
+      }
+    } on Object {
+      // Keep whatever sid exists; the caller retries/falls back.
+    }
+    return _inkbunnyMediaSid != null && _inkbunnyMediaSid!.isNotEmpty;
+  }().whenComplete(() => _inkbunnyRefreshInFlight = null);
 }
 
 /// Adds the in-memory Inkbunny sid to a `private_files`

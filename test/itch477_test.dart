@@ -2,6 +2,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/feed_recommendations.dart';
 import 'package:e1547/studio/data/task6.dart';
+import 'package:e1547/studio/widget/playlist.dart';
 import 'package:e1547/studio/widget/save_to_resources.dart';
 import 'package:e1547/topic/topic.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -236,6 +237,77 @@ void main() {
       expect(topic.title, 'Hello there');
       expect(topic.posts.map((p) => p.author), ['alice', 'bob']);
       expect(topic.posts.last.body, 'Reply body');
+    });
+  });
+
+  group('§505 itch collections cover/open/favorites', () {
+    test('api game registers known post + url by real id', () {
+      final Post post = itchPostFromApiGame({
+        'id': 505001,
+        'title': 'Artbook Game',
+        'url': 'https://creator.itch.io/artbook-game',
+        'cover_url': 'https://img.itch.zone/cover.png',
+        'user': {'username': 'creator'},
+      })!;
+      expect(itchKnownPost(505001)?.id, post.id);
+      expect(itchGameRefUrl(505001), 'https://creator.itch.io/artbook-game');
+      registerItchGameUrl(505002, 'https://other.itch.io/x');
+      expect(itchGameRefUrl(505002), 'https://other.itch.io/x');
+    });
+
+    test('pool token opens collection, favorites supported', () {
+      expect(itchSearchQuery('pool:77 order:pool').collectionId, 77);
+      expect(sourceHasFavouritesSection('https://itch.io'), isTrue);
+    });
+
+    test('gallery song adopts the playback bar', () {
+      final Post song = Post(
+        id: 505003,
+        file: 'https://cdn.example/song.mp3',
+        sample: 'https://img.example/cover.png',
+        preview: 'https://img.example/cover.png',
+        width: 400,
+        height: 400,
+        ext: 'mp3',
+        size: 0,
+        variants: null,
+        tags: const {
+          'artist': ['some_artist'],
+          'general': ['music'],
+        },
+        uploaderId: 0,
+        uploaderName: 'some_artist',
+        createdAt: DateTime(2026, 12, 15),
+        updatedAt: null,
+        score: 0,
+        vote: null,
+        isDeleted: false,
+        rating: Rating.s,
+        favCount: 0,
+        isFavorited: false,
+        commentCount: 0,
+        description: 'My Song',
+        sources: const [],
+        pools: null,
+        relationships: const Relationships(
+          parentId: null,
+          hasChildren: false,
+          hasActiveChildren: false,
+          children: [],
+        ),
+      );
+      registerGalleryMediaPlayback(
+        song,
+        playerKey: 'https://cdn.example/song.mp3',
+        host: 'furaffinity.net',
+      );
+      expect(PlaylistPlayback.instance.item?.sourcePostId, 505003);
+      expect(
+        PlaylistPlayback.instance.playerKey,
+        'https://cdn.example/song.mp3',
+      );
+      expect(PlaylistPlayback.instance.item?.isVideo, isFalse);
+      PlaylistPlayback.instance.clear();
     });
   });
 

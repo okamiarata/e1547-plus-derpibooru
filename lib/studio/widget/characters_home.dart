@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 /// One character as a list row: main image (or a paw fallback),
 /// name, and type + species. Shared by the characters-mode Search
 /// page; the gallery (`CharactersPage`) and the Home use the grid
-/// tile instead ([_CharacterGridTile]).
+/// tile instead ([CharacterPostTile]).
 class CharacterListTile extends StatelessWidget {
   const CharacterListTile({
     super.key,
@@ -690,7 +690,7 @@ class _MissionCard extends StatelessWidget {
 }
 
 /// A 2-column mosaic of characters, same proportions as the
-/// Characters gallery (aspect 0.75) — characters are images, so
+/// Characters gallery and Creator post grids (aspect 1/1.2) — characters are images, so
 /// the Home shows them as a grid, never as a list.
 class _CharacterGrid extends StatelessWidget {
   const _CharacterGrid({required this.characters, required this.repository});
@@ -707,10 +707,10 @@ class _CharacterGrid extends StatelessWidget {
         crossAxisCount: 2,
         mainAxisSpacing: 8,
         crossAxisSpacing: 8,
-        childAspectRatio: 0.75,
+        childAspectRatio: 1 / 1.2,
       ),
       itemCount: characters.length,
-      itemBuilder: (context, index) => _CharacterGridTile(
+      itemBuilder: (context, index) => CharacterPostTile(
         character: characters[index],
         repository: repository,
       ),
@@ -718,14 +718,24 @@ class _CharacterGrid extends StatelessWidget {
   }
 }
 
-/// One mosaic card: the character's first image as the cover,
-/// with the name and the type below — the same tile the
-/// Characters gallery uses (see `CharactersPage`).
-class _CharacterGridTile extends StatelessWidget {
-  const _CharacterGridTile({required this.character, required this.repository});
+/// §517: one character with the exact post design
+/// ([ElementTile] §414/§498, same as Creator/Gallery posts):
+/// cover fills the tile, name/type on the translucent strip,
+/// type glyph in the black circle top-right (painted, never
+/// a tofu box for horseshoe/d20), and a white ⋮ in the
+/// strip — never a "+". Shared by Fiction Home and the
+/// Characters gallery so both stay identical.
+class CharacterPostTile extends StatelessWidget {
+  const CharacterPostTile({
+    super.key,
+    required this.character,
+    required this.repository,
+    this.onTap,
+  });
 
   final StudioCharacter character;
   final CharacterRepository repository;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -734,7 +744,7 @@ class _CharacterGridTile extends StatelessWidget {
       cover: mainImage == null
           ? ColoredBox(
               color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              child: const Icon(Icons.pets, size: 48),
+              child: const Center(child: Icon(Icons.pets, size: 48)),
             )
           : CharacterImageView(repository: repository, image: mainImage),
       title: character.name,
@@ -744,18 +754,82 @@ class _CharacterGridTile extends StatelessWidget {
               character.franchise!.isNotEmpty
           ? '${character.type.label} • ${character.franchise!}'
           : character.type.label,
-      sectionIcon: characterTypeIcon(character.type),
-      // §495: Share/Export the complete character, same
-      // document as the detail page.
-      menuWidget: CharacterShareExportMenu(
+      sectionIconWidget: IconTheme(
+        data: const IconThemeData(color: Colors.white, size: 18),
+        child: CharacterTypeIcon(character.type, size: 18),
+      ),
+      menuWidget: _CharacterPostMenu(
         character: character,
         repository: repository,
       ),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => CharacterDetailPage(characterId: character.id!),
-        ),
-      ),
+      onTap:
+          onTap ??
+          () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) =>
+                  CharacterDetailPage(characterId: character.id!),
+            ),
+          ),
+    );
+  }
+}
+
+/// §517: the strip ⋮ of a character post tile, same white
+/// compact button as [ElementTile.onMenu]: Share/Export the
+/// complete character (§495/§511) plus folder organize.
+class _CharacterPostMenu extends StatelessWidget {
+  const _CharacterPostMenu({required this.character, required this.repository});
+
+  final StudioCharacter character;
+  final CharacterRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<String>(
+      icon: const Icon(Icons.more_vert, color: Colors.white),
+      tooltip: context.tr('Options'),
+      padding: const EdgeInsets.all(6),
+      onSelected: (choice) async {
+        switch (choice) {
+          case 'share':
+            await shareOrExportCharacter(
+              context,
+              character,
+              repository,
+              export: false,
+            );
+          case 'export':
+            await shareOrExportCharacter(
+              context,
+              character,
+              repository,
+              export: true,
+            );
+          case 'move':
+            await moveSectionItemToFolder(
+              context,
+              section: 'characters',
+              label: context.tr('Characters'),
+              itemId: '${character.id}',
+            );
+          case 'remove':
+            await removeSectionItemFromFolder(
+              section: 'characters',
+              itemId: '${character.id}',
+            );
+        }
+      },
+      itemBuilder: (context) => [
+        Share.popupMenuItem(context: context),
+        Share.exportPopupMenuItem(context: context),
+        if (character.id != null) ...[
+          PopupMenuItem(value: 'move', child: Text(context.tr('Move to…'))),
+          PopupMenuItem(
+            value: 'remove',
+            child: Text(context.tr('Remove from folder')),
+          ),
+        ],
+      ],
     );
   }
 }

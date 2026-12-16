@@ -44,8 +44,10 @@ void registerAuthorAvatar({
 String? authorAvatarFor({String? host, required String? username}) {
   if (username == null || username.trim().isEmpty) return null;
   if (host != null && host.trim().isNotEmpty) {
-    final String? exact = _authorAvatars[_authorAvatarKey(host, username)];
-    if (exact != null) return exact;
+    // §501: exact source only. Falling back to any host
+    // with the same username painted one source's avatar
+    // (DevTools/DeviantArt) on every other source.
+    return _authorAvatars[_authorAvatarKey(host, username)];
   }
   final String suffix =
       '/${username.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_')}';

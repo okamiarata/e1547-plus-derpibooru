@@ -476,18 +476,107 @@ String? noteFeedLink(StudioNote note) {
 /// journals — body, attached images and links included.
 Future<void> shareOrExportNote(
   BuildContext context,
-  StudioNote note, {
+  StudioNote passed, {
   required bool export,
-}) => Share.chooseDocument(
-  context,
-  export: export,
-  title: note.title,
-  subtitle: note.subtitle,
-  url: noteFeedLink(note),
-  body: note.exportBody.isEmpty ? null : note.exportBody,
-  tags: note.tags,
-  imageUrls: note.exportImages,
-);
+  bool reload = true,
+}) async {
+  // §516: journal export vacío — a card/list copy can be
+  // partial, so reload the complete stored note/journal
+  // before exporting (the editor draft passes reload:false
+  // so unsaved changes travel instead).
+  // §512: notas exportadas con toda la información — local
+  // images resolve to real files (PDF/EPUB embed them, cover
+  // on top §510), linked content travels by name, and the
+  // metadata (type/category/dates/tags/work) is in the body.
+  final database = context.read<AppStorage>().sqlite;
+  final StudioRepository studio = StudioRepository(database: database);
+  final StudioNote note = reload && passed.id != null
+      ? await studio.getNote(passed.id!) ?? passed
+      : passed;
+  final List<String> images = [];
+  for (final String image in note.exportImages) {
+    if (image.startsWith('http')) {
+      images.add(image);
+    } else {
+      final File? file = await studio.localBlockImageFile(image);
+      images.add(file?.path ?? image);
+    }
+  }
+  final List<String> linked = [];
+  for (final NoteLink link in note.links) {
+    String? name;
+    final int? id = link.targetId;
+    if (id != null) {
+      name = switch (link.targetType) {
+        'character' => (await CharacterRepository(
+          database: database,
+        ).get(id))?.name,
+        'contact' => (await ContactRepository(
+          database: database,
+        ).all()).where((contact) => contact.id == id).firstOrNull?.name,
+        'work' || 'request' || 'project' =>
+          (await studio.allWorks())
+              .where((work) => work.id == id)
+              .firstOrNull
+              ?.title,
+        'note' || 'journal' => (await studio.getNote(id))?.title,
+        'reference' =>
+          (await studio.allReferences())
+              .where((reference) => reference.id == id)
+              .firstOrNull
+              ?.title,
+        _ => null,
+      };
+    }
+    linked.add(
+      [
+        '${link.targetType}${id == null ? '' : ' #$id'}',
+        if (name != null && name.isNotEmpty) name,
+        if (link.targetLink != null && link.targetLink!.isNotEmpty)
+          Share.sanitizeUrl(link.targetLink!),
+      ].join(' — '),
+    );
+  }
+  String? workTitle;
+  if (note.workId != null) {
+    workTitle = (await studio.allWorks())
+        .where((work) => work.id == note.workId)
+        .firstOrNull
+        ?.title;
+  }
+  if (!context.mounted) return;
+  final String body = [
+    '## Details\n\n'
+        'Type: ${note.type.name}\n'
+        'Category: ${note.category.name}'
+        '${note.tags.isEmpty ? '' : '\nTags: ${note.tags.join(', ')}'}'
+        '${workTitle == null ? '' : '\nWork: $workTitle'}'
+        '${note.createdAt.millisecondsSinceEpoch == 0 ? '' : '\nCreated: ${note.createdAt.toIso8601String()}'}'
+        '${note.updatedAt.millisecondsSinceEpoch == 0 ? '' : '\nUpdated: ${note.updatedAt.toIso8601String()}'}',
+    // Rich block export (spans/links/tables/captions) plus
+    // the plain body and links; never an empty journal.
+    if (note.blocks.isNotEmpty &&
+        journalBlocksExportBody(note.blocks).isNotEmpty)
+      journalBlocksExportBody(note.blocks),
+    if (note.body.trim().isNotEmpty &&
+        !journalBlocksExportBody(note.blocks).contains(note.body.trim()))
+      note.body.trim(),
+    if (note.blocks.isEmpty && note.body.trim().isEmpty)
+      note.title.isEmpty ? note.type.name : note.title,
+    if (linked.isNotEmpty) '## Linked\n\n${linked.join('\n')}',
+  ].join('\n\n');
+  await Share.chooseDocument(
+    context,
+    export: export,
+    title: note.title,
+    subtitle: note.subtitle,
+    url: noteFeedLink(note),
+    body: body,
+    tags: note.tags,
+    // Hero/cover first: export image on top, never after.
+    imageUrls: images,
+  );
+}
 
 /// §490: the "+" options of a plain note — the same button
 /// journals already had. A note card only offered Move to
@@ -529,7 +618,12 @@ class NoteOptionsButton extends StatelessWidget {
             }
           case 'share':
           case 'export':
-            await shareOrExportNote(context, acted, export: choice == 'export');
+            await shareOrExportNote(
+              context,
+              acted,
+              export: choice == 'export',
+              reload: noteBuilder == null,
+            );
           case 'browser':
             final String? link = noteFeedLink(acted);
             if (link != null) launch(link);

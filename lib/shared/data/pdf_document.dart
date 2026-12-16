@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:e1547/shared/data/media_headers.dart';
+
 /// §486: styled PDF for Journals/Notes (and every complex
 /// document export): title, subtitle, headings, paragraphs,
 /// bullets, tags and the images embedded in the page flow —
@@ -19,12 +21,28 @@ abstract final class PdfDocument {
     List<String> imageUrls = const [],
     String? url,
   }) async {
+    // §510: the cover image opens the export, at the very
+    // top above the title (like Markdown §487); the rest of
+    // the images keep their place after the body. A cover
+    // also embedded in the body is not repeated.
+    final List<String> images = [
+      for (final String image in imageUrls)
+        if (image.trim().isNotEmpty) image.trim(),
+    ];
+    final String cover = images.firstOrNull ?? '';
+    final String bodyText = cover.isEmpty
+        ? (body ?? '')
+        : (body ?? '').replaceAll(
+            RegExp(r'!\[[^\]]*\]\(' + RegExp.escape(cover) + r'\)'),
+            '',
+          );
     final List<_Element> elements = [
+      if (cover.isNotEmpty) _Element.image(cover),
       _Element.text(title.trim(), size: 22, bold: true, spaceAfter: 6),
       if (subtitle != null && subtitle.trim().isNotEmpty)
         _Element.text(subtitle.trim(), size: 12, italic: true, spaceAfter: 12),
-      ..._bodyElements(body ?? ''),
-      for (final String image in imageUrls) _Element.image(image),
+      ..._bodyElements(bodyText),
+      for (final String image in images.skip(1)) _Element.image(image),
       if (tags.isNotEmpty)
         _Element.text(
           tags.map((t) => '#$t').join('  '),
@@ -78,6 +96,18 @@ abstract final class PdfDocument {
             spaceAfter: 6,
           ),
         );
+      } else if (RegExp(r'^!\[([^\]]*)\]\(([^)]+)\)$').hasMatch(line)) {
+        // §518: a wiki/journal image embedded in the body
+        // travels as an image in its place, never as the
+        // literal '$1' the old _strip produced.
+        final RegExpMatch match = RegExp(
+          r'^!\[([^\]]*)\]\(([^)]+)\)$',
+        ).firstMatch(line)!;
+        out.add(_Element.image(match.group(2)!.trim()));
+        final String alt = match.group(1)!.trim();
+        if (alt.isNotEmpty) {
+          out.add(_Element.text(alt, size: 10, italic: true, spaceAfter: 6));
+        }
       } else if (line.startsWith('- ') || line.startsWith('* ')) {
         out.add(
           _Element.text(
@@ -103,12 +133,21 @@ abstract final class PdfDocument {
     return out;
   }
 
+  // §518: Dart's replaceAll does not expand '$1' — wiki
+  // exports showed a literal $1 for every link/image.
+  // replaceAllMapped keeps the link words / image alt.
   static String _strip(String value) => value
       .replaceAll('**', '')
       .replaceAll('__', '')
       .replaceAll('`', '')
-      .replaceAll(RegExp(r'!\[([^\]]*)\]\([^)]*\)'), r'$1')
-      .replaceAll(RegExp(r'\[([^\]]*)\]\([^)]*\)'), r'$1');
+      .replaceAllMapped(
+        RegExp(r'!\[([^\]]*)\]\([^)]*\)'),
+        (match) => match.group(1) ?? '',
+      )
+      .replaceAllMapped(
+        RegExp(r'\[([^\]]*)\]\([^)]*\)'),
+        (match) => match.group(1) ?? '',
+      );
 
   static Future<_DecodedImage?> _decode(String source) async {
     try {
@@ -118,8 +157,19 @@ abstract final class PdfDocument {
           ..connectionTimeout = const Duration(seconds: 10);
         try {
           final HttpClientRequest request = await client.getUrl(
-            Uri.parse(source),
+            Uri.parse(resolveMediaUrl(source)),
           );
+          // §518: wiki/CDN images that display in the app
+          // (Referer/session headers + a browser UA) must
+          // also download for the export; a bare Dart
+          // request was answered 403 and the image vanished.
+          request.headers.set(
+            HttpHeaders.userAgentHeader,
+            'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+            '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
+          );
+          request.headers.set(HttpHeaders.acceptHeader, 'image/*,*/*');
+          mediaHttpHeaders(source)?.forEach(request.headers.set);
           final HttpClientResponse response = await request.close();
           if (response.statusCode != 200) return null;
           bytes = await response

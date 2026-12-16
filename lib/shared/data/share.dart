@@ -1,4 +1,5 @@
 import 'package:e1547/shared/data/l10n.dart';
+import 'package:e1547/shared/data/media_headers.dart';
 import 'package:e1547/shared/data/pdf_document.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -244,12 +245,28 @@ abstract final class Share {
     String embed(String image, String alt) => image.startsWith('http')
         ? '![$alt](${sanitizeUrl(image)})'
         : '![$alt]($image)';
-    final String bodyText = body?.trim() ?? '';
-    final List<String> images = dedupeConsecutiveImages([
+    // §518: the cover opens the document even when the
+    // body embeds it too (a wiki article's first image) —
+    // that body occurrence is removed, not repeated, and
+    // the image never ends up below the title or missing.
+    final List<String> allImages = dedupeConsecutiveImages([
       for (final String image in imageUrls)
-        if (image.trim().isNotEmpty && !bodyText.contains(image.trim()))
-          image.trim(),
+        if (image.trim().isNotEmpty) image.trim(),
     ]);
+    final String cover = allImages.firstOrNull ?? '';
+    String bodyText = body?.trim() ?? '';
+    if (cover.isNotEmpty) {
+      bodyText = bodyText
+          .replaceAll(
+            RegExp(r'!\[[^\]]*\]\(' + RegExp.escape(cover) + r'\)'),
+            '',
+          )
+          .trim();
+    }
+    final List<String> images = [
+      for (final String image in allImages)
+        if (image == cover || !bodyText.contains(image)) image,
+    ];
     final StringBuffer out = StringBuffer();
     // Cover: the first image opens the document, like the
     // journal card.
@@ -372,6 +389,25 @@ abstract final class Share {
         : title.trim();
     final String identifier =
         'urn:fluffyhoofs:${Object.hash(safeTitle, subtitle, body).abs()}';
+    // §510: cover image at the very top of the chapter,
+    // above the title (like Markdown §487/PDF); remaining
+    // images stay after the body, cover not repeated.
+    final List<String> images = [
+      for (final String image in imageUrls)
+        if (image.trim().isNotEmpty) image.trim(),
+    ];
+    final String cover = images.firstOrNull ?? '';
+    String figure(String image, String alt) {
+      final int embeddedIndex = embeddedImages.keys.toList().indexOf(image);
+      return embeddedIndex >= 0
+          ? '<figure><img src="images/img$embeddedIndex'
+                '${_imageExtension(image)}" alt="${esc(alt)}"/></figure>'
+          : image.startsWith('http')
+          ? '<figure><img src="${esc(sanitizeUrl(image))}" '
+                'alt="${esc(alt)}"/></figure>'
+          : '<p>Image: ${esc(image)}</p>';
+    }
+
     final StringBuffer chapter = StringBuffer()
       ..writeln('<?xml version="1.0" encoding="utf-8"?>')
       ..writeln(
@@ -379,8 +415,9 @@ abstract final class Share {
         '<head><title>${esc(safeTitle)}</title>'
         '<link rel="stylesheet" type="text/css" href="style.css"/></head>'
         '<body>',
-      )
-      ..writeln('<h1>${esc(safeTitle)}</h1>');
+      );
+    if (cover.isNotEmpty) chapter.writeln(figure(cover, safeTitle));
+    chapter.writeln('<h1>${esc(safeTitle)}</h1>');
     if (subtitle != null && subtitle.trim().isNotEmpty) {
       chapter.writeln('<p><em>${esc(subtitle.trim())}</em></p>');
     }
@@ -390,7 +427,9 @@ abstract final class Share {
         final RegExpMatch? imageMatch = RegExp(
           r'^!\[([^\]]*)\]\(([^)]+)\)$',
         ).firstMatch(text);
-        if (imageMatch != null) {
+        if (imageMatch != null && imageMatch.group(2) == cover) {
+          continue;
+        } else if (imageMatch != null) {
           final String src = imageMatch.group(2)!;
           final int embeddedIndex = embeddedImages.keys.toList().indexOf(src);
           chapter.writeln(
@@ -410,23 +449,17 @@ abstract final class Share {
         } else if (text.startsWith('> ')) {
           chapter.writeln('<blockquote>${esc(text.substring(2))}</blockquote>');
         } else {
-          chapter.writeln('<p>${esc(text).replaceAll('\n', '<br/>')}</p>');
+          // §518: inline wiki links/images become real
+          // <a>/<img> instead of raw [words](url) text.
+          chapter.writeln('<p>${_epubInline(text, embeddedImages)}</p>');
         }
       }
     }
-    for (final String image in imageUrls) {
+    for (final String image in images.skip(1)) {
       // §388/§488: no image is excluded; fetched images embed
       // inside the EPUB, the rest keep their link/reference.
       if (body != null && body.contains(image)) continue;
-      final int embeddedIndex = embeddedImages.keys.toList().indexOf(image);
-      chapter.writeln(
-        embeddedIndex >= 0
-            ? '<figure><img src="images/img$embeddedIndex'
-                  '${_imageExtension(image)}" alt=""/></figure>'
-            : image.startsWith('http')
-            ? '<figure><img src="${esc(sanitizeUrl(image))}" alt=""/></figure>'
-            : '<p>Image: ${esc(image)}</p>',
-      );
+      chapter.writeln(figure(image, ''));
     }
     if (tags.isNotEmpty) {
       chapter.writeln('<p>${esc(tags.map((t) => '#$t').join(' '))}</p>');
@@ -498,6 +531,47 @@ abstract final class Share {
     return ZipEncoder().encodeBytes(archive);
   }
 
+  /// §518: one EPUB paragraph with Markdown links/images
+  /// inline converted to HTML; everything else escaped.
+  static String _epubInline(
+    String text,
+    Map<String, List<int>> embeddedImages,
+  ) {
+    String esc(String value) => value
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;');
+    final StringBuffer out = StringBuffer();
+    int at = 0;
+    for (final RegExpMatch match in RegExp(
+      r'(!?)\[([^\]]*)\]\(([^)\s]+)\)',
+    ).allMatches(text)) {
+      out.write(esc(text.substring(at, match.start)).replaceAll('\n', '<br/>'));
+      final String label = match.group(2) ?? '';
+      final String target = match.group(3) ?? '';
+      if (match.group(1) == '!') {
+        final int embeddedIndex = embeddedImages.keys.toList().indexOf(target);
+        out.write(
+          embeddedIndex >= 0
+              ? '<img src="images/img$embeddedIndex'
+                    '${_imageExtension(target)}" alt="${esc(label)}"/>'
+              : target.startsWith('http')
+              ? '<img src="${esc(sanitizeUrl(target))}" '
+                    'alt="${esc(label)}"/>'
+              : esc(label),
+        );
+      } else if (target.startsWith('http')) {
+        out.write('<a href="${esc(sanitizeUrl(target))}">${esc(label)}</a>');
+      } else {
+        out.write(esc(label));
+      }
+      at = match.end;
+    }
+    out.write(esc(text.substring(at)).replaceAll('\n', '<br/>'));
+    return out.toString();
+  }
+
   static const String _epubCss =
       'body{font-family:serif;line-height:1.55;margin:5%;}'
       'h1{font-size:1.7em;line-height:1.2;}'
@@ -559,9 +633,19 @@ abstract final class Share {
           final HttpClient client = HttpClient()
             ..connectionTimeout = const Duration(seconds: 10);
           try {
-            final HttpClientResponse response = await (await client.getUrl(
-              Uri.parse(sanitizeUrl(source)),
-            )).close();
+            final HttpClientRequest request = await client.getUrl(
+              Uri.parse(resolveMediaUrl(sanitizeUrl(source))),
+            );
+            // §518: same headers the app displays wiki/CDN
+            // images with, so the EPUB embed does not 403.
+            request.headers.set(
+              HttpHeaders.userAgentHeader,
+              'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+              '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
+            );
+            request.headers.set(HttpHeaders.acceptHeader, 'image/*,*/*');
+            mediaHttpHeaders(source)?.forEach(request.headers.set);
+            final HttpClientResponse response = await request.close();
             if (response.statusCode == 200) {
               embedded[source] = await response.fold<List<int>>(
                 <int>[],

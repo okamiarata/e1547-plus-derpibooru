@@ -154,11 +154,33 @@ class PlaylistPlayback extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// §506: the bar leases its player so leaving the
+  /// song/video detail keeps it sounding in the
+  /// background: the detail releases its own lease on
+  /// dispose, and without this one the player was
+  /// paused (and could be evicted/recycled) the moment
+  /// Okami navigated away.
+  VideoPlayer? _leasedPlayer;
+
+  void _leasePlayer(VideoPlayer? player) {
+    if (identical(_leasedPlayer, player)) return;
+    if (_leasedPlayer case final VideoPlayer previous) {
+      VideoService.releasePlayer(previous);
+    }
+    _leasedPlayer = player;
+    if (player != null) VideoService.acquirePlayer(player);
+  }
+
+  /// §506: lease the player the bar is about to control
+  /// (resolved after [start], e.g. Playlist queue play).
+  void adoptPlayer(VideoPlayer player) => _leasePlayer(player);
+
   void start(
     PlaylistItem item,
     String playerKey, {
     List<PlaylistItem> queue = const [],
     int queueIndex = -1,
+    VideoPlayer? player,
   }) {
     this.item = item;
     this.playerKey = playerKey;
@@ -166,10 +188,12 @@ class PlaylistPlayback extends ChangeNotifier {
     this.queueIndex = queueIndex;
     error = null;
     nowPlaying = null;
+    _leasePlayer(player ?? VideoService.playerForKey(playerKey));
     notifyListeners();
   }
 
   void clear() {
+    _leasePlayer(null);
     item = null;
     playerKey = null;
     queue = const [];
@@ -329,6 +353,9 @@ bool playPlaylistQueueItem(
       key,
       live: item.isRadio || item.isStreaming,
     );
+    // §506: background lease (start ran before the
+    // player existed, so it could not lease it yet).
+    PlaylistPlayback.instance.adoptPlayer(player);
     PlaylistPlayback.instance.watchErrors(player, item);
     unawaited(
       player.play().catchError((Object _) {
@@ -341,6 +368,50 @@ bool playPlaylistQueueItem(
     return false;
   }
   return true;
+}
+
+/// §505/§506: a Gallery song OR video playing in its
+/// detail adopts the shared playback bar (Music never
+/// activated it: only Playlist items called start, and
+/// §505 adopted audio only, so a video still stopped on
+/// leaving). Same player key, so the bar controls the
+/// very player already sounding and leases it (§506),
+/// keeping it playing in the background after leaving
+/// the detail; opening it from the bar resolves the
+/// real post again. A player already in the bar (a
+/// Playlist queue item opened in its detail) keeps its
+/// item and queue untouched.
+void registerGalleryMediaPlayback(
+  Post post, {
+  required String playerKey,
+  required String host,
+}) {
+  if (PlaylistPlayback.instance.playerKey == playerKey &&
+      PlaylistPlayback.instance.item != null) {
+    return;
+  }
+  PlaylistPlayback.instance.start(
+    PlaylistItem(
+      title: manualTitleFromDescription(
+        post.description,
+        host: host,
+        postId: post.id,
+      ),
+      mediaKind: post.type == PostType.video
+          ? PlaylistMediaKind.video
+          : PlaylistMediaKind.audio,
+      sourceKind: PlaylistSourceKind.gallery,
+      artist: (post.tags['artist'] ?? const <String>[]).firstOrNull ?? '',
+      sourceHost: host,
+      sourcePostId: post.id,
+      url: postPageUrl(post: post, host: host),
+      filePath: playerKey,
+      thumbnailUrl: post.preview ?? post.sample ?? '',
+      nsfw: post.rating != Rating.s,
+      liked: post.isFavorited,
+    ),
+    playerKey,
+  );
 }
 
 /// §405: the full Gallery detail post for a Multimedia
@@ -1601,8 +1672,8 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
           return ListView(
             padding: const EdgeInsets.all(12),
             children: [
-              // §472: no Currently Playing on Multimedia
-              // Home (the bar + Playlist section keep it).
+              // §472/§505: no Currently Playing on
+              // Multimedia Home or Playlist; bar only.
               // §416: quantities use the shared At a glance
               // design (accent icon, count, selectable):
               // Music, Video, Radio, Streaming.
@@ -3359,8 +3430,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
       drawer: routerDrawerFor(context),
       body: Column(
         children: [
-          // §248: Currently Playing at the top of Playlist.
-          const _CurrentlyPlayingSection(),
+          // §505: no Currently Playing section anywhere;
+          // the playback bar is the only now-playing surface.
           // §249: search (name/tag/folder), sort, favorites.
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
@@ -3810,169 +3881,6 @@ class _PlaylistPageState extends State<PlaylistPage> {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// §248 (Okami 2026-12-13): "Currently Playing" section at
-/// the top of Playlist — what is playing, with the same
-/// controls as the bottom bar (§247). Hidden when nothing
-/// from Playlist is playing.
-class _CurrentlyPlayingSection extends StatelessWidget {
-  const _CurrentlyPlayingSection();
-
-  @override
-  Widget build(BuildContext context) {
-    // §386 anti-grey guard below; in-page section, so no
-    // menu hiding here (only the floating bar steps aside).
-    return ListenableBuilder(
-      listenable: PlaylistPlayback.instance,
-      builder: (context, _) {
-        final PlaylistItem? item = PlaylistPlayback.instance.item;
-        final String? key = PlaylistPlayback.instance.playerKey;
-        if (item == null || key == null) {
-          return const SizedBox.shrink();
-        }
-        final VideoPlayer player;
-        try {
-          player = context.watch<VideoService>().getVideo(
-            key,
-            live: item.isRadio || item.isStreaming,
-          );
-        } on Object {
-          // §386 anti-grey: honest error bar with Stop,
-          // never a full grey screen over the menu.
-          return Material(
-            elevation: 8,
-            color: Theme.of(context).colorScheme.surfaceContainerHigh,
-            child: SafeArea(
-              top: false,
-              child: ListTile(
-                leading: const Icon(Icons.error_outline),
-                title: Text(item.title, maxLines: 1),
-                subtitle: Text(context.tr('This item could not play.')),
-                trailing: IconButton(
-                  icon: const Icon(Icons.close),
-                  tooltip: context.tr('Stop'),
-                  onPressed: PlaylistPlayback.instance.clear,
-                ),
-              ),
-            ),
-          );
-        }
-        return Card(
-          margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      item.isStreaming
-                          ? Icons.live_tv
-                          : item.isPodcast
-                          ? Icons.podcasts_outlined
-                          : item.isRadio
-                          ? Icons.radio
-                          : item.isVideo
-                          ? Icons.play_circle_outline
-                          : Icons.music_note,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      context.tr('Currently Playing'),
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const Spacer(),
-                    if (item.url.isNotEmpty)
-                      IconButton(
-                        icon: const Icon(Icons.open_in_new),
-                        tooltip: context.tr('Open in Gallery'),
-                        // §404/§406: Creator route — internal
-                        // Gallery detail, never the browser.
-                        onPressed: () async {
-                          if (!await openPlaylistItemInGallery(context, item) &&
-                              context.mounted) {
-                            await pushResolvedPostDetail(
-                              context,
-                              playlistItemPost(item),
-                              syntheticMultimedia: true,
-                            );
-                          }
-                        },
-                      ),
-                  ],
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    PlaylistPlayback.instance.nowPlaying ?? item.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: PlaylistPlayback.instance.error != null
-                      ? Text(
-                          PlaylistPlayback.instance.error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        )
-                      : PlaylistPlayback.instance.nowPlaying != null
-                      ? Text(
-                          item.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        )
-                      : item.artist.isEmpty
-                      ? null
-                      : Text(
-                          item.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      StreamBuilder<bool>(
-                        stream: player.stream.playing,
-                        initialData: player.state.playing,
-                        builder: (context, snapshot) {
-                          final bool playing = snapshot.data ?? false;
-                          return IconButton(
-                            icon: Icon(
-                              playing ? Icons.pause : Icons.play_arrow,
-                            ),
-                            tooltip: playing ? 'Pause' : 'Play',
-                            onPressed: () =>
-                                playing ? player.pause() : player.play(),
-                          );
-                        },
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close),
-                        tooltip: context.tr('Stop'),
-                        onPressed: () {
-                          player.pause();
-                          PlaylistPlayback.instance.clear();
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-                VideoBar(
-                  player: player,
-                  showFullscreen: false,
-                  frameBound: false,
-                ),
-              ],
-            ),
-          ),
-        );
-      },
     );
   }
 }

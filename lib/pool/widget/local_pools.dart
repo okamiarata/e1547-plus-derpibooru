@@ -187,6 +187,8 @@ class _LocalPoolMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     return PopupMenuButton<String>(
       tooltip: context.tr('Pool options'),
+      // §517: same 36dp strip ⋮ as every post tile.
+      padding: const EdgeInsets.all(6),
       onSelected: (value) async {
         if (value == 'edit') {
           await _renameLocalPool(context, pool);
@@ -288,6 +290,7 @@ class _LocalPoolTile extends StatelessWidget {
       title: pool.title,
       subtitle: '${pool.posts.length} posts · ${pool.host}',
       sectionIcon: Icons.collections,
+      sourceIcon: SiteFavicon(url: 'https://${pool.host}', size: 18),
       menuWidget: IconTheme(
         data: const IconThemeData(color: Colors.white),
         child: _LocalPoolMenu(pool: pool),

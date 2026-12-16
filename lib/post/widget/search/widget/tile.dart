@@ -156,10 +156,24 @@ class PostImageTile extends StatelessWidget {
                               // decode capped by cacheSize);
                               // the small thumbnail only
                               // bridges while it loads.
-                              size: size ?? PostImageSize.sample,
+                              // §499: no sample (e621 small
+                              // posts) must not make every
+                              // Home/bookmark tile download
+                              // the original file — the
+                              // preview is tile-sized and
+                              // paints at once; the detail
+                              // still loads the full image.
+                              // With a sample, the preview
+                              // bridges while it arrives
+                              // instead of a white/black tile.
+                              size:
+                                  size ??
+                                  (post.sample == null && post.preview != null
+                                      ? PostImageSize.preview
+                                      : PostImageSize.sample),
                               fit: fit ?? BoxFit.cover,
                               showProgress: showProgress ?? false,
-                              withLowRes: withLowRes ?? postSampleIsFile(post),
+                              withLowRes: withLowRes ?? true,
                               cacheSize: context.watch<ImageCacheSize?>()?.size,
                             ),
                     ),

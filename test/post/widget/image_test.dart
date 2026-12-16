@@ -376,6 +376,8 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byType(CachedNetworkImage), findsNothing);
+    // §499: honest placeholder, never a silent black tile.
+    expect(find.byIcon(Icons.image_not_supported_outlined), findsOneWidget);
   });
 
   testWidgets('releases the image of a post whose files are removed', (

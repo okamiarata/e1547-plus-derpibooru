@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -2851,6 +2852,251 @@ Future<int> recordCharacterDownload(
 /// the original metadata recorded at download time. The
 /// original post/source links are explicit buttons only;
 /// opening a download never navigates to a foreign page.
+/// §507: a downloaded post (video, song or image) opens
+/// in the Gallery viewer first — player/cover with its
+/// artist, description, tags and file metadata, exactly
+/// like Multimedia — never straight into the bare
+/// fullscreen media viewer. The post is rebuilt from the
+/// metadata recorded at download time (§300) and plays
+/// the local file when it is on the phone, so it works
+/// offline and never lands on the foreign source page.
+/// Null when the row has nothing playable/viewable as a
+/// post (PDF, text, queued without a file yet): those
+/// keep the Downloads detail page.
+Post? downloadGalleryPost(StudioDownload d) {
+  final Map<String, Object?> meta = d.metadata;
+  String metaText(String key) => meta[key]?.toString().trim() ?? '';
+  final String directUrl = metaText('direct_url');
+  String ext = metaText('ext').toLowerCase();
+  if (ext.isEmpty) {
+    final String candidate = d.filePath.isNotEmpty
+        ? d.filePath
+        : directUrl.isNotEmpty
+        ? directUrl
+        : d.url;
+    final String path = Uri.tryParse(candidate)?.path ?? candidate;
+    final int dot = path.lastIndexOf('.');
+    if (dot >= 0 && dot < path.length - 1) {
+      ext = path.substring(dot + 1).toLowerCase();
+    }
+  }
+  if (!const {
+    'mp4',
+    'webm',
+    'mov',
+    'm4v',
+    'mkv',
+    'avi',
+    'mp3',
+    'ogg',
+    'oga',
+    'opus',
+    'wav',
+    'flac',
+    'm4a',
+    'aac',
+    'jpg',
+    'jpeg',
+    'png',
+    'gif',
+    'webp',
+    'bmp',
+    'avif',
+  }.contains(ext)) {
+    // §509: a Music/Video row may record only media_kind.
+    ext = switch (metaText('media_kind')) {
+      'video' => 'mp4',
+      'audio' || 'music' => 'mp3',
+      _ => ext,
+    };
+  }
+  const Set<String> mediaExts = {
+    'mp4',
+    'webm',
+    'mov',
+    'm4v',
+    'mkv',
+    'avi',
+    'mp3',
+    'ogg',
+    'oga',
+    'opus',
+    'wav',
+    'flac',
+    'm4a',
+    'aac',
+    'jpg',
+    'jpeg',
+    'png',
+    'gif',
+    'webp',
+    'bmp',
+    'avif',
+  };
+  if (!mediaExts.contains(ext)) return null;
+  final String file = d.filePath.isNotEmpty
+      ? d.filePath
+      : directUrl.isNotEmpty
+      ? directUrl
+      : d.url;
+  if (file.isEmpty) return null;
+  final Map<String, List<String>> tags = {};
+  void addTags(String group, Object? value) {
+    final List<String> parsed = switch (value) {
+      final String text =>
+        text
+            .split(RegExp(r'[,\n]'))
+            .map((tag) => tag.trim())
+            .where((tag) => tag.isNotEmpty)
+            .toList(),
+      final List<Object?> list => [
+        for (final Object? entry in list)
+          ...switch (entry) {
+            final String text => [text.trim()],
+            _ => const <String>[],
+          },
+      ],
+      _ => const <String>[],
+    };
+    if (parsed.isEmpty) return;
+    tags.putIfAbsent(group, () => []).addAll(parsed);
+  }
+
+  final Object? rawTags = meta['tags'];
+  if (rawTags is Map) {
+    for (final MapEntry<dynamic, dynamic> entry in rawTags.entries) {
+      addTags('${entry.key}', entry.value);
+    }
+  } else {
+    addTags('general', rawTags);
+  }
+  final String artist = metaText('artist').isNotEmpty
+      ? metaText('artist')
+      : metaText('uploader');
+  if (artist.isNotEmpty &&
+      !(tags['artist'] ?? const <String>[]).contains(artist)) {
+    tags.putIfAbsent('artist', () => []).add(artist);
+  }
+  final String ratingName = metaText('rating').toLowerCase();
+  final Rating rating = switch (ratingName) {
+    'e' || 'explicit' || 'adult' || 'sexual' => Rating.e,
+    'q' || 'questionable' || 'mature' || 'nudity' => Rating.q,
+    's' || 'safe' || 'general' => Rating.s,
+    _ => d.nsfw ? Rating.q : Rating.s,
+  };
+  final String description = metaText('description');
+  final String postUrl = metaText('post_url');
+  final List<String> sources = [
+    if (postUrl.isNotEmpty) postUrl,
+    if (meta['sources'] case final List<Object?> list)
+      for (final Object? source in list)
+        if ('$source'.startsWith('http') && '$source' != postUrl) '$source',
+  ];
+  int metaInt(String key, int fallback) =>
+      (meta[key] as num?)?.toInt() ?? fallback;
+  final int originalPostId = metaInt('post_id', 0);
+  return Post(
+    // §509: keep the original Gallery identity when it was
+    // recorded, so the downloaded copy opens with the exact
+    // original Gallery design/actions of its source (the
+    // file itself stays local/offline). No recorded id =
+    // synthetic offline copy.
+    id: originalPostId > 0
+        ? originalPostId
+        : -((d.id ?? file.hashCode.abs()) + 1),
+    file: file,
+    sample: metaText('sample_url').isNotEmpty
+        ? metaText('sample_url')
+        : (d.imageUrl.isEmpty ? null : d.imageUrl),
+    preview: d.imageUrl.isEmpty ? null : d.imageUrl,
+    width: metaInt('width', 400),
+    height: metaInt('height', 400),
+    ext: ext,
+    size: metaInt('size', 0),
+    variants: null,
+    tags: tags,
+    uploaderId: metaInt('uploader_id', 0),
+    uploaderName: artist.isEmpty ? null : artist,
+    createdAt:
+        DateTime.tryParse(metaText('created_at')) ??
+        d.createdAt ??
+        DateTime.now(),
+    updatedAt: null,
+    score: metaInt('score', 0),
+    vote: null,
+    isDeleted: false,
+    rating: rating,
+    favCount: metaInt('fav_count', 0),
+    isFavorited: false,
+    commentCount: 0,
+    description: description.isNotEmpty ? description : d.title,
+    sources: sources,
+    pools: switch (meta['pools']) {
+      final List<Object?> list => [
+        for (final Object? pool in list)
+          if (pool is num) pool.toInt(),
+      ],
+      _ => null,
+    },
+    relationships: const Relationships(
+      parentId: null,
+      hasChildren: false,
+      hasActiveChildren: false,
+      children: [],
+    ),
+  );
+}
+
+/// §509: original source host of a download row.
+String downloadOriginalHost(StudioDownload d) {
+  for (final String candidate in [
+    '${d.metadata['post_url'] ?? ''}',
+    d.url,
+    d.source,
+  ]) {
+    final String host = Uri.tryParse(candidate)?.host ?? '';
+    if (host.isNotEmpty) {
+      return host.startsWith('www.') ? host.substring(4) : host;
+    }
+  }
+  final String source = d.source.trim().toLowerCase();
+  return source.startsWith('www.') ? source.substring(4) : source;
+}
+
+/// §509: a downloaded post keeps the original Gallery
+/// design — same detail, like/favourite/recommendations/
+/// Save-to-Multimedia sections as in Gallery — by opening
+/// under its exact source client with its original id.
+/// Only a row with no recorded original identity (or no
+/// saved source) falls back to the synthetic Multimedia
+/// detail, never actions on the wrong source.
+Future<void> openDownloadGalleryPost(
+  BuildContext context,
+  StudioDownload d,
+) async {
+  final Post? post = downloadGalleryPost(d);
+  if (post == null) return;
+  final String host = downloadOriginalHost(d);
+  Client? override;
+  bool original = false;
+  if (post.id > 0 && host.isNotEmpty) {
+    override = await exactSourceClientOverride(context, host);
+    if (!context.mounted) return;
+    final String current = context.read<Client?>()?.identity.host ?? '';
+    final String currentHost = Uri.tryParse(current)?.host ?? current;
+    final String bare = currentHost.startsWith('www.')
+        ? currentHost.substring(4)
+        : currentHost;
+    original = override != null || bare == host;
+  }
+  await pushResolvedPostDetail(
+    context,
+    post,
+    clientOverride: override,
+    syntheticMultimedia: !original,
+  );
+}
+
 class DownloadDetailPage extends StatelessWidget {
   const DownloadDetailPage({super.key, required this.download});
 
@@ -2898,6 +3144,22 @@ class DownloadDetailPage extends StatelessWidget {
 
   Future<void> _openMedia(BuildContext context) async {
     final StudioDownload d = download;
+    // §507: Gallery viewer first, with metadata — never
+    // the bare fullscreen media viewer. Music/Video rows
+    // open like Multimedia items; downloaded posts open
+    // their stored post in the Gallery detail.
+    if (downloadGalleryPost(d) != null) {
+      // §507/§509: Gallery viewer first, original design.
+      await openDownloadGalleryPost(context, d);
+      return;
+    }
+    if (d.category == DownloadCategory.musicVideo) {
+      final PlaylistItem? item = downloadedMediaPlaylistItem(d);
+      if (item != null) {
+        await openPlaylistItem(context, item);
+        return;
+      }
+    }
     final File? file = _localFile;
     final String ext = (d.metadata['ext'] as String? ?? '').toLowerCase();
     if (file != null) {
@@ -3295,42 +3557,32 @@ class _DownloadsPageState extends State<DownloadsPage> {
           }
         }
       case DownloadCategory.musicVideo:
+        // §507: Gallery viewer first with metadata, like
+        // Multimedia — a downloaded video/song never opens
+        // straight into the bare fullscreen media viewer,
+        // and audio no longer just starts under the bar
+        // while staying on this list.
+        if (downloadGalleryPost(d) != null) {
+          await openDownloadGalleryPost(context, d);
+          return;
+        }
+        PlaylistItem? item;
         if (d.localId != null) {
           final PlaylistRepository playlist = PlaylistRepository(
             database: context.read<AppStorage>().sqlite,
           );
           final List<PlaylistItem> items = await playlist.allItems();
           if (!mounted) return;
-          for (final PlaylistItem item in items) {
-            if (item.id != d.localId) continue;
-            // Same playback as Playlist (§247): direct media
-            // plays under the bottom bar; audio stays here,
-            // video/file also opens the viewer; an embed/link
-            // item opens the viewer on its page URL.
-            final bool direct = playPlaylistQueueItem(context, item);
-            if (direct && !item.isVideo) return;
-            if (item.sourceKind == PlaylistSourceKind.file) {
-              await openMediaViewer(
-                context,
-                file: File(item.filePath),
-                title: item.title,
-                caption: item.artist.isEmpty ? null : item.artist,
-              );
-            } else {
-              await openMediaViewer(
-                context,
-                audioUrl: item.isVideo ? null : item.playableUrl,
-                videoUrl: item.isVideo ? item.playableUrl : null,
-                posterUrl: item.thumbnailUrl.isEmpty ? null : item.thumbnailUrl,
-                title: item.title,
-                caption: [
-                  if (item.artist.isNotEmpty) item.artist,
-                  if (item.sourceHost.isNotEmpty) item.sourceHost,
-                ].join(' • '),
-              );
-            }
-            return;
+          for (final PlaylistItem candidate in items) {
+            if (candidate.id == d.localId) item = candidate;
           }
+        }
+        // The Playlist item is gone: rebuild it from the
+        // metadata recorded with the download row.
+        item ??= downloadedMediaPlaylistItem(d);
+        if (item != null) {
+          await openPlaylistItem(context, item);
+          return;
         }
       case DownloadCategory.fanfics:
         if (d.localId != null) {
@@ -3403,6 +3655,15 @@ class _DownloadsPageState extends State<DownloadsPage> {
         );
         return;
       case DownloadCategory.posts:
+        // §507: a downloaded video/song/image post opens
+        // in the Gallery viewer with its stored metadata
+        // (artist, description, tags, file), playing the
+        // local file offline. PDF/text/queued rows keep
+        // the Downloads detail page below.
+        if (downloadGalleryPost(d) != null && !_downloadProhibited(d)) {
+          await openDownloadGalleryPost(context, d);
+          return;
+        }
         break;
     }
     if (!mounted) return;
@@ -3541,149 +3802,123 @@ class _DownloadsPageState extends State<DownloadsPage> {
                   itemBuilder: (context, i) {
                     final d = items[i];
                     final bool highlighted = d.id == widget.highlightId;
-                    // §495: Downloads tiles look like posts:
-                    // image fills the tile, translucent strip
-                    // with title/category at the bottom,
-                    // actions over the image.
-                    return Card(
-                      clipBehavior: Clip.antiAlias,
-                      shape: highlighted
-                          ? RoundedRectangleBorder(
-                              side: BorderSide(
-                                color: Theme.of(context).colorScheme.primary,
-                                width: 3,
-                              ),
-                            )
-                          : null,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          InkWell(
-                            onTap: () => _open(d),
-                            onLongPress: () => _details(d),
-                            child: DownloadThumbnail(download: d),
-                          ),
-                          Positioned(
-                            top: 0,
-                            right: 0,
-                            child: Material(
-                              type: MaterialType.transparency,
-                              child: PopupMenuButton<String>(
-                                icon: const Icon(Icons.add),
-                                tooltip: context.tr('Download options'),
-                                onSelected: (value) async {
-                                  switch (value) {
-                                    case 'open':
-                                      await _open(d);
-                                    case 'info':
-                                      _details(d);
-                                    case 'share':
-                                    case 'export':
-                                      await Share.chooseDocument(
-                                        context,
-                                        export: value == 'export',
-                                        title: d.title,
-                                        subtitle: [
-                                          d.category.label,
-                                          if (d.source.isNotEmpty) d.source,
-                                        ].join(' • '),
-                                        body: [
-                                          if ((d.metadata['description']
-                                                      as String? ??
-                                                  '')
-                                              .isNotEmpty)
-                                            d.metadata['description'] as String,
-                                          for (final e in d.metadata.entries)
-                                            if (!DownloadDetailPage._hiddenKeys
-                                                    .contains(e.key) &&
-                                                e.value != null &&
-                                                '${e.value}'.isNotEmpty)
-                                              '- ${e.key}: ${e.value}',
-                                        ].join('\n\n'),
-                                        imageUrls: [
-                                          if (d.imageUrl.isNotEmpty) d.imageUrl,
-                                        ],
-                                        url: d.url.isEmpty ? null : d.url,
-                                        filePath: d.filePath.isEmpty
-                                            ? null
-                                            : d.filePath,
-                                      );
-                                    case 'copy':
-                                      await Share.clipboard(
-                                        context,
-                                        d.url.isEmpty ? d.filePath : d.url,
-                                      );
-                                    case 'delete':
-                                      await _repo(
-                                        context,
-                                      ).deleteDownload(d.id!);
-                                  }
-                                },
-                                itemBuilder: (context) => [
-                                  PopupMenuItem(
-                                    value: 'open',
-                                    child: Text(context.tr('Open')),
-                                  ),
-                                  PopupMenuItem(
-                                    value: 'info',
-                                    child: Text(context.tr('Download info')),
-                                  ),
-                                  Share.popupMenuItem(context: context),
-                                  Share.exportPopupMenuItem(context: context),
-                                  PopupMenuItem(
-                                    value: 'copy',
-                                    child: Text(context.tr('Copy link')),
-                                  ),
-                                  PopupMenuItem(
-                                    value: 'delete',
-                                    child: Text(context.tr('Delete download')),
-                                  ),
+                    // §509: Downloads wears the original
+                    // Gallery post design (ElementTile, like
+                    // pools/bookmarks §498): cover fills the
+                    // tile, section icon top-right, source
+                    // favicon in the bottom strip, ⋮ in the
+                    // strip — never its own different card.
+                    final Widget tile = ElementTile(
+                      cover: DownloadThumbnail(download: d),
+                      title: d.title,
+                      subtitle: [
+                        d.category.label,
+                        if (d.source.isNotEmpty) d.source,
+                        if (d.metadata['status'] == 'queued') 'downloading…',
+                      ].join(' • '),
+                      sectionIcon: switch (d.category) {
+                        DownloadCategory.posts => Icons.image_outlined,
+                        DownloadCategory.comics => Icons.auto_stories,
+                        DownloadCategory.musicVideo =>
+                          d.metadata['media_kind'] == 'video'
+                              ? Icons.movie_outlined
+                              : Icons.library_music,
+                        DownloadCategory.wikis => Icons.menu_book_outlined,
+                        DownloadCategory.feeds => Icons.rss_feed,
+                        DownloadCategory.fanfics => Icons.auto_stories_outlined,
+                        DownloadCategory.characters => Icons.pets_outlined,
+                      },
+                      sourceIcon: downloadOriginalHost(d).isEmpty
+                          ? null
+                          : SiteFavicon(
+                              url: 'https://${downloadOriginalHost(d)}',
+                              size: 18,
+                            ),
+                      menuWidget: PopupMenuButton<String>(
+                        icon: const Icon(Icons.more_vert, color: Colors.white),
+                        tooltip: context.tr('Download options'),
+                        // §517: same 36dp strip ⋮ as every post tile.
+                        padding: const EdgeInsets.all(6),
+                        onSelected: (value) async {
+                          switch (value) {
+                            case 'open':
+                              await _open(d);
+                            case 'info':
+                              _details(d);
+                            case 'share':
+                            case 'export':
+                              await Share.chooseDocument(
+                                context,
+                                export: value == 'export',
+                                title: d.title,
+                                subtitle: [
+                                  d.category.label,
+                                  if (d.source.isNotEmpty) d.source,
+                                ].join(' • '),
+                                body: [
+                                  if ((d.metadata['description'] as String? ??
+                                          '')
+                                      .isNotEmpty)
+                                    d.metadata['description'] as String,
+                                  for (final e in d.metadata.entries)
+                                    if (!DownloadDetailPage._hiddenKeys
+                                            .contains(e.key) &&
+                                        e.value != null &&
+                                        '${e.value}'.isNotEmpty)
+                                      '- ${e.key}: ${e.value}',
+                                ].join('\n\n'),
+                                imageUrls: [
+                                  if (d.imageUrl.isNotEmpty) d.imageUrl,
                                 ],
-                              ),
-                            ),
+                                url: d.url.isEmpty ? null : d.url,
+                                filePath: d.filePath.isEmpty
+                                    ? null
+                                    : d.filePath,
+                              );
+                            case 'copy':
+                              await Share.clipboard(
+                                context,
+                                d.url.isEmpty ? d.filePath : d.url,
+                              );
+                            case 'delete':
+                              await _repo(context).deleteDownload(d.id!);
+                          }
+                        },
+                        itemBuilder: (context) => [
+                          PopupMenuItem(
+                            value: 'open',
+                            child: Text(context.tr('Open')),
                           ),
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            child: ColoredBox(
-                              color: Colors.black54,
-                              child: Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      d.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                    Text(
-                                      [
-                                        d.category.label,
-                                        if (d.source.isNotEmpty) d.source,
-                                        if (d.metadata['status'] == 'queued')
-                                          'downloading…',
-                                      ].join(' • '),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Colors.white70,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                          PopupMenuItem(
+                            value: 'info',
+                            child: Text(context.tr('Download info')),
+                          ),
+                          Share.popupMenuItem(context: context),
+                          Share.exportPopupMenuItem(context: context),
+                          PopupMenuItem(
+                            value: 'copy',
+                            child: Text(context.tr('Copy link')),
+                          ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text(context.tr('Delete download')),
                           ),
                         ],
                       ),
+                      onTap: () => _open(d),
+                      onLongPress: () => _details(d),
                     );
+                    return highlighted
+                        ? DecoratedBox(
+                            decoration: BoxDecoration(
+                              border: Border.all(
+                                color: Theme.of(context).colorScheme.primary,
+                                width: 3,
+                              ),
+                            ),
+                            child: tile,
+                          )
+                        : tile;
                   },
                 );
               },

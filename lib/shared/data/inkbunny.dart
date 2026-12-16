@@ -414,6 +414,12 @@ class InkbunnySession {
   String? _sid;
   Future<String>? _loginInFlight;
 
+  /// §503: force one fresh login for media sid refresh.
+  Future<String?> refreshMediaSid() async {
+    _sid = null;
+    return _login();
+  }
+
   /// Numeric id of the signed-in account when `api_login.php`
   /// reports it; null for guest / older answers.
   int? userId;
@@ -467,7 +473,13 @@ class InkbunnySession {
     _sid = sid;
     final Object? rawId = data['user_id'];
     userId = rawId is num ? rawId.round() : int.tryParse('$rawId');
-    registerInkbunnyMediaSid(sid);
+    // §503: signed-in sid wins over guest; the refresher
+    // lets a failed private image force one fresh login.
+    registerInkbunnyMediaSid(
+      sid,
+      signedIn: signedIn,
+      refresher: refreshMediaSid,
+    );
     if (signedIn) return sid;
     // Widen only this throwaway guest session so NSFW-on can
     // see what the site allows guests to see; the app filters
@@ -743,3 +755,20 @@ List<InkbunnyFollow> inkbunnyMembersHtml(String html, {String? exclude}) {
 /// §335 write confirmation: `/*-secure- {"success":"yes"} */`.
 bool inkbunnyWriteConfirmed(String body) =>
     body.contains('"success":"yes"') || body.contains("'success':'yes'");
+
+InkbunnySession? _inkbunnyGuestMediaSession;
+
+/// §503: a private Inkbunny image can paint before any API
+/// call logged in (bookmark restored after restart). Register
+/// a guest refresher so the image layer can mint a sid on
+/// demand; a signed-in login later replaces it (signed wins).
+void ensureInkbunnyMediaRefresher() {
+  registerInkbunnyMediaSid(
+    null,
+    refresher: () {
+      final InkbunnySession session = _inkbunnyGuestMediaSession ??=
+          InkbunnySession(Dio());
+      return session.refreshMediaSid();
+    },
+  );
+}

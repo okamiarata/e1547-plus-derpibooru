@@ -46,6 +46,26 @@ String _extensionOf(String? url) {
   return dot < 0 ? 'jpg' : path.substring(dot + 1).toLowerCase();
 }
 
+/// §505: every itch post built anywhere (API collection,
+/// browse, detail) is remembered by game id, so byIds /
+/// pool export / Favorites resolve games that only ever
+/// arrived through PoolClient. A partial browse card never
+/// overwrites a richer post already known.
+final Map<int, Post> _itchKnownPosts = {};
+
+Post? itchKnownPost(int id) => _itchKnownPosts[id];
+
+void registerItchKnownPost(Post post) {
+  if (post.id <= 0) return;
+  final Post? known = _itchKnownPosts[post.id];
+  if (known != null && !isItchPartialPost(known) && isItchPartialPost(post)) {
+    return;
+  }
+  _itchKnownPosts[post.id] = post;
+  final String? url = post.sources.firstOrNull;
+  if (url != null) registerItchGameUrl(post.id, url);
+}
+
 Post _itchPost({
   required int id,
   required String title,
@@ -74,7 +94,7 @@ Post _itchPost({
     if (extra.isNotEmpty) extra,
     'Get it on itch.io (manual checkout${adult ? ', adult project' : ''}): $url',
   ].join('\n');
-  return Post(
+  final Post post = Post(
     id: id,
     file: file ?? cover,
     sample: cover,
@@ -116,6 +136,8 @@ Post _itchPost({
           children: [],
         ),
   );
+  registerItchKnownPost(post);
+  return post;
 }
 
 /// Listing cards from any itch.io browse/search/creator
@@ -534,6 +556,7 @@ Future<List<Post>> itchApiCollectionGames(
   required String apiKey,
   required int collectionId,
   int page = 1,
+  int perPage = 100,
   bool markFavorited = false,
   CancelToken? cancelToken,
 }) async {
@@ -541,7 +564,7 @@ Future<List<Post>> itchApiCollectionGames(
     dio,
     '/collections/$collectionId/collection-games',
     apiKey: apiKey,
-    query: {'page': page, 'per_page': 100},
+    query: {'page': page, 'per_page': perPage},
     cancelToken: cancelToken,
   );
   final Object? list = data is Map ? data['collection_games'] : null;

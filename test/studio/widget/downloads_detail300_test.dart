@@ -72,17 +72,13 @@ void main() {
     await tester.tap(find.byIcon(Icons.download));
     await env.settle(tester, animating: true);
 
-    // Offline detail: original metadata, tags, explicit link.
+    // §507/§509: Gallery detail (original design), offline
+    // file + stored metadata/tags, never the foreign link.
     expect(find.text('Original description kept offline.'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('pony'), 200);
     expect(find.text('pony'), findsOneWidget);
     expect(find.text('original'), findsOneWidget);
-    expect(
-      find.byWidgetPredicate(
-        (w) => w is RichText && w.text.toPlainText().contains('uploader:'),
-      ),
-      findsOneWidget,
-    );
-    await tester.scrollUntilVisible(find.text('Original post'), 200);
-    expect(find.text('Original post'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 2));
   });
 }

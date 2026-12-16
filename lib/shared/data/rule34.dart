@@ -1,12 +1,12 @@
-/// Rule34 (r34-react) support (§210, website session §211).
+/// Rule34 (r34-react) support (§210, website session §211,
+/// Preferences-only sign-in §502).
 ///
 /// Okami asked for r34-react (kurozenzen.github.io/r34-react),
-/// the tag-search front-end for rule34.xxx. FluffyHoofs keeps
-/// that tag-based browsing in Gallery and reads the official
-/// rule34.xxx API directly. Since July 2025 that API requires
-/// the user's own `api_key` + `user_id` (Account options ->
-/// API Access Credentials); there is no guest API and no key
-/// is embedded. The key is stored only on the device and sent
+/// never the rule34.xxx website. FluffyHoofs keeps that
+/// tag-based browsing in Gallery and reads the official API
+/// directly. Since July 2025 that API requires the user's own
+/// `api_key` + `user_id`; there is no guest API and no key is
+/// embedded. The key is stored only on the device and sent
 /// only to api.rule34.xxx. Filtering is local, never written
 /// to the account.
 library;
@@ -15,20 +15,18 @@ const String rule34BaseUrl = 'https://rule34.xxx';
 const String rule34ApiBaseUrl = 'https://api.rule34.xxx';
 const String rule34ReactUrl = 'https://kurozenzen.github.io/r34-react/';
 
-/// Website sign-in (§211, corrected §351): the credentials
-/// live in rule34.xxx Account options, so the capture opens
-/// there (it redirects to the rule34.xxx login when signed
-/// out). r34-react Preferences stays a shortcut, but its
-/// Google sign-in is only Firebase preference sync for
-/// r34-react itself — it never provides a Rule34 user_id or
-/// api_key, and returning from it can leave the SPA grey.
-/// Credentials are read only from a page that itself shows
-/// the complete pair and saved only on the manual check tap.
+/// Website sign-in (§502): r34-react Preferences is the only
+/// sign-in page. The capture never opens, navigates to, or
+/// reads credentials from rule34.xxx. Google sign-in there is
+/// Firebase preference sync and may not itself provide a
+/// user_id/api_key pair, so the check lights only when the
+/// Preferences page itself shows the complete pair the user
+/// entered/saved there; otherwise the honest fallback is
+/// pasting the pair manually in Edit account. Nothing saves
+/// without the manual check tap.
 const String rule34ReactPreferencesUrl =
     'https://kurozenzen.github.io/r34-react/#/preferences';
-const String rule34AccountOptionsUrl =
-    '$rule34BaseUrl/index.php?page=account&s=options';
-const String rule34LoginUrl = rule34AccountOptionsUrl;
+const String rule34LoginUrl = rule34ReactPreferencesUrl;
 
 /// §352: why there is no guest mode. r34-react guest browsing
 /// goes through r34-react's own backend proxy, which must
@@ -42,8 +40,8 @@ const String rule34GuestExplanation =
     'API requires your own user_id and api_key, and '
     'r34-react guest browsing only works through '
     'r34-react\'s own backend, which FluffyHoofs will not '
-    'borrow. Sign in with your own credentials from '
-    'rule34.xxx Account options.';
+    'borrow. Sign in on r34-react Preferences and save your '
+    'own credentials there, or paste them in Edit account.';
 
 /// Capture probe for the r34-react Preferences SPA (§254):
 /// outerHTML alone does not serialize typed input values, so
@@ -116,7 +114,7 @@ String rule34UserUrl(String username) =>
     '$rule34BaseUrl/index.php?page=post&s=list&tags=user%3A'
     '${Uri.encodeQueryComponent(username)}';
 
-/// Parses the credential line rule34 shows in Account options
+/// Parses a credential line entered in r34-react Preferences
 /// (`&api_key=...&user_id=...`) or a bare key. Returns the
 /// user id when the line carries one.
 ({String? userId, String apiKey}) parseRule34Credentials(String input) {
@@ -126,8 +124,8 @@ String rule34UserUrl(String username) =>
   return (userId: user?.group(1), apiKey: key?.group(1) ?? text);
 }
 
-/// Credentials read from the r34-react Preferences login
-/// (§254) or the signed-in Account options page (§211), or
+/// Credentials read from the r34-react Preferences page
+/// (§254, §502), or
 /// null when the page does not show a complete pair yet
 /// (still signing in, key not generated, or another site's
 /// page). Accepts the `&api_key=...&user_id=...` line (in a
@@ -160,19 +158,18 @@ String rule34UserUrl(String username) =>
 }
 
 /// Whether [uri] is a page the Rule34 capture may read
-/// credentials from (§254): rule34.xxx itself (Account
-/// options) or the r34-react Preferences login on
-/// kurozenzen.github.io — never Google or any other site.
+/// credentials from (§502): only r34-react on
+/// kurozenzen.github.io — never rule34.xxx, Google, or any
+/// other site.
 bool isRule34CapturePageUrl(Uri uri) {
-  if (isRule34Host(uri.host)) return true;
   return uri.scheme == 'https' &&
       uri.host.toLowerCase() == 'kurozenzen.github.io' &&
       uri.path.startsWith('/r34-react');
 }
 
-/// Manual-save proof for the Rule34 website session (§211,
-/// §254): the check lights only when the loaded Preferences
-/// or Account options page itself shows the complete API
+/// Manual-save proof for the Rule34 website session (§502):
+/// the check lights only when the loaded r34-react
+/// Preferences page itself shows the complete API
 /// credentials. Signing in alone is not enough, and nothing
 /// saves or closes by itself.
 bool rule34CaptureSessionReady({String? pageHtml, String? pageUrl}) =>
@@ -182,8 +179,8 @@ bool rule34CaptureSessionReady({String? pageHtml, String? pageUrl}) =>
 /// no visible text (the grey/blank SPA after the Google
 /// round-trip) or a Google "browser may not be secure" block
 /// needs the honest fallback banner instead of sitting grey
-/// forever. A normal Account options / login page carries
-/// plenty of text and never trips this.
+/// forever. A normal Preferences page carries plenty of
+/// text and never trips this.
 bool rule34CaptureNeedsFallback({String? pageHtml, String? pageUrl}) {
   final String html = (pageHtml ?? '').toLowerCase();
   if (html.contains('this browser or app may not be secure') ||

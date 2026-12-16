@@ -109,6 +109,20 @@ class PoolActions extends StatelessWidget {
 
   final Pool pool;
 
+  /// §505: a list tile may carry only its cover id (itch
+  /// collections); share/export/comics refresh the full
+  /// pool first so they never ship a single page.
+  Future<List<int>> _fullPostIds(BuildContext context) async {
+    if (pool.postIds.length >= pool.postCount) return pool.postIds;
+    try {
+      final Pool full = await context.read<Client>().pools.get(id: pool.id);
+      if (full.postIds.isNotEmpty) return full.postIds;
+    } on Object {
+      // Fall through to what the tile already knows.
+    }
+    return pool.postIds;
+  }
+
   @override
   Widget build(BuildContext context) {
     return HorizontalWheelScrollView(
@@ -126,15 +140,16 @@ class PoolActions extends StatelessWidget {
               url: context.read<Client>().withHost(pool.link),
               // §495: pages in pool order, not API order.
               loadPages: () async {
+                final List<int> ids = await _fullPostIds(context);
                 final List<Post> posts = await context
                     .read<Client>()
                     .posts
-                    .byIds(ids: pool.postIds);
+                    .byIds(ids: ids);
                 final Map<int, Post> byId = {
                   for (final Post post in posts) post.id: post,
                 };
                 return [
-                  for (final int id in pool.postIds)
+                  for (final int id in ids)
                     if (byId[id] != null) byId[id]!,
                 ];
               },
@@ -151,15 +166,16 @@ class PoolActions extends StatelessWidget {
               url: context.read<Client>().withHost(pool.link),
               // §495: pages in pool order, not API order.
               loadPages: () async {
+                final List<int> ids = await _fullPostIds(context);
                 final List<Post> posts = await context
                     .read<Client>()
                     .posts
-                    .byIds(ids: pool.postIds);
+                    .byIds(ids: ids);
                 final Map<int, Post> byId = {
                   for (final Post post in posts) post.id: post,
                 };
                 return [
-                  for (final int id in pool.postIds)
+                  for (final int id in ids)
                     if (byId[id] != null) byId[id]!,
                 ];
               },
@@ -202,9 +218,10 @@ class PoolActions extends StatelessWidget {
               // Load the pool posts so each page persists its
               // preview/sample/full, artist, host and id; a
               // title-only page renders as a folder tile.
+              final List<int> ids = await _fullPostIds(context);
               List<Post> posts = const [];
               try {
-                posts = await client.posts.byIds(ids: pool.postIds);
+                posts = await client.posts.byIds(ids: ids);
               } on Object {
                 posts = const [];
               }
@@ -212,7 +229,7 @@ class PoolActions extends StatelessWidget {
                 for (final Post post in posts) post.id: post,
               };
               final List<CreatorComicPage> pages = [
-                for (final int id in pool.postIds)
+                for (final int id in ids)
                   if (byId[id] != null)
                     creatorComicPageFromPost(byId[id]!, host: host)
                   else

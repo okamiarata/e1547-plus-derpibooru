@@ -23,6 +23,7 @@ class ElementTile extends StatelessWidget {
     required this.title,
     this.subtitle = '',
     this.sectionIcon,
+    this.sectionIconWidget,
     this.liked = false,
     this.onLike,
     this.playable = false,
@@ -32,12 +33,19 @@ class ElementTile extends StatelessWidget {
     this.onMenu,
     this.menuWidget,
     this.onSubtitleTap,
+    this.sourceIcon,
   });
 
   final Widget cover;
   final String title;
   final String subtitle;
   final IconData? sectionIcon;
+
+  /// §517: hand-painted section glyph (character type
+  /// horseshoe/d20 sentinels have no font glyph — rendering
+  /// them as [Icon] showed a tofu box). Wins over
+  /// [sectionIcon]; same black circle, same corner.
+  final Widget? sectionIconWidget;
   final bool liked;
   final VoidCallback? onLike;
   final bool playable;
@@ -47,6 +55,10 @@ class ElementTile extends StatelessWidget {
   final VoidCallback? onMenu;
   final Widget? menuWidget;
   final VoidCallback? onSubtitleTap;
+
+  /// §498: source favicon at the bottom, in the strip
+  /// (never a header above the tile).
+  final Widget? sourceIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -85,7 +97,7 @@ class ElementTile extends StatelessWidget {
                   ),
                 ),
               ),
-            if (sectionIcon != null)
+            if (sectionIcon != null || sectionIconWidget != null)
               Positioned(
                 top: 4,
                 right: 4,
@@ -96,7 +108,9 @@ class ElementTile extends StatelessWidget {
                       color: Colors.black45,
                       shape: BoxShape.circle,
                     ),
-                    child: Icon(sectionIcon, color: Colors.white, size: 18),
+                    child:
+                        sectionIconWidget ??
+                        Icon(sectionIcon, color: Colors.white, size: 18),
                   ),
                 ),
               ),
@@ -134,6 +148,12 @@ class ElementTile extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
+                    if (sourceIcon != null) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6, bottom: 2),
+                        child: sourceIcon,
+                      ),
+                    ],
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,

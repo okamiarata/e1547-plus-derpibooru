@@ -164,22 +164,63 @@ Post _postFromFile(
   List<int> children,
 ) {
   final int id = _int(submission['submission_id']);
-  final String? preview =
-      _publicUrl(file['thumbnail_url_medium']) ??
-      _publicUrl(file['thumbnail_url_large']) ??
-      _publicUrl(file['thumbnail_url_huge']) ??
-      _publicUrl(file['thumbnail_url_medium_noncustom']) ??
-      _publicUrl(submission['thumbnail_url_medium']) ??
-      _publicUrl(submission['thumbnail_url_large']);
-  final String? screen =
-      _publicUrl(file['file_url_screen']) ??
-      _publicUrl(submission['file_url_screen']);
-  final String? full =
-      _publicUrl(file['file_url_full']) ??
-      _publicUrl(submission['file_url_full']);
-  final String? filePreview =
-      _publicUrl(file['file_url_preview']) ??
-      _publicUrl(submission['file_url_preview']);
+  // §503: use every documented URL variant. Detail files
+  // carry thumbnail_url_* (+ _noncustom when there is no
+  // custom thumb); the submission itself carries
+  // latest_thumbnail_*/latest_file_url_* for its latest
+  // file. Reading only a few fields left preview null on
+  // submissions whose custom thumb is absent, so tiles fell
+  // back to private screen/full URLs and failed. Preview
+  // prefers a public thumbnail over a private one.
+  String? firstUrl(List<Object?> values, {bool preferPublic = false}) {
+    final List<String> urls = [
+      for (final Object? value in values)
+        if (_publicUrl(value) != null) _publicUrl(value)!,
+    ];
+    if (urls.isEmpty) return null;
+    if (preferPublic) {
+      for (final String url in urls) {
+        if (!url.contains('/private_files/')) return url;
+      }
+    }
+    return urls.first;
+  }
+
+  final String? preview = firstUrl([
+    file['thumbnail_url_medium'],
+    file['thumbnail_url_large'],
+    file['thumbnail_url_huge'],
+    file['thumbnail_url_medium_noncustom'],
+    file['thumbnail_url_large_noncustom'],
+    file['thumbnail_url_huge_noncustom'],
+    submission['thumbnail_url_medium'],
+    submission['thumbnail_url_large'],
+    submission['thumbnail_url_huge'],
+    submission['thumbnail_url_medium_noncustom'],
+    submission['thumbnail_url_large_noncustom'],
+    submission['thumbnail_url_huge_noncustom'],
+    submission['latest_thumbnail_url_medium'],
+    submission['latest_thumbnail_url_large'],
+    submission['latest_thumbnail_url_huge'],
+    submission['latest_thumbnail_url_medium_noncustom'],
+    submission['latest_thumbnail_url_large_noncustom'],
+    submission['latest_thumbnail_url_huge_noncustom'],
+  ], preferPublic: true);
+  final String? screen = firstUrl([
+    file['file_url_screen'],
+    submission['file_url_screen'],
+    submission['latest_file_url_screen'],
+  ]);
+  final String? full = firstUrl([
+    file['file_url_full'],
+    submission['file_url_full'],
+    submission['latest_file_url_full'],
+  ]);
+  final String? filePreview = firstUrl([
+    file['file_url_preview'],
+    submission['file_url_preview'],
+    submission['latest_file_url_preview'],
+  ], preferPublic: true);
   final int typeId = _int(submission['submission_type_id']);
   final bool writing = typeId == 12;
   final List<String> tags = [

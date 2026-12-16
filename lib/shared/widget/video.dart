@@ -406,13 +406,36 @@ class VideoService extends ChangeNotifier {
     return player;
   }
 
-  /// Keeps the player out of recycling until a matching [release].
-  void acquire(VideoPlayer player) => player._leases++;
+  /// §505: the key a player was loaded with, so the
+  /// playback bar can adopt a Gallery song already playing
+  /// in its detail instead of loading a second player.
+  String? keyOf(VideoPlayer player) {
+    for (final MapEntry<String, VideoPlayer> entry in _videos.entries) {
+      if (identical(entry.value, player)) return entry.key;
+    }
+    return null;
+  }
 
-  void release(VideoPlayer player) {
+  /// §506: the already-loaded player for [key], if any,
+  /// without loading a new one. The playback bar uses it
+  /// to lease the very player a detail is sounding.
+  static VideoPlayer? playerForKey(String key) => _videos[key];
+
+  /// §506: lease bookkeeping is static because the player
+  /// pool is: the playback bar (no VideoService of its
+  /// own in scope at start time) must hold its player out
+  /// of recycling while it sounds in the background.
+  static void acquirePlayer(VideoPlayer player) => player._leases++;
+
+  static void releasePlayer(VideoPlayer player) {
     if (player._leases == 0) return;
     player._leases--;
   }
+
+  /// Keeps the player out of recycling until a matching [release].
+  void acquire(VideoPlayer player) => acquirePlayer(player);
+
+  void release(VideoPlayer player) => releasePlayer(player);
 
   void unloadVideo(String key) {
     VideoPlayer? player = _videos.remove(key);

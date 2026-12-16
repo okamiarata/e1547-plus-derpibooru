@@ -37,21 +37,22 @@ void main() {
     expect(parseRule34Credentials('barekey').apiKey, 'barekey');
   });
 
-  test('§211 credentials parse from Account options page', () {
+  test('§502 credentials never parse from rule34.xxx page', () {
     const String page =
         '<textarea>&amp;api_key=abc123XYZ&amp;user_id=42</textarea>';
-    final parsed = parseRule34CredentialsFromPage(
-      page,
-      pageUrl: rule34AccountOptionsUrl,
+    expect(
+      parseRule34CredentialsFromPage(
+        page,
+        pageUrl: 'https://rule34.xxx/index.php?page=account&s=options',
+      ),
+      isNull,
     );
-    expect(parsed?.userId, '42');
-    expect(parsed?.apiKey, 'abc123XYZ');
     expect(
       rule34CaptureSessionReady(
         pageHtml: page,
-        pageUrl: rule34AccountOptionsUrl,
+        pageUrl: 'https://rule34.xxx/index.php?page=account&s=options',
       ),
-      isTrue,
+      isFalse,
     );
     // Signed in alone / empty key / Google page: not ready.
     expect(
@@ -64,7 +65,7 @@ void main() {
     expect(
       parseRule34CredentialsFromPage(
         '<textarea>&amp;api_key=&amp;user_id=42</textarea>',
-        pageUrl: rule34AccountOptionsUrl,
+        pageUrl: rule34ReactPreferencesUrl,
       ),
       isNull,
     );
@@ -107,7 +108,7 @@ void main() {
       ),
       isNull,
     );
-    expect(rule34LoginUrl, rule34AccountOptionsUrl);
+    expect(rule34LoginUrl, rule34ReactPreferencesUrl);
   });
 
   test('§351 blank/grey capture needs fallback, real page does not', () {
@@ -128,17 +129,17 @@ void main() {
     expect(
       rule34CaptureNeedsFallback(
         pageHtml:
-            '<body>Account options API Access Credentials '
-            'Generate a new key for your account here</body>',
-        pageUrl: rule34AccountOptionsUrl,
+            '<body>r34-react Preferences API credentials '
+            'Save your user id and api key for your account</body>',
+        pageUrl: rule34ReactPreferencesUrl,
       ),
       isFalse,
     );
     // Complete credentials never need the fallback.
     expect(
       rule34CaptureNeedsFallback(
-        pageHtml: '&api_key=<redacted>&user_id=42',
-        pageUrl: rule34AccountOptionsUrl,
+        pageHtml: 'api_key=abc123XYZ&user_id=42',
+        pageUrl: rule34ReactPreferencesUrl,
       ),
       isFalse,
     );
@@ -148,6 +149,8 @@ void main() {
     expect(rule34GuestExplanation, contains('no guest mode'));
     expect(rule34GuestExplanation, contains('your own user_id and api_key'));
     expect(rule34GuestExplanation, contains('will not borrow'));
+    expect(rule34GuestExplanation, contains('r34-react Preferences'));
+    expect(rule34GuestExplanation, isNot(contains('Account options')));
   });
 
   test('§211 cookies harvest only from rule34.xxx, never Google', () {

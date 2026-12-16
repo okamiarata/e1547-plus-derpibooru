@@ -1523,6 +1523,7 @@ class _PoolTimelineTile extends StatelessWidget {
         sectionIcon: poolKey.startsWith('parent:')
             ? Icons.account_tree
             : Icons.auto_stories,
+        sourceIcon: SiteFavicon(url: item.identity.host, size: 18),
         onTap: () => openComicPool(context, item, poolKey),
       ),
     );
@@ -1567,6 +1568,7 @@ class _ComicGroupGridTile extends StatelessWidget {
       sectionIcon: poolKey.startsWith('parent:')
           ? Icons.account_tree
           : Icons.auto_stories,
+      sourceIcon: SiteFavicon(url: item.identity.host, size: 18),
       onTap: () => openComicPool(context, item, poolKey),
     );
   }

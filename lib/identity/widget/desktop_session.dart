@@ -207,18 +207,20 @@ class RedditDesktopSessionCapturePage extends DesktopSessionCapturePage {
       );
 }
 
-/// The desktop capture page for WildDream: sign-in on the
-/// site's own login page; guest browsing needs none, the
-/// session unlocks favorites. Confirm stays opaque until
-/// the signed-in nav proves the login, saving is manual.
+/// The desktop capture page for WildDream: §504 starts on
+/// the www home (cold wdlogin answers 500), tap Log in or
+/// Register there; guest browsing needs none, the session
+/// unlocks favorites. Confirm stays opaque until the
+/// signed-in nav proves the login, saving is manual.
 class WildDreamDesktopSessionCapturePage extends DesktopSessionCapturePage {
   WildDreamDesktopSessionCapturePage({super.key, required super.identity})
     : super(
-        signInUrl: wildDreamLoginUrl,
+        signInUrl: wildDreamHomeUrl,
         sessionCookieNames: const {},
         instructions:
-            'Sign in on WildDream itself in the browser window '
-            'that just opened. When the Confirm button lights '
+            'Tap Log in or Register on WildDream itself in the '
+            'browser window that just opened and sign in there. '
+            'When the Confirm button lights '
             'up, tap it to save the session. Nothing is saved '
             'automatically.',
         notSignedInMessage:
@@ -286,28 +288,27 @@ class TailspaceDesktopSessionCapturePage extends DesktopSessionCapturePage {
       );
 }
 
-/// Desktop Rule34 capture (§211, §351): Account options opens
-/// in the window; Confirm lights only when it shows the
-/// complete API credentials. Google on r34-react Preferences
-/// only syncs r34-react preferences.
+/// Desktop Rule34 capture (§502): only r34-react Preferences
+/// opens in the window, never rule34.xxx; Confirm lights only
+/// when Preferences shows the complete API credentials.
 class Rule34DesktopSessionCapturePage extends DesktopSessionCapturePage {
   const Rule34DesktopSessionCapturePage({super.key, required super.identity})
     : super(
         signInUrl: rule34LoginUrl,
         sessionCookieNames: const {},
         instructions:
-            'Sign in on rule34.xxx Account options in the '
-            'browser window that just opened. When your '
-            'user_id and api_key show there, the Confirm '
-            'button lights up and tapping it saves them '
-            '(plus any rule34.xxx session cookies). Google '
-            'on r34-react Preferences only syncs r34-react '
-            'preferences. Nothing is saved automatically.',
+            'Sign in on r34-react Preferences in the browser '
+            'window that just opened. Enter or save your own '
+            'user_id and api_key there; when Preferences shows '
+            'the complete pair, Confirm lights up and tapping '
+            'it saves them. Google only syncs r34-react '
+            'preferences and may not provide the pair. Nothing '
+            'is saved automatically.',
         notSignedInMessage:
             'No Rule34 credentials found yet — sign in on '
-            'rule34.xxx Account options so your user_id and '
-            'api_key show there, then tap Confirm. Or paste '
-            'them manually in Edit account.',
+            'r34-react Preferences and enter or save your '
+            'user_id and api_key there, then tap Confirm. Or '
+            'paste them manually in Edit account.',
         saveSession: saveRule34DesktopWebSession,
       );
 }
@@ -1009,11 +1010,9 @@ Future<bool> saveCustomHostDesktopWebSession({
   webStorage: webStorage,
 );
 
-/// Saves Rule34 credentials from the desktop capture (§211):
-/// parses the Account options page the window shows and
-/// stores user_id + api_key with only rule34.xxx's own
-/// cookies (the Google detour's cookies were never selected:
-/// [selectDesktopSessionCookies] keeps the identity host's).
+/// Saves Rule34 credentials from the desktop capture (§502):
+/// parses only the r34-react Preferences page and stores
+/// user_id + api_key. No website cookies are saved.
 Future<bool> saveRule34DesktopWebSession({
   required IdentityClient client,
   required Identity identity,
@@ -1029,9 +1028,6 @@ Future<bool> saveRule34DesktopWebSession({
     client: client,
     target: identity,
     credentials: credentials,
-    cookieHeader: cookies.isEmpty
-        ? null
-        : cookies.entries.map((e) => '${e.key}=${e.value}').join('; '),
     userAgent: userAgent,
   );
 }

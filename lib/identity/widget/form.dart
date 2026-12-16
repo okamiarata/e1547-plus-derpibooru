@@ -1613,7 +1613,7 @@ class _Rule34AddInfoCard extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Text(
           context.tr(
-            'Rule34 (r34-react) is read-only tag search over rule34.xxx, with no guest mode: the official API needs your own credentials and r34-react guest browsing runs through its own backend, which FluffyHoofs will not borrow. Sign in on rule34.xxx Account options right after adding and tap the lit check to save your user_id and api_key. Or paste the whole &api_key=...&user_id=... line into the API key field instead. Use exactly one key per account. The key stays on this device and is sent only to api.rule34.xxx; cookies only to rule34.xxx.',
+            'Rule34 (r34-react) is read-only tag search with no guest mode: the official API needs your own credentials and r34-react guest browsing runs through its own backend, which FluffyHoofs will not borrow. Sign in on r34-react Preferences right after adding, enter or save your user_id and api_key there, and tap the lit check when Preferences shows the complete pair. Or paste the whole credential line into the API key field instead. Use exactly one key per account. The key stays on this device and is sent only to the official API.',
           ),
           style: Theme.of(context).textTheme.bodySmall,
         ),

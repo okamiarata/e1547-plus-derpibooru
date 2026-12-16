@@ -2645,6 +2645,26 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     if (ids.isEmpty) return [];
+    if (_isItch) {
+      // §505: games seen through the API/pool list resolve
+      // from the known-post registry first; only unknown
+      // ids fetch their project page.
+      final List<Post> found = [];
+      for (final int id in ids) {
+        final Post? known = _itchPosts[id] ?? itchKnownPost(id);
+        if (known != null) {
+          found.add(known);
+          continue;
+        }
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (e) {
+          if (isNetworkError(e)) rethrow;
+          continue;
+        }
+      }
+      return found;
+    }
     if (_isReddit) {
       final List<Post> found = [];
       for (final int id in ids) {
@@ -3301,7 +3321,8 @@ class PostClient {
     _throwIfYerf('Server-side favorites');
     _throwIfReddit('Server-side favorites');
     _throwIfAnthroArt('Server-side favorites');
-    _throwIfItch('Server-side favorites');
+    // §505: itch Favorites is its Favorites collection via
+    // API key (branch below); never throw it unsupported.
     if (_isInkbunny) {
       final String? username = identity.username;
       if (username == null || username.isEmpty) {
@@ -7205,7 +7226,11 @@ class PostClient {
   Future<Post> _getItch(int id, {CancelToken? cancelToken}) async {
     final ({int gameId, int page})? shot = itchDecodeScreenshotPostId(id);
     final int gameId = shot?.gameId ?? id;
-    final Post? cached = _itchPosts[gameId] ?? _itchPosts[id];
+    final Post? cached =
+        _itchPosts[gameId] ??
+        _itchPosts[id] ??
+        itchKnownPost(gameId) ??
+        itchKnownPost(id);
     final String? url =
         itchGameRefUrl(id) ??
         cached?.sources.firstOrNull ??
@@ -7253,14 +7278,40 @@ class PostClient {
             apiKey: apiKey,
             cancelToken: cancelToken,
           )).id;
-      final List<Post> posts = await itchApiCollectionGames(
-        dio,
-        apiKey: apiKey,
-        collectionId: collectionId,
-        page: pageNumber,
-        markFavorited: translated.kind == ItchQueryKind.favorites,
-        cancelToken: cancelToken,
-      );
+      // §505: Pool order off = order:new, sorted for real
+      // across the whole collection, never faked.
+      final bool newestFirst = (query?['tags'] ?? '').contains('order:new');
+      final List<Post> posts;
+      if (newestFirst) {
+        final List<Post> all = [];
+        for (int apiPage = 1; ; apiPage++) {
+          final List<Post> batch = await itchApiCollectionGames(
+            dio,
+            apiKey: apiKey,
+            collectionId: collectionId,
+            page: apiPage,
+            perPage: 500,
+            markFavorited: translated.kind == ItchQueryKind.favorites,
+            cancelToken: cancelToken,
+          );
+          all.addAll(batch);
+          if (batch.length < 500) break;
+        }
+        all.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        final int start = (pageNumber - 1) * 100;
+        posts = start >= all.length
+            ? const []
+            : all.sublist(start).take(100).toList();
+      } else {
+        posts = await itchApiCollectionGames(
+          dio,
+          apiKey: apiKey,
+          collectionId: collectionId,
+          page: pageNumber,
+          markFavorited: translated.kind == ItchQueryKind.favorites,
+          cancelToken: cancelToken,
+        );
+      }
       for (final Post post in posts) {
         _itchPosts[post.id] = post;
       }
@@ -8927,11 +8978,17 @@ class PostClient {
         link.url,
         cancelToken: cancelToken,
       );
+      final String? dataText = await fetchTailspaceDetailDataText(
+        dio,
+        link.url,
+        cancelToken: cancelToken,
+      );
       final Post post = tailspacePostDetailFromHtml(
         html,
         artist: link.username!,
         postId: link.postId!,
         listPost: cachedPost,
+        dataText: dataText,
       );
       _tailspacePosts[post.id] = post;
       return post;

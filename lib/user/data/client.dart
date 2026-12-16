@@ -2053,9 +2053,11 @@ class UserClient {
             authorAvatarFor(host: source.host, username: username) ??
             ((spec != null &&
                     spec.artistAvatar.isNotEmpty &&
-                    (declaredOwner ||
-                        jsonGallerySameArtist(spec.artist, username) ||
-                        jsonGallerySameArtist(spec.profileArtist, username)))
+                    // §501: the spec image belongs to its
+                    // declared artist only; giving it to a
+                    // different profile owner painted the
+                    // same avatar on both.
+                    jsonGallerySameArtist(spec.artist, username))
                 ? Uri.parse(
                     spec.sections.first.jsonUrl,
                   ).resolve(spec.artistAvatar).toString()

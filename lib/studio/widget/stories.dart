@@ -846,35 +846,34 @@ class _StoryCardState extends State<StoryCard> {
                     ? const []
                     : await _repository.chaptersForStory(widget.story.id!);
                 if (!context.mounted) return;
+                // §514: same complete writings export as
+                // Fanfics (all chapters, cover on top),
+                // local images resolved to real files.
+                final StudioRepository studio = StudioRepository(
+                  database: context.read<AppStorage>().sqlite,
+                );
+                final List<String> images = [];
+                for (final String image in characterStoryExportImages(
+                  widget.story,
+                  chapters,
+                )) {
+                  if (image.startsWith('http')) {
+                    images.add(image);
+                  } else {
+                    final file = await studio.localBlockImageFile(image);
+                    images.add(file?.path ?? image);
+                  }
+                }
+                if (!context.mounted) return;
                 await Share.chooseDocument(
                   context,
                   export: choice == 'export',
                   title: widget.story.title,
                   subtitle: widget.story.author,
-                  url: widget.story.sourceUrl,
-                  body: [
-                    if (widget.story.synopsis.isNotEmpty) widget.story.synopsis,
-                    if (widget.story.rating != null &&
-                        widget.story.rating!.isNotEmpty)
-                      'Rating: ${widget.story.rating}',
-                    'Status: ${widget.story.finished ? 'Finished' : 'Unfinished'}',
-                    for (final chapter in chapters) ...[
-                      chapter.title,
-                      if (chapter.body.isNotEmpty) chapter.body,
-                      for (final block in chapter.blocks)
-                        if (block.text.isNotEmpty && block.text != chapter.body)
-                          block.text,
-                    ],
-                  ].join('\n\n'),
+                  url: shareableOriginalUrl(widget.story.sourceUrl),
+                  body: characterStoryExportBody(widget.story, chapters),
                   tags: widget.story.tags,
-                  imageUrls: [
-                    if (widget.story.cover != null) widget.story.cover!.value,
-                    for (final chapter in chapters) ...[
-                      if (chapter.cover != null) chapter.cover!.value,
-                      for (final block in chapter.blocks)
-                        if (block.imageValue.isNotEmpty) block.imageValue,
-                    ],
-                  ],
+                  imageUrls: images,
                 );
               case 'browser':
                 final String? link = widget.story.sourceUrl;

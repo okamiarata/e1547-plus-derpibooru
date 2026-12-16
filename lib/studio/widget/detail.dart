@@ -41,6 +41,12 @@ CharacterDocument characterDocument(
   List<String> relationships = const [],
   List<String> stories = const [],
   Map<String, String> localImagePaths = const {},
+  List<String> owners = const [],
+  List<String> notes = const [],
+  List<String> works = const [],
+  List<String> requests = const [],
+  List<String> references = const [],
+  List<String> extraImages = const [],
 }) {
   final List<String> parts = [];
   void section(String title, String body) {
@@ -61,7 +67,13 @@ CharacterDocument characterDocument(
       StudioNote(title: '', blocks: value).exportBody;
 
   lines('Details', [
+    'Name: ${character.name}',
     'Type: ${character.type.label}',
+    if (character.tags.isNotEmpty) 'Tags: ${character.tags.join(', ')}',
+    if (character.createdAt.millisecondsSinceEpoch != 0)
+      'Created: ${character.createdAt.toIso8601String()}',
+    if (character.updatedAt.millisecondsSinceEpoch != 0)
+      'Updated: ${character.updatedAt.toIso8601String()}',
     if (character.species.isNotEmpty) 'Species: ${character.species}',
     if (character.franchise != null && character.franchise!.isNotEmpty)
       'Franchise: ${character.franchise}',
@@ -92,6 +104,15 @@ CharacterDocument characterDocument(
   section('Skills', character.skills);
   lines('Relationships', relationships);
   lines('Stories / Fanfics', stories);
+  // §511: toda la información vinculada, no solo el perfil:
+  // dueño/contactos, notas/journals, works, requests y
+  // referencias que nombran a este personaje.
+  lines('Owner / contacts', owners);
+  if (notes.isNotEmpty)
+    parts.add('## Notes / journals\n\n${notes.join('\n\n')}');
+  lines('Works / commissions', works);
+  lines('Artist requests', requests);
+  lines('References', references);
   if (character.isAdoptOrFandomSpecies) {
     lines('Adopt / Fandom Species', [
       if (character.creatorArtist.isNotEmpty)
@@ -159,7 +180,10 @@ CharacterDocument characterDocument(
   String resolve(CharacterImage image) =>
       image.isLocal ? (localImagePaths[image.path] ?? image.path) : image.path;
   final List<String> images = {
+    // §510/§511: main image first = export cover on top.
+    if (character.mainImage != null) resolve(character.mainImage!),
     for (final CharacterImage image in character.images) resolve(image),
+    ...extraImages,
     if (character.referenceSheet != null) resolve(character.referenceSheet!),
     ...StudioNote(title: '', blocks: character.infoBlocks).exportImages,
     ...StudioNote(title: '', blocks: character.roleplayBlocks).exportImages,
@@ -199,29 +223,113 @@ Future<void> shareOrExportCharacter(
   required bool export,
 }) async {
   final bool includeNsfw = !context.read<Settings>().hideNsfwPublished.value;
-  final List<String> relationships = character.id == null
+  // §511: export vacío/toda la información — reload the
+  // complete stored character first (a Home/list tile may
+  // carry a partial object), then every linked surface.
+  final StudioCharacter full = character.id == null
+      ? character
+      : (await repository.get(character.id!) ?? character);
+  if (!context.mounted) return;
+  final database = context.read<AppStorage>().sqlite;
+  final StudioRepository studio = StudioRepository(database: database);
+  final List<String> relationships = full.id == null
       ? const []
       : [
           for (final (StudioCharacter, String) entry
-              in await repository.relatedCharacters(character.id!))
-            '${entry.$1.name} — ${entry.$2}',
-        ];
-  final List<String> stories = character.id == null
-      ? const []
-      : [
-          for (final CharacterStory story
-              in await repository.storiesForCharacter(character.id!))
+              in await repository.relatedCharacters(full.id!))
             [
-              '${story.kind.label}: ${story.title}',
-              if (story.synopsis.isNotEmpty) story.synopsis,
-              if (story.sourceUrl != null && story.sourceUrl!.isNotEmpty)
-                Share.sanitizeUrl(story.sourceUrl!),
-            ].join(' — '),
+              '${entry.$1.name} — ${entry.$2}',
+              if (entry.$1.species.isNotEmpty) entry.$1.species,
+              if (entry.$1.description.trim().isNotEmpty)
+                entry.$1.description.trim(),
+            ].join(' • '),
         ];
+  final List<CharacterStory> storyRows = full.id == null
+      ? const []
+      : await repository.storiesForCharacter(full.id!);
+  final List<String> stories = [];
+  final List<String> extraImages = [];
+  for (final CharacterStory story in storyRows) {
+    final List<CharacterChapter> chapters = story.id == null
+        ? const []
+        : await repository.chaptersForStory(story.id!);
+    stories.add(
+      [
+        '### ${story.kind.label}: ${story.title}',
+        if (story.author != null && story.author!.isNotEmpty)
+          'Author: ${story.author}',
+        if (story.synopsis.isNotEmpty) story.synopsis,
+        if (story.tags.isNotEmpty) 'Tags: ${story.tags.join(', ')}',
+        if (story.sourceUrl != null && story.sourceUrl!.isNotEmpty)
+          Share.sanitizeUrl(story.sourceUrl!),
+        for (final CharacterChapter chapter in chapters) ...[
+          '#### ${chapter.title}',
+          if (chapter.body.trim().isNotEmpty) chapter.body.trim(),
+        ],
+      ].join('\n\n'),
+    );
+    if (story.cover != null && story.cover!.value.isNotEmpty) {
+      extraImages.add(story.cover!.value);
+    }
+  }
+  final List<Contact> contacts = full.id == null
+      ? const []
+      : (await ContactRepository(database: database).all())
+            .where((contact) => contact.characterIds.contains(full.id))
+            .toList();
+  final List<StudioNote> linkedNotes = full.id == null
+      ? const []
+      : (await studio.allNotes())
+            .where(
+              (note) =>
+                  note.links.any(
+                    (link) =>
+                        link.targetType == 'character' &&
+                        link.targetId == full.id,
+                  ) ||
+                  note.blocks.any((block) => block.characterId == full.id),
+            )
+            .toList();
+  final List<StudioWork> works = full.id == null
+      ? const []
+      : (await studio.allWorks())
+            .where(
+              (work) =>
+                  work.characterId == full.id ||
+                  (full.tags.isNotEmpty &&
+                      work.characterTag != null &&
+                      full.tags.contains(work.characterTag)),
+            )
+            .toList();
+  final List<ArtistRequest> requests = full.id == null
+      ? const []
+      : (await studio.allArtistRequests())
+            .where((request) => request.characterIds.contains(full.id))
+            .toList();
+  final List<StudioReference> references = (await studio.allReferences())
+      .where(
+        (reference) =>
+            reference.categoryValue == 'character:${full.id}' ||
+            reference.categoryValue == '${full.id}' ||
+            (full.tags.isNotEmpty &&
+                reference.categoryType == StudioReferenceCategory.tag &&
+                full.tags.contains(reference.categoryValue)),
+      )
+      .toList();
+  for (final StudioNote note in linkedNotes) {
+    extraImages.addAll(note.exportImages);
+  }
+  for (final StudioReference reference in references) {
+    if (reference.path.startsWith('http')) extraImages.add(reference.path);
+    if (reference.thumbnailPath != null &&
+        reference.thumbnailPath!.startsWith('http')) {
+      extraImages.add(reference.thumbnailPath!);
+    }
+  }
   final Map<String, String> localPaths = {};
   for (final CharacterImage image in [
-    ...character.images,
-    if (character.referenceSheet != null) character.referenceSheet!,
+    ...full.images,
+    if (full.referenceSheet != null) full.referenceSheet!,
   ]) {
     if (!image.isLocal || localPaths.containsKey(image.path)) continue;
     final file = await repository.localImageFile(image.path);
@@ -229,18 +337,75 @@ Future<void> shareOrExportCharacter(
   }
   if (!context.mounted) return;
   final CharacterDocument document = characterDocument(
-    character,
+    full,
     includeNsfw: includeNsfw,
     relationships: relationships,
     stories: stories,
     localImagePaths: localPaths,
+    owners: [
+      for (final Contact contact in contacts)
+        [
+          contact.name,
+          contact.categoryLabel,
+          for (final ContactMethodEntry method in contact.methods)
+            method.displayWithNetwork,
+          ...contact.artistPages.map(Share.sanitizeUrl),
+        ].join(' — '),
+    ],
+    notes: [
+      for (final StudioNote note in linkedNotes)
+        [
+          '### ${note.title}',
+          if (note.subtitle != null && note.subtitle!.isNotEmpty)
+            note.subtitle!,
+          if (note.exportBody.isNotEmpty) note.exportBody,
+          if (note.tags.isNotEmpty) 'Tags: ${note.tags.join(', ')}',
+        ].join('\n\n'),
+    ],
+    works: [
+      for (final StudioWork work in works)
+        [
+          '${work.kind.label}: ${work.title}',
+          work.status.label,
+          if (work.description.isNotEmpty) work.description,
+          if (work.tags.isNotEmpty) 'Tags: ${work.tags.join(', ')}',
+          ...work.publishedUrls.map(Share.sanitizeUrl),
+          if (work.externalUrl.isNotEmpty) Share.sanitizeUrl(work.externalUrl),
+        ].join(' — '),
+    ],
+    requests: [
+      for (final ArtistRequest request in requests)
+        [
+          request.status.label,
+          if (request.description.isNotEmpty) request.description,
+          if (request.tags.isNotEmpty) request.tags.join(', '),
+          ...request.references.map(Share.sanitizeUrl),
+          if (request.deliveredLink != null &&
+              request.deliveredLink!.isNotEmpty)
+            Share.sanitizeUrl(request.deliveredLink!),
+        ].join(' — '),
+    ],
+    references: [
+      for (final StudioReference reference in references)
+        [
+          reference.title,
+          reference.kind.label,
+          if (reference.note.isNotEmpty) reference.note,
+          if (reference.path.startsWith('http'))
+            Share.sanitizeUrl(reference.path),
+        ].join(' — '),
+    ],
+    extraImages: extraImages,
   );
   await Share.chooseDocument(
     context,
     export: export,
     title: document.title,
     subtitle: document.subtitle,
-    body: document.body.isEmpty ? null : document.body,
+    // §511: never an empty export — Details always travels.
+    body: document.body.isEmpty
+        ? 'Name: ${full.name}\nType: ${full.type.label}'
+        : document.body,
     tags: document.tags,
     imageUrls: document.imageUrls,
     url: document.url,

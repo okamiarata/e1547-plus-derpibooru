@@ -193,6 +193,27 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   /// Fallback URLs already tried for this post/size.
   final Set<String> _fallbackTried = {};
 
+  // §503 Inkbunny private media: sid requested once when
+  // missing, force-refreshed once after a failed load.
+  bool _inkbunnySidRequested = false;
+  bool _inkbunnySidForceRetried = false;
+
+  void _requestInkbunnySid(String url) {
+    if (_inkbunnySidRequested || !inkbunnyMediaSidMissing(url)) return;
+    _inkbunnySidRequested = true;
+    ensureInkbunnyMediaRefresher();
+    unawaited(
+      refreshInkbunnyMediaSid().then((_) {
+        if (!mounted || _url != url) return;
+        _stream?.removeListener(_listener);
+        _stream = null;
+        _held = null;
+        setState(() => _attempt++);
+        _armTimeout();
+      }),
+    );
+  }
+
   /// A tile must never wait forever: if the CDN has not
   /// delivered in time, show the error and retry (evicting
   /// the hung cache entry) instead of a black tile.
@@ -223,7 +244,18 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     if (_retryUrl == url && _retryTimer != null) return;
     _retryUrl = url;
     _retryTimer?.cancel();
-    _retryTimer = Timer(Duration(milliseconds: 900 * (_attempt + 1)), () {
+    // §503: a failed Inkbunny private image may just carry
+    // an expired sid — force one fresh login before retrying
+    // the same URL with the dead sid.
+    final bool refreshSid =
+        isInkbunnyPrivateMediaUrl(url) && !_inkbunnySidForceRetried;
+    if (refreshSid) _inkbunnySidForceRetried = true;
+    _retryTimer = Timer(Duration(milliseconds: 900 * (_attempt + 1)), () async {
+      if (refreshSid) {
+        ensureInkbunnyMediaRefresher();
+        await refreshInkbunnyMediaSid(force: true);
+        if (!mounted || _url != url) return;
+      }
       _retryTimer = null;
       if (!mounted || _url != url) return;
       // Drop the failed entry from both caches so the retry
@@ -389,6 +421,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       _held = null;
       return;
     }
+    _requestInkbunnySid(url);
     final ImageProvider image = ResizeImage.resizeIfNeeded(
       _wide ? null : widget.cacheSize,
       _wide ? widget.cacheSize : null,
@@ -421,6 +454,8 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       // the old URL and must not leak into this one.
       _overrideUrl = null;
       _fallbackTried.clear();
+      _inkbunnySidRequested = false;
+      _inkbunnySidForceRetried = false;
       _attempt = 0;
       _retryUrl = null;
       _retryTimer?.cancel();
@@ -451,9 +486,17 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     if (url == null) {
       // Text posts never show a warning: book fallback when
       // no cover/profile/source image exists.
-      return widget.post.ext == 'txt'
-          ? const Center(child: Icon(Icons.menu_book))
-          : const SizedBox.shrink();
+      // §499: an image post with no URL at all (e621 hidden
+      // file saved in a bookmark) showed a silent black/
+      // white tile; an honest icon instead, while the
+      // bookmark repair refetches it from its source.
+      return Center(
+        child: Icon(
+          widget.post.ext == 'txt'
+              ? Icons.menu_book
+              : Icons.image_not_supported_outlined,
+        ),
+      );
     }
     final File? localFile = postImageLocalFile(url);
     if (localFile != null) {

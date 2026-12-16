@@ -290,4 +290,24 @@ void main() {
     );
     expect(collection.tags, ['pose']);
   });
+
+  test('§511 character export toda la información vinculada', () {
+    final CharacterDocument document = characterDocument(
+      StudioCharacter(name: 'Solo Nombre'),
+      owners: const ['Okami — Owner'],
+      notes: const ['### Nota\n\nDato de la nota.'],
+      works: const ['Request: Dibujo — pending'],
+      requests: const ['pending — Quiero un dibujo'],
+      references: const ['Ref — Link — https://example.com/ref'],
+      extraImages: const ['https://example.com/extra.png'],
+    );
+    // Never empty even for a bare character.
+    expect(document.body, contains('Name: Solo Nombre'));
+    expect(document.body, contains('Owner / contacts'));
+    expect(document.body, contains('Dato de la nota.'));
+    expect(document.body, contains('Works / commissions'));
+    expect(document.body, contains('Artist requests'));
+    expect(document.body, contains('References'));
+    expect(document.imageUrls, contains('https://example.com/extra.png'));
+  });
 }

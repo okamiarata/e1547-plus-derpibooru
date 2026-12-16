@@ -1208,4 +1208,52 @@ void main() {
       expect(await client.artistRecommendations(id: 1), isEmpty);
     });
   });
+  group('§500 uncropped thumbs', () {
+    test('RSS preview prefers fit over larger fill/crop', () {
+      final List<Post> posts = deviantArtRssFeed('''
+<rss><channel><item>
+<title>Portrait</title>
+<link>https://www.deviantart.com/someauthor/art/Portrait-123456790</link>
+<pubDate>Sat, 11 Apr 2026 07:44:48 PDT</pubDate>
+<media:credit>SomeAuthor</media:credit>
+<media:rating>nonadult</media:rating>
+<media:content url="https://images.example/full.jpg" width="708" height="1129" medium="image"/>
+<media:content url="https://images.example/crop.jpg" width="200" height="200" medium="image"/>
+<media:thumbnail url="https://images-wixmp.example/x.jpg/v1/fill/w_300,h_300/thumb.jpg" width="300" height="300"/>
+<media:thumbnail url="https://images-wixmp.example/x.jpg/v1/fit/w_200,h_900/thumb.jpg" width="200" height="319"/>
+</item></channel></rss>''');
+      final Post post = posts.single;
+      expect(post.preview, contains('/v1/fit/'));
+      // Dimensions stay with the kept file, not the crop.
+      expect(post.width, 708);
+      expect(post.height, 1129);
+    });
+
+    test('API preview prefers fit thumb over cropped preview.src', () {
+      final Post? post = deviantArtPostFromApiDeviation({
+        'url': 'https://www.deviantart.com/someauthor/art/Portrait-123456791',
+        'title': 'Portrait',
+        'author': {'username': 'SomeAuthor'},
+        'content': {
+          'src': 'https://images.example/full.jpg',
+          'width': 708,
+          'height': 1129,
+        },
+        'preview': {
+          'src': 'https://images-wixmp.example/x.jpg/v1/fill/w_300,h_300/p.jpg',
+          'width': 300,
+          'height': 300,
+        },
+        'thumbs': [
+          {
+            'src':
+                'https://images-wixmp.example/x.jpg/v1/fit/w_200,h_900/t.jpg',
+            'width': 200,
+            'height': 319,
+          },
+        ],
+      });
+      expect(post!.preview, contains('/v1/fit/'));
+    });
+  });
 }

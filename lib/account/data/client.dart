@@ -1056,6 +1056,10 @@ class AccountClient with Disposable {
         // blacklisted_tags would overwrite the local Block
         // list). The denylist is local-only, like push.
         isFListHost(identity.host) ||
+        // §501: Dev Tools JSON sources have no e621 account
+        // endpoint either; their avatar comes from the own
+        // profile in the spec, never /users/<name>.json.
+        jsonGallerySpecForHost(identity.host) != null ||
         isSoFurryHost(identity.host)) {
       // §361: no account endpoint, but the own profile still
       // carries the avatar for most of these sources.

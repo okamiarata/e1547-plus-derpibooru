@@ -37,41 +37,104 @@ String _extOf(String value) {
 }
 
 PlaylistItem? downloadedMediaPlaylistItem(StudioDownload download) {
-  final String ext =
-      (download.metadata['ext']?.toString().toLowerCase() ?? '').isNotEmpty
-      ? download.metadata['ext'].toString().toLowerCase()
-      : _extOf(download.url.isNotEmpty ? download.url : download.filePath);
+  final Map<String, Object?> meta = download.metadata;
+  String metaText(String key) => meta[key]?.toString().trim() ?? '';
+  final String directUrl = metaText('direct_url');
+  final String ext = metaText('ext').isNotEmpty
+      ? metaText('ext').toLowerCase()
+      : _extOf(
+          download.filePath.isNotEmpty
+              ? download.filePath
+              : directUrl.isNotEmpty
+              ? directUrl
+              : download.url,
+        );
+  // §507: Music / Video rows record media_kind instead of
+  // an extension (their URL is the post page), so the kind
+  // must not depend on parsing an ext out of that page.
   final PlaylistMediaKind? kind = _audioExts.contains(ext)
       ? PlaylistMediaKind.audio
       : _videoExts.contains(ext)
       ? PlaylistMediaKind.video
-      : null;
+      : switch (metaText('media_kind').toLowerCase()) {
+          'video' => PlaylistMediaKind.video,
+          'audio' || 'music' => PlaylistMediaKind.audio,
+          _ => null,
+        };
   if (kind == null) return null;
-  final int? postId = (download.metadata['post_id'] as num?)?.toInt();
+  final int? postId = (meta['post_id'] as num?)?.toInt();
   final String title = download.title.trim().isEmpty
       ? 'Downloaded ${kind.name}'
       : download.title.trim();
+  final String sourceKindName = metaText('source_kind').toLowerCase();
+  final PlaylistSourceKind sourceKind = postId != null
+      ? PlaylistSourceKind.gallery
+      : switch (sourceKindName) {
+          'file' => PlaylistSourceKind.file,
+          'radio' => PlaylistSourceKind.radio,
+          'podcast' => PlaylistSourceKind.podcast,
+          'streaming' => PlaylistSourceKind.streaming,
+          'gallery' => PlaylistSourceKind.gallery,
+          _ =>
+            download.filePath.isNotEmpty &&
+                    !download.filePath.startsWith('http')
+                ? PlaylistSourceKind.file
+                : PlaylistSourceKind.link,
+        };
+  // Tags were recorded as a joined string, a list, or the
+  // post's tag groups; keep them for the Gallery detail.
+  final Set<String> tags = <String>{'downloaded'};
+  void addTags(Object? value) {
+    switch (value) {
+      case final String text:
+        tags.addAll(
+          text
+              .split(RegExp(r'[,\n]'))
+              .map((tag) => tag.trim())
+              .where((tag) => tag.isNotEmpty),
+        );
+      case final List<Object?> list:
+        for (final Object? entry in list) {
+          addTags(entry);
+        }
+      case final Map<Object?, Object?> map:
+        for (final Object? entry in map.values) {
+          addTags(entry);
+        }
+      default:
+        break;
+    }
+  }
+
+  addTags(meta['tags']);
   return PlaylistItem(
     title: title,
     mediaKind: kind,
-    sourceKind: postId != null
-        ? PlaylistSourceKind.gallery
-        : PlaylistSourceKind.link,
-    artist: download.metadata['uploader']?.toString() ?? '',
+    sourceKind: sourceKind,
+    artist: metaText('artist').isNotEmpty
+        ? metaText('artist')
+        : metaText('uploader'),
     sourceHost: download.source,
     sourcePostId: postId,
-    url: download.metadata['post_url']?.toString() ?? download.url,
+    url: metaText('post_url').isNotEmpty ? metaText('post_url') : download.url,
     // §404: a downloaded song/video plays from the local
     // file already on disk; the remote URL was only the
     // fallback and re-stalled on hotlink-protected CDNs
     // (SoFurry) even though the download had succeeded.
-    filePath: download.filePath.isNotEmpty ? download.filePath : download.url,
-    thumbnailUrl:
-        download.metadata['image_url']?.toString() ??
-        download.metadata['sample_url']?.toString() ??
-        '',
+    // §507: with no local file, the recorded direct media
+    // URL plays, never the post page.
+    filePath: download.filePath.isNotEmpty
+        ? download.filePath
+        : directUrl.isNotEmpty
+        ? directUrl
+        : download.url,
+    thumbnailUrl: download.imageUrl.isNotEmpty
+        ? download.imageUrl
+        : metaText('sample_url'),
+    coverPath: metaText('cover_path'),
     nsfw: download.nsfw,
-    tags: const ['downloaded'],
+    tags: tags.toList(),
+    createdAt: download.createdAt,
   );
 }
 

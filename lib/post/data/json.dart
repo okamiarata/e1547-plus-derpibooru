@@ -11,7 +11,9 @@ abstract final class E621Post {
       id: post('id').asIntOrThrow(),
       file: post('file_url').asStringOrNull(),
       sample: post('sample_url').asStringOrNull(),
-      preview: post('preview_url').asStringOrNull(),
+      preview:
+          post('preview_url').asStringOrNull() ??
+          post('preview_webp').asStringOrNull(),
       width: post('width').asIntOrThrow(),
       height: post('height').asIntOrThrow(),
       ext: post('file_ext').asStringOrThrow(),
@@ -31,14 +33,41 @@ abstract final class E621Post {
     ),
   );
 
-  static Post fromJson(dynamic json) => pick(json).letOrThrow(
-    (post) => Post(
+  static Post fromJson(dynamic json) => pick(json).letOrThrow((post) {
+    // §499: e621 v2 serves preview/sample as jpg AND webp,
+    // either nullable; reading only jpg left posts whose
+    // jpg is null with no tile/detail image (bookmark
+    // 6931045 black, Home tiles white). Webp is the same
+    // image. When the original URL is present but a
+    // preview/sample URL is missing, the static CDN path
+    // is derivable from the md5 the API always sends.
+    // All URLs null stays null: that is a hidden file
+    // (deleted / login-only / safe mode), never bypassed
+    // by reconstructing it.
+    final String? file = post('files', 'original', 'url').asStringOrNull();
+    final String? md5 = post('files', 'meta', 'md5').asStringOrNull();
+    final bool hasSample =
+        post('files', 'meta', 'has_sample').asBoolOrNull() ??
+        post('has', 'sample').asBoolOrFalse();
+    String? derived(String kind, String ext) =>
+        file == null ||
+            !file.contains('static1.e621.net') ||
+            md5 == null ||
+            md5.length < 4
+        ? null
+        : 'https://static1.e621.net/data/$kind/${md5.substring(0, 2)}/${md5.substring(2, 4)}/$md5.$ext';
+    return Post(
       id: post('id').asIntOrThrow(),
-      file: post('files', 'original', 'url').asStringOrNull(),
-      sample: post('files', 'meta', 'has_sample').asBoolOrThrow()
-          ? post('files', 'sample', 'jpg').asStringOrNull()
+      file: file,
+      sample: hasSample
+          ? post('files', 'sample', 'jpg').asStringOrNull() ??
+                post('files', 'sample', 'webp').asStringOrNull() ??
+                derived('sample', 'jpg')
           : null,
-      preview: post('files', 'preview', 'jpg').asStringOrNull(),
+      preview:
+          post('files', 'preview', 'jpg').asStringOrNull() ??
+          post('files', 'preview', 'webp').asStringOrNull() ??
+          derived('preview', 'jpg'),
       width: post('files', 'original', 'width').asIntOrThrow(),
       height: post('files', 'original', 'height').asIntOrThrow(),
       ext: post('files', 'meta', 'ext').asStringOrThrow(),
@@ -92,6 +121,6 @@ abstract final class E621Post {
           'children',
         ).asListOrThrow((pick) => pick.asIntOrThrow()),
       ),
-    ),
-  );
+    );
+  });
 }

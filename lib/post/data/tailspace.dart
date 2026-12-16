@@ -161,6 +161,147 @@ void registerTailspaceTagLinks(Document doc) {
   }
 }
 
+/// §508: tag chips Tailspace itself links from a card or
+/// detail (`/browse?tag=<id>` comics, `/browse-posts?tag=<name>`
+/// posts). The parsers used to register the id and then throw
+/// the name away, so detail/cards showed only the placeholder
+/// or category tag. Names register their id for tag search.
+List<String> tailspaceTagNamesFromElement(Element root) {
+  final List<String> names = [];
+  final Set<String> seen = {};
+  for (final Element anchor in root.querySelectorAll('a[href]')) {
+    final Uri? uri = Uri.tryParse(anchor.attributes['href'] ?? '');
+    if (uri == null) continue;
+    final String path = uri.path;
+    if (!path.endsWith('/browse') && !path.endsWith('/browse-posts')) {
+      continue;
+    }
+    final String raw = uri.queryParameters['tag'] ?? '';
+    if (raw.isEmpty) continue;
+    String name = _clean(anchor.text);
+    final int? id = int.tryParse(raw);
+    if (name.isEmpty && id == null) name = raw;
+    // A chip label can carry a count; the tag is its first line.
+    name = name.split(RegExp(r'\s+\d[\d,]*$')).first.trim();
+    final String normalized = tailspaceNormalizeTag(name);
+    if (normalized.isEmpty || !seen.add(normalized)) continue;
+    if (id != null) registerTailspaceTagId(name, id);
+    names.add(name);
+  }
+  return names;
+}
+
+/// §508: grouped tags from a Tailspace `.data` (Remix
+/// turbo-stream) payload — the request the site itself makes
+/// opening a comic/post. Detail HTML JSON-LD `keywords` is
+/// often absent, but the route data always carries the real
+/// `tags: [{id, name, category}]` (HAR 2026-12-11 comic/post
+/// detail). [id] selects the exact comic/post object among
+/// related items; without it the first tagged object wins.
+/// Tag ids register for `tag:<id>` search.
+Map<String, List<String>> tailspaceTagsFromData(String? dataText, {int? id}) {
+  if (dataText == null || dataText.trim().isEmpty) return const {};
+  try {
+    final Object? decoded = jsonDecode(dataText.split('\n').first);
+    if (decoded is! List) return const {};
+    final List<Object?> values = decoded;
+    Object? resolve(Object? value, [Set<int> seen = const {}]) {
+      if (value is int) {
+        if (value < 0 || value >= values.length || seen.contains(value)) {
+          return null;
+        }
+        final Object? target = values[value];
+        // A referenced primitive is the value itself; only
+        // containers decode further (their entries are refs).
+        if (target is List || target is Map) {
+          return resolve(target, {...seen, value});
+        }
+        return target;
+      }
+      if (value is List) {
+        return [for (final Object? entry in value) resolve(entry, seen)];
+      }
+      if (value is Map) {
+        final Map<String, Object?> out = {};
+        for (final MapEntry<Object?, Object?> entry in value.entries) {
+          final String key = '${entry.key}';
+          final Object? name = key.startsWith('_')
+              ? resolve(int.tryParse(key.substring(1)))
+              : key;
+          if (name is String) out[name] = resolve(entry.value, seen);
+        }
+        return out;
+      }
+      return value;
+    }
+
+    Map<String, Object?>? best;
+    void walk(Object? value) {
+      if (value is Map<String, Object?>) {
+        final Object? tags = value['tags'];
+        if (tags is List &&
+            tags.isNotEmpty &&
+            tags.first is Map &&
+            (id == null || value['id'] == id)) {
+          best ??= value;
+          if (id != null && value['id'] == id) return;
+        }
+        for (final Object? child in value.values) {
+          walk(child);
+          if (best != null && id != null) return;
+        }
+      } else if (value is List) {
+        for (final Object? child in value) {
+          walk(child);
+          if (best != null && id != null) return;
+        }
+      }
+    }
+
+    walk(resolve(values));
+    final Object? rawTags = best?['tags'];
+    if (rawTags is! List) return const {};
+    final Map<String, List<String>> grouped = {};
+    for (final Object? raw in rawTags) {
+      if (raw is! Map) continue;
+      final String name = _clean('${raw['name'] ?? ''}');
+      final String normalized = tailspaceNormalizeTag(name);
+      if (normalized.isEmpty) continue;
+      final int? tagId = raw['id'] is num ? (raw['id'] as num).toInt() : null;
+      if (tagId != null && tagId > 0) registerTailspaceTagId(name, tagId);
+      String category = tailspaceNormalizeTag('${raw['category'] ?? ''}');
+      if (category.isEmpty || category == 'general') category = 'general';
+      final List<String> group = grouped.putIfAbsent(category, () => []);
+      if (!group.contains(normalized)) group.add(normalized);
+    }
+    return grouped;
+  } on Object catch (e) {
+    _logger.debug('Unparseable Tailspace tags .data', {'error': e});
+    return const {};
+  }
+}
+
+/// Merges grouped tag maps, deduped and normalized.
+Map<String, List<String>> _mergeTagGroups(
+  Iterable<Map<String, List<String>>> groups,
+) {
+  final Map<String, List<String>> out = {};
+  for (final Map<String, List<String>> group in groups) {
+    for (final MapEntry<String, List<String>> entry in group.entries) {
+      final List<String> target = out.putIfAbsent(entry.key, () => []);
+      for (final String tag in entry.value) {
+        final String normalized = tailspaceNormalizeTag(tag);
+        if (normalized.isNotEmpty && !target.contains(normalized)) {
+          target.add(normalized);
+        }
+      }
+    }
+  }
+  out.removeWhere((_, tags) => tags.isEmpty);
+  if (!out.containsKey('general')) out['general'] = [];
+  return out;
+}
+
 /// Whether [post] is only a list/RSS card whose detail still
 /// has to be read. A comic parent is partial until its page
 /// children are known — a saved-comics card can carry a real
@@ -604,7 +745,13 @@ Post? tailspacePostFromCard(
       file: file,
       sample: cover,
       preview: cover,
-      tags: _tags(general: [if (category != null) category], artist: artist),
+      tags: _tags(
+        general: [
+          if (category != null) category,
+          ...tailspaceTagNamesFromElement(root),
+        ],
+        artist: artist,
+      ),
       uploaderName: artist,
       createdAt:
           parseServedDate(
@@ -789,10 +936,20 @@ List<Post> tailspaceComicPostsFromDetailHtml(
       .map(_clean)
       .where((value) => value.isNotEmpty)
       .toList();
-  final Map<String, List<String>> tags = _tags(
-    general: [if (category != null) category, ...keywords],
-    artist: artistName,
-  );
+  final Map<String, List<String>> tags = _mergeTagGroups([
+    _tags(
+      general: [
+        if (category != null) category,
+        ...keywords,
+        if (doc.body != null) ...tailspaceTagNamesFromElement(doc.body!),
+        ...(listPost?.tags['general'] ?? const <String>[]),
+      ],
+      artist: artistName,
+    ),
+    if (listPost != null) listPost.tags,
+    // §508: real grouped tags from the route data.
+    tailspaceTagsFromData(dataText, id: comicId),
+  ]);
   final DateTime createdAt =
       _parseDate(json['datePublished']) ??
       DateTime.fromMillisecondsSinceEpoch(1);
@@ -1072,7 +1229,10 @@ Post tailspacePostFromDetailHtml(
         sample: media,
         preview: media,
         tags: _tags(
-          general: [media == null ? 'text_post' : 'tailspace_post'],
+          general: [
+            media == null ? 'text_post' : 'tailspace_post',
+            ...tailspaceTagNamesFromElement(root),
+          ],
           artist: link.username,
         ),
         uploaderName: link.username,
@@ -1270,6 +1430,7 @@ Post tailspacePostDetailFromHtml(
   required String artist,
   required int postId,
   Post? listPost,
+  String? dataText,
 }) {
   final Document doc = parse(html);
   registerTailspaceTagLinks(doc);
@@ -1424,14 +1585,20 @@ Post tailspacePostDetailFromHtml(
     // sample); preview keeps the mini thumbnail (§120).
     sample: imageMedia ? fullMedia : media,
     preview: imageMedia ? tailspaceMiniMediaUrl(media) : media,
-    tags: _tags(
-      general: [
-        media == null ? 'text_post' : 'tailspace_post',
-        ...keywords,
-        ...(listPost?.tags['general'] ?? const <String>[]),
-      ],
-      artist: artist,
-    ),
+    tags: _mergeTagGroups([
+      _tags(
+        general: [
+          media == null ? 'text_post' : 'tailspace_post',
+          ...keywords,
+          if (doc.body != null) ...tailspaceTagNamesFromElement(doc.body!),
+          ...(listPost?.tags['general'] ?? const <String>[]),
+        ],
+        artist: artist,
+      ),
+      if (listPost != null) listPost.tags,
+      // §508: real grouped tags from the route data.
+      tailspaceTagsFromData(dataText, id: postId),
+    ]),
     uploaderName: artist,
     createdAt:
         htmlDate ??
@@ -1770,12 +1937,39 @@ TailspaceException _tailspaceStatusError(int status) => switch (status) {
   ),
 };
 
+/// §508: the detail route data (`.data`), best effort: it
+/// carries the real grouped tags (and comic page tokens)
+/// the HTML/JSON-LD often omits. A failure never blocks the
+/// HTML detail that already loaded.
+Future<String?> fetchTailspaceDetailDataText(
+  Dio dio,
+  String url, {
+  CancelToken? cancelToken,
+  String? cookie,
+}) async {
+  try {
+    final Uri uri = Uri.parse(url);
+    final String dataUrl = uri
+        .replace(path: '${uri.path}.data', query: null, fragment: null)
+        .toString();
+    return await tailspaceHtmlGet(
+      dio,
+      dataUrl,
+      cancelToken: cancelToken,
+      cookie: cookie,
+    );
+  } on Object {
+    return null;
+  }
+}
+
 /// The one comic-detail read shared by Gallery (post client)
-/// and Feeds/link resolution: detail HTML first, and only when
-/// it serves no page images, the comic's own `.data` (the
-/// request the site itself makes opening the comic) for the
-/// page tokens. Gallery and Feeds must never diverge here —
-/// pools loaded from Feeds but not Gallery (2026-12-11).
+/// and Feeds/link resolution: detail HTML plus the comic's
+/// own `.data` (the request the site itself makes opening
+/// the comic) for its real tags and, when HTML serves no
+/// page images, its page tokens. Gallery and Feeds must
+/// never diverge here — pools loaded from Feeds but not
+/// Gallery (2026-12-11).
 Future<List<Post>> fetchTailspaceComicPosts(
   Dio dio,
   String url, {
@@ -1789,25 +1983,17 @@ Future<List<Post>> fetchTailspaceComicPosts(
     cancelToken: cancelToken,
     cookie: cookie,
   );
-  try {
-    return tailspaceComicPostsFromDetailHtml(html, listPost: listPost);
-  } on TailspaceException {
-    final Uri uri = Uri.parse(url);
-    final String dataUrl = uri
-        .replace(path: '${uri.path}.data', query: null, fragment: null)
-        .toString();
-    final String dataText = await tailspaceHtmlGet(
-      dio,
-      dataUrl,
-      cancelToken: cancelToken,
-      cookie: cookie,
-    );
-    return tailspaceComicPostsFromDetailHtml(
-      html,
-      listPost: listPost,
-      dataText: dataText,
-    );
-  }
+  final String? dataText = await fetchTailspaceDetailDataText(
+    dio,
+    url,
+    cancelToken: cancelToken,
+    cookie: cookie,
+  );
+  return tailspaceComicPostsFromDetailHtml(
+    html,
+    listPost: listPost,
+    dataText: dataText,
+  );
 }
 
 Future<Post?> fetchTailspacePostByLink(
@@ -1825,10 +2011,17 @@ Future<Post?> fetchTailspacePostByLink(
       cancelToken: cancelToken,
       cookie: cookie,
     );
+    final String? dataText = await fetchTailspaceDetailDataText(
+      dio,
+      parsed.url,
+      cancelToken: cancelToken,
+      cookie: cookie,
+    );
     return tailspacePostDetailFromHtml(
       html,
       artist: parsed.username!,
       postId: parsed.postId!,
+      dataText: dataText,
     );
   }
   if (parsed.kind != 'comic') return null;

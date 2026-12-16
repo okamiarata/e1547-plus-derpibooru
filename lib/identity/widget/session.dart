@@ -1416,14 +1416,11 @@ class CustomHostWebSessionSection extends StatelessWidget {
   }
 }
 
-/// Rule34 website session capture (§211, §351): opens rule34.xxx
-/// Account options (redirecting to its login when signed
-/// out), where the API Access Credentials live. r34-react
-/// Preferences is only a shortcut — its Google sign-in syncs
-/// r34-react preferences and never provides credentials. The
-/// check stays opaque until a page shows the complete pair,
-/// and only the manual tap saves user_id + api_key +
-/// rule34.xxx's own cookies (never Google's or github.io's).
+/// Rule34 website session capture (§502): opens only
+/// r34-react Preferences, never rule34.xxx. The check stays
+/// opaque until Preferences itself shows the complete
+/// user_id + api_key pair entered/saved there, and only the
+/// manual tap saves that pair. No website cookies are saved.
 CookieCapturePage rule34WebSessionCapturePage(
   BuildContext context,
   Identity identity,
@@ -1436,12 +1433,11 @@ CookieCapturePage rule34WebSessionCapturePage(
     sessionCookieNames: {},
     targetIdentity: identity,
     navigationShortcuts: [
-      (label: context.tr('Account options'), url: rule34AccountOptionsUrl),
       (label: context.tr('Preferences'), url: rule34ReactPreferencesUrl),
     ],
     instructions: Text(
       context.tr(
-        'Sign in on rule34.xxx Account options and open API Access Credentials: when your user_id and api_key show there, the check button lights up and tapping it saves them (plus any rule34.xxx session cookies). Google sign-in on r34-react Preferences only syncs r34-react preferences — it does not provide Rule34 credentials. If this page stays blank, use Account options / Reload above, or go back and paste user_id + api_key manually in Edit account. Nothing is saved automatically.',
+        'Sign in on r34-react Preferences only. Enter or save your own user_id and api_key there: when Preferences shows the complete pair, the check button lights up and tapping it saves them. Google sign-in only syncs r34-react preferences and may not provide the pair. If Preferences does not show both values, go back and paste user_id + api_key manually in Edit account. Nothing is saved automatically.',
       ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
@@ -1449,10 +1445,10 @@ CookieCapturePage rule34WebSessionCapturePage(
 }
 
 /// Website session for a Rule34 identity, shown on its Edit
-/// account page (§211). Connected means the api_key + user_id
-/// are stored (from the website sign-in above or pasted
+/// account page (§502). Connected means the api_key + user_id
+/// are stored (from r34-react Preferences above or pasted
 /// manually in the form); disconnecting clears the stored
-/// key and rule34.xxx cookies.
+/// key and any legacy website cookies.
 class Rule34WebSessionSection extends StatelessWidget {
   const Rule34WebSessionSection({super.key, required this.identity});
 
@@ -1485,7 +1481,7 @@ class Rule34WebSessionSection extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               context.tr(
-                'Sign in on rule34.xxx Account options so your user_id and api_key show there, then tap the lit check to save them (plus any rule34.xxx session cookies). Google on r34-react Preferences only syncs r34-react preferences. Cookies only ever travel to rule34.xxx.',
+                'Sign in on r34-react Preferences only, enter or save your user_id and api_key there, then tap the lit check when Preferences shows the complete pair. Google only syncs r34-react preferences and may not provide the pair; you can also paste it manually above.',
               ),
               style: Theme.of(context).textTheme.bodySmall,
             ),
@@ -1526,7 +1522,7 @@ class Rule34WebSessionSection extends StatelessWidget {
               child: Text(
                 connected
                     ? 'Reconnect website session'
-                    : 'Sign in on Rule34 (r34-react) Account options',
+                    : 'Sign in on r34-react Preferences',
               ),
             ),
             if (connected) ...[
@@ -1547,28 +1543,33 @@ class Rule34WebSessionSection extends StatelessWidget {
 }
 
 /// The WebView page that captures a WildDream website
-/// session. Sign-in starts on the site's own login page
-/// (`link.wilddream.net/wdlogin`, HAR 2026-12-11) and lands
-/// back on www; saving stays manual — the check stays opaque
-/// until the signed-in nav's logout entry proves the login
-/// (see [wildDreamCaptureSessionReady]) — and nothing
-/// auto-saves or auto-closes. Guest browsing is complete
-/// without it; the session only unlocks favorites.
+/// session. §504: capture starts on the www home (opening
+/// `link.wilddream.net/wdlogin` cold answers 500) and the
+/// user taps the site's own "Log in or Register"; saving
+/// stays manual — the check stays opaque until the
+/// signed-in nav's logout entry proves the login (see
+/// [wildDreamCaptureSessionReady]) — and nothing auto-saves
+/// or auto-closes. Guest browsing is complete without it;
+/// the session only unlocks favorites.
 CookieCapturePage wildDreamWebSessionCapturePage(
   BuildContext context,
   Identity identity,
 ) {
   return CookieCapturePage(
     title: Text(context.tr('Sign in on WildDream')),
-    initialUrl: wildDreamLoginUrl,
+    initialUrl: wildDreamHomeUrl,
     captureAllCookies: true,
     useDefaultUserAgent: true,
     sessionCookieNames: const {},
     expectedUsername: identity.username,
     targetIdentity: identity,
+    navigationShortcuts: const [
+      (label: 'WildDream Home', url: wildDreamHomeUrl),
+      (label: 'Log in', url: wildDreamLoginUrl),
+    ],
     instructions: Text(
       context.tr(
-        'Sign in on WildDream itself. When the check button lights up, tap it to save the session for favorites. Guest browsing keeps working without it.',
+        'Tap Log in or Register on WildDream itself and sign in there. When the check button lights up, tap it to save the session for favorites. Guest browsing keeps working without it.',
       ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
@@ -1740,12 +1741,12 @@ class ItchWebSessionSection extends StatelessWidget {
                         'Itch. Sign in above first, then '
                         'connect the website session for '
                         'follows/feed.'
-                  : 'Itch has no API key in the app: '
-                        'follows/feed need a '
-                        'website session. Sign in on the '
-                        'website and the app saves the '
-                        'session; it only ever travels to '
-                        'itch.io. Collections/favorites sync with your API key above.',
+                  : 'Collections/favorites sync with your '
+                        'API key above; follows/feed have no '
+                        'API endpoint and need the website '
+                        'session. Sign in on the website and '
+                        'the app saves the session; it only '
+                        'ever travels to itch.io.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),

@@ -181,6 +181,49 @@ void main() {
       expect(posts.single.file, isNot(contains('sid=')));
     });
 
+    test('§503 latest/noncustom variants fill preview/sample/file', () {
+      final Map<String, dynamic> sub = submission(
+        files: [
+          {
+            'file_name': 'art.png',
+            'thumbnail_url_medium': 'false',
+            'thumbnail_url_large_noncustom':
+                'https://inkbunny.net/thumbnails/large/art_noncustom.jpg',
+            'submission_file_order': '0',
+          },
+        ],
+      );
+      sub['latest_thumbnail_url_medium'] =
+          'https://inkbunny.net/private_files/thumb.jpg?sid=secret';
+      sub['latest_file_url_screen'] =
+          'https://inkbunny.net/private_files/screen.jpg?sid=secret';
+      sub['latest_file_url_full'] =
+          'https://inkbunny.net/private_files/full.jpg?sid=secret';
+      final Post post = inkbunnyPostsFromSubmission(sub).single;
+      // Public noncustom thumb wins over private latest thumb.
+      expect(post.preview, contains('art_noncustom'));
+      expect(post.sample, 'https://inkbunny.net/private_files/screen.jpg');
+      expect(post.file, 'https://inkbunny.net/private_files/full.jpg');
+    });
+
+    test('§503 signed sid wins and refresh mints a fresh one', () async {
+      registerInkbunnyMediaSid(null);
+      const String bare = 'https://inkbunny.net/private_files/a.jpg';
+      expect(inkbunnyMediaSidMissing(bare), isTrue);
+      registerInkbunnyMediaSid('GUEST');
+      registerInkbunnyMediaSid('SIGNED', signedIn: true);
+      registerInkbunnyMediaSid('GUEST2');
+      expect(resolveMediaUrl(bare), '$bare?sid=SIGNED');
+      registerInkbunnyMediaSid(
+        null,
+        signedIn: true,
+        refresher: () async => 'FRESH',
+      );
+      expect(await refreshInkbunnyMediaSid(force: true), isTrue);
+      expect(resolveMediaUrl(bare), '$bare?sid=FRESH');
+      registerInkbunnyMediaSid(null);
+    });
+
     test('writing, music, video and flash get reader extensions', () {
       expect(
         inkbunnyPostsFromSubmission(

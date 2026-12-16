@@ -2567,6 +2567,30 @@ class _ItchFollowsPageState extends State<_ItchFollowsPage> {
                   children: [
                     Text(_error!, textAlign: TextAlign.center),
                     const SizedBox(height: 12),
+                    // §505: a session error gets a real
+                    // Sign in button, not only Retry. The
+                    // API key alone cannot read follows.
+                    if (!hasItchSession(
+                      context.read<Client>().identity.headers,
+                    )) ...[
+                      FilledButton(
+                        onPressed: () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (context) => itchWebSessionCapturePage(
+                                context,
+                                context.read<Client>().identity,
+                              ),
+                            ),
+                          );
+                          if (!mounted) return;
+                          setState(() => _error = null);
+                          _load();
+                        },
+                        child: Text(context.tr('Sign in on itch.io')),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     FilledButton(
                       onPressed: () {
                         setState(() => _error = null);

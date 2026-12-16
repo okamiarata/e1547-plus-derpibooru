@@ -27,6 +27,22 @@ import 'package:xml/xml.dart';
 
 final _logger = Logger('DeviantArt');
 
+/// §500: WixMP thumb transforms — `fit` keeps the whole
+/// artwork, `fill`/`crop` cut it to the box (DeviantArt
+/// tiles/details looked cut). Prefer an uncropped thumb
+/// even at a smaller width over a larger cropped one.
+double deviantArtThumbScore(String url, int width) {
+  final double factor = url.contains('/v1/fit/')
+      ? 2
+      : url.contains('/v1/crop/')
+      ? 0.5
+      : 1;
+  return width * factor;
+}
+
+bool deviantArtThumbIsCropped(String? url) =>
+    url != null && (url.contains('/v1/fill/') || url.contains('/v1/crop/'));
+
 /// A parsed DeviantArt RSS feed: the deviations on it.
 List<Post> deviantArtRssFeed(String xml) {
   final XmlDocument doc;
@@ -120,20 +136,29 @@ Post? deviantArtPostFromRssItem(XmlElement item) {
         poster ??= url;
         if (!isVideo) {
           content ??= candidate;
-          file ??= url;
-          width = int.tryParse(candidate.getAttribute('width') ?? '') ?? width;
-          height =
-              int.tryParse(candidate.getAttribute('height') ?? '') ?? height;
+          if (file == null) {
+            // §500: dimensions belong to the file kept; a
+            // later cropped content must not overwrite the
+            // aspect ratio and cut the detail box.
+            file = url;
+            width =
+                int.tryParse(candidate.getAttribute('width') ?? '') ?? width;
+            height =
+                int.tryParse(candidate.getAttribute('height') ?? '') ?? height;
+          }
         }
       }
     }
-    int bestThumbWidth = 0;
+    double bestThumbScore = -1;
     for (final XmlElement thumb in _children(item, 'media:thumbnail')) {
       final String? url = thumb.getAttribute('url');
       final int thumbWidth =
           int.tryParse(thumb.getAttribute('width') ?? '') ?? 0;
-      if (url != null && url.isNotEmpty && thumbWidth >= bestThumbWidth) {
-        bestThumbWidth = thumbWidth;
+      final double score = url == null
+          ? -1
+          : deviantArtThumbScore(url, thumbWidth);
+      if (url != null && url.isNotEmpty && score >= bestThumbScore) {
+        bestThumbScore = score;
         preview = url;
       }
     }
@@ -156,6 +181,13 @@ Post? deviantArtPostFromRssItem(XmlElement item) {
     registerAuthorAvatar(
       host: 'deviantart.com',
       username: author,
+      avatarUrl: avatarUrl,
+    );
+    // §501: also under the URL username — the credit name
+    // can differ in spelling, and lookups use the username.
+    registerAuthorAvatar(
+      host: 'deviantart.com',
+      username: username,
       avatarUrl: avatarUrl,
     );
     preview ??= poster ?? (isVideo ? avatarUrl : file) ?? avatarUrl;
@@ -485,14 +517,21 @@ Post? deviantArtPostFromApiDeviation(Map<String, dynamic> json) {
     final String? contentFile = _nonEmpty(content['src']);
     final String? file = videoFile ?? contentFile;
     String? previewUrl = _nonEmpty(preview['src']);
-    if (previewUrl == null && json['thumbs'] is List) {
-      int bestWidth = 0;
+    if ((previewUrl == null || deviantArtThumbIsCropped(previewUrl)) &&
+        json['thumbs'] is List) {
+      // §500: an uncropped `fit` thumb beats a cropped
+      // preview.src; otherwise keep the largest thumb.
+      double bestScore = previewUrl == null
+          ? -1
+          : deviantArtThumbScore(previewUrl, _intOf(preview['width']) ?? 0);
       for (final Object? thumb in json['thumbs'] as List) {
         if (thumb is! Map) continue;
         final int width = _intOf(thumb['width']) ?? 0;
         final String? src = _nonEmpty(thumb['src']);
-        if (src != null && width >= bestWidth) {
-          bestWidth = width;
+        if (src == null) continue;
+        final double score = deviantArtThumbScore(src, width);
+        if (score >= bestScore) {
+          bestScore = score;
           previewUrl = src;
         }
       }

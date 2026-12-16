@@ -6,8 +6,9 @@ import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/post_link.dart';
 import 'package:e1547/studio/data/tag_sync.dart';
-import 'package:e1547/studio/widget/references.dart';
 import 'package:e1547/studio/widget/element_tile.dart';
+import 'package:e1547/studio/widget/inline_links.dart';
+import 'package:e1547/studio/widget/references.dart';
 import 'package:flutter/material.dart';
 
 /// §323: Bookmarks are posts saved locally in FluffyHoofs — the
@@ -16,6 +17,51 @@ import 'package:flutter/material.dart';
 /// the source. Old tag bookmarks (FollowType.bookmark) are
 /// kept at the bottom with a move-to-Subscriptions action;
 /// they are never converted into fake posts.
+
+/// §499: a bookmark stored with no image URL at all (e621
+/// 6931045: hidden file on the saving fetch) painted black
+/// in the grid and in detail forever. Refetch it once from
+/// its exact source account (never the active one when it
+/// differs) and replace the stored copy; a still-hidden
+/// file keeps the honest placeholder icon.
+bool bookmarkPostMissingImage(Post post) =>
+    post.ext != 'txt' &&
+    post.file == null &&
+    post.sample == null &&
+    post.preview == null;
+
+Future<Post> repairBookmarkPost(
+  BuildContext context,
+  LocalPostBookmark record,
+) async {
+  if (!bookmarkPostMissingImage(record.post)) return record.post;
+  try {
+    final Client? active = context.read<Client?>();
+    final Client? exact =
+        active != null &&
+            LocalPostBookmarks.normalizeHost(active.identity.host) ==
+                record.host
+        ? active
+        : await exactSourceClientOverride(context, record.host);
+    Post? fetched;
+    if (exact != null) {
+      fetched = await exact.posts.get(id: record.post.id);
+    } else if (record.url.isNotEmpty) {
+      final PublicationLinkResolution resolution = await resolvePublicationLink(
+        record.url,
+      );
+      if (resolution is PublicationLinkResolved) fetched = resolution.post;
+    }
+    if (fetched != null && !bookmarkPostMissingImage(fetched)) {
+      await LocalPostBookmarks.instance.replacePost(record, fetched);
+      return fetched;
+    }
+  } on Object {
+    // Offline/hidden: the stored copy and its placeholder stay.
+  }
+  return record.post;
+}
+
 class FollowsBookmarkPage extends StatefulWidget {
   const FollowsBookmarkPage({
     super.key,
@@ -42,10 +88,20 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
   LocalBookmarkSort _sort = LocalBookmarkSort.newest;
   late bool _allSources = widget.embeddedAllSources;
 
+  final Set<String> _repairTried = {};
+
   @override
   void initState() {
     super.initState();
-    LocalPostBookmarks.instance.load();
+    LocalPostBookmarks.instance.load().then((_) {
+      if (!mounted) return;
+      for (final LocalPostBookmark record in LocalPostBookmarks.instance.all) {
+        if (bookmarkPostMissingImage(record.post) &&
+            _repairTried.add(record.key)) {
+          repairBookmarkPost(context, record);
+        }
+      }
+    });
   }
 
   @override
@@ -293,16 +349,14 @@ class _BookmarkTile extends StatelessWidget {
     // on the semi-transparent strip, bookmark toggle in the
     // strip — never a solid info block under the cover.
     return ElementTile(
-      cover: PostImageTile(
-        post: post,
-        onTap: () => pushResolvedPostDetail(context, post),
-      ),
+      cover: PostImageTile(post: post, onTap: () => _open(context)),
       title: record.title,
       subtitle: [
         if (record.artist != null) record.artist!,
         record.host,
       ].join(' · '),
       sectionIcon: Icons.bookmark,
+      sourceIcon: SiteFavicon(url: 'https://${record.host}', size: 18),
       menuWidget: IconTheme(
         data: const IconThemeData(color: Colors.white),
         child: LocalBookmarkButton(
@@ -311,8 +365,19 @@ class _BookmarkTile extends StatelessWidget {
           compact: true,
         ),
       ),
-      onTap: () => pushResolvedPostDetail(context, post),
+      onTap: () => _open(context),
     );
+  }
+
+  Future<void> _open(BuildContext context) async {
+    final Post repaired = await repairBookmarkPost(context, record);
+    if (!context.mounted) return;
+    final Client? override = await exactSourceClientOverride(
+      context,
+      record.host,
+    );
+    if (!context.mounted) return;
+    pushResolvedPostDetail(context, repaired, clientOverride: override);
   }
 }
 

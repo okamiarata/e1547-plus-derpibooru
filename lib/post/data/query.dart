@@ -195,7 +195,10 @@ extension PostQuerying on PostClient {
     final order = tags['order'];
     final username = identity.username;
 
-    if (tags.length == 2 && order == 'pool') {
+    // §505: itch collections page through the official API
+    // in _searchItch (pool:<id>); useByPool + byIds dropped
+    // every game whose URL was never cached ("No posts").
+    if (tags.length == 2 && order == 'pool' && !isItchHost(identity.host)) {
       final poolId = int.tryParse(tags['pool'] ?? '');
       if (poolId != null) return useByPool(id: poolId);
     }

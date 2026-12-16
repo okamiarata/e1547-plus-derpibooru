@@ -59,13 +59,20 @@ String fanficStoryExportBody(FanficStory fanfic) {
         fanfic.description.trim() != fanfic.synopsis.trim())
       fanfic.description.trim(),
   ];
-  for (final FanficChapterMeta chapter in fanfic.chapters) {
-    parts.add('## ${chapter.title}');
+  for (int i = 0; i < fanfic.chapters.length; i++) {
+    final FanficChapterMeta chapter = fanfic.chapters[i];
+    // §514: writings chapters numbered, with words/date and
+    // their reading link even when the full text travels.
+    parts.add('## ${i + 1}. ${chapter.title}');
+    final List<String> chapterMeta = [
+      if (chapter.words > 0) '${chapter.words} words',
+      if (chapter.dateModified != null) chapter.dateModified!.toIso8601String(),
+    ];
+    if (chapterMeta.isNotEmpty) parts.add(chapterMeta.join(' · '));
     final String chapterBody = journalBlocksExportBody(chapter.blocks);
     final String? chapterUrl = shareableOriginalUrl(chapter.link);
-    if (chapterBody.isNotEmpty) {
-      parts.add(chapterBody);
-    } else if (chapterUrl != null) {
+    if (chapterBody.isNotEmpty) parts.add(chapterBody);
+    if (chapterUrl != null) {
       parts.add('[Read this chapter]($chapterUrl)');
     }
   }
@@ -166,25 +173,47 @@ String characterStoryExportBody(
   CharacterStory story,
   List<CharacterChapter> chapters,
 ) {
+  final List<CharacterChapter> ordered = [...chapters]
+    ..sort((a, b) => a.position.compareTo(b.position));
   final List<String> parts = [
     if (story.author != null && story.author!.trim().isNotEmpty)
-      'by ${story.author!.trim()}',
+      'by ${story.author!.trim()}'
+          '${story.authorUrl == null || story.authorUrl!.isEmpty ? '' : ' (${Share.sanitizeUrl(story.authorUrl!)})'}',
     if (story.synopsis.trim().isNotEmpty) story.synopsis.trim(),
     [
+      'Kind: ${story.kind.name}',
+      'Category: ${story.category.name}',
+      if (story.source != null && story.source!.isNotEmpty)
+        'Source: ${story.source}',
       if (story.rating != null && story.rating!.isNotEmpty)
         'Rating: ${story.rating}',
       'Status: ${story.finished ? 'Finished' : 'Unfinished'}',
       if (story.wordCount != null && story.wordCount! > 0)
         '${story.wordCount} words',
-    ].join(' · '),
+      '${ordered.length} ${ordered.length == 1 ? 'chapter' : 'chapters'}',
+      if (story.tags.isNotEmpty) 'Tags: ${story.tags.join(', ')}',
+      if (story.createdAt.millisecondsSinceEpoch != 0)
+        'Created: ${story.createdAt.toIso8601String()}',
+      if (story.updatedAt.millisecondsSinceEpoch != 0)
+        'Updated: ${story.updatedAt.toIso8601String()}',
+    ].join('\n'),
   ];
-  for (final CharacterChapter chapter in chapters) {
-    parts.add('## ${chapter.title}');
+  for (int i = 0; i < ordered.length; i++) {
+    final CharacterChapter chapter = ordered[i];
+    // §514: every chapter numbered, its cover right under
+    // the heading, full blocks/body and its source link.
+    parts.add('## ${i + 1}. ${chapter.title}');
+    for (final String cover in _coverExportImages(chapter.cover)) {
+      parts.add('![${chapter.title}]($cover)');
+    }
     final String chapterBody = journalBlocksExportBody(chapter.displayBlocks);
-    final String? chapterUrl = shareableOriginalUrl(chapter.sourceUrl);
     if (chapterBody.isNotEmpty) {
       parts.add(chapterBody);
-    } else if (chapterUrl != null) {
+    } else if (chapter.body.trim().isNotEmpty) {
+      parts.add(chapter.body.trim());
+    }
+    final String? chapterUrl = shareableOriginalUrl(chapter.sourceUrl);
+    if (chapterUrl != null) {
       parts.add('[Read this chapter]($chapterUrl)');
     }
   }

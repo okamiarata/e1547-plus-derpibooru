@@ -177,6 +177,18 @@ int registerItchGameRef(String url) {
 
 String? itchGameRefUrl(int id) => _itchGameRefs[id];
 
+/// §505: a real game id seen anywhere (API collection,
+/// browse card, detail) remembers its project URL, so a
+/// pool opened from PoolClient — which never seeded the
+/// post cache — can still resolve every game instead of
+/// dropping them all as "not loaded yet".
+void registerItchGameUrl(int id, String url) {
+  final String clean = url.trim();
+  if (id == 0 || clean.isEmpty) return;
+  _itchGameRefs[id] = clean;
+  _itchGameRefIds[clean] = id;
+}
+
 enum ItchQueryKind {
   browse,
   search,

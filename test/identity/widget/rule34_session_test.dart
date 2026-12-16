@@ -8,9 +8,8 @@ import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Rule34 website session (§211, §351): login on rule34.xxx
-/// Account options; Google on r34-react Preferences only
-/// syncs preferences. Saved only on the manual check tap.
+/// Rule34 website session (§502): login only on r34-react
+/// Preferences, never rule34.xxx. Saved only on manual tap.
 void main() {
   late AppDatabase database;
   late IdentityClient identities;
@@ -30,7 +29,9 @@ void main() {
     await database.close();
   });
 
-  testWidgets('edit section offers Account options sign-in', (tester) async {
+  testWidgets('edit section offers r34-react Preferences sign-in', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       ChangeNotifierProvider<IdentityClient>.value(
         value: identities,
@@ -41,10 +42,10 @@ void main() {
     );
     await tester.pump();
     expect(find.text('No Rule34 credentials saved yet'), findsOneWidget);
-    expect(find.text('Sign in on Rule34 Account options'), findsOneWidget);
+    expect(find.text('Sign in on r34-react Preferences'), findsOneWidget);
   });
 
-  testWidgets('capture page starts on Account options, Preferences shortcut', (
+  testWidgets('capture page starts and stays on r34-react Preferences', (
     tester,
   ) async {
     late CookieCapturePage page;
@@ -58,17 +59,16 @@ void main() {
         ),
       ),
     );
-    expect(page.initialUrl, rule34AccountOptionsUrl);
+    expect(page.initialUrl, rule34ReactPreferencesUrl);
     expect(
       rule34ReactPreferencesUrl,
       'https://kurozenzen.github.io/r34-react/#/preferences',
     );
     expect(page.targetIdentity?.id, rule34.id);
     expect(page.captureAllCookies, isTrue);
-    expect(
-      page.navigationShortcuts.map((s) => s.url),
-      containsAll([rule34ReactPreferencesUrl, rule34AccountOptionsUrl]),
-    );
+    expect(page.navigationShortcuts.map((s) => s.url), [
+      rule34ReactPreferencesUrl,
+    ]);
   });
 
   test('manual save stores user_id, key and own cookies only', () async {

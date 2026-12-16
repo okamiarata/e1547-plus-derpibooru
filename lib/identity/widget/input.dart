@@ -196,7 +196,7 @@ class ApikeyFormField extends StatefulWidget {
   /// Whether the host is Rule34 (§211, §254): the field may
   /// stay empty (r34-react Preferences sign-in next) or
   /// carry the whole `&api_key=...&user_id=...` line pasted
-  /// from Account options — no strict key shape.
+  /// entered in r34-react Preferences — no strict key shape.
   final bool rule34;
 
   /// Komga (§289): the user's own API key from their

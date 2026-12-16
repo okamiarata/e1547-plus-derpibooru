@@ -1660,13 +1660,22 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Sign in on Weasyl itself. When the check button ':
       'Iniciar sesión en el propio Weasyl. Cuando el botón de verificación ',
   'Sign in on WildDream': 'Iniciar sesión en WildDream',
+  'Tap Log in or Register on WildDream itself and sign in there. When the check button lights up, tap it to save the session for favorites. Guest browsing keeps working without it.':
+      'Toca Log in or Register en el propio WildDream e inicia sesión allí. Cuando el botón de comprobación se ilumine, tócalo para guardar la sesión para favoritos. La navegación como invitado sigue funcionando sin ella.',
+  'WildDream Home': 'Inicio de WildDream',
+  'WildDream login answered 500. Tap WildDream Home and use Log in or Register there — opening the login page directly fails. Nothing was saved.':
+      'El inicio de sesión de WildDream respondió 500. Toca Inicio de WildDream y usa Log in or Register allí: abrir la página de inicio de sesión directamente falla. No se guardó nada.',
   'Sign in on WildDream itself. When the check button ':
       'Inicia sesión en el propio WildDream. Cuando el botón de comprobación ',
   'Sign in on itch.io': 'Iniciar sesión en itch.io',
-  'Sign in on rule34.xxx Account options and open API ':
-      'Inicia sesión en rule34.xxx en las opciones de la cuenta y abre la API ',
-  'Sign in on rule34.xxx Account options so your ':
-      'Inicia sesión en las opciones de cuenta de rule34.xxx para que tu ',
+  'Rule34 (r34-react) is read-only tag search with no guest mode: the official API needs your own credentials and r34-react guest browsing runs through its own backend, which FluffyHoofs will not borrow. Sign in on r34-react Preferences right after adding, enter or save your user_id and api_key there, and tap the lit check when Preferences shows the complete pair. Or paste the whole credential line into the API key field instead. Use exactly one key per account. The key stays on this device and is sent only to the official API.':
+      'Rule34 (r34-react) es búsqueda por etiquetas de solo lectura y sin modo invitado: la API oficial necesita tus propias credenciales y la navegación invitada de r34-react pasa por su propio backend, que FluffyHoofs no tomará prestado. Inicia sesión en las preferencias de r34-react justo después de agregarla, ingresa o guarda allí tu user_id y tu api_key, y toca la verificación iluminada cuando Preferencias muestre el par completo. O pega la línea completa de credenciales en el campo de clave API. Usa exactamente una clave por cuenta. La clave se queda en este dispositivo y solo se envía a la API oficial.',
+  'Sign in on r34-react Preferences':
+      'Iniciar sesión en las preferencias de r34-react',
+  'Sign in on r34-react Preferences only. Enter or save your own user_id and api_key there: when Preferences shows the complete pair, the check button lights up and tapping it saves them. Google sign-in only syncs r34-react preferences and may not provide the pair. If Preferences does not show both values, go back and paste user_id + api_key manually in Edit account. Nothing is saved automatically.':
+      'Inicia sesión solo en las preferencias de r34-react. Ingresa o guarda allí tu user_id y tu api_key: cuando Preferencias muestre el par completo, el botón de verificación se iluminará y al tocarlo se guardarán. Iniciar sesión con Google solo sincroniza las preferencias de r34-react y puede no proporcionar el par. Si Preferencias no muestra ambos valores, vuelve y pega user_id + api_key manualmente en Editar cuenta. Nada se guarda automáticamente.',
+  'Sign in on r34-react Preferences only, enter or save your user_id and api_key there, then tap the lit check when Preferences shows the complete pair. Google only syncs r34-react preferences and may not provide the pair; you can also paste it manually above.':
+      'Inicia sesión solo en las preferencias de r34-react, ingresa o guarda allí tu user_id y tu api_key, y toca la verificación iluminada cuando Preferencias muestre el par completo. Google solo sincroniza las preferencias de r34-react y puede no proporcionar el par; también puedes pegarlo manualmente arriba.',
   'Sign in on the website to connect':
       'Inicia sesión en el sitio web para conectar',
   'Sign in to Bluesky (Edit account) to like posts.':

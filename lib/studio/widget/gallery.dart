@@ -83,7 +83,9 @@ Future<void> showAddCharacterMenu(
           child: ListTile(
             leading: Icon(Icons.download),
             title: Text(context.tr('Import from Characters sources')),
-            subtitle: Text(context.tr('F-List, D&D Beyond or Kiln profile link')),
+            subtitle: Text(
+              context.tr('F-List, D&D Beyond or Kiln profile link'),
+            ),
           ),
         ),
         SimpleDialogOption(
@@ -91,15 +93,22 @@ Future<void> showAddCharacterMenu(
           child: ListTile(
             leading: Icon(Icons.search),
             title: Text(context.tr('Search F-List')),
-            subtitle: Text(context.tr('Find a character, then import its profile')),
+            subtitle: Text(
+              context.tr('Find a character, then import its profile'),
+            ),
           ),
         ),
         SimpleDialogOption(
           onPressed: () => Navigator.of(context).pop('flist-saved'),
           child: ListTile(
             leading: Icon(Icons.favorite),
-            title: Text(context.tr('Import from F-List Favourites / Bookmarks')),
-            subtitle: Text(context.tr('Choose a bookmarked character or a local bookmark, then import its full profile'),
+            title: Text(
+              context.tr('Import from F-List Favourites / Bookmarks'),
+            ),
+            subtitle: Text(
+              context.tr(
+                'Choose a bookmarked character or a local bookmark, then import its full profile',
+              ),
             ),
           ),
         ),
@@ -108,7 +117,10 @@ Future<void> showAddCharacterMenu(
           child: ListTile(
             leading: Icon(Icons.book),
             title: Text(context.tr('Import EPUB / PDF')),
-            subtitle: Text(context.tr('EPUB imports its content; PDF stays attached and opens externally'),
+            subtitle: Text(
+              context.tr(
+                'EPUB imports its content; PDF stays attached and opens externally',
+              ),
             ),
           ),
         ),
@@ -248,7 +260,10 @@ class _CharactersPageState extends State<CharactersPage> {
         child: DefaultAppBar(
           title: Text(widget.section?.title ?? 'Characters'),
           actions: [
-            SectionFoldersButton(section: 'characters', label: context.tr('Characters')),
+            SectionFoldersButton(
+              section: 'characters',
+              label: context.tr('Characters'),
+            ),
             CharactersSourcesButton(),
           ],
         ),
@@ -262,7 +277,10 @@ class _CharactersPageState extends State<CharactersPage> {
       ),
       body: Column(
         children: [
-          SectionFoldersStrip(section: 'characters', label: context.tr('Characters')),
+          SectionFoldersStrip(
+            section: 'characters',
+            label: context.tr('Characters'),
+          ),
           Expanded(
             child: LimitedWidthLayout.builder(
               builder: (context) {
@@ -278,8 +296,9 @@ class _CharactersPageState extends State<CharactersPage> {
                             controller: _searchController,
                             decoration: InputDecoration(
                               prefixIcon: Icon(Icons.search),
-                              hintText:
-                                  context.tr('Search name, nickname, species or tags'),
+                              hintText: context.tr(
+                                'Search name, nickname, species or tags',
+                              ),
                               border: OutlineInputBorder(),
                             ),
                             onChanged: (value) =>
@@ -351,7 +370,9 @@ class _CharactersPageState extends State<CharactersPage> {
                             if (snapshot.hasError) {
                               return IconMessage(
                                 icon: Icon(Icons.warning_amber),
-                                title: Text(context.tr('Failed to load characters')),
+                                title: Text(
+                                  context.tr('Failed to load characters'),
+                                ),
                               );
                             }
                             final List<StudioCharacter> characters = _filtered(
@@ -391,7 +412,9 @@ class _CharactersPageState extends State<CharactersPage> {
                                         FilledButton.icon(
                                           onPressed: _showAddMenu,
                                           icon: const Icon(Icons.add),
-                                          label: Text(context.tr('Add character')),
+                                          label: Text(
+                                            context.tr('Add character'),
+                                          ),
                                         ),
                                       ],
                                     ],
@@ -411,7 +434,7 @@ class _CharactersPageState extends State<CharactersPage> {
                                     crossAxisCount: 2,
                                     mainAxisSpacing: 8,
                                     crossAxisSpacing: 8,
-                                    childAspectRatio: 0.75,
+                                    childAspectRatio: 1 / 1.2,
                                   ),
                               itemCount: characters.length,
                               itemBuilder: (context, index) =>
@@ -431,42 +454,11 @@ class _CharactersPageState extends State<CharactersPage> {
     );
   }
 
-  /// One mosaic card: the character's first image as the cover,
-  /// with the name and the type below — like a Custom Template
-  /// card (name, type, cost). The image view stays
-  /// [CharacterImageView], not `TemplateImageView`: template
-  /// images resolve local files from the templates folder, while
-  /// a character's local images live in the characters folder.
-  /// No image means a placeholder tile (paw icon), never a
-  /// broken tile.
-  Widget _characterTile(StudioCharacter character) {
-    final CharacterImage? mainImage = character.mainImage;
-    // §414 unified Creator-style tile: translucent strip,
-    // section (type) icon top-right.
-    return ElementTile(
-      cover: mainImage == null
-          ? ColoredBox(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              child: const Icon(Icons.pets, size: 48),
-            )
-          : CharacterImageView(repository: _repository, image: mainImage),
-      title: character.name,
-      subtitle:
-          character.type == CharacterType.mainstream &&
-              character.franchise != null &&
-              character.franchise!.isNotEmpty
-          ? '${character.type.label} • ${character.franchise!}'
-          : character.type.label,
-      sectionIcon: characterTypeIcon(character.type),
-      onTap: () => _openDetail(character),
-      menuWidget: character.id == null
-          ? null
-          : SectionFolderItemMenuButton(
-              section: 'characters',
-              label: context.tr('Characters'),
-              itemId: '${character.id}',
-              compact: true,
-            ),
-    );
-  }
+  /// §517: the exact shared post tile ([CharacterPostTile]),
+  /// identical to Fiction Home and Creator post tiles.
+  Widget _characterTile(StudioCharacter character) => CharacterPostTile(
+    character: character,
+    repository: _repository,
+    onTap: () => _openDetail(character),
+  );
 }

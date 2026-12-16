@@ -50,10 +50,41 @@ const String wildDreamBrowserUserAgent =
     'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36';
 
-/// The site's login page (HAR 2026-12-11): sign-in starts on
-/// the `link.` subdomain and lands back on www with the
+/// The site's login page (HAR 2026-12-11): the www nav's
+/// "Log in or Register" entry points at the `link.`
+/// subdomain and lands back on www with the
 /// `/Art/login/logout` nav entry.
 const String wildDreamLoginUrl = 'https://link.wilddream.net/wdlogin';
+
+/// §504 (Okami, 2026-12-15: WildDream sign-in 500): opening
+/// `wdlogin` cold, with no www page/referer/session before
+/// it, answers HTTP 500 on the phone. Capture therefore
+/// starts on the www home and the user taps the site's own
+/// "Log in or Register" there — the same route a browser
+/// takes — instead of deep-linking the login subdomain.
+const String wildDreamHomeUrl = 'https://www.wilddream.net/';
+
+/// Whether the capture page is WildDream's login answering
+/// a server error (500) instead of the login form: the
+/// capture shows a way back to the www home instead of
+/// leaving a dead error page with an opaque check.
+bool wildDreamCaptureNeedsHomeFallback({
+  required String? pageHtml,
+  required String? pageUrl,
+}) {
+  final Uri? uri = Uri.tryParse(pageUrl ?? '');
+  if (uri == null) return false;
+  final String host = uri.host.toLowerCase();
+  final bool loginPage =
+      host == 'link.wilddream.net' ||
+      uri.path.toLowerCase().contains('wdlogin');
+  if (!loginPage) return false;
+  final String html = (pageHtml ?? '').toLowerCase();
+  return html.contains('500') &&
+      (html.contains('internal server error') ||
+          html.contains('server error') ||
+          html.contains('500 error'));
+}
 
 /// Message shown when WildDream does not answer on either host.
 const String wildDreamUnavailableHelp =
