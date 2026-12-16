@@ -890,7 +890,24 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 55;
+  int get schemaVersion => 56;
+
+  /// §601 (schema v56): custom icon on Useful Sites/Pages
+  /// (local file, image URL or post link, NoteImage field).
+  /// Null/empty keeps the automatic favicon; preloaded rows
+  /// are untouched.
+  Future<void> _applyUsefulPageIcon() async {
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(useful_pages)',
+    ).get();
+    if (columns.isEmpty) return;
+    if (!columns.any((row) => row.read<String>('name') == 'icon')) {
+      await customStatement(
+        'ALTER TABLE useful_pages ADD COLUMN icon '
+        "TEXT NOT NULL DEFAULT ''",
+      );
+    }
+  }
 
   /// §576 (schema v55): Shop List hover image (file / image
   /// URL / post link, NoteImage JSON), assigned on create.
@@ -1354,6 +1371,7 @@ class AppDatabase extends $AppDatabase {
         await _applyStreamingSources();
         await _applyUseful372();
         await _applyShopListHover();
+        await _applyUsefulPageIcon();
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -1524,6 +1542,9 @@ CREATE TABLE IF NOT EXISTS feeds (
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
         }
+      }
+      if (from < 56) {
+        await _applyUsefulPageIcon();
       }
       if (from < 55) {
         await _applyShopListHover();

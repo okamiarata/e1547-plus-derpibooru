@@ -925,251 +925,292 @@ class PlaylistPlaybackBar extends StatelessWidget {
                 ),
                 SafeArea(
                   top: false,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        children: [
-                          const SizedBox(width: 12),
-                          Expanded(
-                            // §435: tapping the song name
-                            // opens the detail of what is
-                            // playing. §558: pass the
-                            // bar's own context — it is
-                            // inside the app providers
-                            // (Client etc. live in the
-                            // MaterialApp builder, below
-                            // the Navigator), while the
-                            // Navigator's context is
-                            // outside them and reading
-                            // Client from it threw
-                            // silently, so the tap opened
-                            // nothing. The push itself
-                            // goes through the shell
-                            // Navigator (§558 in
-                            // pushResolvedPostDetail).
-                            child: InkWell(
-                              onTap: () => openPlaylistItem(
-                                context,
-                                item,
-                                startPlayback: false,
-                              ),
-                              // §469: full-height tap zone for
-                              // the name, not just the text line.
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 10,
+                  // §587: fixed bar height (the height it
+                  // already had on the phone) so the
+                  // controls can sit in the middle of the
+                  // height, between title and progress.
+                  child: SizedBox(
+                    height:
+                        160 *
+                        MediaQuery.textScalerOf(
+                          context,
+                        ).scale(1).clamp(1.0, 1.25),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            const SizedBox(width: 12),
+                            Expanded(
+                              // §435: tapping the song name
+                              // opens the detail of what is
+                              // playing. §558: pass the
+                              // bar's own context — it is
+                              // inside the app providers
+                              // (Client etc. live in the
+                              // MaterialApp builder, below
+                              // the Navigator), while the
+                              // Navigator's context is
+                              // outside them and reading
+                              // Client from it threw
+                              // silently, so the tap opened
+                              // nothing. The push itself
+                              // goes through the shell
+                              // Navigator (§558 in
+                              // pushResolvedPostDetail).
+                              child: InkWell(
+                                onTap: () => openPlaylistItem(
+                                  context,
+                                  item,
+                                  startPlayback: false,
                                 ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    // §585: big title, marquee
-                                    // when it does not fit —
-                                    // never cut with ellipsis.
-                                    _MarqueeTitle(
-                                      PlaylistPlayback.instance.nowPlaying ??
-                                          item.title,
-                                    ),
-                                    if (PlaylistPlayback.instance.error != null)
-                                      Text(
-                                        PlaylistPlayback.instance.error!,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodySmall
-                                            ?.copyWith(
-                                              color: Theme.of(
-                                                context,
-                                              ).colorScheme.error,
-                                            ),
-                                      )
-                                    else if (PlaylistPlayback
-                                            .instance
-                                            .nowPlaying !=
-                                        null)
-                                      Text(
-                                        item.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.bodySmall,
-                                      )
-                                    else if (item.artist.isNotEmpty)
-                                      Text(
-                                        item.artist,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.bodySmall,
+                                // §469: full-height tap zone for
+                                // the name, not just the text line.
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 10,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      // §585: big title, marquee
+                                      // when it does not fit —
+                                      // never cut with ellipsis.
+                                      _MarqueeTitle(
+                                        PlaylistPlayback.instance.nowPlaying ??
+                                            item.title,
                                       ),
-                                  ],
+                                      if (PlaylistPlayback.instance.error !=
+                                          null)
+                                        Text(
+                                          PlaylistPlayback.instance.error!,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                color: Theme.of(
+                                                  context,
+                                                ).colorScheme.error,
+                                              ),
+                                        )
+                                      else if (PlaylistPlayback
+                                              .instance
+                                              .nowPlaying !=
+                                          null)
+                                        Text(
+                                          item.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.bodySmall,
+                                        )
+                                      else if (item.artist.isNotEmpty)
+                                        Text(
+                                          item.artist,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.bodySmall,
+                                        ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                      // §522 (Okami): controls below the
-                      // title, above the progress line —
-                      // never beside the title.
-                      // §585: controls centered as one group.
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          // §470: like (Playlist favourite) and
-                          // local bookmark of what is playing,
-                          // in the same row, bar unchanged.
-                          barButton(
-                            icon: item.liked
-                                ? Icons.favorite
-                                : Icons.favorite_border,
-                            tooltip: item.liked
-                                ? 'Remove from favourites'
-                                : 'Add to favourites',
-                            color: item.liked
-                                ? Theme.of(context).colorScheme.primary
-                                : null,
-                            onPressed: () {
-                              final bool liked = !item.liked;
-                              playback.setItemLiked(liked);
-                              if (item.id != null) {
-                                try {
-                                  unawaited(
-                                    PlaylistRepository(
-                                      database: context
-                                          .read<AppStorage>()
-                                          .sqlite,
-                                    ).setLiked(item.id!, liked),
-                                  );
-                                } on Object {
-                                  // Bar state already updated.
-                                }
-                              }
-                            },
-                          ),
-                          LocalBookmarkButton(
-                            post: playlistItemPost(item),
-                            host: item.sourceHost.isNotEmpty
-                                ? item.sourceHost
-                                : (Uri.tryParse(item.url)?.host.isNotEmpty ??
-                                      false)
-                                ? Uri.parse(item.url).host
-                                : 'fluffyhoofs',
-                            compact: true,
-                          ),
-                          barButton(
-                            icon: Icons.skip_previous,
-                            tooltip: context.tr('Previous'),
-                            onPressed: hasQueue
-                                ? () => _playlistStep(context, -1)
-                                : null,
-                          ),
-                          StreamBuilder<bool>(
-                            stream: player.stream.playing,
-                            initialData: player.state.playing,
-                            builder: (context, snapshot) {
-                              final bool playing = snapshot.data ?? false;
-                              // §471 keep the system notification
-                              // in step with play/pause + title.
-                              _syncMediaNotification(
-                                item: item,
-                                playing: playing,
-                                hasQueue: hasQueue,
-                                nowPlaying: playback.nowPlaying,
-                              );
-                              return barButton(
-                                icon: playing ? Icons.pause : Icons.play_arrow,
-                                tooltip: playing ? 'Pause' : 'Play',
-                                onPressed: () =>
-                                    playing ? player.pause() : player.play(),
-                              );
-                            },
-                          ),
-                          barButton(
-                            icon: Icons.skip_next,
-                            tooltip: context.tr('Next'),
-                            onPressed: hasQueue
-                                ? () => _playlistStep(context, 1)
-                                : null,
-                          ),
-                          // §470: playback mode cycles normal →
-                          // repeat queue → repeat one → shuffle.
-                          barButton(
-                            icon: switch (playback.mode) {
-                              PlaylistPlaybackMode.off => Icons.repeat,
-                              PlaylistPlaybackMode.repeatAll => Icons.repeat,
-                              PlaylistPlaybackMode.repeatOne =>
-                                Icons.repeat_one,
-                              PlaylistPlaybackMode.shuffle => Icons.shuffle,
-                            },
-                            tooltip: switch (playback.mode) {
-                              PlaylistPlaybackMode.off =>
-                                'Mode: normal (tap for repeat)',
-                              PlaylistPlaybackMode.repeatAll =>
-                                'Mode: repeat queue',
-                              PlaylistPlaybackMode.repeatOne =>
-                                'Mode: repeat one',
-                              PlaylistPlaybackMode.shuffle => 'Mode: shuffle',
-                            },
-                            color: playback.mode == PlaylistPlaybackMode.off
-                                ? null
-                                : Theme.of(context).colorScheme.primary,
-                            onPressed: playback.cycleMode,
-                          ),
-                          // §249/§470: a finished track advances
-                          // by mode (repeat one restarts it).
-                          StreamBuilder<bool>(
-                            stream: player.stream.completed,
-                            builder: (context, snapshot) {
-                              if (snapshot.data == true) {
-                                WidgetsBinding.instance.addPostFrameCallback((
-                                  _,
-                                ) {
-                                  if (!context.mounted) return;
-                                  if (playback.mode ==
-                                      PlaylistPlaybackMode.repeatOne) {
-                                    unawaited(
-                                      player
-                                          .seek(Duration.zero)
-                                          .then((_) => player.play()),
+                          ],
+                        ),
+                        // §522 (Okami): controls below the
+                        // title, above the progress line —
+                        // never beside the title.
+                        // §587: "en medio" meant the middle
+                        // of the height, not the width: the
+                        // row spreads across the full width
+                        // again (not a centered group) and
+                        // sits vertically midway between
+                        // the title and the progress line.
+                        Expanded(
+                          child: Center(
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                              children: [
+                                // §470: like (Playlist favourite) and
+                                // local bookmark of what is playing,
+                                // in the same row, bar unchanged.
+                                barButton(
+                                  icon: item.liked
+                                      ? Icons.favorite
+                                      : Icons.favorite_border,
+                                  tooltip: item.liked
+                                      ? 'Remove from favourites'
+                                      : 'Add to favourites',
+                                  color: item.liked
+                                      ? Theme.of(context).colorScheme.primary
+                                      : null,
+                                  onPressed: () {
+                                    final bool liked = !item.liked;
+                                    playback.setItemLiked(liked);
+                                    if (item.id != null) {
+                                      try {
+                                        unawaited(
+                                          PlaylistRepository(
+                                            database: context
+                                                .read<AppStorage>()
+                                                .sqlite,
+                                          ).setLiked(item.id!, liked),
+                                        );
+                                      } on Object {
+                                        // Bar state already updated.
+                                      }
+                                    }
+                                  },
+                                ),
+                                LocalBookmarkButton(
+                                  post: playlistItemPost(item),
+                                  host: item.sourceHost.isNotEmpty
+                                      ? item.sourceHost
+                                      : (Uri.tryParse(
+                                              item.url,
+                                            )?.host.isNotEmpty ??
+                                            false)
+                                      ? Uri.parse(item.url).host
+                                      : 'fluffyhoofs',
+                                  compact: true,
+                                ),
+                                barButton(
+                                  icon: Icons.skip_previous,
+                                  tooltip: context.tr('Previous'),
+                                  onPressed: hasQueue
+                                      ? () => _playlistStep(context, -1)
+                                      : null,
+                                ),
+                                StreamBuilder<bool>(
+                                  stream: player.stream.playing,
+                                  initialData: player.state.playing,
+                                  builder: (context, snapshot) {
+                                    final bool playing = snapshot.data ?? false;
+                                    // §471 keep the system notification
+                                    // in step with play/pause + title.
+                                    _syncMediaNotification(
+                                      item: item,
+                                      playing: playing,
+                                      hasQueue: hasQueue,
+                                      nowPlaying: playback.nowPlaying,
                                     );
-                                    return;
-                                  }
-                                  final int? next = playback.completionIndex();
-                                  if (next != null &&
-                                      next < playback.queue.length) {
-                                    playPlaylistQueueItem(
-                                      context,
-                                      playback.queue[next],
-                                      queue: playback.queue,
-                                      queueIndex: next,
+                                    return barButton(
+                                      icon: playing
+                                          ? Icons.pause
+                                          : Icons.play_arrow,
+                                      tooltip: playing ? 'Pause' : 'Play',
+                                      onPressed: () => playing
+                                          ? player.pause()
+                                          : player.play(),
                                     );
-                                  }
-                                });
-                              }
-                              return const SizedBox.shrink();
-                            },
+                                  },
+                                ),
+                                barButton(
+                                  icon: Icons.skip_next,
+                                  tooltip: context.tr('Next'),
+                                  onPressed: hasQueue
+                                      ? () => _playlistStep(context, 1)
+                                      : null,
+                                ),
+                                // §470: playback mode cycles normal →
+                                // repeat queue → repeat one → shuffle.
+                                barButton(
+                                  icon: switch (playback.mode) {
+                                    PlaylistPlaybackMode.off => Icons.repeat,
+                                    PlaylistPlaybackMode.repeatAll =>
+                                      Icons.repeat,
+                                    PlaylistPlaybackMode.repeatOne =>
+                                      Icons.repeat_one,
+                                    PlaylistPlaybackMode.shuffle =>
+                                      Icons.shuffle,
+                                  },
+                                  tooltip: switch (playback.mode) {
+                                    PlaylistPlaybackMode.off =>
+                                      'Mode: normal (tap for repeat)',
+                                    PlaylistPlaybackMode.repeatAll =>
+                                      'Mode: repeat queue',
+                                    PlaylistPlaybackMode.repeatOne =>
+                                      'Mode: repeat one',
+                                    PlaylistPlaybackMode.shuffle =>
+                                      'Mode: shuffle',
+                                  },
+                                  color:
+                                      playback.mode == PlaylistPlaybackMode.off
+                                      ? null
+                                      : Theme.of(context).colorScheme.primary,
+                                  onPressed: playback.cycleMode,
+                                ),
+                                // §249/§470: a finished track advances
+                                // by mode (repeat one restarts it).
+                                StreamBuilder<bool>(
+                                  stream: player.stream.completed,
+                                  builder: (context, snapshot) {
+                                    if (snapshot.data == true) {
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback((_) {
+                                            if (!context.mounted) return;
+                                            if (playback.mode ==
+                                                PlaylistPlaybackMode
+                                                    .repeatOne) {
+                                              unawaited(
+                                                player
+                                                    .seek(Duration.zero)
+                                                    .then((_) => player.play()),
+                                              );
+                                              return;
+                                            }
+                                            final int? next = playback
+                                                .completionIndex();
+                                            if (next != null &&
+                                                next < playback.queue.length) {
+                                              playPlaylistQueueItem(
+                                                context,
+                                                playback.queue[next],
+                                                queue: playback.queue,
+                                                queueIndex: next,
+                                              );
+                                            }
+                                          });
+                                    }
+                                    return const SizedBox.shrink();
+                                  },
+                                ),
+                                barButton(
+                                  icon: Icons.close,
+                                  tooltip: context.tr('Stop'),
+                                  onPressed: () {
+                                    player.pause();
+                                    PlaylistPlayback.instance.clear();
+                                  },
+                                ),
+                              ],
+                            ),
                           ),
-                          barButton(
-                            icon: Icons.close,
-                            tooltip: context.tr('Stop'),
-                            onPressed: () {
-                              player.pause();
-                              PlaylistPlayback.instance.clear();
-                            },
+                        ),
+                        // §587: the outer SafeArea already
+                        // keeps the progress line above the
+                        // gesture bar; VideoBar's own
+                        // SafeArea added the inset a second
+                        // time and pushed the controls off
+                        // the middle of the height.
+                        MediaQuery.removePadding(
+                          context: context,
+                          removeBottom: true,
+                          child: VideoBar(
+                            player: player,
+                            showFullscreen: false,
+                            frameBound: false,
                           ),
-                        ],
-                      ),
-                      VideoBar(
-                        player: player,
-                        showFullscreen: false,
-                        frameBound: false,
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],

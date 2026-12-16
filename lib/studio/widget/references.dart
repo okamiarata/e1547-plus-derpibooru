@@ -803,16 +803,18 @@ class _ReferencesPageState extends State<ReferencesPage> {
                                   padding: LimitedWidthLayout.of(
                                     context,
                                   ).padding.add(defaultActionListPadding),
+                                  // §591: every reference element
+                                  // is exactly the same size
+                                  // (standard 1/1.2 post tile),
+                                  // whatever its kind.
                                   gridDelegate:
                                       SliverGridDelegateWithFixedCrossAxisCount(
                                         crossAxisCount: TileLayout.of(
                                           context,
                                         ).crossAxisCount,
-                                        childAspectRatio:
-                                            1 /
-                                            TileLayout.of(
-                                              context,
-                                            ).tileHeightFactor,
+                                        childAspectRatio: 1 / 1.2,
+                                        crossAxisSpacing: 12,
+                                        mainAxisSpacing: 12,
                                       ),
                                   itemCount: references.length,
                                   itemBuilder: (context, index) {
@@ -1108,16 +1110,16 @@ class _ReferencePickerPageState extends State<ReferencePickerPage> {
                                 padding: LimitedWidthLayout.of(
                                   context,
                                 ).padding.add(defaultActionListPadding),
+                                // §591: picker tiles match the
+                                // library size exactly.
                                 gridDelegate:
                                     SliverGridDelegateWithFixedCrossAxisCount(
                                       crossAxisCount: TileLayout.of(
                                         context,
                                       ).crossAxisCount,
-                                      childAspectRatio:
-                                          1 /
-                                          TileLayout.of(
-                                            context,
-                                          ).tileHeightFactor,
+                                      childAspectRatio: 1 / 1.2,
+                                      crossAxisSpacing: 12,
+                                      mainAxisSpacing: 12,
                                     ),
                                 itemCount: references.length,
                                 itemBuilder: (context, index) {
@@ -1531,7 +1533,12 @@ class _ReferenceGridTile extends StatelessWidget {
       StudioReferenceKind.video => _videoTile(),
       StudioReferenceKind.link => _linkTile(),
     };
-    return _ReferenceFolderMenuScope(show: showFolderMenu, child: tile);
+    // §591: file/url/video/link/post tiles all fill the
+    // same grid cell, never shrink to their media aspect.
+    return _ReferenceFolderMenuScope(
+      show: showFolderMenu,
+      child: SizedBox.expand(child: tile),
+    );
   }
 
   Widget _linkTile() {
@@ -2013,9 +2020,11 @@ class _ResolvedLinkTile extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                PostImageTile(
-                  post: post,
-                  onTap: () => pushResolvedPostDetail(context, post),
+                Positioned.fill(
+                  child: PostImageTile(
+                    post: post,
+                    onTap: () => pushResolvedPostDetail(context, post),
+                  ),
                 ),
                 Positioned(
                   left: 0,

@@ -149,6 +149,8 @@ class FolderCountsText extends StatelessWidget {
     required this.fileCount,
     required this.subfolderCount,
     this.suffix = '',
+    this.countsOnly = false,
+    this.onStrip = false,
   });
 
   final String title;
@@ -158,19 +160,41 @@ class FolderCountsText extends StatelessWidget {
   /// Marks after the counts, e.g. ' · NSFW · AI'.
   final String suffix;
 
+  /// §588: counts line alone, for the ElementTile strip
+  /// (the tile already paints the title above it).
+  final bool countsOnly;
+
+  /// §588: on the translucent strip the title/suffix go
+  /// white; the counts keep the theme accent.
+  final bool onStrip;
+
   @override
   Widget build(BuildContext context) => Text.rich(
     TextSpan(
       children: [
-        TextSpan(text: '$title\n'),
+        if (!countsOnly)
+          TextSpan(
+            text: '$title\n',
+            style: onStrip ? const TextStyle(color: Colors.white) : null,
+          ),
         TextSpan(
           text: '$fileCount files · $subfolderCount subfolders',
-          style: TextStyle(color: Theme.of(context).colorScheme.primary),
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.primary,
+            fontSize: onStrip ? 12 : null,
+          ),
         ),
-        if (suffix.isNotEmpty) TextSpan(text: suffix),
+        if (suffix.isNotEmpty)
+          TextSpan(
+            text: suffix,
+            style: onStrip
+                ? const TextStyle(color: Colors.white70, fontSize: 12)
+                : null,
+          ),
       ],
     ),
-    maxLines: 3,
+    // §593: on the strip the counts stay on one line.
+    maxLines: countsOnly && onStrip ? 1 : 3,
     overflow: TextOverflow.ellipsis,
   );
 }

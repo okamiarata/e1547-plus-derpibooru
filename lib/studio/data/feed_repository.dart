@@ -11,6 +11,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/links.dart';
+import 'package:e1547/studio/data/note.dart' show encodeNoteImageField;
 import 'package:e1547/studio/data/task6.dart' show encodeTagList;
 import 'package:e1547/studio/data/useful_page.dart';
 import 'package:e1547/traits/traits.dart';
@@ -155,7 +156,7 @@ class UsefulPagesRepository {
     await database.customStatement(
       'INSERT INTO useful_pages (title, url, category, description, '
       'tags, custom_category, section_kind, section_name, audience, '
-      'nsfw, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'nsfw, icon, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         stored.title,
         stored.url,
@@ -167,6 +168,7 @@ class UsefulPagesRepository {
         stored.sectionName,
         stored.audience.name,
         if (stored.nsfw) 1 else 0,
+        encodeNoteImageField(stored.icon),
         stored.createdAt.toIso8601String(),
       ],
     );
@@ -185,8 +187,8 @@ class UsefulPagesRepository {
     await database.customStatement(
       'UPDATE useful_pages SET title = ?, url = ?, category = ?, '
       'description = ?, tags = ?, custom_category = ?, '
-      'section_kind = ?, section_name = ?, audience = ?, nsfw = ? '
-      'WHERE id = ?',
+      'section_kind = ?, section_name = ?, audience = ?, nsfw = ?, '
+      'icon = ? WHERE id = ?',
       [
         page.title,
         page.url,
@@ -198,6 +200,7 @@ class UsefulPagesRepository {
         page.sectionName,
         page.audience.name,
         if (page.nsfw) 1 else 0,
+        encodeNoteImageField(page.icon),
         id,
       ],
     );

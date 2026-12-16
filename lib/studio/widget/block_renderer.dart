@@ -1764,8 +1764,8 @@ class _ReferenceFileTile extends StatelessWidget {
 
 /// Native poster presentation (§166): the same grid-tile
 /// shape comics, folders and Creator items have in their own
-/// sections — cover filling the tile, folder badge, title and
-/// counts below — never a generic list row.
+/// sections — cover filling the tile, bubble badge and the
+/// translucent strip (§588) — never a generic list row.
 Widget _posterBlockCard({
   required Widget? cover,
   required IconData fallbackIcon,
@@ -1774,58 +1774,26 @@ Widget _posterBlockCard({
   required VoidCallback? onTap,
   bool folderBadge = false,
 }) {
+  // §588: folder/comic/Creator-item blocks keep the tile
+  // design — cover fills, translucent strip, bubble icon.
   return Align(
     alignment: Alignment.centerLeft,
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 220),
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        margin: EdgeInsets.zero,
-        child: InkWell(
-          onTap: onTap,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AspectRatio(
-                aspectRatio: 0.9,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (cover == null)
-                      Center(child: Icon(fallbackIcon, size: 64))
-                    else
-                      cover,
-                    if (folderBadge)
-                      const Positioned(
-                        top: 4,
-                        right: 4,
-                        child: MediaKindBadge(kind: MediaKind.folder),
-                      ),
-                  ],
+      child: AspectRatio(
+        aspectRatio: 1 / 1.2,
+        child: Builder(
+          builder: (context) => ElementTile(
+            cover:
+                cover ??
+                ColoredBox(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  child: Center(child: Icon(fallbackIcon, size: 56)),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    Text(
-                      subtitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            title: title,
+            subtitle: subtitle,
+            sectionIcon: folderBadge ? Icons.folder : fallbackIcon,
+            onTap: onTap,
           ),
         ),
       ),

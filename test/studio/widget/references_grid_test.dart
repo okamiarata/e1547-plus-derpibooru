@@ -213,6 +213,21 @@ void main() {
     expect(whiteMenu, findsWidgets);
   });
 
+  testWidgets('§591 every reference element is the same size', (tester) async {
+    await pumpGrid(tester);
+    final List<Size> sizes = [
+      for (final Element element in find.byType(ElementTile).evaluate())
+        tester.getSize(find.byWidget(element.widget)),
+      tester.getSize(find.byType(PostImageTile)),
+    ];
+    expect(sizes.length, greaterThanOrEqualTo(5));
+    for (final Size size in sizes) {
+      expect(size.width, closeTo(sizes.first.width, 0.01));
+      expect(size.height, closeTo(sizes.first.height, 0.01));
+      expect(size.width / size.height, closeTo(1 / 1.2, 0.01));
+    }
+  });
+
   testWidgets('manually added files sit at the top of the grid', (
     tester,
   ) async {
@@ -228,20 +243,24 @@ void main() {
       'Video owo',
       'Url owo',
     ];
-    // §575: strip-text tops differ per tile kind; compare
-    // grid rows (200px bands) then x.
+    // §575/§591: strip-text tops differ per tile kind; a
+    // tile precedes the next when its row is clearly above
+    // (dy differs by more than strip jitter) or same row
+    // and left of it. Fixed bands misgroup rows whose
+    // height is not a divisor of the band.
     final List<Offset> tops = [
       for (final String title in titles) tester.getTopLeft(find.text(title)),
     ];
     for (int i = 0; i + 1 < tops.length; i++) {
       final bool before =
-          (tops[i].dy ~/ 200) < (tops[i + 1].dy ~/ 200) ||
-          ((tops[i].dy ~/ 200) == (tops[i + 1].dy ~/ 200) &&
+          tops[i].dy < tops[i + 1].dy - 40 ||
+          ((tops[i].dy - tops[i + 1].dy).abs() <= 40 &&
               tops[i].dx < tops[i + 1].dx);
       expect(
         before,
         isTrue,
-        reason: '${titles[i]} ${tops[i]} should precede ${titles[i + 1]} ${tops[i + 1]}',
+        reason:
+            '${titles[i]} ${tops[i]} should precede ${titles[i + 1]} ${tops[i + 1]}',
       );
     }
   });

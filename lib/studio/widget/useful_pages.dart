@@ -443,8 +443,19 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
   /// The page's favicon (its own `/favicon.ico`), large and
   /// centered. Any page without a reachable favicon shows the
   /// link icon instead — never a broken tile.
-  Widget _favicon(UsefulPage page) =>
-      SiteLinkFavicon(url: page.url, size: 64, fallbackSize: 48);
+  /// §601: a chosen icon (file / URL / post) wins; none
+  /// keeps the automatic favicon, preloaded pages included.
+  Widget _favicon(UsefulPage page) => page.icon == null
+      ? SiteLinkFavicon(url: page.url, size: 64, fallbackSize: 48)
+      : SizedBox(
+          width: 64,
+          height: 64,
+          child: CoverImage(
+            image: page.icon!,
+            interactive: false,
+            fit: BoxFit.contain,
+          ),
+        );
 
   Future<void> _importList() async {
     await showTask6ImportDialog(
@@ -540,6 +551,11 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
             : widget.page?.customCategory,
       );
   String? _error;
+
+  /// §601: custom icon from file, image URL or post link —
+  /// the shared cover picker, with preview and Remove.
+  /// Removing it returns to the automatic favicon.
+  late NoteImage? _icon = widget.page?.icon;
   late bool _nsfw =
       (widget.page?.nsfw ?? false) ||
       (widget.page?.id != null &&
@@ -583,6 +599,7 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
           sectionName: _sectionNameController.text.trim(),
           audience: _audience,
           nsfw: _nsfw,
+          icon: _icon,
         ),
       );
       await ContentMarks.instance.setElementNsfw('useful:$newId', _nsfw);
@@ -599,6 +616,8 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
           sectionName: _sectionNameController.text.trim(),
           audience: _audience,
           nsfw: _nsfw,
+          icon: _icon,
+          clearIcon: _icon == null,
         ),
       );
     }
@@ -639,6 +658,12 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
                 border: OutlineInputBorder(),
               ),
               keyboardType: TextInputType.url,
+            ),
+            const SizedBox(height: 12),
+            CoverImageField(
+              cover: _icon,
+              label: 'Icon',
+              onChanged: (icon) => setState(() => _icon = icon),
             ),
             const SizedBox(height: 12),
             TextField(

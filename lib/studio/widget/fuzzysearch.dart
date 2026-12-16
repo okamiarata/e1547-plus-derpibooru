@@ -233,30 +233,56 @@ class _FuzzySearchPageState extends State<FuzzySearchPage> {
             onSubmitted: (_) => _searchUrl(),
           ),
           const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
+          // §600: the buttons under the link bar span the
+          // full width like the engine selector and the
+          // field above — equal halves, centered content,
+          // never short buttons huddled at the left. The
+          // engine site link below spans it too.
+          Row(
             children: [
-              FilledButton.icon(
-                onPressed: _busy ? null : _searchUrl,
-                icon: const Icon(Icons.image_search),
-                label: Text(context.tr('Search by URL')),
-              ),
-              OutlinedButton.icon(
-                onPressed: _busy ? null : _searchFile,
-                icon: const Icon(Icons.upload_file_outlined),
-                label: Text(context.tr('Search by file')),
-              ),
-              TextButton.icon(
-                onPressed: () => launch(
-                  _isFluffle
-                      ? 'https://fluffle.xyz/'
-                      : 'https://fuzzysearch.net/',
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _busy ? null : _searchUrl,
+                  icon: const Icon(Icons.image_search),
+                  label: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      context.tr('Search by URL'),
+                      maxLines: 1,
+                      softWrap: false,
+                    ),
+                  ),
                 ),
-                icon: const Icon(Icons.open_in_new),
-                label: Text(_isFluffle ? 'fluffle.xyz' : 'fuzzysearch.net'),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _busy ? null : _searchFile,
+                  icon: const Icon(Icons.upload_file_outlined),
+                  label: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      context.tr('Search by file'),
+                      maxLines: 1,
+                      softWrap: false,
+                    ),
+                  ),
+                ),
               ),
             ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: TextButton.icon(
+              onPressed: () => launch(
+                _isFluffle
+                    ? 'https://fluffle.xyz/'
+                    : 'https://fuzzysearch.net/',
+              ),
+              icon: const Icon(Icons.open_in_new),
+              label: Text(_isFluffle ? 'fluffle.xyz' : 'fuzzysearch.net'),
+            ),
           ),
           if (_busy) ...[
             const SizedBox(height: 24),

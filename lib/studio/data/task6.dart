@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:e1547/app/data/storage.dart';
+import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/useful_page.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -201,6 +202,11 @@ class StudioResource {
     audience.label,
     ...tags,
   ]);
+
+  /// §601: the icon as an image — a local file, an image
+  /// URL or a post link. [imageUrl] keeps the stored form
+  /// (bare URL for URL icons, NoteImage JSON otherwise).
+  NoteImage? get iconImage => decodeNoteImageField(imageUrl);
 
   StudioResource copyWith({
     int? id,
@@ -434,6 +440,7 @@ UsefulPage _usefulFromMap(Map<String, dynamic> j) {
         : known == null
         ? rawCategory
         : '',
+    icon: decodeNoteImageField(j['icon'] ?? j['image'] ?? j['image_url']),
     audience: j['audience'] != null
         ? UsefulAudience.fromName(j['audience'].toString())
         : switch (known) {
@@ -763,8 +770,8 @@ class Task6Repository {
         await database.customStatement(
           'INSERT INTO useful_pages (title, url, category, '
           'description, tags, custom_category, section_kind, '
-          'section_name, audience, nsfw, created_at) '
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          'section_name, audience, nsfw, icon, created_at) '
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           [
             page.title,
             page.url,
@@ -776,6 +783,7 @@ class Task6Repository {
             page.sectionName,
             page.audience.name,
             if (page.nsfw) 1 else 0,
+            encodeNoteImageField(page.icon),
             DateTime.now().toIso8601String(),
           ],
         );
@@ -799,12 +807,14 @@ class Task6Repository {
             : existing.sectionName,
         audience: page.audience,
         nsfw: page.nsfw || existing.nsfw,
+        // §601: re-import never blanks a chosen icon.
+        icon: page.icon ?? existing.icon,
       );
       await database.customStatement(
         'UPDATE useful_pages SET title = ?, category = ?, '
         'description = ?, tags = ?, custom_category = ?, '
         'section_kind = ?, section_name = ?, audience = ?, '
-        'nsfw = ? WHERE id = ?',
+        'nsfw = ?, icon = ? WHERE id = ?',
         [
           merged.title,
           merged.category.name,
@@ -815,6 +825,7 @@ class Task6Repository {
           merged.sectionName,
           merged.audience.name,
           if (merged.nsfw) 1 else 0,
+          encodeNoteImageField(merged.icon),
           existing.id,
         ],
       );

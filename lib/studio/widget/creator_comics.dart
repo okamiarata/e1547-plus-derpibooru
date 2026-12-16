@@ -2051,6 +2051,55 @@ Future<bool?> sendToComicsDestination(
 /// wallpaper / publication status, Fiction watch-later and
 /// read), shared by the Comics section tile and the Home
 /// comic tiles (Creator and Fiction Home had no ⋮).
+/// §594/§598: the one comic tile (ElementTile post design:
+/// cover fills, title/counts on the translucent strip,
+/// comic bubble top-right, white ⋮ options in the strip) —
+/// shared by Comics section, Creator All, Fiction Home and
+/// Fiction Favourites/Read/Watch Later so no surface keeps
+/// the old Card + text-below design without options.
+class CreatorComicTile extends StatelessWidget {
+  const CreatorComicTile({super.key, required this.comic, this.scope});
+
+  final CreatorComic comic;
+
+  /// 'creator' or 'fiction'; defaults to the comic's scope.
+  /// Fiction tiles carry the like heart + watch/read marks.
+  final String? scope;
+
+  @override
+  Widget build(BuildContext context) {
+    final String effectiveScope = scope ?? comic.scope;
+    return ElementTile(
+      cover: comic.cover == null
+          ? ColoredBox(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: const Center(child: Icon(Icons.auto_stories, size: 40)),
+            )
+          : SizedBox.expand(
+              child: CoverImage(image: comic.cover!, interactive: false),
+            ),
+      title: comic.title,
+      subtitle:
+          '${comic.pageCount} files · ${comic.chapters.length} subfolders'
+          '${comic.nsfw ? ' · NSFW' : ''}${comic.ai ? ' · AI' : ''}',
+      sectionIcon: Icons.auto_stories,
+      liked: comic.liked,
+      onLike: effectiveScope == 'fiction'
+          ? () => CreatorComicsStore.update(comic.copyWith(liked: !comic.liked))
+          : null,
+      menuWidget: CreatorComicOptionsButton(
+        comic: comic,
+        scope: effectiveScope,
+      ),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => CreatorComicReaderPage(comic: comic),
+        ),
+      ),
+    );
+  }
+}
+
 class CreatorComicOptionsButton extends StatelessWidget {
   const CreatorComicOptionsButton({
     super.key,
@@ -2385,48 +2434,10 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
                             itemCount: comics.length,
                             itemBuilder: (context, i) {
                               final CreatorComic comic = comics[i];
-                              // §536: the Comics section tile is
-                              // the Home version (ElementTile:
-                              // cover fills, title/counts on
-                              // the strip, section icon
-                              // top-right) with its ⋮ in the
-                              // strip — never the old Card with
-                              // text and buttons below.
-                              return ElementTile(
-                                cover: comic.cover == null
-                                    ? ColoredBox(
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.surfaceContainerHighest,
-                                        child: const Icon(
-                                          Icons.auto_stories,
-                                          size: 40,
-                                        ),
-                                      )
-                                    : _coverTile(comic.cover),
-                                title: comic.title,
-                                subtitle:
-                                    '${comic.pageCount} files · '
-                                    '${comic.chapters.length} subfolders'
-                                    '${comic.nsfw ? ' · NSFW' : ''}'
-                                    '${comic.ai ? ' · AI' : ''}',
-                                sectionIcon: Icons.auto_stories,
-                                liked: comic.liked,
-                                onLike: widget.scope == 'fiction'
-                                    ? () => CreatorComicsStore.update(
-                                        comic.copyWith(liked: !comic.liked),
-                                      )
-                                    : null,
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) =>
-                                        CreatorComicReaderPage(comic: comic),
-                                  ),
-                                ),
-                                menuWidget: CreatorComicOptionsButton(
-                                  comic: comic,
-                                  scope: widget.scope,
-                                ),
+                              // §536/§594: shared comic tile.
+                              return CreatorComicTile(
+                                comic: comic,
+                                scope: widget.scope,
                               );
                             },
                           ),

@@ -463,8 +463,15 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
             builder: (context, tasksSnapshot) => FutureBuilder<List<StudioWork>>(
               future: _worksFuture,
               builder: (context, worksSnapshot) {
-                if (tasksSnapshot.connectionState == ConnectionState.waiting ||
-                    worksSnapshot.connectionState == ConnectionState.waiting) {
+                // §597: only the FIRST load shows the spinner.
+                // A refresh (selecting/toggling a mission)
+                // keeps the previous list — and its cover
+                // images — on screen instead of blanking the
+                // page for a frame and flickering every image.
+                if ((tasksSnapshot.connectionState == ConnectionState.waiting &&
+                        !tasksSnapshot.hasData) ||
+                    (worksSnapshot.connectionState == ConnectionState.waiting &&
+                        !worksSnapshot.hasData)) {
                   return const Center(child: HexagonalLoadingIndicator());
                 }
                 final List<StudioTask> tasks = tasksSnapshot.data ?? [];
@@ -752,6 +759,9 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
 
   Widget _taskTile(StudioTask task) {
     return StudioTaskCard(
+      // §597: stable identity across refreshes/day selection
+      // so the cover image state is never recreated (flicker).
+      key: ValueKey('task-${task.id ?? task.title}'),
       task: task,
       subtitle: [
         if (task.dueDate != null) 'Due ${DateFormatting.named(task.dueDate!)}',
@@ -816,7 +826,13 @@ class StudioTaskCard extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                CoverImage(image: task.cover!, interactive: false),
+                CoverImage(
+                  key: ValueKey(
+                    'task-cover-${task.id ?? task.title}-${task.cover!.value}',
+                  ),
+                  image: task.cover!,
+                  interactive: false,
+                ),
                 // §577 Missions/Tasks: kind bubble in the
                 // corner over the hover, like every post.
                 Positioned(

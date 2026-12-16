@@ -246,7 +246,11 @@ class _FollowsSubscriptionsPageState extends State<FollowsSubscriptionsPage> {
                                           ).crossAxisCount,
                                           mainAxisSpacing: 8,
                                           crossAxisSpacing: 8,
-                                          childAspectRatio: 0.72,
+                                          // §589: text lives on the
+                                          // translucent strip inside
+                                          // the 1/1.2 post tile; the
+                                          // old 0.72 cell clipped it.
+                                          childAspectRatio: 1 / 1.2,
                                         ),
                                     itemCount:
                                         items.length +

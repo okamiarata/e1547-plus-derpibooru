@@ -577,7 +577,13 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                     _HomeGrid(
                       tiles: [
                         for (final StudioTask mission in missions.take(6))
-                          _MissionCard(mission: mission),
+                          _MissionCard(
+                            // §597: stable identity, no cover flicker.
+                            key: ValueKey(
+                              'mission-${mission.id ?? mission.title}',
+                            ),
+                            mission: mission,
+                          ),
                       ],
                     ),
                   ],
@@ -623,44 +629,19 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
   }
 }
 
-/// §238 one Fiction comic on Home: cover grid tile like
-/// Creator Home's Recent Comics, tap opens the reader.
+/// §238/§594 one Fiction comic on Home: shared comic tile.
 class _ComicHomeTile extends StatelessWidget {
   const _ComicHomeTile({required this.comic});
 
   final CreatorComic comic;
 
   @override
-  Widget build(BuildContext context) {
-    // §414 unified Creator-style element tile.
-    return ElementTile(
-      cover: comic.cover == null
-          ? ColoredBox(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              child: const Center(child: Icon(Icons.auto_stories, size: 40)),
-            )
-          : CoverImage(image: comic.cover!, interactive: false),
-      title: comic.title,
-      subtitle:
-          '${comic.pageCount} files · ${comic.chapters.length} subfolders'
-          '${comic.nsfw ? ' · NSFW' : ''}${comic.ai ? ' · AI' : ''}',
-      sectionIcon: Icons.auto_stories,
-      liked: comic.liked,
-      onLike: () =>
-          CreatorComicsStore.update(comic.copyWith(liked: !comic.liked)),
-      // §538: Fiction Home comic tile carries its ⋮.
-      menuWidget: CreatorComicOptionsButton(comic: comic, scope: 'fiction'),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => CreatorComicReaderPage(comic: comic),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      CreatorComicTile(comic: comic, scope: 'fiction');
 }
 
 class _MissionCard extends StatelessWidget {
-  const _MissionCard({required this.mission});
+  const _MissionCard({super.key, required this.mission});
 
   final StudioTask mission;
 

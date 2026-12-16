@@ -700,6 +700,65 @@ class SectionFolderMenuButton extends StatelessWidget {
   );
 }
 
+/// §588: the folder tile everywhere (section strip,
+/// folders page): cover fills the tile, title + accent
+/// counts on the translucent strip over the cover (never
+/// an opaque block below), folder bubble top-right and
+/// the white ⋮ in the strip — the ElementTile design.
+class SectionFolderTile extends StatelessWidget {
+  const SectionFolderTile({
+    super.key,
+    required this.folder,
+    required this.allFolders,
+    required this.index,
+    required this.count,
+  });
+
+  final SectionFolder folder;
+  final List<SectionFolder> allFolders;
+  final int index;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => ElementTile(
+    cover: folder.cover == null
+        ? ColoredBox(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            child: const Center(child: Icon(Icons.folder_outlined, size: 48)),
+          )
+        : SizedBox.expand(
+            child: CoverImage(image: folder.cover!, interactive: false),
+          ),
+    title: folder.title,
+    subtitleWidget: FolderCountsText(
+      title: folder.title,
+      fileCount: folder.itemIds.length,
+      subfolderCount: allFolders.where((f) => f.parentId == folder.id).length,
+      suffix: folder.nsfw ? ' · NSFW' : '',
+      countsOnly: true,
+      onStrip: true,
+    ),
+    sectionIcon: Icons.folder,
+    menuWidget: _SectionFolderMenuButton(
+      folder: folder,
+      index: index,
+      count: count,
+      allFolders: allFolders,
+      compact: true,
+      iconColor: Colors.white,
+    ),
+    onTap: () => Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SectionFoldersPage(
+          section: folder.section,
+          label: folder.title,
+          parentId: folder.id,
+        ),
+      ),
+    ),
+  );
+}
+
 /// Folders of a section, visible in the section itself (§139):
 /// a header with create/select actions and a horizontal grid of
 /// folder cards (cover + counter), never hidden behind an icon.
@@ -791,8 +850,12 @@ class SectionFoldersStrip extends StatelessWidget {
                     ),
                   )
                 else
+                  // §593: folder strip tiles wear the
+                  // standard 1/1.2 post size (120x144),
+                  // like Artworks posts — never a short
+                  // card with an opaque block below.
                   SizedBox(
-                    height: 132,
+                    height: 144,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       itemCount: folders.length,
@@ -801,79 +864,11 @@ class SectionFoldersStrip extends StatelessWidget {
                         final SectionFolder folder = folders[i];
                         return SizedBox(
                           width: 120,
-                          child: Card(
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => SectionFoldersPage(
-                                    section: section,
-                                    label: folder.title,
-                                    parentId: folder.id,
-                                  ),
-                                ),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(
-                                    child: Stack(
-                                      fit: StackFit.expand,
-                                      children: [
-                                        if (folder.cover == null)
-                                          const Center(
-                                            child: Icon(
-                                              Icons.folder_outlined,
-                                              size: 40,
-                                            ),
-                                          )
-                                        else
-                                          CoverImage(
-                                            image: folder.cover!,
-                                            interactive: false,
-                                          ),
-                                        const Positioned(
-                                          top: 4,
-                                          right: 4,
-                                          child: MediaKindBadge(
-                                            kind: MediaKind.folder,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.all(8),
-                                    child: Row(
-                                      children: [
-                                        Expanded(
-                                          child: FolderCountsText(
-                                            title: folder.title,
-                                            fileCount: folder.itemIds.length,
-                                            subfolderCount: all
-                                                .where(
-                                                  (f) =>
-                                                      f.parentId == folder.id,
-                                                )
-                                                .length,
-                                            suffix: folder.nsfw
-                                                ? ' · NSFW'
-                                                : '',
-                                          ),
-                                        ),
-                                        _SectionFolderMenuButton(
-                                          folder: folder,
-                                          index: i,
-                                          count: folders.length,
-                                          allFolders: all,
-                                          compact: true,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
+                          child: SectionFolderTile(
+                            folder: folder,
+                            allFolders: all,
+                            index: i,
+                            count: folders.length,
                           ),
                         );
                       },
@@ -1820,66 +1815,12 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
     List<SectionFolder> allFolders, {
     required int index,
     required int count,
-  }) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => SectionFoldersPage(
-              section: widget.section,
-              label: folder.title,
-              parentId: folder.id,
-            ),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (folder.cover == null)
-                    const Center(child: Icon(Icons.folder_outlined, size: 64))
-                  else
-                    CoverImage(image: folder.cover!, interactive: false),
-                  const Positioned(
-                    top: 4,
-                    right: 4,
-                    child: MediaKindBadge(kind: MediaKind.folder),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: FolderCountsText(
-                      title: folder.title,
-                      fileCount: folder.itemIds.length,
-                      subfolderCount: allFolders
-                          .where((f) => f.parentId == folder.id)
-                          .length,
-                      suffix: folder.nsfw ? ' · NSFW' : '',
-                    ),
-                  ),
-                  _SectionFolderMenuButton(
-                    folder: folder,
-                    index: index,
-                    count: count,
-                    allFolders: allFolders,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  }) => SectionFolderTile(
+    folder: folder,
+    allFolders: allFolders,
+    index: index,
+    count: count,
+  );
 
   Widget _itemCard(
     BuildContext context,
@@ -1889,127 +1830,116 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
     int count = 1,
   }) {
     final bool selected = _selected.contains(item.id);
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      shape: selected
-          ? RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(
-                color: Theme.of(context).colorScheme.primary,
-                width: 3,
-              ),
+    // §588: items inside a folder keep the section tile
+    // design — cover fills, translucent strip, bubble
+    // icon, white ⋮ — never an opaque caption below.
+    final Widget tile = ElementTile(
+      cover:
+          item.cover ??
+          ColoredBox(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            child: Center(child: Icon(item.icon, size: 56)),
+          ),
+      title: item.title,
+      subtitle: item.subtitle,
+      sectionIcon: selectable ? null : item.icon,
+      menuWidget: selectable
+          ? SectionFolderItemMenuButton(
+              section: widget.section,
+              label: widget.label,
+              itemId: item.id,
+              compact: true,
+              iconColor: Colors.white,
+              onOpen: item.open,
             )
-          : null,
-      child: InkWell(
-        onTap: selectable
-            ? () => setState(() {
-                if (selected) {
-                  _selected.remove(item.id);
-                } else {
-                  _selected.add(item.id);
-                }
-              })
-            : item.open == null
-            ? null
-            : () async {
-                await item.open!(context);
-                _refreshItems();
-              },
-        onLongPress: selectable
-            ? null
-            : () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => SectionFoldersPage(
-                    section: widget.section,
-                    label: widget.label,
-                    selectItems: true,
+          : PopupMenuButton<String>(
+              tooltip: context.tr('Organize item'),
+              icon: const Icon(Icons.more_vert, color: Colors.white),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              onSelected: (value) => _itemAction(item, value),
+              itemBuilder: (context) => [
+                if (item.open != null)
+                  PopupMenuItem(value: 'open', child: Text(context.tr('Open'))),
+                PopupMenuItem(
+                  value: 'up',
+                  enabled: index > 0,
+                  child: Text(context.tr('Move up')),
+                ),
+                PopupMenuItem(
+                  value: 'down',
+                  enabled: index < count - 1,
+                  child: Text(context.tr('Move down')),
+                ),
+                PopupMenuItem(
+                  value: 'move',
+                  child: Text(context.tr('Move to…')),
+                ),
+                PopupMenuItem(
+                  value: 'remove',
+                  child: Text(context.tr('Remove')),
+                ),
+              ],
+            ),
+      onTap: selectable
+          ? () => setState(() {
+              if (selected) {
+                _selected.remove(item.id);
+              } else {
+                _selected.add(item.id);
+              }
+            })
+          : item.open == null
+          ? null
+          : () async {
+              await item.open!(context);
+              _refreshItems();
+            },
+      onLongPress: selectable
+          ? null
+          : () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => SectionFoldersPage(
+                  section: widget.section,
+                  label: widget.label,
+                  selectItems: true,
+                ),
+              ),
+            ),
+    );
+    if (!selectable && !selected) return tile;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        tile,
+        if (selected)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.primary,
+                    width: 3,
                   ),
                 ),
               ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (item.cover == null)
-                    Center(child: Icon(item.icon, size: 64))
-                  else
-                    item.cover!,
-                  if (selectable)
-                    Positioned(
-                      top: 4,
-                      right: 4,
-                      child: Icon(
-                        selected
-                            ? Icons.check_circle
-                            : Icons.radio_button_unchecked,
-                        color: selected
-                            ? Theme.of(context).colorScheme.primary
-                            : null,
-                      ),
-                    ),
-                ],
+            ),
+          ),
+        if (selectable)
+          Positioned(
+            top: 4,
+            right: 4,
+            child: IgnorePointer(
+              child: Icon(
+                selected ? Icons.check_circle : Icons.radio_button_unchecked,
+                color: selected
+                    ? Theme.of(context).colorScheme.primary
+                    : Colors.white,
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      item.subtitle.isEmpty
-                          ? item.title
-                          : '${item.title}\n${item.subtitle}',
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (selectable)
-                    SectionFolderItemMenuButton(
-                      section: widget.section,
-                      label: widget.label,
-                      itemId: item.id,
-                      compact: true,
-                      onOpen: item.open,
-                    )
-                  else
-                    PopupMenuButton<String>(
-                      tooltip: context.tr('Organize item'),
-                      onSelected: (value) => _itemAction(item, value),
-                      itemBuilder: (context) => [
-                        if (item.open != null)
-                          PopupMenuItem(
-                            value: 'open',
-                            child: Text(context.tr('Open')),
-                          ),
-                        PopupMenuItem(
-                          value: 'up',
-                          enabled: index > 0,
-                          child: Text(context.tr('Move up')),
-                        ),
-                        PopupMenuItem(
-                          value: 'down',
-                          enabled: index < count - 1,
-                          child: Text(context.tr('Move down')),
-                        ),
-                        PopupMenuItem(
-                          value: 'move',
-                          child: Text(context.tr('Move to…')),
-                        ),
-                        PopupMenuItem(
-                          value: 'remove',
-                          child: Text(context.tr('Remove')),
-                        ),
-                      ],
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
+          ),
+      ],
     );
   }
 

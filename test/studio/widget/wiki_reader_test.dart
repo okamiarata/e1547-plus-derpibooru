@@ -636,44 +636,47 @@ void main() {
       expect(find.byType(PostImageTile), findsNWidgets(3));
     });
 
-    testWidgets('shared wiki card has cover, clean excerpt, like and +', (
-      tester,
-    ) async {
-      await resetMarks();
-      await tester.pumpWidget(
-        wrap(
-          Scaffold(
-            body: WikiArticleCard(
-              title: 'intersex',
-              wikiName: 'e621 Wiki',
-              url: intersex.articleUrl,
-              summary:
-                  'thumb #1196306 This tag is appropriate for a character.',
-              sourceKind: 'e621',
-              sourceHost: 'e621.net',
-              tag: 'intersex',
-              examplePostIds: intersex.examplePostIds,
-              coverLoader: () async =>
-                  'https://static1.e621.net/data/sample/1196306.jpg',
-              onTap: () {},
+    testWidgets(
+      '§595 shared wiki card: translucent box, no extra info, like and +',
+      (tester) async {
+        await resetMarks();
+        await tester.pumpWidget(
+          wrap(
+            Scaffold(
+              body: WikiArticleCard(
+                title: 'intersex',
+                wikiName: 'e621 Wiki',
+                url: intersex.articleUrl,
+                summary:
+                    'thumb #1196306 This tag is appropriate for a character.',
+                sourceKind: 'e621',
+                sourceHost: 'e621.net',
+                tag: 'intersex',
+                examplePostIds: intersex.examplePostIds,
+                coverLoader: () async =>
+                    'https://static1.e621.net/data/sample/1196306.jpg',
+                onTap: () {},
+              ),
             ),
           ),
-        ),
-      );
-      await pumpUntil(
-        tester,
-        () => find.byTooltip('Add to favorites').evaluate().isNotEmpty,
-      );
-      expect(find.textContaining('thumb #'), findsNothing);
-      expect(
-        find.text('This tag is appropriate for a character.'),
-        findsOneWidget,
-      );
-      expect(find.byTooltip('Save options'), findsOneWidget);
-      expect(find.byTooltip('Add to favorites'), findsOneWidget);
-    });
+        );
+        await pumpUntil(
+          tester,
+          () => find.byTooltip('Add to favorites').evaluate().isNotEmpty,
+        );
+        expect(find.textContaining('thumb #'), findsNothing);
+        // §595: no excerpt/extra info below the translucent box.
+        expect(
+          find.text('This tag is appropriate for a character.'),
+          findsNothing,
+        );
+        expect(find.byType(TranslucentCoverStrip), findsOneWidget);
+        expect(find.byTooltip('Save options'), findsOneWidget);
+        expect(find.byTooltip('Add to favorites'), findsOneWidget);
+      },
+    );
 
-    testWidgets('saved intersex keeps cover, excerpt and actions', (
+    testWidgets('§595 saved intersex keeps cover and actions, no excerpt', (
       tester,
     ) async {
       await resetMarks();
@@ -695,7 +698,7 @@ void main() {
       );
       expect(
         find.text('This tag is appropriate for a character.'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(find.byTooltip('Save options'), findsOneWidget);
       expect(find.byTooltip('Add to favorites'), findsOneWidget);

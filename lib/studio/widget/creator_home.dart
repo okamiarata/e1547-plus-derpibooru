@@ -687,6 +687,9 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                   ? NoteImage.file(material.mainImage!.path)
                   : NoteImage.url(material.mainImage!.path),
               fallbackIcon: Icons.inventory_2,
+              // §590: Recent Materials carries the same complete
+              // ⋮ options as the Materials section.
+              menuWidget: MaterialOptionsButton(material: material),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (context) => const MaterialsPage()),
               ),

@@ -526,10 +526,11 @@ class PostGridSliver extends StatelessWidget {
       itemBuilder: itemBuilder,
     );
 
-    Widget itemBuilder(context, item, index) => ImageCacheSizeProvider(
-      size: TileLayout.of(context).tileSize * 2,
-      child: PostTile(post: item),
-    );
+    Widget itemBuilder(BuildContext context, Post item, int index) =>
+        ImageCacheSizeProvider(
+          size: TileLayout.of(context).tileSize * 2,
+          child: PostTile(post: item),
+        );
 
     return SliverSkeletonPaging<Post>(
       state: state,

@@ -30,6 +30,7 @@ class CoverImage extends StatefulWidget {
     required this.image,
     this.linkResolver,
     this.interactive = true,
+    this.fit = BoxFit.cover,
   });
 
   final NoteImage image;
@@ -37,6 +38,10 @@ class CoverImage extends StatefulWidget {
   final PublicationLinkResolver? linkResolver;
 
   final bool interactive;
+
+  /// §601: icons (Resources, Useful Pages) contain instead
+  /// of cropping; covers keep the default fill.
+  final BoxFit fit;
 
   @override
   State<CoverImage> createState() => _CoverImageState();
@@ -109,7 +114,7 @@ class _CoverImageState extends State<CoverImage> {
           }
           final Widget image = Image.file(
             file,
-            fit: BoxFit.cover,
+            fit: widget.fit,
             // Gapless: a rebuild (or a new file resolving) keeps
             // the old image up instead of blanking for a frame.
             gaplessPlayback: true,
@@ -118,7 +123,11 @@ class _CoverImageState extends State<CoverImage> {
           );
           if (!widget.interactive) return image;
           return InkWell(
-            onTap: () => openMediaViewer(context, file: file, title: context.tr('Image')),
+            onTap: () => openMediaViewer(
+              context,
+              file: file,
+              title: context.tr('Image'),
+            ),
             child: image,
           );
         },
@@ -142,7 +151,7 @@ class _CoverImageState extends State<CoverImage> {
                           publicationPostCoverUrl(post)!,
                         ),
                         cacheManager: context.read<BaseCacheManager>(),
-                        fit: BoxFit.cover,
+                        fit: widget.fit,
                         // Gapless: keep the old image up across
                         // rebuilds instead of flashing the
                         // placeholder for a frame (item 10).
@@ -159,7 +168,7 @@ class _CoverImageState extends State<CoverImage> {
                         publicationPostCoverUrl(post)!,
                       ),
                       cacheManager: context.read<BaseCacheManager>(),
-                      fit: BoxFit.cover,
+                      fit: widget.fit,
                       useOldImageOnUrlChange: true,
                       placeholder: (context, url) =>
                           const Center(child: HexagonalLoadingIndicator()),
@@ -177,7 +186,7 @@ class _CoverImageState extends State<CoverImage> {
       imageUrl: widget.image.value,
       httpHeaders: mediaHttpHeaders(widget.image.value),
       cacheManager: context.read<BaseCacheManager>(),
-      fit: BoxFit.cover,
+      fit: widget.fit,
       // Gapless: keep the old image up across rebuilds instead
       // of flashing the placeholder for a frame (item 10).
       useOldImageOnUrlChange: true,
@@ -336,7 +345,10 @@ class _CoverImageDialogState extends State<_CoverImageDialog> {
           SegmentedButton<String>(
             segments: [
               ButtonSegment(value: 'url', label: Text(context.tr('Image URL'))),
-              ButtonSegment(value: 'post', label: Text(context.tr('Post link'))),
+              ButtonSegment(
+                value: 'post',
+                label: Text(context.tr('Post link')),
+              ),
               ButtonSegment(value: 'file', label: Text(context.tr('File'))),
             ],
             selected: {_kind},

@@ -336,6 +336,10 @@ class ShopListsPage extends StatefulWidget {
 
 class _ShopListsPageState extends State<ShopListsPage> {
   late Future<List<ShopList>> _future;
+
+  /// §599: which lists are expanded. The header itself is
+  /// the toggle now (no ExpansionTile row under the hover).
+  final Set<Object> _expanded = {};
   bool get _wishlist => widget.isWishlist;
 
   /// §202: Services Creator Shop Lists (scope 'services').
@@ -586,62 +590,72 @@ class _ShopListsPageState extends State<ShopListsPage> {
                 for (final e in list.totalsByCurrency.entries)
                   formatCurrencyAmount(e.value, e.key),
               ].join(' • ');
-              return Card(
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // §577 ShopList: assigned hover (§576) is
-                    // a 16/9 header with name/subtitle on the
-                    // translucent strip and the cart bubble
-                    // in the corner, never just a thumbnail.
-                    if (list.hover != null)
-                      AspectRatio(
-                        aspectRatio: 16 / 9,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            CoverImage(image: list.hover!, interactive: false),
-                            const Positioned(
-                              top: 4,
-                              right: 4,
-                              child: CornerBubbleIcon(
-                                icon: Icons.shopping_cart_outlined,
-                              ),
-                            ),
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              bottom: 0,
-                              child: IgnorePointer(
-                                child: TranslucentCoverStrip(
-                                  title: list.name,
-                                  subtitle: listSubtitle,
-                                ),
-                              ),
-                            ),
-                          ],
+              final Object listKey = list.id ?? '${list.scope}:${list.name}';
+              final bool expanded = _expanded.contains(listKey);
+              void toggleExpanded() => setState(() {
+                expanded ? _expanded.remove(listKey) : _expanded.add(listKey);
+              });
+              // §599: totally translucent — name/state/count
+              // and edit/lock/delete live INSIDE the
+              // translucent strip over the hover (white,
+              // tappable), never in an opaque bar below it.
+              // Tapping the header expands/collapses the
+              // items; collapsed, nothing solid sits under
+              // the hover.
+              Widget stripAction({
+                required IconData icon,
+                required String tooltip,
+                required VoidCallback? onPressed,
+              }) => IconButton(
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 36,
+                  height: 36,
+                ),
+                icon: Icon(icon, color: Colors.white, size: 20),
+                tooltip: tooltip,
+                onPressed: onPressed,
+              );
+              final Widget header = Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (list.hover != null)
+                    CoverImage(image: list.hover!, interactive: false)
+                  else
+                    ColoredBox(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.surfaceContainerHighest,
+                      child: Center(
+                        child: Icon(
+                          list.isFinished
+                              ? Icons.check_circle
+                              : list.closed
+                              ? Icons.lock_outline
+                              : Icons.shopping_cart_outlined,
+                          size: 40,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
-                    ExpansionTile(
-                      leading: list.hover != null
-                          ? null
-                          : Icon(
-                              list.isFinished
-                                  ? Icons.check_circle
-                                  : list.closed
-                                  ? Icons.lock_outline
-                                  : Icons.shopping_cart_outlined,
-                            ),
-                      title: list.hover != null
-                          ? const SizedBox.shrink()
-                          : Text(list.name),
-                      subtitle: list.hover != null ? null : Text(listSubtitle),
+                    ),
+                  const Positioned(
+                    top: 4,
+                    right: 4,
+                    child: CornerBubbleIcon(icon: Icons.shopping_cart_outlined),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: TranslucentCoverStrip(
+                      title: list.name,
+                      subtitle: listSubtitle,
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          IconButton(
-                            icon: const Icon(Icons.edit_outlined),
+                          stripAction(
+                            icon: Icons.edit_outlined,
                             tooltip: context.tr('Edit Shop List'),
                             onPressed: list.id == null
                                 ? null
@@ -660,12 +674,10 @@ class _ShopListsPageState extends State<ShopListsPage> {
                                     );
                                   },
                           ),
-                          IconButton(
-                            icon: Icon(
-                              list.closed
-                                  ? Icons.lock_open_outlined
-                                  : Icons.lock_outline,
-                            ),
+                          stripAction(
+                            icon: list.closed
+                                ? Icons.lock_open_outlined
+                                : Icons.lock_outline,
                             tooltip: list.closed
                                 ? 'Open list (allow adding)'
                                 : 'Close list (no more items)',
@@ -675,93 +687,113 @@ class _ShopListsPageState extends State<ShopListsPage> {
                                     list.copyWith(closed: !list.closed),
                                   ),
                           ),
-                          IconButton(
-                            icon: const Icon(Icons.delete_outline),
+                          stripAction(
+                            icon: Icons.delete_outline,
                             tooltip: context.tr('Delete list'),
                             onPressed: list.id == null
                                 ? null
                                 : () => _repo(context).deleteShopList(list.id!),
                           ),
+                          stripAction(
+                            icon: expanded
+                                ? Icons.expand_less
+                                : Icons.expand_more,
+                            tooltip: expanded ? 'Collapse' : 'Expand',
+                            onPressed: toggleExpanded,
+                          ),
                         ],
                       ),
-                      children: [
-                        for (final item in list.items)
-                          ListTile(
-                            title: Text(item.name),
-                            subtitle: Text(
-                              [
-                                if (item.provider.isNotEmpty) item.provider,
-                                formatCurrencyAmount(item.price, item.currency),
-                                if (item.quantity > 1) '× ${item.quantity}',
-                                if (item.bought) 'Bought',
-                              ].join(' • '),
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
+                    ),
+                  ),
+                ],
+              );
+              return Card(
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    InkWell(
+                      onTap: toggleExpanded,
+                      child: list.hover != null
+                          ? AspectRatio(aspectRatio: 16 / 9, child: header)
+                          : SizedBox(height: 104, child: header),
+                    ),
+                    if (expanded) ...[
+                      for (final item in list.items)
+                        ListTile(
+                          title: Text(item.name),
+                          subtitle: Text(
+                            [
+                              if (item.provider.isNotEmpty) item.provider,
+                              formatCurrencyAmount(item.price, item.currency),
+                              if (item.quantity > 1) '× ${item.quantity}',
+                              if (item.bought) 'Bought',
+                            ].join(' • '),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              FilterChip(
+                                label: Text(context.tr('Bought')),
+                                selected: item.bought,
+                                onSelected: (value) => list.scope == 'wishlist'
+                                    ? _repo(
+                                        context,
+                                      ).setShopListItemBought(item, value)
+                                    : _repo(context).saveShopListItem(
+                                        item.copyWith(bought: value),
+                                      ),
+                              ),
+                              if (list.scope != 'wishlist') ...[
+                                const SizedBox(width: 6),
                                 FilterChip(
-                                  label: Text(context.tr('Bought')),
-                                  selected: item.bought,
+                                  label: Text(context.tr('Paid')),
+                                  selected: item.paid,
                                   onSelected: (value) =>
-                                      list.scope == 'wishlist'
-                                      ? _repo(
-                                          context,
-                                        ).setShopListItemBought(item, value)
-                                      : _repo(context).saveShopListItem(
-                                          item.copyWith(bought: value),
-                                        ),
-                                ),
-                                if (list.scope != 'wishlist') ...[
-                                  const SizedBox(width: 6),
-                                  FilterChip(
-                                    label: Text(context.tr('Paid')),
-                                    selected: item.paid,
-                                    onSelected: (value) =>
-                                        _repo(context).saveShopListItem(
-                                          item.copyWith(paid: value),
-                                        ),
-                                  ),
-                                ],
-                                IconButton(
-                                  icon: const Icon(Icons.delete_outline),
-                                  tooltip: _wishlist
-                                      ? 'Remove from list'
-                                      : 'Delete item',
-                                  onPressed: item.id == null
-                                      ? null
-                                      : () => _repo(
-                                          context,
-                                        ).deleteShopListItem(item.id!),
+                                      _repo(context).saveShopListItem(
+                                        item.copyWith(paid: value),
+                                      ),
                                 ),
                               ],
-                            ),
-                            onTap: item.link.isEmpty
-                                ? null
-                                : () => openInlineLink(context, item.link),
-                          ),
-                        if (list.closed)
-                          ListTile(
-                            leading: Icon(Icons.lock_outline),
-                            title: Text(
-                              context.tr(
-                                'List closed — open it to add more items',
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline),
+                                tooltip: _wishlist
+                                    ? 'Remove from list'
+                                    : 'Delete item',
+                                onPressed: item.id == null
+                                    ? null
+                                    : () => _repo(
+                                        context,
+                                      ).deleteShopListItem(item.id!),
                               ),
-                            ),
-                          )
-                        else
-                          ListTile(
-                            leading: const Icon(Icons.add),
-                            title: Text(
-                              _wishlist
-                                  ? 'Add from Wishlist'
-                                  : _services
-                                  ? 'Add from Services'
-                                  : 'Add item (Materials / Services / manual)',
-                            ),
-                            onTap: () => _addItem(list),
+                            ],
                           ),
-                      ],
-                    ),
+                          onTap: item.link.isEmpty
+                              ? null
+                              : () => openInlineLink(context, item.link),
+                        ),
+                      if (list.closed)
+                        ListTile(
+                          leading: Icon(Icons.lock_outline),
+                          title: Text(
+                            context.tr(
+                              'List closed — open it to add more items',
+                            ),
+                          ),
+                        )
+                      else
+                        ListTile(
+                          leading: const Icon(Icons.add),
+                          title: Text(
+                            _wishlist
+                                ? 'Add from Wishlist'
+                                : _services
+                                ? 'Add from Services'
+                                : 'Add item (Materials / Services / manual)',
+                          ),
+                          onTap: () => _addItem(list),
+                        ),
+                    ],
                   ],
                 ),
               );

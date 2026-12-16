@@ -1,14 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -166,7 +164,10 @@ class _AttachmentSectionState extends State<AttachmentSection> {
         context: context,
         builder: (context) => AlertDialog(
           title: Text(context.tr('Attach file')),
-          content: Text(context.tr('On this device the file will be copied into the app (studio_attachments) so it stays available. The copy uses app storage; your original file is not changed or deleted.'),
+          content: Text(
+            context.tr(
+              'On this device the file will be copied into the app (studio_attachments) so it stays available. The copy uses app storage; your original file is not changed or deleted.',
+            ),
           ),
           actions: [
             TextButton(
@@ -205,7 +206,9 @@ class _AttachmentSectionState extends State<AttachmentSection> {
       if (picked.path == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(context.tr('That file has no path to link. Try another file.')),
+            content: Text(
+              context.tr('That file has no path to link. Try another file.'),
+            ),
           ),
         );
         return null;
@@ -231,7 +234,10 @@ class _AttachmentSectionState extends State<AttachmentSection> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(context.tr('That file could not be read. Try another file or another app.'),
+            content: Text(
+              context.tr(
+                'That file could not be read. Try another file or another app.',
+              ),
             ),
           ),
         );
@@ -314,7 +320,9 @@ class _AttachmentSectionState extends State<AttachmentSection> {
     if (!attachment.exists) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(context.tr('This file is missing — relink or remove it.')),
+          content: Text(
+            context.tr('This file is missing — relink or remove it.'),
+          ),
         ),
       );
       return;
@@ -532,9 +540,18 @@ class _AttachmentSectionState extends State<AttachmentSection> {
                       }
                     },
                     itemBuilder: (context) => [
-                      PopupMenuItem(value: 'open', child: Text(context.tr('Open'))),
-                      PopupMenuItem(value: 'relink', child: Text(context.tr('Relink…'))),
-                      PopupMenuItem(value: 'remove', child: Text(context.tr('Remove'))),
+                      PopupMenuItem(
+                        value: 'open',
+                        child: Text(context.tr('Open')),
+                      ),
+                      PopupMenuItem(
+                        value: 'relink',
+                        child: Text(context.tr('Relink…')),
+                      ),
+                      PopupMenuItem(
+                        value: 'remove',
+                        child: Text(context.tr('Remove')),
+                      ),
                     ],
                   ),
                 ],
@@ -561,7 +578,8 @@ class _AttachmentSectionState extends State<AttachmentSection> {
         Row(
           children: [
             Expanded(
-              child: Text(context.tr('Attached files'),
+              child: Text(
+                context.tr('Attached files'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
@@ -750,7 +768,11 @@ class _ResourcesPageState extends State<ResourcesPage> {
                   const SizedBox(height: 8),
                   CategorySegmentedButton<ResourceKind?>(
                     segments: [
-                      (value: null, label: context.tr('All'), icon: Icons.select_all),
+                      (
+                        value: null,
+                        label: context.tr('All'),
+                        icon: Icons.select_all,
+                      ),
                       for (final ResourceKind kind in ResourceKind.values)
                         (
                           value: kind,
@@ -779,7 +801,10 @@ class _ResourcesPageState extends State<ResourcesPage> {
                                     style: const TextStyle(fontSize: 20),
                                   ),
                                   const SizedBox(height: 8),
-                                  Text(context.tr('Catalogue apps, games, download pages, extensions and mods — by hand or importing a list.'),
+                                  Text(
+                                    context.tr(
+                                      'Catalogue apps, games, download pages, extensions and mods — by hand or importing a list.',
+                                    ),
                                     textAlign: TextAlign.center,
                                   ),
                                   const SizedBox(height: 16),
@@ -831,26 +856,22 @@ class _ResourcesPageState extends State<ResourcesPage> {
               child: ColoredBox(
                 color: Theme.of(context).colorScheme.surfaceContainerHighest,
                 child: Center(
-                  child: r.imageUrl.isEmpty
+                  // §601: chosen icon (file / URL / post)
+                  // wins; none keeps the automatic favicon.
+                  child: r.iconImage == null
                       ? SiteLinkFavicon(
                           url: r.url,
                           size: 64,
                           fallbackIcon: resourceKindIcon(r.kind),
                           fallbackSize: 48,
                         )
-                      : CachedNetworkImage(
-                          imageUrl: r.imageUrl,
+                      : SizedBox(
                           width: 64,
                           height: 64,
-                          fit: BoxFit.contain,
-                          cacheManager: context.read<BaseCacheManager>(),
-                          placeholder: (context, url) =>
-                              Icon(resourceKindIcon(r.kind), size: 48),
-                          errorWidget: (context, url, error) => SiteLinkFavicon(
-                            url: r.url,
-                            size: 64,
-                            fallbackIcon: resourceKindIcon(r.kind),
-                            fallbackSize: 48,
+                          child: CoverImage(
+                            image: r.iconImage!,
+                            interactive: false,
+                            fit: BoxFit.contain,
                           ),
                         ),
                 ),
@@ -928,7 +949,10 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete "${_resource.title}"?'),
-        content: Text(context.tr('The catalogue entry is deleted. Attached files keep their rows until removed from a detail page; originals are never deleted.'),
+        content: Text(
+          context.tr(
+            'The catalogue entry is deleted. Attached files keep their rows until removed from a detail page; originals are never deleted.',
+          ),
         ),
         actions: [
           TextButton(
@@ -992,11 +1016,22 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
           children: [
             Row(
               children: [
-                SiteLinkFavicon(
-                  url: r.url,
-                  size: 40,
-                  fallbackIcon: resourceKindIcon(r.kind),
-                ),
+                if (r.iconImage == null)
+                  SiteLinkFavicon(
+                    url: r.url,
+                    size: 40,
+                    fallbackIcon: resourceKindIcon(r.kind),
+                  )
+                else
+                  SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: CoverImage(
+                      image: r.iconImage!,
+                      interactive: false,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
@@ -1071,9 +1106,12 @@ class _ResourceEditDialogState extends State<_ResourceEditDialog> {
     'author': TextEditingController(text: widget.resource?.author),
     'license': TextEditingController(text: widget.resource?.license),
     'price': TextEditingController(text: widget.resource?.price),
-    'imageUrl': TextEditingController(text: widget.resource?.imageUrl),
   };
   late ResourceKind _kind = widget.resource?.kind ?? ResourceKind.other;
+
+  /// §601: icon from file, image URL or post link — the
+  /// shared cover picker, with preview and Remove.
+  late NoteImage? _icon = widget.resource?.iconImage;
   late bool _nsfw = widget.resource?.nsfw ?? false;
   late UsefulAudience _audience =
       widget.resource?.audience ?? UsefulAudience.general;
@@ -1127,7 +1165,7 @@ class _ResourceEditDialogState extends State<_ResourceEditDialog> {
         author: _c['author']!.text.trim(),
         license: _c['license']!.text.trim(),
         price: _c['price']!.text.trim(),
-        imageUrl: _c['imageUrl']!.text.trim(),
+        imageUrl: encodeNoteImageField(_icon),
         nsfw: _nsfw,
         audience: _audience,
       ),
@@ -1170,7 +1208,12 @@ class _ResourceEditDialogState extends State<_ResourceEditDialog> {
               _field('author', 'Author / developer'),
               _field('license', 'License', hint: 'GPL, Freeware…'),
               _field('price', 'Price', hint: r'Free, $10…'),
-              _field('imageUrl', 'Image / icon URL'),
+              CoverImageField(
+                cover: _icon,
+                label: 'Image / icon',
+                onChanged: (icon) => setState(() => _icon = icon),
+              ),
+              const SizedBox(height: 12),
               DropdownButtonFormField<UsefulAudience>(
                 initialValue: _audience,
                 decoration: const InputDecoration(

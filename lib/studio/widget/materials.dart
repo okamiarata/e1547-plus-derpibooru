@@ -419,160 +419,222 @@ class _MaterialsPageState extends State<MaterialsPage> {
           ? null
           : SiteFavicon(url: material.link, size: 18),
       onTap: () => _editMaterial(material),
-      menuWidget: PopupMenuButton<String>(
-        icon: const Icon(Icons.more_vert, color: Colors.white),
-        tooltip: context.tr('Material actions'),
-        // §517: same 36dp strip ⋮ as every post tile.
-        padding: const EdgeInsets.all(6),
-        onSelected: (String action) async {
-          switch (action) {
-            case 'open_link':
-              if (material.link.isNotEmpty) {
-                launch(material.link);
-              }
-            case 'copy_link':
-              await Clipboard.setData(ClipboardData(text: material.link));
-            case 'folder':
-              if (material.id != null) {
-                await moveSectionItemToFolder(
-                  context,
-                  section: 'materials',
-                  label: context.tr('Materials'),
-                  itemId: '${material.id}',
-                );
-              }
-            case 'unfolder':
-              if (material.id != null) {
-                await removeSectionItemFromFolder(
-                  section: 'materials',
-                  itemId: '${material.id}',
-                );
-              }
-            case 'history':
-              // §202: record the purchase, then rank it
-              // and add a note in the history.
-              await _repository.recordPurchase(
-                PurchaseHistoryEntry(
-                  scope: 'materials',
-                  kind: material.category.isEmpty
-                      ? 'Material'
-                      : material.category,
-                  sourceKind: 'material',
-                  sourceId: material.id,
-                  name: material.name,
-                  provider: material.provider,
-                  price: material.price,
-                  currency: material.currency.code,
-                ),
-              );
-              if (mounted) {
-                await Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        const PurchaseHistoryPage(scope: 'materials'),
-                  ),
-                );
-              }
-            case 'offers':
-              if (material.id != null)
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => MaterialOffersPage(material: material),
-                  ),
-                );
-            case 'edit':
-              _editMaterial(material);
-            case 'nsfw':
-              ContentMarks.instance.toggleElementNsfw(
-                'material:${material.id}',
-              );
-            case 'share':
-            case 'export':
-              // §495: local images resolve to their
-              // real file so PDF/EPUB embed them.
-              final List<String> materialImages = [
-                for (final image in material.images)
-                  if (image.path.isNotEmpty)
-                    image.isLocal
-                        ? (await _repository.localMaterialFile(
-                                image.path,
-                              ))?.path ??
-                              image.path
-                        : image.path,
-              ];
-              if (!context.mounted) return;
-              await Share.chooseDocument(
-                context,
-                export: action == 'export',
-                title: material.name,
-                url: material.link.isEmpty ? null : material.link,
-                subtitle: [
-                  if (material.category.isNotEmpty) material.category,
-                  if (material.provider.isNotEmpty) material.provider,
-                ].join(' · '),
-                body: [
-                  'Price: ${formatCurrencyAmount(material.price, material.currency.code)}',
-                  'Stock: ${material.stock}',
-                  if (material.category.isNotEmpty)
-                    'Category: ${material.category}',
-                  if (material.provider.isNotEmpty)
-                    'Provider: ${material.provider}',
-                  if (material.contact.isNotEmpty)
-                    'Contact: ${material.contact}',
-                  if (material.tags.isNotEmpty)
-                    'Tags: ${material.tags.join(', ')}',
-                  if (material.link.isNotEmpty)
-                    'Link: ${Share.sanitizeUrl(material.link)}',
-                  if (material.createdAt.millisecondsSinceEpoch != 0)
-                    'Created: ${material.createdAt.toIso8601String()}',
-                  if (material.updatedAt.millisecondsSinceEpoch != 0)
-                    'Updated: ${material.updatedAt.toIso8601String()}',
-                ].join('\n'),
-                tags: material.tags,
-                imageUrls: materialImages,
-              );
-            case 'delete':
-              _confirmDelete(material);
-          }
-        },
-        itemBuilder: (context) => [
-          if (material.link.isNotEmpty) ...[
-            PopupMenuItem(
-              value: 'open_link',
-              child: Text(context.tr('Open link')),
-            ),
-            PopupMenuItem(
-              value: 'copy_link',
-              child: Text(context.tr('Copy link')),
-            ),
-          ],
-          PopupMenuItem(value: 'folder', child: Text(context.tr('Move to…'))),
-          PopupMenuItem(
-            value: 'unfolder',
-            child: Text(context.tr('Remove from folder')),
+      menuWidget: MaterialOptionsButton(
+        material: material,
+        onEdit: () => _editMaterial(material),
+        onDelete: () => _confirmDelete(material),
+      ),
+    );
+  }
+}
+
+/// §590: the complete Materials ⋮ menu, shared by the
+/// Materials section and Creator Home Recent Materials so Home
+/// never loses the options the section has.
+class MaterialOptionsButton extends StatelessWidget {
+  const MaterialOptionsButton({
+    super.key,
+    required this.material,
+    this.onEdit,
+    this.onDelete,
+  });
+
+  final StudioMaterial material;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
+
+  Future<void> _confirmDelete(
+    BuildContext context,
+    StudioRepository repository,
+  ) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete ${material.name}?'),
+        content: Text(
+          context.tr(
+            'This deletes the material from the library. Requests that already list it keep their snapshot — only the library entry is gone.',
           ),
-          PopupMenuItem(
-            value: 'nsfw',
-            child: Text(
-              ContentMarks.instance.isElementNsfw('material:${material.id}')
-                  ? 'Unmark NSFW'
-                  : 'Mark NSFW',
-            ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(context.tr('Cancel')),
           ),
-          PopupMenuItem(
-            value: 'offers',
-            child: Text(context.tr('Providers / offers')),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(context.tr('Delete')),
           ),
-          PopupMenuItem(
-            value: 'history',
-            child: Text(context.tr('Rate purchase')),
-          ),
-          Share.popupMenuItem(context: context),
-          Share.exportPopupMenuItem(context: context),
-          PopupMenuItem(value: 'edit', child: Text(context.tr('Edit'))),
-          PopupMenuItem(value: 'delete', child: Text(context.tr('Delete'))),
         ],
       ),
+    );
+    if ((confirmed ?? false) && material.id != null) {
+      await repository.deleteMaterial(material.id!);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final StudioRepository repository = StudioRepository(
+      database: context.read<AppStorage>().sqlite,
+    );
+    return PopupMenuButton<String>(
+      icon: const Icon(Icons.more_vert, color: Colors.white),
+      tooltip: context.tr('Material actions'),
+      // §517: same 36dp strip ⋮ as every post tile.
+      padding: const EdgeInsets.all(6),
+      onSelected: (String action) async {
+        switch (action) {
+          case 'open_link':
+            if (material.link.isNotEmpty) {
+              launch(material.link);
+            }
+          case 'copy_link':
+            await Clipboard.setData(ClipboardData(text: material.link));
+          case 'folder':
+            if (material.id != null) {
+              await moveSectionItemToFolder(
+                context,
+                section: 'materials',
+                label: context.tr('Materials'),
+                itemId: '${material.id}',
+              );
+            }
+          case 'unfolder':
+            if (material.id != null) {
+              await removeSectionItemFromFolder(
+                section: 'materials',
+                itemId: '${material.id}',
+              );
+            }
+          case 'history':
+            // §202: record the purchase, then rank it
+            // and add a note in the history.
+            await repository.recordPurchase(
+              PurchaseHistoryEntry(
+                scope: 'materials',
+                kind: material.category.isEmpty
+                    ? 'Material'
+                    : material.category,
+                sourceKind: 'material',
+                sourceId: material.id,
+                name: material.name,
+                provider: material.provider,
+                price: material.price,
+                currency: material.currency.code,
+              ),
+            );
+            if (context.mounted) {
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const PurchaseHistoryPage(scope: 'materials'),
+                ),
+              );
+            }
+          case 'offers':
+            if (material.id != null)
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => MaterialOffersPage(material: material),
+                ),
+              );
+          case 'edit':
+            if (onEdit != null) {
+              onEdit!();
+            } else {
+              await showMaterialEditDialog(context, material: material);
+            }
+          case 'nsfw':
+            ContentMarks.instance.toggleElementNsfw('material:${material.id}');
+          case 'share':
+          case 'export':
+            // §495: local images resolve to their
+            // real file so PDF/EPUB embed them.
+            final List<String> materialImages = [
+              for (final image in material.images)
+                if (image.path.isNotEmpty)
+                  image.isLocal
+                      ? (await repository.localMaterialFile(
+                              image.path,
+                            ))?.path ??
+                            image.path
+                      : image.path,
+            ];
+            if (!context.mounted) return;
+            await Share.chooseDocument(
+              context,
+              export: action == 'export',
+              title: material.name,
+              url: material.link.isEmpty ? null : material.link,
+              subtitle: [
+                if (material.category.isNotEmpty) material.category,
+                if (material.provider.isNotEmpty) material.provider,
+              ].join(' · '),
+              body: [
+                'Price: ${formatCurrencyAmount(material.price, material.currency.code)}',
+                'Stock: ${material.stock}',
+                if (material.category.isNotEmpty)
+                  'Category: ${material.category}',
+                if (material.provider.isNotEmpty)
+                  'Provider: ${material.provider}',
+                if (material.contact.isNotEmpty) 'Contact: ${material.contact}',
+                if (material.tags.isNotEmpty)
+                  'Tags: ${material.tags.join(', ')}',
+                if (material.link.isNotEmpty)
+                  'Link: ${Share.sanitizeUrl(material.link)}',
+                if (material.createdAt.millisecondsSinceEpoch != 0)
+                  'Created: ${material.createdAt.toIso8601String()}',
+                if (material.updatedAt.millisecondsSinceEpoch != 0)
+                  'Updated: ${material.updatedAt.toIso8601String()}',
+              ].join('\n'),
+              tags: material.tags,
+              imageUrls: materialImages,
+            );
+          case 'delete':
+            if (onDelete != null) {
+              onDelete!();
+            } else {
+              await _confirmDelete(context, repository);
+            }
+        }
+      },
+      itemBuilder: (context) => [
+        if (material.link.isNotEmpty) ...[
+          PopupMenuItem(
+            value: 'open_link',
+            child: Text(context.tr('Open link')),
+          ),
+          PopupMenuItem(
+            value: 'copy_link',
+            child: Text(context.tr('Copy link')),
+          ),
+        ],
+        PopupMenuItem(value: 'folder', child: Text(context.tr('Move to…'))),
+        PopupMenuItem(
+          value: 'unfolder',
+          child: Text(context.tr('Remove from folder')),
+        ),
+        PopupMenuItem(
+          value: 'nsfw',
+          child: Text(
+            ContentMarks.instance.isElementNsfw('material:${material.id}')
+                ? 'Unmark NSFW'
+                : 'Mark NSFW',
+          ),
+        ),
+        PopupMenuItem(
+          value: 'offers',
+          child: Text(context.tr('Providers / offers')),
+        ),
+        PopupMenuItem(
+          value: 'history',
+          child: Text(context.tr('Rate purchase')),
+        ),
+        Share.popupMenuItem(context: context),
+        Share.exportPopupMenuItem(context: context),
+        PopupMenuItem(value: 'edit', child: Text(context.tr('Edit'))),
+        PopupMenuItem(value: 'delete', child: Text(context.tr('Delete'))),
+      ],
     );
   }
 }

@@ -78,6 +78,42 @@ class NoteImage {
   int get hashCode => Object.hash(kind, value);
 }
 
+/// §601: one image in a single TEXT column (Resource icon,
+/// Useful Page icon). A plain image URL stays stored as the
+/// bare URL — rows saved before §601 and imports/exports
+/// keep working untouched; a local file or post link is
+/// stored as NoteImage JSON, like the Shop List hover (§576).
+String encodeNoteImageField(NoteImage? image) => image == null
+    ? ''
+    : image.kind == 'url'
+    ? image.value
+    : jsonEncode(image.toJson());
+
+/// §601: reads [encodeNoteImageField] back. A bare value is
+/// an image URL; a JSON object is a file/post NoteImage. A
+/// corrupt value never blocks the row — it reads as no icon
+/// and the favicon fallback shows instead.
+NoteImage? decodeNoteImageField(Object? raw) {
+  if (raw is Map) {
+    final NoteImage image = NoteImage.fromJson(
+      raw.map((k, v) => MapEntry('$k', v)),
+    );
+    return image.value.trim().isEmpty ? null : image;
+  }
+  final String value = (raw as String? ?? '').trim();
+  if (value.isEmpty) return null;
+  if (value.startsWith('{')) {
+    try {
+      final Object? decoded = jsonDecode(value);
+      if (decoded is Map) return decodeNoteImageField(decoded);
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
+  return NoteImage.url(value);
+}
+
 /// One link from a note/journal to any content of the app.
 /// [targetType] is the kind of target (`'work'`, `'manual'`,
 /// `'character'`, `'contact'`, `'feed'`, `'reference'`,

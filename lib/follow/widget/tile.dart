@@ -5,6 +5,7 @@ import 'package:e1547/follow/follow.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/element_tile.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -72,7 +73,7 @@ class FollowTile extends StatelessWidget {
       bool bookmarked = follow.type == FollowType.bookmark;
 
       return PopupMenuButton<VoidCallback>(
-        icon: const Dimmed(child: Icon(Icons.more_vert)),
+        icon: const Icon(Icons.more_vert, color: Colors.white),
         onSelected: (value) => value(),
         itemBuilder: (context) => [
           if ((follow.unseen ?? 0) > 0)
@@ -137,147 +138,87 @@ class FollowTile extends StatelessWidget {
       return text;
     }
 
-    return ClipRRect(
-      borderRadius: const BorderRadius.all(Radius.circular(4)),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Stack(
-            fit: StackFit.passthrough,
-            clipBehavior: Clip.none,
-            alignment: Alignment.center,
-            children: [
-              AspectRatio(
-                aspectRatio: 1 / 1.2,
-                child: Card(
-                  clipBehavior: Clip.antiAlias,
-                  child: CrossFade.builder(
-                    showChild: active,
-                    secondChild: const Icon(Icons.image_not_supported_outlined),
-                    builder: (context) => Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: Hero(
-                            tag: PostLinking.getPostLink(follow.latest!),
-                            child: MediaKindOverlay(
-                              kind: mediaKindForName(follow.thumbnail),
-                              child: CachedNetworkImage(
-                                imageUrl: follow.thumbnail!,
-                                errorWidget: defaultErrorBuilder,
-                                fit: BoxFit.cover,
-                                cacheManager: context.read<BaseCacheManager>(),
-                              ),
-                            ),
-                          ),
+    // §589: Subscriptions wear the agreed post design
+    // (ElementTile, §414/§498): cover fills the tile and
+    // name/status sit on the semi-transparent strip, never
+    // in a block below the cover that the grid clipped.
+    final List<String> subtitleParts = [
+      if ((follow.unseen ?? 0) > 0) getStatusText(),
+      if (follow.alias != null) 'alias ${follow.alias}',
+      if (follow.title != null && follow.tags.split(' ').length > 1)
+        tagToTitle(follow.tags),
+    ];
+    final bool notified = follow.type == FollowType.notify;
+    return AspectRatio(
+      aspectRatio: 1 / 1.2,
+      child: SelectionItemOverlay<Follow>(
+        item: follow,
+        child: ElementTile(
+          cover: active
+              ? Hero(
+                  tag: PostLinking.getPostLink(follow.latest!),
+                  child: CachedNetworkImage(
+                    imageUrl: follow.thumbnail!,
+                    errorWidget: defaultErrorBuilder,
+                    fit: BoxFit.cover,
+                    width: double.infinity,
+                    height: double.infinity,
+                    cacheManager: context.read<BaseCacheManager>(),
+                  ),
+                )
+              : const Center(child: Icon(Icons.image_not_supported_outlined)),
+          title: follow.name,
+          subtitleWidget: subtitleParts.isEmpty && !notified
+              ? null
+              : Row(
+                  children: [
+                    if (notified)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: Icon(
+                          follow.type.icon,
+                          color: Colors.white70,
+                          size: 14,
                         ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              Positioned.fill(
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: SelectionItemOverlay<Follow>(
-                    item: follow,
-                    child: InkWell(
-                      onTap: () {
-                        final poolId = poolRegex()
-                            .firstMatch(follow.tags)
-                            ?.namedGroup('id');
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => poolId != null
-                                ? PoolLoadingPage(
-                                    int.parse(poolId),
-                                    orderByOldest: (follow.unseen ?? 0) == 0,
-                                  )
-                                : PostsPage(
-                                    params: PostParams(tags: follow.tags),
-                                  ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 8,
-            ).copyWith(bottom: 4, right: 0),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        follow.name,
-                        style: Theme.of(context).textTheme.titleLarge,
-                        overflow: TextOverflow.ellipsis,
+                      ),
+                    Expanded(
+                      child: Text(
+                        subtitleParts.join(' · '),
                         maxLines: 1,
-                        softWrap: true,
-                      ),
-                      CrossFade(
-                        showChild: follow.alias != null,
-                        child: Dimmed(
-                          child: Text(
-                            'alias ${follow.alias}',
-                            overflow: TextOverflow.ellipsis,
-                            maxLines: 1,
-                          ),
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
                         ),
                       ),
-                      CrossFade(
-                        showChild:
-                            follow.title != null &&
-                            follow.tags.split(' ').length > 1,
-                        child: Dimmed(
-                          child: Text(
-                            tagToTitle(follow.tags),
-                            overflow: TextOverflow.ellipsis,
-                            maxLines: 1,
-                          ),
-                        ),
-                      ),
-                      Dimmed(
-                        opacity: 0.7,
-                        child: Row(
-                          children: [
-                            CrossFade(
-                              showChild: follow.type == FollowType.notify,
-                              child: Padding(
-                                padding: const EdgeInsets.only(right: 4),
-                                child: Icon(follow.type.icon),
-                              ),
-                            ),
-                            Expanded(
-                              child: CrossFade(
-                                style: FadeAnimationStyle.stacked,
-                                showChild: (follow.unseen ?? 0) > 0,
-                                child: Text(
-                                  getStatusText(),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                contextMenu(),
-              ],
-            ),
-          ),
-        ],
+          sectionIcon: switch (subscriptionClassOf(follow.tags)) {
+            SubscriptionClass.tags => Icons.sell,
+            SubscriptionClass.pools => Icons.auto_stories,
+            SubscriptionClass.artists => Icons.person,
+          },
+          sourceIcon: SiteFavicon(url: client.identity.host, size: 18),
+          playable:
+              active && mediaKindForName(follow.thumbnail) == MediaKind.video,
+          menuWidget: contextMenu(),
+          onTap: () {
+            final poolId = poolRegex()
+                .firstMatch(follow.tags)
+                ?.namedGroup('id');
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => poolId != null
+                    ? PoolLoadingPage(
+                        int.parse(poolId),
+                        orderByOldest: (follow.unseen ?? 0) == 0,
+                      )
+                    : PostsPage(params: PostParams(tags: follow.tags)),
+              ),
+            );
+          },
+        ),
       ),
     );
   }

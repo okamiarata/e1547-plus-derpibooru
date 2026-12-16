@@ -1348,7 +1348,10 @@ class _PublishedGridSliver extends StatelessWidget {
             hasNextPage: state.hasNextPage,
           );
     final List<Post> ordered = sorted.pages?.firstOrNull ?? loaded;
-    Widget itemBuilder(context, Post post, int index) {
+    // §592: typed BuildContext — an untyped (dynamic) context
+    // made context.read throw NoSuchMethodError on the
+    // SliverMultiBoxAdaptorElement in Creator All.
+    Widget itemBuilder(BuildContext context, Post post, int index) {
       final StudioRepository repository = StudioRepository(
         database: context.read<AppStorage>().sqlite,
       );
@@ -2191,44 +2194,10 @@ class _AllComicsSection extends StatelessWidget {
                 padding: defaultActionListPadding,
                 sliver: SliverGrid(
                   delegate: SliverChildBuilderDelegate((context, index) {
-                    final CreatorComic comic = comics[index];
-                    return Card(
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                CreatorComicReaderPage(comic: comic),
-                          ),
-                        ),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (comic.cover != null)
-                              CoverImage(
-                                image: comic.cover!,
-                                interactive: false,
-                              )
-                            else
-                              const Center(
-                                child: Icon(Icons.auto_stories, size: 40),
-                              ),
-                            Positioned(
-                              left: 4,
-                              bottom: 4,
-                              child: Chip(
-                                visualDensity: VisualDensity.compact,
-                                label: Text(
-                                  comic.title,
-                                  style: const TextStyle(fontSize: 11),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
+                    // §594: Comics in All wear the correct
+                    // post design with options (shared tile),
+                    // never the old Card + Chip without ⋮.
+                    return CreatorComicTile(comic: comics[index]);
                   }, childCount: comics.length),
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: TileLayout.of(context).crossAxisCount,

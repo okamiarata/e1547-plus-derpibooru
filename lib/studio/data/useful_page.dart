@@ -1,3 +1,4 @@
+import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/task6.dart' show decodeTagList, task6Matches;
 import 'package:flutter/foundation.dart';
 
@@ -71,6 +72,7 @@ class UsefulPage {
     this.customCategory = '',
     this.sectionKind = UsefulSectionKind.pages,
     this.sectionName = '',
+    this.icon,
     UsefulAudience? audience,
     this.nsfw = false,
     DateTime? createdAt,
@@ -103,6 +105,8 @@ class UsefulPage {
           }
         : UsefulAudience.fromName(row['audience'] as String?),
     nsfw: (row['nsfw'] as num? ?? 0) != 0,
+    // Null for rows saved before the v56 icon column (§601).
+    icon: decodeNoteImageField(row['icon']),
     createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
   );
 
@@ -135,6 +139,11 @@ class UsefulPage {
   final UsefulAudience audience;
   final bool nsfw;
 
+  /// §601: a custom icon (local file, image URL or post
+  /// link) chosen in Edit page. Null keeps the site's
+  /// automatic favicon, like every preloaded page.
+  final NoteImage? icon;
+
   String get effectiveCategory => sectionName.isNotEmpty
       ? sectionName
       : customCategory.isNotEmpty
@@ -145,7 +154,12 @@ class UsefulPage {
   /// exported document carries the site's image like the
   /// grid card does. Empty when the URL has no favicon to
   /// ask (non-web scheme, no host).
-  List<String> get exportImages => [?usefulPageFaviconUrl(url)];
+  List<String> get exportImages => [
+    if (icon != null && icon!.kind == 'url')
+      icon!.value
+    else
+      ?usefulPageFaviconUrl(url),
+  ];
 
   /// §495: where the page sits, for the exported document's
   /// subtitle — section, category and audience, deduplicated.
@@ -179,6 +193,8 @@ class UsefulPage {
     String? sectionName,
     UsefulAudience? audience,
     bool? nsfw,
+    NoteImage? icon,
+    bool clearIcon = false,
     DateTime? createdAt,
   }) => UsefulPage(
     id: id ?? this.id,
@@ -192,6 +208,7 @@ class UsefulPage {
     sectionName: sectionName ?? this.sectionName,
     audience: audience ?? this.audience,
     nsfw: nsfw ?? this.nsfw,
+    icon: clearIcon ? null : icon ?? this.icon,
     createdAt: createdAt ?? this.createdAt,
   );
 
@@ -207,6 +224,7 @@ class UsefulPage {
     'section_name': sectionName,
     'audience': audience.name,
     'nsfw': nsfw,
+    'icon': encodeNoteImageField(icon),
     'created_at': createdAt.toIso8601String(),
   };
 }

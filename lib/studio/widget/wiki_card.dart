@@ -5,11 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 /// The one wiki Card used by Feeds Wikis, Gallery Wiki/Tags,
-/// Saved and the Lore picker: cover/hover first, wiki name,
-/// title, clean excerpt, and the same like + "+" actions as
-/// Feeds/Journal/Stories. When no article image is known, the
-/// first valid example post (else first recent post) resolves
-/// as the cover through [resolveWikiCoverUrl].
+/// Saved and the Lore picker. §595: cover/hover with ONLY
+/// the translucent grey box over it — title, wiki name and
+/// the like + "+" actions inside the box, no extra info
+/// (no excerpt/footer/solid block below). When no article
+/// image is known, the first valid example post (else first
+/// recent post) resolves as the cover through
+/// [resolveWikiCoverUrl]; without one, a grey placeholder
+/// carries the same box.
 class WikiArticleCard extends StatefulWidget {
   const WikiArticleCard({
     super.key,
@@ -133,201 +136,139 @@ class _WikiArticleCardState extends State<WikiArticleCard> {
   @override
   Widget build(BuildContext context) {
     final String? cover = widget.imageUrl ?? _resolvedCover;
-    final String summary = cleanWikiExcerpt(widget.summary);
     final FeedItem item = FeedItem(
       title: widget.title,
       link: widget.url,
       feedTitle: widget.wikiName,
       feedUrl: widget.url,
       imageUrl: cover,
-      summary: summary.isEmpty ? null : summary,
       tags: widget.shareTags ?? const [],
     );
+    // §595: actions ride inside the translucent box, white
+    // on the grey, never in a block below the cover.
+    final Widget? actions = widget.showActions
+        ? IconTheme(
+            data: const IconThemeData(color: Colors.white),
+            child: FeedItemActions(
+              key: ValueKey(widget.markKeyOverride ?? widget.url),
+              item: item,
+              markKeyOverride: widget.markKeyOverride,
+              contentSnapshotLoader: widget.contentSnapshotLoader,
+              downloadCategory: DownloadCategory.wikis,
+              extraMenuItems: widget.extraMenuItems,
+              onExtraAction: widget.onExtraAction,
+              // §495: complete document in the "+",
+              // never only excerpt + cover.
+              shareBody: widget.shareBody,
+              shareImageUrls: widget.shareImages,
+              shareTags: widget.shareTags,
+              shareUrl:
+                  identical(widget.shareUrl, WikiArticleCard.unsetShareUrl)
+                  ? FeedItemActions.unsetShareUrl
+                  : widget.shareUrl,
+              shareContentLoader:
+                  widget.shareContentLoader ??
+                  (widget.contentSnapshotLoader == null
+                      ? null
+                      : () async {
+                          final String? snapshot =
+                              await widget.contentSnapshotLoader!();
+                          final WikiArticle? article =
+                              wikiArticleFromStoredContent(
+                                snapshot,
+                                fallbackTitle: widget.title,
+                                fallbackWikiName: widget.wikiName,
+                                fallbackArticleUrl: widget.url,
+                              );
+                          if (article == null) return null;
+                          return (
+                            body: journalBlocksExportBody(article.blocks),
+                            imageUrls: journalBlocksExportImages(
+                              article.blocks,
+                              extra: [
+                                cover,
+                                article.headerImageUrl,
+                                article.coverImageUrl,
+                              ],
+                            ),
+                            tags: [
+                              if (article.tag != null &&
+                                  article.tag!.trim().isNotEmpty)
+                                article.tag!.trim(),
+                            ],
+                            url: shareableOriginalUrl(article.articleUrl),
+                          );
+                        }),
+            ),
+          )
+        : null;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: widget.onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Stack(
           children: [
             if (cover != null)
-              InkWell(
-                // The cover is part of the Card: tapping it opens
-                // the wiki, never the image alone (2026-12-06
-                // phone report).
-                onTap: widget.onTap,
-                child: Stack(
-                  children: [
-                    CachedNetworkImage(
-                      imageUrl: cover,
-                      httpHeaders: mediaHttpHeaders(cover, referer: widget.url),
-                      height: 180,
-                      width: double.infinity,
-                      fit: BoxFit.cover,
-                      cacheManager: context.read<BaseCacheManager>(),
-                      placeholder: (context, url) => ColoredBox(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.surfaceContainerHighest,
-                        child: const SizedBox(
-                          height: 180,
-                          child: Center(child: Icon(Icons.menu_book, size: 40)),
-                        ),
-                      ),
-                      errorWidget: (context, url, error) => ColoredBox(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.surfaceContainerHighest,
-                        child: const SizedBox(
-                          height: 180,
-                          child: Center(
-                            child: Icon(Icons.image_not_supported, size: 40),
-                          ),
-                        ),
-                      ),
-                    ),
-                    // §577 Wikis/Lore: bubble kind icon in the
-                    // corner and title/wiki name on the
-                    // translucent strip over the cover, never
-                    // a solid block below it.
-                    const Positioned(
-                      top: 4,
-                      right: 4,
-                      child: CornerBubbleIcon(icon: Icons.menu_book),
-                    ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: IgnorePointer(
-                        child: TranslucentCoverStrip(
-                          title: widget.title,
-                          subtitle: widget.wikiName,
-                          trailing: widget.saved
-                              ? const Padding(
-                                  padding: EdgeInsets.only(right: 8),
-                                  child: Icon(
-                                    Icons.download,
-                                    color: Colors.white,
-                                    size: 18,
-                                  ),
-                                )
-                              : null,
-                        ),
-                      ),
-                    ),
-                  ],
+              CachedNetworkImage(
+                imageUrl: cover,
+                httpHeaders: mediaHttpHeaders(cover, referer: widget.url),
+                height: 180,
+                width: double.infinity,
+                fit: BoxFit.cover,
+                cacheManager: context.read<BaseCacheManager>(),
+                placeholder: (context, url) => ColoredBox(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  child: const SizedBox(
+                    height: 180,
+                    child: Center(child: Icon(Icons.menu_book, size: 40)),
+                  ),
                 ),
-              ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (cover == null) ...[
-                          Row(
-                            children: [
-                              const Icon(Icons.menu_book, size: 18),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  widget.wikiName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ),
-                              if (widget.saved)
-                                const Icon(Icons.download, size: 18),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            widget.title,
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                        ],
-                        if (summary.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            summary,
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                        if (widget.footerText != null) ...[
-                          const SizedBox(height: 4),
-                          Text(widget.footerText!),
-                        ],
-                      ],
+                errorWidget: (context, url, error) => ColoredBox(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  child: const SizedBox(
+                    height: 180,
+                    child: Center(
+                      child: Icon(Icons.image_not_supported, size: 40),
                     ),
                   ),
-                  if (widget.showActions) ...[
-                    const SizedBox(width: 4),
-                    FeedItemActions(
-                      key: ValueKey(widget.markKeyOverride ?? widget.url),
-                      item: item,
-                      markKeyOverride: widget.markKeyOverride,
-                      contentSnapshotLoader: widget.contentSnapshotLoader,
-                      downloadCategory: DownloadCategory.wikis,
-                      extraMenuItems: widget.extraMenuItems,
-                      onExtraAction: widget.onExtraAction,
-                      // §495: complete document in the "+",
-                      // never only excerpt + cover.
-                      shareBody: widget.shareBody,
-                      shareImageUrls: widget.shareImages,
-                      shareTags: widget.shareTags,
-                      shareUrl:
-                          identical(
-                            widget.shareUrl,
-                            WikiArticleCard.unsetShareUrl,
-                          )
-                          ? FeedItemActions.unsetShareUrl
-                          : widget.shareUrl,
-                      shareContentLoader:
-                          widget.shareContentLoader ??
-                          (widget.contentSnapshotLoader == null
-                              ? null
-                              : () async {
-                                  final String? snapshot =
-                                      await widget.contentSnapshotLoader!();
-                                  final WikiArticle? article =
-                                      wikiArticleFromStoredContent(
-                                        snapshot,
-                                        fallbackTitle: widget.title,
-                                        fallbackWikiName: widget.wikiName,
-                                        fallbackArticleUrl: widget.url,
-                                      );
-                                  if (article == null) return null;
-                                  return (
-                                    body: journalBlocksExportBody(
-                                      article.blocks,
-                                    ),
-                                    imageUrls: journalBlocksExportImages(
-                                      article.blocks,
-                                      extra: [
-                                        cover,
-                                        article.headerImageUrl,
-                                        article.coverImageUrl,
-                                      ],
-                                    ),
-                                    tags: [
-                                      if (article.tag != null &&
-                                          article.tag!.trim().isNotEmpty)
-                                        article.tag!.trim(),
-                                    ],
-                                    url: shareableOriginalUrl(
-                                      article.articleUrl,
-                                    ),
-                                  );
-                                }),
-                    ),
+                ),
+              )
+            else
+              ColoredBox(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: const SizedBox(
+                  height: 180,
+                  width: double.infinity,
+                  child: Center(child: Icon(Icons.menu_book, size: 40)),
+                ),
+              ),
+            const Positioned(
+              top: 4,
+              right: 4,
+              child: CornerBubbleIcon(icon: Icons.menu_book),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: TranslucentCoverStrip(
+                title: widget.title,
+                subtitle: widget.wikiName,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.saved)
+                      const Padding(
+                        padding: EdgeInsets.only(right: 4),
+                        child: Icon(
+                          Icons.download,
+                          color: Colors.white,
+                          size: 18,
+                        ),
+                      ),
+                    ?actions,
                   ],
-                ],
+                ),
               ),
             ),
           ],

@@ -685,63 +685,17 @@ class _StoriesPageState extends State<StoriesPage> {
   }
 }
 
-/// §243 one marked Fiction comic in Favorites/Read/Watch
-/// Later: cover grid tile, tap opens the reader.
+/// §243/§598 one marked Fiction comic in Favorites/Read/
+/// Watch Later: the shared comic tile (correct post design
+/// + options), tap opens the reader.
 class _MarkedComicTile extends StatelessWidget {
   const _MarkedComicTile({required this.comic});
 
   final CreatorComic comic;
 
   @override
-  Widget build(BuildContext context) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (context) => CreatorComicReaderPage(comic: comic),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: comic.cover == null
-                  ? ColoredBox(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.surfaceContainerHighest,
-                      child: const Center(
-                        child: Icon(Icons.auto_stories, size: 40),
-                      ),
-                    )
-                  : CoverImage(image: comic.cover!, interactive: false),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(text: '${comic.title}\n'),
-                    TextSpan(
-                      text:
-                          '${comic.pageCount} files'
-                          '${comic.nsfw ? ' · NSFW' : ''}',
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    ),
-                  ],
-                ),
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      CreatorComicTile(comic: comic, scope: 'fiction');
 }
 
 /// §537: story options menu (Watch Later / read / NSFW /
@@ -1026,21 +980,25 @@ class _StoryCardState extends State<StoryCard> {
   Widget _markButtons(BuildContext context) {
     final FeedMark? mark = _mark;
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        const Spacer(),
         IconButton(
           icon: Icon(
             (mark?.favorite ?? false) ? Icons.favorite : Icons.favorite_border,
             color: (mark?.favorite ?? false)
                 ? Theme.of(context).colorScheme.error
-                : null,
+                : Colors.white,
           ),
           tooltip: (mark?.favorite ?? false) ? 'Unlike' : 'Like',
           onPressed: !_markLoaded
               ? null
               : () => _setMarkFields(favorite: !(mark?.favorite ?? false)),
         ),
-        StoryOptionsButton(story: widget.story, icon: Icons.add),
+        StoryOptionsButton(
+          story: widget.story,
+          icon: Icons.add,
+          color: Colors.white,
+        ),
       ],
     );
   }
@@ -1082,6 +1040,20 @@ class _StoryCardState extends State<StoryCard> {
             },
       );
     }
+    // §596 sweep: story stream card = cover/fallback +
+    // translucent box with all info and like/+ inside,
+    // like Feeds/Journals/Notes — no solid block below.
+    Widget tagChip(String label) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: Colors.white24,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(color: Colors.white, fontSize: 12),
+      ),
+    );
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -1095,131 +1067,102 @@ class _StoryCardState extends State<StoryCard> {
                 ),
               );
             },
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Stack(
           children: [
-            if (story.cover != null)
-              AspectRatio(
-                aspectRatio: 16 / 9,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    CoverImage(image: story.cover!, interactive: false),
-                    const Positioned(
-                      top: 4,
-                      right: 4,
-                      child: CornerBubbleIcon(icon: Icons.menu_book),
-                    ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: IgnorePointer(
-                        child: TranslucentCoverStrip(
-                          title: story.title,
-                          subtitle: story.kind.label,
-                        ),
+            AspectRatio(
+              aspectRatio: 4 / 3,
+              child: story.cover == null
+                  ? ColoredBox(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.surfaceContainerHighest,
+                      child: const Center(
+                        child: Icon(Icons.menu_book, size: 40),
                       ),
-                    ),
-                  ],
+                    )
+                  : CoverImage(image: story.cover!, interactive: false),
+            ),
+            const Positioned(
+              top: 4,
+              right: 4,
+              child: CornerBubbleIcon(icon: Icons.menu_book),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: TranslucentCoverStrip(
+                title: story.title,
+                subtitle: story.kind.label,
+                trailing: IconTheme(
+                  data: const IconThemeData(color: Colors.white),
+                  child: _markButtons(context),
                 ),
-              ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+                details: IgnorePointer(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Expanded(
-                        child: story.cover == null
-                            ? Text(
-                                story.title,
-                                style: Theme.of(context).textTheme.titleMedium,
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                      if (story.finished)
-                        Chip(label: Text(context.tr('Finished')))
-                      else
-                        Chip(label: Text(context.tr('Unfinished'))),
-                      const SizedBox(width: 8),
-                      Chip(label: Text(story.kind.label)),
-                      if (story.nsfw) ...[
-                        const SizedBox(width: 8),
-                        const Chip(label: Text('NSFW')),
-                      ],
-                    ],
-                  ),
-                  if (story.author != null || story.rating != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      [
-                        if (story.author != null) 'by ${story.author}',
-                        if (story.rating != null) story.rating!,
-                        if (story.source != null)
-                          fanficSourceLabel(story.source),
-                      ].join(' \u2022 '),
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                  if (story.synopsis.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      story.synopsis,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                  if (story.tags.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final String tag in story.tags)
-                          Chip(
-                            label: Text(tag),
-                            visualDensity: VisualDensity.compact,
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          tagChip(
+                            story.finished
+                                ? context.tr('Finished')
+                                : context.tr('Unfinished'),
                           ),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FutureBuilder<List<CharacterChapter>>(
-                          future: story.id == null
-                              ? Future.value(const <CharacterChapter>[])
-                              : _repository.chaptersForStory(story.id!),
-                          builder: (context, chaptersSnapshot) {
-                            final int chapters =
-                                chaptersSnapshot.data?.length ?? 0;
-                            return FutureBuilder<List<StudioCharacter>>(
-                              future: story.id == null
-                                  ? Future.value(const <StudioCharacter>[])
-                                  : _repository.storyCast(story.id!),
-                              builder: (context, castSnapshot) {
-                                final int cast = castSnapshot.data?.length ?? 0;
-                                return Text(
-                                  '$chapters ${chapters == 1 ? 'chapter' : 'chapters'}'
-                                  ' \u2022 $cast in cast',
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                );
-                              },
-                            );
-                          },
-                        ),
+                          if (story.nsfw) tagChip('NSFW'),
+                          for (final String tag in story.tags) tagChip(tag),
+                        ],
                       ),
-                      Text(
-                        DateFormatting.named(story.updatedAt),
-                        style: Theme.of(context).textTheme.bodySmall,
+                      if (story.author != null || story.rating != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          [
+                            if (story.author != null) 'by ${story.author}',
+                            if (story.rating != null) story.rating!,
+                            if (story.source != null)
+                              fanficSourceLabel(story.source),
+                          ].join(' \u2022 '),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ],
+                      if (story.synopsis.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          story.synopsis,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                      const SizedBox(height: 4),
+                      FutureBuilder<List<CharacterChapter>>(
+                        future: story.id == null
+                            ? Future.value(const <CharacterChapter>[])
+                            : _repository.chaptersForStory(story.id!),
+                        builder: (context, chaptersSnapshot) {
+                          final int chapters =
+                              chaptersSnapshot.data?.length ?? 0;
+                          return FutureBuilder<List<StudioCharacter>>(
+                            future: story.id == null
+                                ? Future.value(const <StudioCharacter>[])
+                                : _repository.storyCast(story.id!),
+                            builder: (context, castSnapshot) {
+                              final int cast = castSnapshot.data?.length ?? 0;
+                              return Text(
+                                '$chapters ${chapters == 1 ? 'chapter' : 'chapters'}'
+                                ' \u2022 $cast in cast'
+                                ' \u2022 ${DateFormatting.named(story.updatedAt)}',
+                                style: const TextStyle(fontSize: 12),
+                              );
+                            },
+                          );
+                        },
                       ),
                     ],
                   ),
-                  _markButtons(context),
-                ],
+                ),
               ),
             ),
           ],
@@ -1229,8 +1172,6 @@ class _StoryCardState extends State<StoryCard> {
   }
 }
 
-/// The detail page of one story: its chapters in reading order
-/// and its cast ("elenco").
 class StoryDetailPage extends StatefulWidget {
   const StoryDetailPage({super.key, required this.storyId});
 

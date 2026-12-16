@@ -34,6 +34,7 @@ class ElementTile extends StatelessWidget {
     this.menuWidget,
     this.onSubtitleTap,
     this.sourceIcon,
+    this.subtitleWidget,
   });
 
   final Widget cover;
@@ -59,6 +60,10 @@ class ElementTile extends StatelessWidget {
   /// §498: source favicon at the bottom, in the strip
   /// (never a header above the tile).
   final Widget? sourceIcon;
+
+  /// §588: rich subtitle in the strip (folder counts in
+  /// the theme accent); wins over [subtitle].
+  final Widget? subtitleWidget;
 
   @override
   Widget build(BuildContext context) {
@@ -165,7 +170,9 @@ class ElementTile extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(color: Colors.white),
                           ),
-                          if (subtitle.isNotEmpty)
+                          if (subtitleWidget != null)
+                            subtitleWidget!
+                          else if (subtitle.isNotEmpty)
                             GestureDetector(
                               onTap: onSubtitleTap,
                               child: Text(
@@ -253,11 +260,13 @@ class CornerBubbleIcon extends StatelessWidget {
   }
 }
 
-/// §577: translucent title strip over the bottom of a
+/// §577/§596: translucent grey box over the bottom of a
 /// cover/hover (Cards, Tasks, ShopList) — the same strip
-/// [ElementTile] paints, for surfaces that keep their own
-/// body below the cover. Text never swallows taps; an
-/// optional [trailing] (checkbox, menu) stays tappable.
+/// [ElementTile] paints. §596: the card's info (preview,
+/// tags, date) rides INSIDE this box as [details], never in
+/// a solid block below the cover. Text never swallows taps;
+/// an optional [trailing] (checkbox, menu, actions) stays
+/// tappable.
 class TranslucentCoverStrip extends StatelessWidget {
   const TranslucentCoverStrip({
     super.key,
@@ -265,12 +274,16 @@ class TranslucentCoverStrip extends StatelessWidget {
     this.subtitle = '',
     this.trailing,
     this.titleStyle,
+    this.details,
   });
 
   final String title;
   final String subtitle;
   final Widget? trailing;
   final TextStyle? titleStyle;
+
+  /// §596: extra card info inside the translucent box.
+  final Widget? details;
 
   @override
   Widget build(BuildContext context) {
@@ -281,29 +294,43 @@ class TranslucentCoverStrip extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Expanded(
-            child: IgnorePointer(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: titleStyle ?? const TextStyle(color: Colors.white),
-                  ),
-                  if (subtitle.isNotEmpty)
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 12,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IgnorePointer(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            titleStyle ?? const TextStyle(color: Colors.white),
                       ),
-                    ),
+                      if (subtitle.isNotEmpty)
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 12,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (details != null) ...[
+                  const SizedBox(height: 4),
+                  DefaultTextStyle(
+                    style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    child: details!,
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
           if (trailing != null) trailing!,

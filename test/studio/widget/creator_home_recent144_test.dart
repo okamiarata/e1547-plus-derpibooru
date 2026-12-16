@@ -52,7 +52,11 @@ void main() {
       ),
     );
     await repository.insertMaterial(
-      StudioMaterial(name: 'Recent Material 144', category: 'Paper'),
+      StudioMaterial(
+        name: 'Recent Material 144',
+        category: 'Paper',
+        link: 'https://example.com/material144',
+      ),
     );
     await repository.insertReference(
       StudioReference(
@@ -111,6 +115,33 @@ void main() {
 
     // One See all per recent section.
     expect(find.text('See all'), findsWidgets);
+  });
+
+  testWidgets('§590 Recent Materials has complete options on Home', (
+    tester,
+  ) async {
+    await pumpHome(tester);
+
+    expect(find.byTooltip('Material actions'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Material actions'));
+    await tester.tap(find.byTooltip('Material actions'));
+    await env.settle(tester, animating: true);
+
+    for (final String label in <String>[
+      'Open link',
+      'Copy link',
+      'Move to…',
+      'Remove from folder',
+      'Mark NSFW',
+      'Providers / offers',
+      'Rate purchase',
+      'Share',
+      'Export',
+      'Edit',
+      'Delete',
+    ]) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
   });
 
   testWidgets('Recent Comics See all opens Comics', (tester) async {

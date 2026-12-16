@@ -1320,57 +1320,73 @@ class _NoteCardState extends State<NoteCard> {
     final String preview = note.body.isNotEmpty
         ? note.body
         : note.blocksPlainText;
-    // §577 Cards: cover with the title on the translucent
-    // strip and the note bubble in the corner; the body
-    // keeps preview/date, title never duplicated.
-    Widget coverHeader(NoteImage image) => AspectRatio(
-      aspectRatio: 16 / 9,
+    // §596: cover (or grey fallback) + translucent box with
+    // title, preview, date and options inside — no solid
+    // block below, title never duplicated.
+    Widget strip() => TranslucentCoverStrip(
+      title: note.title,
+      trailing: IconTheme(
+        data: const IconThemeData(color: Colors.white),
+        child: NoteOptionsButton(note: note),
+      ),
+      details: IgnorePointer(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (preview.isNotEmpty)
+              Text(preview, maxLines: 2, overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 4),
+            Text(
+              DateFormatting.named(note.updatedAt),
+              style: const TextStyle(fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
+    Widget coverHeader(Widget cover) => AspectRatio(
+      aspectRatio: preview.isNotEmpty ? 4 / 3 : 16 / 9,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          CoverImage(
-            image: image,
-            linkResolver: _linkResolver,
-            // The cover never swallows the tap: the card
-            // itself opens the note.
-            interactive: false,
-          ),
+          cover,
           const Positioned(
             top: 4,
             right: 4,
             child: CornerBubbleIcon(icon: Icons.sticky_note_2_outlined),
           ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: IgnorePointer(
-              child: TranslucentCoverStrip(title: note.title),
-            ),
-          ),
+          Positioned(left: 0, right: 0, bottom: 0, child: strip()),
         ],
       ),
     );
-    final Widget? header = headerImages.isNotEmpty
-        ? coverHeader(headerImages.first)
+    Widget fallback() => ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: const Center(child: Icon(Icons.sticky_note_2_outlined, size: 40)),
+    );
+    final Widget header = headerImages.isNotEmpty
+        ? coverHeader(
+            CoverImage(
+              image: headerImages.first,
+              linkResolver: _linkResolver,
+              interactive: false,
+            ),
+          )
         : _linkImageFuture == null
-        ? null
+        ? coverHeader(fallback())
         : FutureBuilder<NoteImage?>(
             future: _linkImageFuture,
             builder: (context, snapshot) {
               final NoteImage? image = snapshot.data;
-              if (image == null) {
-                // No linked cover after all: the title still
-                // shows, in the body position.
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                  child: Text(
-                    note.title,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                );
-              }
-              return coverHeader(image);
+              return coverHeader(
+                image == null
+                    ? fallback()
+                    : CoverImage(
+                        image: image,
+                        linkResolver: _linkResolver,
+                        interactive: false,
+                      ),
+              );
             },
           );
     return Card(
@@ -1386,42 +1402,7 @@ class _NoteCardState extends State<NoteCard> {
                 ),
               );
             },
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (header != null) header,
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: header == null
-                            ? Text(
-                                note.title,
-                                style: Theme.of(context).textTheme.titleMedium,
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                      NoteOptionsButton(note: note),
-                    ],
-                  ),
-                  if (preview.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(preview, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  ],
-                  const SizedBox(height: 4),
-                  Text(
-                    DateFormatting.named(note.updatedAt),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+        child: header,
       ),
     );
   }
@@ -1578,6 +1559,34 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
     final String preview = note.blocksPlainText.isNotEmpty
         ? note.blocksPlainText
         : note.body;
+    // §596: hero (or grey fallback) + translucent box with
+    // title/subtitle, preview, tags, manual note, date and
+    // like/"+" inside — no solid block below.
+    Widget tagChip(String label, {bool manual = false}) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: Colors.white24,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (manual) ...[
+            const Icon(Icons.edit, size: 12, color: Colors.white70),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: const TextStyle(color: Colors.white, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+    final bool hasDetails =
+        preview.isNotEmpty ||
+        note.tags.isNotEmpty ||
+        (mark?.customTags.isNotEmpty ?? false) ||
+        (mark?.notes.isNotEmpty ?? false);
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -1591,271 +1600,239 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                 ),
               );
             },
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Stack(
           children: [
-            if (heroImages.isNotEmpty)
-              // §577 Cards: journal bubble in the corner and
-              // title/subtitle on the translucent strip over
-              // the hero (grid or single), never duplicated
-              // in a solid block below.
-              Stack(
-                children: [
-                  if (note.heroMode == NoteHeroMode.grid &&
-                      heroImages.length > 1)
-                    GridView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 2,
-                            mainAxisSpacing: 2,
-                            crossAxisSpacing: 2,
-                          ),
-                      itemCount: heroImages.length,
-                      itemBuilder: (context, index) => AspectRatio(
-                        aspectRatio: 1,
-                        child: _JournalCardImage(
-                          image: heroImages[index],
-                          linkResolver: _linkResolver,
-                          // The cover never swallows the tap: the
-                          // card itself opens the journal.
-                          interactive: widget.interactiveCover,
+            if (heroImages.isNotEmpty &&
+                note.heroMode == NoteHeroMode.grid &&
+                heroImages.length > 1)
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 2,
+                  crossAxisSpacing: 2,
+                ),
+                itemCount: heroImages.length,
+                itemBuilder: (context, index) => AspectRatio(
+                  aspectRatio: 1,
+                  child: _JournalCardImage(
+                    image: heroImages[index],
+                    linkResolver: _linkResolver,
+                    interactive: widget.interactiveCover,
+                  ),
+                ),
+              )
+            else
+              AspectRatio(
+                aspectRatio: hasDetails ? 4 / 3 : 16 / 9,
+                child: heroImages.isEmpty
+                    ? ColoredBox(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
+                        child: const Center(
+                          child: Icon(Icons.menu_book, size: 40),
                         ),
-                      ),
-                    )
-                  else
-                    AspectRatio(
-                      aspectRatio: 16 / 9,
-                      child: _JournalCardImage(
+                      )
+                    : _JournalCardImage(
                         image: heroImages.first,
                         linkResolver: _linkResolver,
-                        // The cover never swallows the tap: the
-                        // card itself opens the journal.
                         interactive: widget.interactiveCover,
                       ),
-                    ),
-                  const Positioned(
-                    top: 4,
-                    right: 4,
-                    child: CornerBubbleIcon(icon: Icons.menu_book),
-                  ),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: IgnorePointer(
-                      child: TranslucentCoverStrip(
-                        title: note.title,
-                        subtitle: note.subtitle ?? '',
-                      ),
-                    ),
-                  ),
-                ],
               ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (heroImages.isEmpty) ...[
-                    Text(
-                      note.title,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    if (note.subtitle != null && note.subtitle!.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        note.subtitle!,
-                        style: Theme.of(context).textTheme.titleMedium,
+            const Positioned(
+              top: 4,
+              right: 4,
+              child: CornerBubbleIcon(icon: Icons.menu_book),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: TranslucentCoverStrip(
+                title: note.title,
+                subtitle: note.subtitle ?? '',
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: Icon(
+                        (mark?.favorite ?? false)
+                            ? Icons.favorite
+                            : Icons.favorite_border,
+                        color: (mark?.favorite ?? false)
+                            ? Theme.of(context).colorScheme.error
+                            : null,
                       ),
-                    ],
-                  ],
-                  if (preview.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(preview, maxLines: 4, overflow: TextOverflow.ellipsis),
-                  ],
-                  if (note.tags.isNotEmpty ||
-                      (mark?.customTags.isNotEmpty ?? false)) ...[
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final String tag in note.tags)
-                          Chip(
-                            label: Text(tag),
-                            visualDensity: VisualDensity.compact,
+                      tooltip: (mark?.favorite ?? false) ? 'Unlike' : 'Like',
+                      onPressed: !_markLoaded
+                          ? null
+                          : () => _setMarkFields(
+                              favorite: !(mark?.favorite ?? false),
+                            ),
+                    ),
+                    PopupMenuButton<String>(
+                      icon: const Icon(Icons.add, color: Colors.white),
+                      tooltip: context.tr('More options'),
+                      onSelected: (choice) async {
+                        switch (choice) {
+                          case 'watch_later':
+                            await _setMarkFields(
+                              watchLater: !(mark?.watchLater ?? false),
+                            );
+                          case 'read':
+                            await _setMarkFields(read: !(mark?.read ?? false));
+                          case 'nsfw':
+                            final bool next = !(mark?.nsfw ?? false);
+                            await _setMarkFields(nsfw: next);
+                            await ContentMarks.instance.setElementNsfw(
+                              'journal:${note.id}',
+                              next,
+                            );
+                          case 'folder':
+                            if (note.id != null) {
+                              await chooseImportFolder(
+                                context,
+                                section: 'notes',
+                                label: context.tr('Journal / Notes'),
+                                itemId: '${note.id}',
+                                moveExisting: true,
+                                notifyWhenEmpty: true,
+                              );
+                            }
+                          case 'edit':
+                            await _editMark();
+                          case 'share':
+                          case 'export':
+                            await shareOrExportNote(
+                              context,
+                              note,
+                              export: choice == 'export',
+                            );
+                          case 'browser':
+                            final String? link = _feedLink;
+                            if (link != null) launch(link);
+                        }
+                      },
+                      itemBuilder: (context) => [
+                        PopupMenuItem<String>(
+                          value: 'watch_later',
+                          child: ListTile(
+                            // State-aware like the feed menu
+                            // (feeds.dart): a check when the
+                            // item is already saved, a clock
+                            // when it is not — never a static
+                            // icon that reads as already-done.
+                            leading: Icon(
+                              (mark?.watchLater ?? false)
+                                  ? Icons.check
+                                  : Icons.watch_later_outlined,
+                            ),
+                            title: Text(
+                              (mark?.watchLater ?? false)
+                                  ? 'Remove from Watch Later'
+                                  : 'Watch Later',
+                            ),
+                            contentPadding: EdgeInsets.zero,
                           ),
-                        for (final String tag in mark?.customTags ?? const [])
-                          Chip(
-                            avatar: const Icon(Icons.edit, size: 14),
-                            label: Text(tag),
-                            visualDensity: VisualDensity.compact,
+                        ),
+                        PopupMenuItem<String>(
+                          value: 'read',
+                          child: ListTile(
+                            leading: Icon(
+                              (mark?.read ?? false)
+                                  ? Icons.remove_circle_outline
+                                  : Icons.mark_email_read_outlined,
+                            ),
+                            title: Text(
+                              (mark?.read ?? false)
+                                  ? 'Mark as unread'
+                                  : 'Mark as read',
+                            ),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                        PopupMenuItem<String>(
+                          value: 'nsfw',
+                          child: ListTile(
+                            leading: const Icon(Icons.visibility_off_outlined),
+                            title: Text(
+                              (mark?.nsfw ?? false)
+                                  ? 'Unmark NSFW'
+                                  : 'Mark NSFW',
+                            ),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                        PopupMenuItem<String>(
+                          value: 'folder',
+                          child: ListTile(
+                            leading: Icon(Icons.folder_outlined),
+                            title: Text(context.tr('Move to folder')),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                        PopupMenuItem<String>(
+                          value: 'edit',
+                          child: ListTile(
+                            leading: Icon(Icons.edit_outlined),
+                            title: Text(context.tr('Edit tags and notes')),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                        Share.popupMenuItem(context: context),
+                        Share.exportPopupMenuItem(context: context),
+                        if (_feedLink != null)
+                          PopupMenuItem<String>(
+                            value: 'browser',
+                            child: ListTile(
+                              leading: Icon(Icons.open_in_browser),
+                              title: Text(context.tr('Open in browser')),
+                              contentPadding: EdgeInsets.zero,
+                            ),
                           ),
                       ],
                     ),
                   ],
-                  if (mark?.notes.isNotEmpty ?? false) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      mark!.notes,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                  const SizedBox(height: 4),
-                  Row(
+                ),
+                details: IgnorePointer(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (preview.isNotEmpty)
+                        Text(
+                          preview,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      if (note.tags.isNotEmpty ||
+                          (mark?.customTags.isNotEmpty ?? false)) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final String tag in note.tags) tagChip(tag),
+                            for (final String tag
+                                in mark?.customTags ?? const [])
+                              tagChip(tag, manual: true),
+                          ],
+                        ),
+                      ],
+                      if (mark?.notes.isNotEmpty ?? false) ...[
+                        const SizedBox(height: 6),
+                        Text(mark!.notes, style: const TextStyle(fontSize: 12)),
+                      ],
+                      const SizedBox(height: 4),
                       Text(
                         DateFormatting.named(note.updatedAt),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        icon: Icon(
-                          (mark?.favorite ?? false)
-                              ? Icons.favorite
-                              : Icons.favorite_border,
-                          color: (mark?.favorite ?? false)
-                              ? Theme.of(context).colorScheme.error
-                              : null,
-                        ),
-                        tooltip: (mark?.favorite ?? false) ? 'Unlike' : 'Like',
-                        onPressed: !_markLoaded
-                            ? null
-                            : () => _setMarkFields(
-                                favorite: !(mark?.favorite ?? false),
-                              ),
-                      ),
-                      PopupMenuButton<String>(
-                        icon: const Icon(Icons.add),
-                        tooltip: context.tr('More options'),
-                        onSelected: (choice) async {
-                          switch (choice) {
-                            case 'watch_later':
-                              await _setMarkFields(
-                                watchLater: !(mark?.watchLater ?? false),
-                              );
-                            case 'read':
-                              await _setMarkFields(
-                                read: !(mark?.read ?? false),
-                              );
-                            case 'nsfw':
-                              final bool next = !(mark?.nsfw ?? false);
-                              await _setMarkFields(nsfw: next);
-                              await ContentMarks.instance.setElementNsfw(
-                                'journal:${note.id}',
-                                next,
-                              );
-                            case 'folder':
-                              if (note.id != null) {
-                                await chooseImportFolder(
-                                  context,
-                                  section: 'notes',
-                                  label: context.tr('Journal / Notes'),
-                                  itemId: '${note.id}',
-                                  moveExisting: true,
-                                  notifyWhenEmpty: true,
-                                );
-                              }
-                            case 'edit':
-                              await _editMark();
-                            case 'share':
-                            case 'export':
-                              await shareOrExportNote(
-                                context,
-                                note,
-                                export: choice == 'export',
-                              );
-                            case 'browser':
-                              final String? link = _feedLink;
-                              if (link != null) launch(link);
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          PopupMenuItem<String>(
-                            value: 'watch_later',
-                            child: ListTile(
-                              // State-aware like the feed menu
-                              // (feeds.dart): a check when the
-                              // item is already saved, a clock
-                              // when it is not — never a static
-                              // icon that reads as already-done.
-                              leading: Icon(
-                                (mark?.watchLater ?? false)
-                                    ? Icons.check
-                                    : Icons.watch_later_outlined,
-                              ),
-                              title: Text(
-                                (mark?.watchLater ?? false)
-                                    ? 'Remove from Watch Later'
-                                    : 'Watch Later',
-                              ),
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                          ),
-                          PopupMenuItem<String>(
-                            value: 'read',
-                            child: ListTile(
-                              leading: Icon(
-                                (mark?.read ?? false)
-                                    ? Icons.remove_circle_outline
-                                    : Icons.mark_email_read_outlined,
-                              ),
-                              title: Text(
-                                (mark?.read ?? false)
-                                    ? 'Mark as unread'
-                                    : 'Mark as read',
-                              ),
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                          ),
-                          PopupMenuItem<String>(
-                            value: 'nsfw',
-                            child: ListTile(
-                              leading: const Icon(
-                                Icons.visibility_off_outlined,
-                              ),
-                              title: Text(
-                                (mark?.nsfw ?? false)
-                                    ? 'Unmark NSFW'
-                                    : 'Mark NSFW',
-                              ),
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                          ),
-                          PopupMenuItem<String>(
-                            value: 'folder',
-                            child: ListTile(
-                              leading: Icon(Icons.folder_outlined),
-                              title: Text(context.tr('Move to folder')),
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                          ),
-                          PopupMenuItem<String>(
-                            value: 'edit',
-                            child: ListTile(
-                              leading: Icon(Icons.edit_outlined),
-                              title: Text(context.tr('Edit tags and notes')),
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                          ),
-                          Share.popupMenuItem(context: context),
-                          Share.exportPopupMenuItem(context: context),
-                          if (_feedLink != null)
-                            PopupMenuItem<String>(
-                              value: 'browser',
-                              child: ListTile(
-                                leading: Icon(Icons.open_in_browser),
-                                title: Text(context.tr('Open in browser')),
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                        ],
+                        style: const TextStyle(fontSize: 12),
                       ),
                     ],
                   ),
-                ],
+                ),
               ),
             ),
           ],

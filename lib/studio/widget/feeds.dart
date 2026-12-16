@@ -4174,194 +4174,157 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
     final List<String> manualTags = mark?.customTags ?? const [];
     final String rawNote = mark?.notes ?? '';
     final String? note = rawNote.trim().isEmpty ? null : rawNote.trim();
+    // §596: the whole card is cover + translucent grey box:
+    // title, source, date/kind, summary, tags and note all
+    // ride inside the box over the cover (or its fallback),
+    // actions white in the box — no solid block below.
+    final bool hasDetails =
+        item.summary != null ||
+        item.nsfw ||
+        item.tags.isNotEmpty ||
+        manualTags.isNotEmpty ||
+        note != null ||
+        fanboxCreatorIdFromItem(item) != null;
+    Widget tagChip(String label, {bool manual = false}) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: Colors.white24,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (manual) ...[
+            const Icon(Icons.edit, size: 12, color: Colors.white70),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: const TextStyle(color: Colors.white, fontSize: 12),
+          ),
+        ],
+      ),
+    );
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: _openReader,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Stack(
           children: [
-            if (item.imageUrl != null || item.kind != FeedItemKind.article)
-              InkWell(
-                // Cover tap opens the feed item, not the image.
-                onTap: _openReader,
-                child: Stack(
-                  children: [
-                    MediaKindOverlay(
-                      // §581: kind/category bubble sits beside
-                      // the source bubble top-left (below),
-                      // not top-right.
-                      showBadge: false,
-                      kind: switch (mediaKindForNames([
-                        item.mediaUrl,
-                        item.imageUrl,
-                      ])) {
-                        MediaKind.file => switch (item.kind) {
-                          FeedItemKind.video => MediaKind.video,
-                          FeedItemKind.audio => MediaKind.audio,
-                          FeedItemKind.article => MediaKind.image,
-                        },
-                        final MediaKind kind => kind,
-                      },
-                      child: item.imageUrl == null
-                          ? _headerFallback(item)
-                          : CachedNetworkImage(
-                              imageUrl: item.imageUrl!,
-                              httpHeaders: mediaHttpHeaders(item.imageUrl!),
-                              height: 180,
-                              width: double.infinity,
-                              fit: BoxFit.cover,
-                              cacheManager: context.read<BaseCacheManager>(),
-                              placeholder: (context, url) =>
-                                  _headerFallback(item),
-                              errorWidget: (context, url, error) =>
-                                  _headerFallback(item),
-                            ),
+            MediaKindOverlay(
+              showBadge: false,
+              kind: switch (mediaKindForNames([item.mediaUrl, item.imageUrl])) {
+                MediaKind.file => switch (item.kind) {
+                  FeedItemKind.video => MediaKind.video,
+                  FeedItemKind.audio => MediaKind.audio,
+                  FeedItemKind.article => MediaKind.image,
+                },
+                final MediaKind kind => kind,
+              },
+              child: item.imageUrl == null
+                  ? _headerFallback(item, height: hasDetails ? 260 : 180)
+                  : CachedNetworkImage(
+                      imageUrl: item.imageUrl!,
+                      httpHeaders: mediaHttpHeaders(item.imageUrl!),
+                      height: hasDetails ? 260 : 180,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      cacheManager: context.read<BaseCacheManager>(),
+                      placeholder: (context, url) =>
+                          _headerFallback(item, height: hasDetails ? 260 : 180),
+                      errorWidget: (context, url, error) =>
+                          _headerFallback(item, height: hasDetails ? 260 : 180),
                     ),
-                    // §581 Feeds: source icon in a bubble on
-                    // top of the image, category (kind)
-                    // bubble right beside the source.
-                    Positioned(
-                      top: 4,
-                      left: 4,
-                      child: Row(
+            ),
+            // §581 Feeds: source bubble + category bubble.
+            Positioned(
+              top: 4,
+              left: 4,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IgnorePointer(
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: const BoxDecoration(
+                        color: Colors.black45,
+                        shape: BoxShape.circle,
+                      ),
+                      child: FeedSourceIcon(feedUrl: item.feedUrl, size: 18),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  CornerBubbleIcon(icon: feedItemKindIcon(item.kind)),
+                ],
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: TranslucentCoverStrip(
+                title: item.title,
+                subtitle: item.feedTitle,
+                trailing: IconTheme(
+                  data: const IconThemeData(color: Colors.white),
+                  child: FeedItemActions(key: ValueKey(item.link), item: item),
+                ),
+                details: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (fanboxCreatorIdFromItem(item) != null)
+                      FanboxCreatorRow(item: item),
+                    IgnorePointer(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          IgnorePointer(
-                            child: Container(
-                              padding: const EdgeInsets.all(6),
-                              decoration: const BoxDecoration(
-                                color: Colors.black45,
-                                shape: BoxShape.circle,
-                              ),
-                              child: FeedSourceIcon(
-                                feedUrl: item.feedUrl,
-                                size: 18,
-                              ),
-                            ),
+                          Text(
+                            [
+                              if (item.published != null)
+                                DateFormatting.dateTime(
+                                  item.published!.toLocal(),
+                                ),
+                              item.kind.label,
+                            ].join(' • '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12),
                           ),
-                          const SizedBox(width: 6),
-                          CornerBubbleIcon(icon: feedItemKindIcon(item.kind)),
+                          if (item.summary != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              item.summary!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                          if (item.nsfw ||
+                              item.tags.isNotEmpty ||
+                              manualTags.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                if (item.nsfw) tagChip('NSFW'),
+                                for (final String tag in item.tags)
+                                  tagChip(tag),
+                                for (final String tag in manualTags)
+                                  tagChip(tag, manual: true),
+                              ],
+                            ),
+                          ],
+                          if (note != null) ...[
+                            const SizedBox(height: 6),
+                            Text(note, style: const TextStyle(fontSize: 12)),
+                          ],
                         ],
-                      ),
-                    ),
-                    // §577 Cards: title on the translucent
-                    // strip over the cover, never duplicated
-                    // in a solid block below.
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: IgnorePointer(
-                        child: TranslucentCoverStrip(
-                          title: item.title,
-                          subtitle: item.feedTitle,
-                        ),
                       ),
                     ),
                   ],
                 ),
-              ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (fanboxCreatorIdFromItem(item) != null) ...[
-                          FanboxCreatorRow(item: item),
-                          const SizedBox(height: 4),
-                        ],
-                        Row(
-                          children: [
-                            // §581: with a cover the source icon
-                            // rides its bubble on the image;
-                            // only a coverless article keeps it
-                            // in the body row.
-                            if (item.imageUrl == null &&
-                                item.kind == FeedItemKind.article) ...[
-                              FeedSourceIcon(feedUrl: item.feedUrl),
-                              const SizedBox(width: 8),
-                            ],
-                            Expanded(
-                              child: Text(
-                                [
-                                  if (fanboxCreatorIdFromItem(item) == null)
-                                    item.feedTitle,
-                                  if (item.published != null)
-                                    DateFormatting.dateTime(
-                                      item.published!.toLocal(),
-                                    ),
-                                  item.kind.label,
-                                ].join(' • '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (item.imageUrl == null &&
-                            item.kind == FeedItemKind.article) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            item.title,
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                        ],
-                        if (item.summary != null) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            item.summary!,
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                        if (item.nsfw ||
-                            item.tags.isNotEmpty ||
-                            manualTags.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              if (item.nsfw)
-                                const Chip(
-                                  label: Text('NSFW'),
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                              for (final String tag in item.tags)
-                                Chip(
-                                  label: Text(tag),
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                              for (final String tag in manualTags)
-                                Chip(
-                                  label: Text(tag),
-                                  avatar: const Icon(Icons.edit, size: 14),
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                            ],
-                          ),
-                        ],
-                        if (note != null) ...[
-                          const SizedBox(height: 8),
-                          const Divider(height: 1),
-                          const SizedBox(height: 8),
-                          Text(
-                            note,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  FeedItemActions(key: ValueKey(item.link), item: item),
-                ],
               ),
             ),
           ],
@@ -4370,10 +4333,10 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
     );
   }
 
-  Widget _headerFallback(FeedItem item) => ColoredBox(
+  Widget _headerFallback(FeedItem item, {double height = 180}) => ColoredBox(
     color: Theme.of(context).colorScheme.surfaceContainerHighest,
     child: SizedBox(
-      height: 180,
+      height: height,
       child: Center(child: Icon(feedItemKindIcon(item.kind), size: 40)),
     ),
   );
