@@ -11,6 +11,7 @@ import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/studio/data/manual_published.dart';
 import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/studio_repository.dart';
+import 'package:e1547/studio/data/tag_sync.dart';
 import 'package:e1547/studio/widget/category_segmented.dart';
 import 'package:e1547/studio/widget/cover_image.dart';
 import 'package:e1547/studio/widget/element_tile.dart';
@@ -197,15 +198,33 @@ List<String> creatorComicPageTierUrls(
   return urls;
 }
 
-/// §532: a source page needs its full post detail when the
-/// complete tiers are missing — a lone low-resolution
-/// preview thumbnail (page 1 of the imported comic) is not
-/// a readable page, and pages with no tier at all rendered
-/// "Could not load" (posts 4939171…, phone 2026-12-16).
-bool creatorComicPageNeedsDetail(CreatorComicPage page) =>
-    page.fileName == null &&
-    page.sourcePostId != null &&
-    (page.fullUrl == null || page.sampleUrl == null);
+/// §532/§566: a source page needs its full post detail
+/// when the complete tiers are missing or stale — a lone
+/// low-resolution preview thumbnail (page 1 of the imported
+/// comic, phone 2026-12-16 again) is not a readable page,
+/// pages with no tier at all rendered black/"Could not
+/// load", and an import that stored the preview as its
+/// sample/full (or the post page itself as a tier) never
+/// re-resolved because both fields were non-null. The ref
+/// may come from the post URL alone (imports that never
+/// persisted host/source id).
+bool creatorComicPageNeedsDetail(CreatorComicPage page) {
+  if (page.fileName != null) return false;
+  if (page.sourcePostId == null && comicPostRefFromPage(page) == null) {
+    return false;
+  }
+  bool stale(String? tier) {
+    final String url = tier?.trim() ?? '';
+    if (url.isEmpty) return true;
+    if (page.previewUrl != null && url == page.previewUrl!.trim()) {
+      return true;
+    }
+    if (page.postUrl != null && url == page.postUrl!.trim()) return true;
+    return false;
+  }
+
+  return stale(page.sampleUrl) || stale(page.fullUrl);
+}
 
 /// §532: byIds in bounded chunks — one bulk call silently
 /// truncated at the page limit, leaving later comic pages
@@ -233,14 +252,14 @@ List<String> creatorComicAllPageUrls(CreatorComic comic) {
     for (final CreatorComicChapter chapter in chapters) ...[
       if (chapter.coverUrl != null) chapter.coverUrl!,
       for (final CreatorComicPage page in chapter.pages)
-        if (creatorComicReadDownUrl(page) case final String url) url,
+        if (creatorComicFullUrl(page) case final String url) url,
       ...chapterUrls(chapter.children),
     ],
   ];
   final List<String> all = [
     if (comic.coverUrl != null) comic.coverUrl!,
     for (final CreatorComicPage page in comic.pages)
-      if (creatorComicReadDownUrl(page) case final String url) url,
+      if (creatorComicFullUrl(page) case final String url) url,
     ...chapterUrls(comic.chapters),
   ];
   // §495: the cover is usually also the first page (and a
@@ -251,6 +270,81 @@ List<String> creatorComicAllPageUrls(CreatorComic comic) {
     if (deduped.isEmpty || deduped.last != url) deduped.add(url);
   }
   return deduped;
+}
+
+/// §569: the large export cover of a comic — the first
+/// page's full/sample tier, never the stored preview
+/// thumbnail that opened the document tiny/black.
+String? creatorComicExportCover(CreatorComic comic) {
+  CreatorComicPage? firstPage(List<CreatorComicChapter> chapters) {
+    for (final CreatorComicChapter chapter in chapters) {
+      if (chapter.pages.isNotEmpty) return chapter.pages.first;
+      final CreatorComicPage? nested = firstPage(chapter.children);
+      if (nested != null) return nested;
+    }
+    return null;
+  }
+
+  final CreatorComicPage? first =
+      comic.pages.firstOrNull ?? firstPage(comic.chapters);
+  return (first == null ? null : creatorComicFullUrl(first)) ??
+      comic.coverUrl ??
+      comic.chapters.firstOrNull?.coverUrl;
+}
+
+/// §569: complete comic export body (Creator and Fiction):
+/// details/info, then every chapter and page in reading
+/// order with its FULL page image inline and its info
+/// (title, artist, source, dimensions, original page link)
+/// — never chapter lines plus a thumbnail gallery.
+String creatorComicExportBody(CreatorComic comic) {
+  final List<String> out = [
+    '## Details',
+    '- Pages: ${comic.pageCount}',
+    '- Chapters: ${comic.chapters.length}',
+    '- Status: ${comic.publicationStatus.label}',
+    '- Section: ${comic.scope == 'fiction' ? 'Fiction' : 'Creator'} Comics',
+    if (comic.nsfw) '- NSFW: yes',
+    if (comic.ai) '- AI content: yes',
+    if (comic.coverPostUrl != null && comic.coverPostUrl!.trim().isNotEmpty)
+      '- Source: ${comic.coverPostUrl!.trim()}',
+  ];
+  int pageNumber = 0;
+  void addPages(List<CreatorComicPage> pages) {
+    for (final CreatorComicPage page in pages) {
+      pageNumber++;
+      final String? image = creatorComicFullUrl(page);
+      if (image != null) out.add('![Page $pageNumber]($image)');
+      final List<String> info = [
+        if (page.title.trim().isNotEmpty) page.title.trim(),
+        if (page.artist != null && page.artist!.trim().isNotEmpty)
+          'by ${page.artist!.trim()}',
+        if (page.host != null && page.host!.trim().isNotEmpty)
+          comicBareHost(page.host!),
+        if (page.width != null && page.height != null)
+          '${page.width}×${page.height}',
+        if (page.fileName != null) 'Local file: ${page.fileName}',
+      ];
+      out.add(
+        '$pageNumber. ${info.isEmpty ? 'Page $pageNumber' : info.join(' · ')}'
+        '${page.postUrl == null || page.postUrl!.trim().isEmpty ? '' : ' — [Original page](${page.postUrl!.trim()})'}',
+      );
+    }
+  }
+
+  void addChapters(List<CreatorComicChapter> chapters, int depth) {
+    for (final CreatorComicChapter chapter in chapters) {
+      out.add(
+        '${'#' * (depth + 2)} ${chapter.title} (${chapter.pageCount} pages)',
+      );
+      addPages(chapter.pages);
+      addChapters(chapter.children, depth + 1);
+    }
+  }
+
+  addPages(comic.pages);
+  addChapters(comic.chapters, 0);
+  return out.join('\n\n');
 }
 
 /// One chapter: a nested subfolder of a comic (or of another
@@ -1984,8 +2078,10 @@ class CreatorComicOptionsButton extends StatelessWidget {
               subtitle:
                   '${comic.pageCount} pages · '
                   '${comic.publicationStatus.label}',
-              body: creatorComicChapterLines(comic.chapters).join('\n'),
-              imageUrls: creatorComicAllPageUrls(comic),
+              // §569: full page images inline + info,
+              // large cover on top (Creator and Fiction).
+              body: creatorComicExportBody(comic),
+              imageUrls: [?creatorComicExportCover(comic)],
               url: comic.coverPostUrl,
             );
             return;
@@ -2070,6 +2166,53 @@ class CreatorComicOptionsButton extends StatelessWidget {
   );
 }
 
+/// §567: what an import URL names — a whole pool/folder
+/// ([poolKey]) or one page of a comic ([postId], whose pool
+/// is derived from the fetched post). Pure, for tests.
+({String host, String? poolKey, int? postId})? parseComicImportUrl(
+  String input,
+) {
+  final String link = input.trim();
+  final Uri? uri = Uri.tryParse(link);
+  if (uri == null || uri.host.isEmpty) return null;
+  final String host = comicBareHost(uri.host);
+  // Only r34-react, never rule34.xxx — not even as import.
+  if (host == 'rule34.xxx' || host.endsWith('.rule34.xxx')) return null;
+  final FurAffinityFolder? faFolder = parseFurAffinityFolderUrl(link);
+  if (faFolder != null) {
+    return (host: host, poolKey: faFolder.poolKey, postId: null);
+  }
+  final SoFurryFolderPool? sfFolder = parseSoFurryFolderUrl(link);
+  if (sfFolder != null) {
+    return (host: host, poolKey: sfFolder.poolKey, postId: null);
+  }
+  final TailspaceLink? tailspace = parseTailspaceLink(link);
+  if (tailspace != null && tailspace.kind == 'comic') {
+    return (
+      host: host,
+      poolKey: 'tailspace:${registerTailspaceComicLink(link)}',
+      postId: null,
+    );
+  }
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length >= 2 &&
+      const {'pools', 'galleries'}.contains(segments[0]) &&
+      int.tryParse(segments[1]) != null) {
+    return (host: host, poolKey: segments[1], postId: null);
+  }
+  final CharacterPublicationLink? parsed = parseCharacterPublicationLink(link);
+  if (parsed != null && parsed.kind != 'rule34') {
+    return (host: parsed.host, poolKey: null, postId: parsed.id);
+  }
+  final ComicPostRef? ref = comicPostRefFromUrl(link);
+  if (ref != null) {
+    return (host: comicBareHost(ref.host), poolKey: null, postId: ref.postId);
+  }
+  return null;
+}
+
 class CreatorComicsPage extends StatefulWidget {
   const CreatorComicsPage({
     super.key,
@@ -2119,7 +2262,7 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
           ),
           IconButton(
             icon: const Icon(Icons.download_outlined),
-            tooltip: context.tr('Import pool'),
+            tooltip: context.tr('Import comic'),
             onPressed: () => _import(context),
           ),
         ],
@@ -2320,7 +2463,30 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
     );
   }
 
+  /// §567: import a comic into this section (Creator or
+  /// Fiction) by source + page/pool URL. The old dialog
+  /// stored a one-page stub ("Pool", postUrl only) that
+  /// rendered page 1 as a thumbnail and the rest black.
+  /// Now the chosen saved source (or the URL host's exact
+  /// account/guest) fetches the page, derives its pool /
+  /// comic tag / folder / parent chain and imports every
+  /// page with complete tiers, exactly like Send to Comics.
   Future<void> _import(BuildContext context) async {
+    List<Identity> identities = const [];
+    try {
+      identities = await context.read<IdentityClient>().all();
+    } on Object {
+      identities = const [];
+    }
+    if (!context.mounted) return;
+    final Client? active = context.read<Client?>();
+    Identity? source;
+    for (final Identity identity in identities) {
+      if (active != null && identity.id == active.identity.id) {
+        source = identity;
+        break;
+      }
+    }
     final TextEditingController url = TextEditingController();
     final TextEditingController title = TextEditingController();
     bool nsfw = false;
@@ -2329,31 +2495,62 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
-          title: Text(context.tr('Import pool')),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: title,
-                decoration: const InputDecoration(labelText: 'Title'),
-              ),
-              TextField(
-                controller: url,
-                decoration: const InputDecoration(
-                  labelText: 'Pool / comic URL',
+          title: Text(context.tr('Import comic')),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (identities.isNotEmpty)
+                  DropdownButtonFormField<Identity?>(
+                    initialValue: source,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: context.tr('Source'),
+                    ),
+                    items: [
+                      DropdownMenuItem<Identity?>(
+                        value: null,
+                        child: Text(context.tr('From the URL')),
+                      ),
+                      for (final Identity identity in identities)
+                        DropdownMenuItem<Identity?>(
+                          value: identity,
+                          child: Text(
+                            identity.username == null
+                                ? comicBareHost(identity.host)
+                                : '${comicBareHost(identity.host)} · '
+                                      '${identity.username}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) => setState(() => source = value),
+                  ),
+                TextField(
+                  controller: url,
+                  decoration: InputDecoration(
+                    labelText: context.tr('Page / pool URL'),
+                    hintText: 'https://…',
+                  ),
                 ),
-              ),
-              CheckboxListTile(
-                title: const Text('NSFW'),
-                value: nsfw,
-                onChanged: (v) => setState(() => nsfw = v ?? false),
-              ),
-              CheckboxListTile(
-                title: Text(context.tr('AI Content')),
-                value: ai,
-                onChanged: (v) => setState(() => ai = v ?? false),
-              ),
-            ],
+                TextField(
+                  controller: title,
+                  decoration: InputDecoration(
+                    labelText: context.tr('Title (optional)'),
+                  ),
+                ),
+                CheckboxListTile(
+                  title: const Text('NSFW'),
+                  value: nsfw,
+                  onChanged: (v) => setState(() => nsfw = v ?? false),
+                ),
+                CheckboxListTile(
+                  title: Text(context.tr('AI Content')),
+                  value: ai,
+                  onChanged: (v) => setState(() => ai = v ?? false),
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -2368,25 +2565,134 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
         ),
       ),
     );
-    if (ok != true || url.text.trim().isEmpty) return;
+    if (ok != true || url.text.trim().isEmpty || !context.mounted) return;
     final String link = url.text.trim();
-    final bool added = await CreatorComicsStore.add(
-      CreatorComic(
-        id: _newId(),
-        title: title.text.trim().isEmpty ? link : title.text.trim(),
-        pages: [CreatorComicPage(title: 'Pool', postUrl: link)],
-        nsfw: nsfw,
-        ai: ai,
-        sourceKey: 'url:$link',
-        scope: widget.scope,
-      ),
-    );
-    if (context.mounted) {
+    final parsed = parseComicImportUrl(link);
+    if (parsed == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(added ? 'Imported to Comics' : 'Already in Comics'),
+          content: Text(
+            context.tr(
+              'That URL is not a comic page or pool on a known source.',
+            ),
+          ),
         ),
       );
+      return;
+    }
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const AlertDialog(
+        content: Row(
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(width: 16),
+            Expanded(child: Text('Importing comic…')),
+          ],
+        ),
+      ),
+    );
+    Client? client;
+    bool owned = false;
+    try {
+      final String host = source == null
+          ? parsed.host
+          : comicBareHost(source!.host);
+      if (source != null &&
+          (active == null || active.identity.id != source!.id)) {
+        client = context.read<ClientFactory>().create(
+          ClientConfig(
+            identity: source!,
+            traits: context.read<TraitsClient>().notifier,
+            storage: context.read<AppStorage>(),
+          ),
+        );
+        owned = true;
+      } else if (source != null) {
+        client = active;
+      } else {
+        client = await _clientForComicHost(context, parsed.host);
+        owned = client != null && !identical(client, active);
+      }
+      if (client == null) {
+        throw StateError(
+          'no saved source for ${parsed.host}; add or select it first',
+        );
+      }
+      String comicTitle = title.text.trim();
+      String? poolKey = parsed.poolKey;
+      List<CreatorComicPage> pages;
+      bool anyNsfw = nsfw;
+      if (poolKey != null) {
+        pages = await fetchComicPoolPages(
+          client,
+          host: host,
+          poolKey: poolKey,
+          title: comicTitle.isEmpty ? link : comicTitle,
+        );
+      } else {
+        final Post post = await client.posts.get(id: parsed.postId!);
+        anyNsfw = anyNsfw || post.rating != Rating.s;
+        if (comicTitle.isEmpty) {
+          final String first = post.description.split('\n').first.trim();
+          comicTitle = first.isNotEmpty && first.length <= 120
+              ? first
+              : 'Comic ${post.id}';
+        }
+        poolKey = comicPoolKeyForPost(post, host: host);
+        pages = poolKey == null
+            ? [creatorComicPageFromPost(post, host: host)]
+            : await fetchComicPoolPages(
+                client,
+                host: host,
+                poolKey: poolKey,
+                title: comicTitle,
+              );
+      }
+      if (pages.isEmpty) {
+        throw StateError('that pool/page served no comic pages');
+      }
+      if (comicTitle.isEmpty) {
+        comicTitle = pages.first.title.startsWith('Post ')
+            ? link
+            : pages.first.title;
+      }
+      final String sourceKey = poolKey == null
+          ? 'url:$link'
+          : 'pool:$host:$poolKey';
+      final bool added = await CreatorComicsStore.add(
+        CreatorComic(
+          id: sourceKey,
+          title: comicTitle,
+          coverUrl: pages.first.previewUrl ?? pages.first.sampleUrl,
+          coverPostUrl: link,
+          pages: pages,
+          nsfw: anyNsfw,
+          ai: ai,
+          sourceKey: sourceKey,
+          scope: widget.scope,
+        ),
+      );
+      if (!context.mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            added
+                ? 'Imported to Comics (${pages.length} pages)'
+                : 'Already in Comics',
+          ),
+        ),
+      );
+    } on Object catch (error) {
+      if (!context.mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not import that comic: $error')),
+      );
+    } finally {
+      if (owned) client?.dispose();
     }
   }
 }
@@ -2524,12 +2830,20 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
     void collect(List<CreatorComicPage> pages) {
       for (final CreatorComicPage page in pages) {
         if (!creatorComicPageNeedsDetail(page)) continue;
+        // §566: ref from the post URL when the import never
+        // persisted host/source id — those pages stayed
+        // black because collect skipped them entirely.
+        final ComicPostRef? ref = comicPostRefFromPage(page);
         final String host = comicBareHost(
-          page.host ?? Uri.tryParse(page.postUrl ?? '')?.host ?? '',
+          page.host ??
+              ref?.host ??
+              Uri.tryParse(page.postUrl ?? '')?.host ??
+              '',
         );
-        if (host.isEmpty) continue;
+        final int? postId = page.sourcePostId ?? ref?.postId;
+        if (host.isEmpty || postId == null) continue;
         final List<int> ids = idsByHost.putIfAbsent(host, () => []);
-        if (!ids.contains(page.sourcePostId)) ids.add(page.sourcePostId!);
+        if (!ids.contains(postId)) ids.add(postId);
       }
     }
 
@@ -2594,10 +2908,15 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
       }
       CreatorComicPage enrich(CreatorComicPage page) {
         if (!creatorComicPageNeedsDetail(page)) return page;
+        final ComicPostRef? ref = comicPostRefFromPage(page);
         final String host = comicBareHost(
-          page.host ?? Uri.tryParse(page.postUrl ?? '')?.host ?? '',
+          page.host ??
+              ref?.host ??
+              Uri.tryParse(page.postUrl ?? '')?.host ??
+              '',
         );
-        final Post? post = byHostId['$host:${page.sourcePostId}'];
+        final Post? post =
+            byHostId['$host:${page.sourcePostId ?? ref?.postId}'];
         if (post == null) return page;
         final CreatorComicPage fresh = creatorComicPageFromPost(
           post,
@@ -2612,6 +2931,7 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
           fullUrl: fresh.fullUrl ?? page.fullUrl,
           artist: fresh.artist ?? page.artist,
           host: page.host ?? fresh.host,
+          sourcePostId: page.sourcePostId ?? fresh.sourcePostId,
           width: fresh.width ?? page.width,
           height: fresh.height ?? page.height,
         );
@@ -3816,6 +4136,21 @@ class _ReaderNetworkImage extends StatefulWidget {
 class _ReaderNetworkImageState extends State<_ReaderNetworkImage> {
   int _attempt = 0;
   int _tier = 0;
+
+  @override
+  void didUpdateWidget(_ReaderNetworkImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // §566: after _resolveMissing enriches a page, the same
+    // kept-alive state kept its old tier index — page 1
+    // stayed on the preview thumbnail and later pages
+    // painted a stale/black tier instead of the fresh
+    // sample. New tier URLs restart from the best tier.
+    if (oldWidget.url != widget.url ||
+        oldWidget.fallbackUrls.join('\n') != widget.fallbackUrls.join('\n')) {
+      _tier = 0;
+      _attempt++;
+    }
+  }
 
   List<String> get _urls {
     final List<String> urls = [widget.url];

@@ -356,10 +356,15 @@ Future<Client?> exactSourceClient(BuildContext context, String host) async {
       '',
     );
     final Client? active = context.read<Client?>();
+    bool signed(Identity identity) =>
+        hasPixivSession(identity.headers) ||
+        (identity.headers?.values.any((value) => value.trim().isNotEmpty) ??
+            false);
     if (active != null) {
       final String h =
           Uri.tryParse(active.identity.host)?.host ?? active.identity.host;
-      if (h.toLowerCase().replaceFirst(RegExp(r'^www\.'), '') == wanted) {
+      if (h.toLowerCase().replaceFirst(RegExp(r'^www\.'), '') == wanted &&
+          signed(active.identity)) {
         return active;
       }
     }
@@ -369,9 +374,25 @@ Future<Client?> exactSourceClient(BuildContext context, String host) async {
       final String h = Uri.tryParse(e.host)?.host ?? e.host;
       final String bare = h.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
       if (bare != wanted) continue;
-      if (match == null || (e.username != null && match.username == null)) {
+      // §559: Pixiv general and Pixiv R-18 share the host.
+      // A guest/general identity opened safe feed posts but
+      // left R-18 unavailable, so a signed identity on the
+      // exact host always wins over an unsigned one.
+      if (match == null ||
+          (signed(e) && !signed(match)) ||
+          (signed(e) == signed(match) &&
+              e.username != null &&
+              match.username == null)) {
         match = e;
       }
+    }
+    if (match == null &&
+        active != null &&
+        (Uri.tryParse(active.identity.host)?.host ?? active.identity.host)
+                .toLowerCase()
+                .replaceFirst(RegExp(r'^www\.'), '') ==
+            wanted) {
+      return active;
     }
     if (!context.mounted || match == null) return null;
     return context.read<ClientFactory>().create(
@@ -399,6 +420,39 @@ String inlinePublicationFailureMessage(
   final String host = Uri.tryParse(url)?.host ?? '';
   return 'That post could not be loaded${host.isEmpty ? '' : ' from $host'}. '
       'Check the account for that source in Gallery and try again.';
+}
+
+/// §555: a post that could not be read in the app (Fluffle
+/// Weasyl result refused without the user's own API key,
+/// phone 2026-12-16) still offers the way out Okami asked
+/// for: the error comes with "Open in browser
+/// alternatively", opening the original post URL in the
+/// external browser. Shared by every surface that shows a
+/// post-link failure with a known URL (inline links,
+/// Feeds, Bookmarks, Playlist) so the action never drifts.
+/// The rejected Rule34 variant is never surfaced, not even
+/// as this fallback.
+SnackBar postFailureSnackBar(
+  BuildContext context, {
+  required String url,
+  required String message,
+  Future<void> Function(String url)? browserLauncher,
+}) {
+  final String host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+  final bool offerBrowser =
+      (host.isNotEmpty) &&
+      host != 'rule34.xxx' &&
+      !host.endsWith('.rule34.xxx');
+  return SnackBar(
+    content: Text(message),
+    duration: const Duration(seconds: 10),
+    action: offerBrowser
+        ? SnackBarAction(
+            label: context.tr('Open in browser alternatively'),
+            onPressed: () => (browserLauncher ?? launch)(url.trim()),
+          )
+        : null,
+  );
 }
 
 /// Opens a hyperlink inside the app whenever FluffyHoofs knows
@@ -463,9 +517,9 @@ Future<void> openInlineLink(
       ).push(MaterialPageRoute(builder: (_) => FeedReaderPage(item: full)));
     } on Object catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('$error')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          postFailureSnackBar(context, url: trimmed, message: '$error'),
+        );
       }
     }
     return;
@@ -487,9 +541,9 @@ Future<void> openInlineLink(
       ).push(MaterialPageRoute(builder: (_) => FeedReaderPage(item: full)));
     } on Object catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('$error')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          postFailureSnackBar(context, url: trimmed, message: '$error'),
+        );
       }
     }
     return;
@@ -550,11 +604,14 @@ Future<void> openInlineLink(
       return;
     }
     // Gallery detail or an honest error for every known
-    // source; the browser is reached from Browse in the
-    // detail if the user likes it, never as silent fallback.
+    // source; never a silent browser fallback — §555 the
+    // error itself offers "Open in browser alternatively"
+    // so the user chooses it.
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(inlinePublicationFailureMessage(trimmed, resolution)),
+      postFailureSnackBar(
+        context,
+        url: trimmed,
+        message: inlinePublicationFailureMessage(trimmed, resolution),
       ),
     );
     return;

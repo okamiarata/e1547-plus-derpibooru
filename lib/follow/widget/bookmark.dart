@@ -175,7 +175,11 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
         );
       case PublicationLinkFailed(:final message):
         messenger.showSnackBar(
-          SnackBar(content: Text('Could not load that post: $message')),
+          postFailureSnackBar(
+            context,
+            url: url,
+            message: 'Could not load that post: $message',
+          ),
         );
     }
   }

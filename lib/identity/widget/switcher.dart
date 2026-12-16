@@ -400,8 +400,21 @@ Future<void> showAddSourceSheet(BuildContext context) {
   final Settings settings = context.read<Settings>();
   // §418: from the menu header there is no Navigator
   // ancestor; open the sheet on the menu's Navigator.
-  final BuildContext sheetHost =
-      MenuNavigatorScope.maybeOf(context)?.context ?? context;
+  // §570: capture the Navigator (and every string) now:
+  // opening the sheet rolls the unrolled menu back to the
+  // rail and unmounts the header that opened it, so the
+  // opener's context is defunct by the time a preset is
+  // tapped and navigating through it silently did
+  // nothing (Add source from the collapsed menu, while
+  // the source button — whose context stays mounted —
+  // worked).
+  final NavigatorState? navigator = MenuNavigatorScope.maybeOf(context);
+  final BuildContext sheetHost = navigator?.context ?? context;
+  final String addSourceTitle = context.tr('Add source');
+  final String customHostTitle = context.tr('Custom host');
+  final String customHostSubtitle = context.tr(
+    'Add a compatible site by its host URL',
+  );
   final List<SourcePreset> presets = sourcePresets
       .where(
         (preset) =>
@@ -418,7 +431,7 @@ Future<void> showAddSourceSheet(BuildContext context) {
     isScrollControlled: true,
     showDragHandle: true,
     builder: (sheetContext) => SourceMenuSheet(
-      title: context.tr('Add source'),
+      title: addSourceTitle,
       children: [
         // Same categories as Accounts (Okami 2026-12-12), each
         // source labelled with its default classification:
@@ -455,7 +468,7 @@ Future<void> showAddSourceSheet(BuildContext context) {
                 ),
                 onTap: () {
                   Navigator.of(sheetContext).pop();
-                  MenuNavigatorScope.maybeOf(context)?.push(
+                  (navigator ?? Navigator.of(sheetContext)).push(
                     MaterialPageRoute(
                       builder: (context) =>
                           IdentityPage(initialHost: preset.host),
@@ -480,7 +493,7 @@ Future<void> showAddSourceSheet(BuildContext context) {
               subtitle: source.host,
               onTap: () {
                 Navigator.of(sheetContext).pop();
-                MenuNavigatorScope.maybeOf(context)?.push(
+                (navigator ?? Navigator.of(sheetContext)).push(
                   MaterialPageRoute(
                     builder: (context) =>
                         IdentityPage(initialHost: source.baseUrl),
@@ -490,11 +503,11 @@ Future<void> showAddSourceSheet(BuildContext context) {
             ),
           SourceMenuTile(
             leading: const Icon(Icons.language),
-            title: context.tr('Custom host'),
-            subtitle: context.tr('Add a compatible site by its host URL'),
+            title: customHostTitle,
+            subtitle: customHostSubtitle,
             onTap: () {
               Navigator.of(sheetContext).pop();
-              MenuNavigatorScope.maybeOf(context)?.push(
+              (navigator ?? Navigator.of(sheetContext)).push(
                 MaterialPageRoute(builder: (context) => const IdentityPage()),
               );
             },
@@ -568,16 +581,26 @@ class IdentitySwitcherSheet extends StatelessWidget {
                     leading: const Icon(Icons.add),
                     title: context.tr('Add source'),
                     onTap: () {
-                      Navigator.of(context).pop();
-                      showAddSourceSheet(parentContext);
+                      // §570: never navigate through
+                      // parentContext here — opened from the
+                      // menu header it is already unmounted
+                      // (the menu rolled back to the rail
+                      // when this sheet opened), so Add
+                      // source closed the sheet and did
+                      // nothing. The sheet's Navigator stays
+                      // mounted.
+                      final NavigatorState navigator = Navigator.of(context);
+                      navigator.pop();
+                      showAddSourceSheet(navigator.context);
                     },
                   ),
                   SourceMenuTile(
                     leading: const Icon(Icons.manage_accounts),
                     title: context.tr('Manage accounts'),
                     onTap: () {
-                      Navigator.of(context).pop();
-                      MenuNavigatorScope.maybeOf(parentContext)?.push(
+                      final NavigatorState navigator = Navigator.of(context);
+                      navigator.pop();
+                      navigator.push(
                         MaterialPageRoute(
                           builder: (context) => const IdentitiesPage(),
                         ),
@@ -708,7 +731,7 @@ class IdentitySwitcherSheet extends StatelessWidget {
       },
       // §363: long-press a source to pin a home-screen /
       // desktop shortcut that opens this exact account.
-      onLongPress: () => createSourceShortcut(parentContext, identity),
+      onLongPress: () => createSourceShortcut(context, identity),
     );
   }
 }

@@ -24,7 +24,7 @@ import 'package:e1547/post/data/post.dart';
 import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:html/dom.dart';
-import 'package:html/parser.dart' show parse;
+import 'package:html/parser.dart' show parse, parseFragment;
 
 int _int(Object? value) =>
     value is num ? value.round() : int.tryParse('${value ?? ''}') ?? 0;
@@ -32,6 +32,15 @@ int _int(Object? value) =>
 String? _string(Object? value) {
   final String text = '${value ?? ''}'.trim();
   return text.isEmpty || text == 'null' ? null : text;
+}
+
+/// §554: metadata titles arrive HTML-escaped
+/// (`Legoshi &amp; ...` painted literally in the pool
+/// title). Decode entities once, at parse time.
+String? _decoded(Object? value) {
+  final String? text = _string(value);
+  if (text == null || !text.contains('&')) return text;
+  return parseFragment(text).text?.trim() ?? text;
 }
 
 /// Categories that are real people: excluded whole on
@@ -142,13 +151,19 @@ class EhentaiGallery {
     registerMediaReferer(preview, url);
     registerMediaReferer(fullUrl, url);
     registerMediaReferer(thumb, url);
+    // §554: a sprite thumb is a crop of a shared sheet,
+    // never the page file: file stays null until the full
+    // page is fetched on open, and the post carries the
+    // crop's real aspect so the reader sizes the page
+    // before the sheet arrives.
+    final ({int x, int y, int w, int h})? crop = mediaSpriteCrop(preview);
     return Post(
       id: ehentaiPagePostId(gid, page),
-      file: fullUrl ?? preview,
+      file: fullUrl ?? (crop == null ? preview : null),
       sample: fullUrl ?? preview,
       preview: preview,
-      width: 400,
-      height: 560,
+      width: crop?.w ?? 400,
+      height: crop?.h ?? 560,
       ext: 'jpg',
       size: 0,
       variants: null,
@@ -233,10 +248,10 @@ EhentaiGallery? ehentaiGalleryFromMetadata(
     host: ehentaiBaseUrl(host),
     gid: gid,
     token: token,
-    title: _string(json['title']) ?? _string(json['title_jpn']) ?? '',
+    title: _decoded(json['title']) ?? _decoded(json['title_jpn']) ?? '',
     category: _string(json['category']) ?? '',
     thumb: _string(json['thumb']),
-    uploader: _string(json['uploader']),
+    uploader: _decoded(json['uploader']),
     posted: posted > 0
         ? DateTime.fromMillisecondsSinceEpoch(posted * 1000)
         : DateTime.fromMillisecondsSinceEpoch(0),
@@ -286,14 +301,22 @@ Map<int, ({String? thumb, String pageUrl})> ehentaiGalleryPageLinks(
 ) {
   final Document doc = parse(html);
   final Map<int, ({String? thumb, String pageUrl})> result = {};
+  // §554: a gallery replaced by a newer version redirects
+  // its HTML to the new gid; every page link then carries
+  // that gid and filtering to the old one left the pool
+  // with "That gallery page is unavailable" (4319496).
+  // Links of another gid are kept as fallback, used only
+  // when no link matches the requested gid.
+  final Map<int, ({String? thumb, String pageUrl})> fallback = {};
   for (final Element anchor in doc.querySelectorAll('a[href]')) {
     final String href = anchor.attributes['href'] ?? '';
     final RegExpMatch? match = RegExp(
-      r'/s/([0-9a-f]+)/(\d+)-(\d+)',
+      r'/s/([0-9a-fA-F]+)/(\d+)-(\d+)',
     ).firstMatch(href);
-    if (match == null || int.parse(match.group(2)!) != gid) continue;
+    if (match == null) continue;
+    final bool ownGallery = int.parse(match.group(2)!) == gid;
     final int page = int.parse(match.group(3)!);
-    if (result.containsKey(page)) continue;
+    if ((ownGallery ? result : fallback).containsKey(page)) continue;
     final Element? img = anchor.querySelector('img');
     // §497: normal-size gallery thumbs are CSS sprites —
     // the <img> is a blank.gif placeholder and the real
@@ -309,12 +332,66 @@ Map<int, ({String? thumb, String pageUrl})> ehentaiGalleryPageLinks(
       thumb = null;
     }
     if (thumb != null && thumb.startsWith('//')) thumb = 'https:$thumb';
-    result[page] = (
+    // §554: large thumbnails (inline_set=ts_l) need the
+    // account perk; without it the gallery answers normal
+    // sprite thumbs — one sheet for the whole HTML page,
+    // each page a CSS background crop on the anchor's
+    // parent div, blank.gif in the <img>. Discarding the
+    // sprite left every pool page thumb-less: broken-image
+    // icons in the reader, and the §528 re-reads made each
+    // window crawl before those icons even painted
+    // (Okami, 2026-12-16: pages load only after scrolling,
+    // very slowly). Carry the crop in the thumb URL
+    // fragment (#ehcrop=x-y-w-h); the image layer paints
+    // that rect of the shared sheet, downloaded once.
+    if (thumb == null) {
+      thumb = _ehentaiSpriteThumb(anchor);
+    }
+    (ownGallery ? result : fallback)[page] = (
       thumb: thumb,
       pageUrl: href.startsWith('http') ? href : '${ehentaiBaseUrl(host)}$href',
     );
   }
-  return result;
+  return result.isNotEmpty ? result : fallback;
+}
+
+/// §554 sprite crop for one gallery page: the anchor's
+/// parent div carries `width/height` and
+/// `background:transparent url(<sheet>) -<x>px -<y>px
+/// no-repeat`. Returns the sheet URL with the crop rect
+/// in the fragment, or null when the shape is absent.
+String? _ehentaiSpriteThumb(Element anchor) {
+  Element? node = anchor.parent;
+  for (int depth = 0; depth < 3 && node != null; depth++) {
+    final String style = node.attributes['style'] ?? '';
+    final RegExpMatch? bg = RegExp(
+      r'background:[^;]*url\(([^)]+)\)\s+(-?\d+)px\s+(-?\d+)px',
+    ).firstMatch(style);
+    if (bg != null) {
+      String sheet = bg
+          .group(1)!
+          .trim()
+          .replaceAll('"', '')
+          .replaceAll("'", '');
+      if (sheet.startsWith('//')) sheet = 'https:$sheet';
+      final int x = -(int.tryParse(bg.group(2)!) ?? 0);
+      final int y = -(int.tryParse(bg.group(3)!) ?? 0);
+      final int w =
+          int.tryParse(
+            RegExp(r'width:\s*(\d+)px').firstMatch(style)?.group(1) ?? '',
+          ) ??
+          0;
+      final int h =
+          int.tryParse(
+            RegExp(r'height:\s*(\d+)px').firstMatch(style)?.group(1) ?? '',
+          ) ??
+          0;
+      if (sheet.isEmpty || w <= 0 || h <= 0) return null;
+      return '$sheet#ehcrop=$x-$y-$w-$h';
+    }
+    node = node.parent;
+  }
+  return null;
 }
 
 /// Full image URL from an image page (`/s/...`): the
@@ -757,6 +834,7 @@ Future<Map<int, ({String? thumb, String pageUrl})>> _ehentaiLinksForWindow(
   int startPage,
   int last, {
   CancelToken? cancelToken,
+  bool forceRefresh = false,
 }) async {
   final Map<int, ({String? thumb, String pageUrl})> links = {};
   final Set<int> fetched = {};
@@ -802,7 +880,8 @@ Future<Map<int, ({String? thumb, String pageUrl})>> _ehentaiLinksForWindow(
       i + 4 > estimated.length ? estimated.length : i + 4,
     );
     await Future.wait([
-      for (final int htmlPage in chunk) fetchHtmlPage(htmlPage),
+      for (final int htmlPage in chunk)
+        fetchHtmlPage(htmlPage, forceRefresh: forceRefresh),
     ]);
   }
   bool covered() {
@@ -871,10 +950,14 @@ Future<List<Post>> ehentaiPageThumbPosts(
         last,
         cancelToken: cancelToken,
       );
+  // §554: a page whose link one HTML answer omitted was
+  // dropped from the pool entirely — incomplete pool,
+  // every later page shifted (4319504). Keep the page as
+  // a thumb-less post instead: count/order stay true and
+  // opening it fetches the full page by id.
   return [
     for (int page = startPage; page <= last; page++)
-      if (links[page] != null)
-        gallery.toPost(page: page, thumbUrl: links[page]!.thumb),
+      gallery.toPost(page: page, thumbUrl: links[page]?.thumb),
   ];
 }
 
@@ -895,7 +978,22 @@ Future<Post> ehentaiPageFullPost(
         page,
         cancelToken: cancelToken,
       );
-  final ({String? thumb, String pageUrl})? link = links[page];
+  ({String? thumb, String pageUrl})? link = links[page];
+  if (link == null) {
+    // §554: a stale cached window (gallery updated since)
+    // must not end in "page unavailable": re-read the
+    // gallery HTML fresh once before failing honestly.
+    final Map<int, ({String? thumb, String pageUrl})> fresh =
+        await _ehentaiLinksForWindow(
+          dio,
+          gallery,
+          page,
+          page,
+          cancelToken: cancelToken,
+          forceRefresh: true,
+        );
+    link = fresh[page];
+  }
   if (link == null) {
     throw const EhentaiException(
       'That gallery page is unavailable (the gallery may '

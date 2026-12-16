@@ -46,6 +46,7 @@ export 'reddit.dart';
 export 'website_document.dart';
 export 'sha256.dart';
 export 'session_error.dart';
+export 'chrome_images.dart';
 export 'html_markdown.dart';
 export 'share.dart';
 export 'sofurry.dart';

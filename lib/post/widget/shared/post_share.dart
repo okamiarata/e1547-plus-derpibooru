@@ -27,16 +27,41 @@ class PostDocument {
   final List<String> imageUrls;
 }
 
-bool _isImageSource(String source) {
+/// §564: SoFurry Gallery export carried the whole post
+/// except its image — the file/sample/preview URLs are
+/// extensionless CDN paths, and the extension whitelist
+/// dropped every candidate. A candidate from an image tier
+/// (file of an image post, sample, preview, variant) is an
+/// image unless its extension says otherwise.
+bool _isKnownNonImageSource(String source) {
   final String path = (Uri.tryParse(source)?.path ?? source).toLowerCase();
   return const [
-    '.jpg',
-    '.jpeg',
-    '.png',
-    '.gif',
-    '.webp',
-    '.bmp',
-    '.avif',
+    '.mp4',
+    '.webm',
+    '.mov',
+    '.mkv',
+    '.avi',
+    '.m3u8',
+    '.mp3',
+    '.ogg',
+    '.oga',
+    '.opus',
+    '.wav',
+    '.flac',
+    '.m4a',
+    '.aac',
+    '.txt',
+    '.html',
+    '.htm',
+    '.pdf',
+    '.swf',
+    '.glb',
+    '.gltf',
+    '.obj',
+    '.stl',
+    '.fbx',
+    '.zip',
+    '.epub',
   ].any(path.endsWith);
 }
 
@@ -100,7 +125,7 @@ PostDocument _document({
     if (children.isNotEmpty) '- Child posts: ${children.join(', ')}',
     if (post.file != null &&
         post.file!.startsWith('http') &&
-        !_isImageSource(post.file!))
+        _isKnownNonImageSource(post.file!))
       '- File: ${Share.sanitizeUrl(post.file!)}',
   ];
   final List<String> tagLines = [
@@ -126,7 +151,7 @@ PostDocument _document({
   final List<String> candidates = [
     if (imagePost) ...[
       ?post.file,
-      if (post.file == null || !_isImageSource(post.file!))
+      if (post.file == null || _isKnownNonImageSource(post.file!))
         ?(post.preview ?? post.sample),
       ...extraImages,
     ],
@@ -138,7 +163,9 @@ PostDocument _document({
   for (final String candidate in candidates) {
     final String source = candidate.trim();
     if (source.isEmpty || images.contains(source)) continue;
-    if (source.startsWith('http') && !_isImageSource(source)) continue;
+    if (source.startsWith('http') && _isKnownNonImageSource(source)) {
+      continue;
+    }
     images.add(source);
   }
   final String subtitle = [

@@ -667,16 +667,20 @@ class _MissionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ElementTile(
-      cover: ColoredBox(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        child: Center(
-          child: Icon(
-            mission.isQuest ? Icons.flag : Icons.assignment_outlined,
-            size: 48,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ),
-      ),
+      // §577 Missions: the assigned hover fills the post
+      // tile; the kind icon placeholder only without one.
+      cover: mission.cover == null
+          ? ColoredBox(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: Center(
+                child: Icon(
+                  mission.isQuest ? Icons.flag : Icons.assignment_outlined,
+                  size: 48,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              ),
+            )
+          : CoverImage(image: mission.cover!, interactive: false),
       title: mission.title,
       subtitle: mission.done
           ? 'Finished'

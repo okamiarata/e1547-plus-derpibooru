@@ -1320,32 +1320,57 @@ class _NoteCardState extends State<NoteCard> {
     final String preview = note.body.isNotEmpty
         ? note.body
         : note.blocksPlainText;
-    final Widget? header = headerImages.isNotEmpty
-        ? AspectRatio(
-            aspectRatio: 16 / 9,
-            child: CoverImage(
-              image: headerImages.first,
-              linkResolver: _linkResolver,
-              // The cover never swallows the tap: the card
-              // itself opens the note.
-              interactive: false,
+    // §577 Cards: cover with the title on the translucent
+    // strip and the note bubble in the corner; the body
+    // keeps preview/date, title never duplicated.
+    Widget coverHeader(NoteImage image) => AspectRatio(
+      aspectRatio: 16 / 9,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          CoverImage(
+            image: image,
+            linkResolver: _linkResolver,
+            // The cover never swallows the tap: the card
+            // itself opens the note.
+            interactive: false,
+          ),
+          const Positioned(
+            top: 4,
+            right: 4,
+            child: CornerBubbleIcon(icon: Icons.sticky_note_2_outlined),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: IgnorePointer(
+              child: TranslucentCoverStrip(title: note.title),
             ),
-          )
+          ),
+        ],
+      ),
+    );
+    final Widget? header = headerImages.isNotEmpty
+        ? coverHeader(headerImages.first)
         : _linkImageFuture == null
         ? null
         : FutureBuilder<NoteImage?>(
             future: _linkImageFuture,
             builder: (context, snapshot) {
               final NoteImage? image = snapshot.data;
-              if (image == null) return const SizedBox.shrink();
-              return AspectRatio(
-                aspectRatio: 16 / 9,
-                child: CoverImage(
-                  image: image,
-                  linkResolver: _linkResolver,
-                  interactive: false,
-                ),
-              );
+              if (image == null) {
+                // No linked cover after all: the title still
+                // shows, in the body position.
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                  child: Text(
+                    note.title,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                );
+              }
+              return coverHeader(image);
             },
           );
     return Card(
@@ -1373,10 +1398,12 @@ class _NoteCardState extends State<NoteCard> {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          note.title,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
+                        child: header == null
+                            ? Text(
+                                note.title,
+                                style: Theme.of(context).textTheme.titleMedium,
+                              )
+                            : const SizedBox.shrink(),
                       ),
                       NoteOptionsButton(note: note),
                     ],
@@ -1568,53 +1595,81 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (heroImages.isNotEmpty)
-              if (note.heroMode == NoteHeroMode.grid && heroImages.length > 1)
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    mainAxisSpacing: 2,
-                    crossAxisSpacing: 2,
+              // §577 Cards: journal bubble in the corner and
+              // title/subtitle on the translucent strip over
+              // the hero (grid or single), never duplicated
+              // in a solid block below.
+              Stack(
+                children: [
+                  if (note.heroMode == NoteHeroMode.grid &&
+                      heroImages.length > 1)
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            mainAxisSpacing: 2,
+                            crossAxisSpacing: 2,
+                          ),
+                      itemCount: heroImages.length,
+                      itemBuilder: (context, index) => AspectRatio(
+                        aspectRatio: 1,
+                        child: _JournalCardImage(
+                          image: heroImages[index],
+                          linkResolver: _linkResolver,
+                          // The cover never swallows the tap: the
+                          // card itself opens the journal.
+                          interactive: widget.interactiveCover,
+                        ),
+                      ),
+                    )
+                  else
+                    AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: _JournalCardImage(
+                        image: heroImages.first,
+                        linkResolver: _linkResolver,
+                        // The cover never swallows the tap: the
+                        // card itself opens the journal.
+                        interactive: widget.interactiveCover,
+                      ),
+                    ),
+                  const Positioned(
+                    top: 4,
+                    right: 4,
+                    child: CornerBubbleIcon(icon: Icons.menu_book),
                   ),
-                  itemCount: heroImages.length,
-                  itemBuilder: (context, index) => AspectRatio(
-                    aspectRatio: 1,
-                    child: _JournalCardImage(
-                      image: heroImages[index],
-                      linkResolver: _linkResolver,
-                      // The cover never swallows the tap: the
-                      // card itself opens the journal.
-                      interactive: widget.interactiveCover,
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: IgnorePointer(
+                      child: TranslucentCoverStrip(
+                        title: note.title,
+                        subtitle: note.subtitle ?? '',
+                      ),
                     ),
                   ),
-                )
-              else
-                AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: _JournalCardImage(
-                    image: heroImages.first,
-                    linkResolver: _linkResolver,
-                    // The cover never swallows the tap: the
-                    // card itself opens the journal.
-                    interactive: widget.interactiveCover,
-                  ),
-                ),
+                ],
+              ),
             Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    note.title,
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  if (note.subtitle != null && note.subtitle!.isNotEmpty) ...[
-                    const SizedBox(height: 2),
+                  if (heroImages.isEmpty) ...[
                     Text(
-                      note.subtitle!,
-                      style: Theme.of(context).textTheme.titleMedium,
+                      note.title,
+                      style: Theme.of(context).textTheme.titleLarge,
                     ),
+                    if (note.subtitle != null && note.subtitle!.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        note.subtitle!,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ],
                   ],
                   if (preview.isNotEmpty) ...[
                     const SizedBox(height: 8),

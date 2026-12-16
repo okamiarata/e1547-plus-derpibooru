@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/chrome_images.dart';
 import 'package:e1547/shared/data/share.dart';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' show parseFragment;
@@ -255,7 +256,39 @@ class _HtmlMarkdown {
     final String alt = (img.attributes['alt'] ?? '')
         .replaceAll(RegExp(r'[\[\]\n]'), ' ')
         .trim();
-    return '![$alt]($src)';
+    // §563: an icon/badge/logo (chrome URL) or an image
+    // the HTML declares small keeps that display width in
+    // the export as an HTML img; plain Markdown lost the
+    // declared size and every exporter stretched the
+    // 32px social icons to the full page width (Furry
+    // Refuge). Content images keep plain Markdown.
+    final double? declared =
+        double.tryParse(
+          RegExp(
+                r'(\d+(?:\.\d+)?)',
+              ).firstMatch(img.attributes['width'] ?? '')?.group(1) ??
+              '',
+        ) ??
+        double.tryParse(
+          RegExp(
+                r'width\s*:\s*(\d+(?:\.\d+)?)px',
+              ).firstMatch(img.attributes['style'] ?? '')?.group(1) ??
+              '',
+        );
+    final double? chromeWidth = chromeImageExportWidth(src);
+    double? width;
+    if (chromeWidth != null) {
+      width = declared != null && declared > 0 && declared < chromeWidth
+          ? declared
+          : chromeWidth;
+    } else if (declared != null && declared > 0 && declared <= 180) {
+      width = declared;
+    }
+    if (width == null) return '![$alt]($src)';
+    String esc(String value) =>
+        value.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+    return '<img src="${esc(src)}" alt="${esc(alt)}" '
+        'width="${width.round()}">';
   }
 
   /// Inline rendering: text, emphasis, links and images in

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/post/post.dart';
@@ -270,8 +271,8 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       final BaseCacheManager cacheManager = context.read<BaseCacheManager>();
       PaintingBinding.instance.imageCache.evict(
         CachedNetworkImageProvider(
-          resolveMediaUrl(url),
-          cacheKey: url,
+          resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
+          cacheKey: mediaUrlWithoutSpriteCrop(url),
           headers: _headers(url),
           cacheManager: cacheManager,
         ),
@@ -279,7 +280,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       unawaited(
         Future<void>(() async {
           try {
-            await cacheManager.removeFile(url);
+            await cacheManager.removeFile(mediaUrlWithoutSpriteCrop(url));
           } on Object {
             // A cache that cannot evict still gets the retry.
           }
@@ -316,8 +317,8 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       final BaseCacheManager cacheManager = context.read<BaseCacheManager>();
       PaintingBinding.instance.imageCache.evict(
         CachedNetworkImageProvider(
-          resolveMediaUrl(url),
-          cacheKey: url,
+          resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
+          cacheKey: mediaUrlWithoutSpriteCrop(url),
           headers: _headers(url),
           cacheManager: cacheManager,
         ),
@@ -325,7 +326,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       unawaited(
         Future<void>(() async {
           try {
-            await cacheManager.removeFile(url);
+            await cacheManager.removeFile(mediaUrlWithoutSpriteCrop(url));
           } on Object {
             // A cache that cannot evict still gets the fallback.
           }
@@ -341,30 +342,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   }
 
   static String? _baseUrlFor(PostSummary post, PostImageSize size) =>
-      switch (size) {
-        PostImageSize.preview => post.preview ?? post.sample ?? post.file,
-        PostImageSize.sample => post.sample ?? post.file ?? post.preview,
-        // A FurAffinity list post has no file URL, only its
-        // thumb as sample/preview: the pool reader asks for
-        // the file size and used to get no URL at all, a
-        // black page while the grid (sample size) showed the
-        // thumb fine (Okami 2026-12-12 §121). The same thumb
-        // at the detail size @600 stands in, with the served
-        // thumb sizes as fallbacks below.
-        PostImageSize.file =>
-          post.file ??
-              _furAffinityDetailThumb(post.sample ?? post.preview) ??
-              post.sample ??
-              post.preview,
-      };
-
-  static String? _furAffinityDetailThumb(String? url) {
-    if (url == null) return null;
-    final RegExpMatch? match = RegExp(
-      r'^(https://t\.furaffinity\.net/\d+)@\d+(-\d+\.[a-zA-Z]+(?:\?.*)?)$',
-    ).firstMatch(url);
-    return match == null ? null : '${match.group(1)}@600${match.group(2)}';
-  }
+      postImageDisplayUrl(post, size);
 
   /// §530: E-Hentai/ExHentai media shares the ehgt/hath
   /// CDNs; the post's own gallery source says which side
@@ -455,8 +433,8 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       _wide ? null : widget.cacheSize,
       _wide ? widget.cacheSize : null,
       CachedNetworkImageProvider(
-        resolveMediaUrl(url),
-        cacheKey: url,
+        resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
+        cacheKey: mediaUrlWithoutSpriteCrop(url),
         headers: _headers(url),
         cacheManager: context.read<BaseCacheManager>(),
       ),
@@ -566,6 +544,29 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       );
     }
 
+    // §554 E-Hentai sprite thumb: paint this page's crop
+    // rect of the shared sheet (bare sheet URL/cache key,
+    // so the whole pool window downloads it once).
+    final ({int x, int y, int w, int h})? crop = mediaSpriteCrop(url);
+    if (crop != null) {
+      return _SpriteCropImage(
+        key: ValueKey<String>('$url#$_attempt'),
+        url: mediaUrlWithoutSpriteCrop(url),
+        crop: crop,
+        fit: widget.fit ?? BoxFit.contain,
+        headers: _headers(url),
+        cacheManager: context.read<BaseCacheManager>(),
+        onLoaded: () {
+          _loaded = true;
+          _timeoutTimer?.cancel();
+          load?.report(url, const ImageLoaded());
+        },
+        onError: (error) {
+          load?.report(url, ImageFailed(error));
+          _scheduleRetry();
+        },
+      );
+    }
     return CachedNetworkImage(
       // A new key per attempt: the failed widget state must not
       // be reused for the retry.
@@ -573,8 +574,8 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       fit: widget.fit,
       fadeInDuration: fades,
       fadeOutDuration: fades,
-      imageUrl: resolveMediaUrl(url),
-      cacheKey: url,
+      imageUrl: resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
+      cacheKey: mediaUrlWithoutSpriteCrop(url),
       httpHeaders: _headers(url),
       cacheManager: context.read<BaseCacheManager>(),
       errorWidget: (context, url, error) {
@@ -607,6 +608,115 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       memCacheHeight: _wide ? widget.cacheSize : null,
     );
   }
+}
+
+/// §554 paints one crop rect of a shared thumbnail sheet
+/// (E-Hentai sprite thumbs). The sheet provider is the
+/// same cached one every page uses, so a pool window
+/// downloads the sheet once and each page paints its rect.
+class _SpriteCropImage extends StatefulWidget {
+  const _SpriteCropImage({
+    super.key,
+    required this.url,
+    required this.crop,
+    required this.fit,
+    required this.headers,
+    required this.cacheManager,
+    required this.onLoaded,
+    required this.onError,
+  });
+
+  final String url;
+  final ({int x, int y, int w, int h}) crop;
+  final BoxFit fit;
+  final Map<String, String>? headers;
+  final BaseCacheManager cacheManager;
+  final VoidCallback onLoaded;
+  final ValueChanged<Object> onError;
+
+  @override
+  State<_SpriteCropImage> createState() => _SpriteCropImageState();
+}
+
+class _SpriteCropImageState extends State<_SpriteCropImage> {
+  ui.Image? _image;
+  ImageStream? _stream;
+  late final ImageStreamListener _listener = ImageStreamListener(
+    (info, _) {
+      if (!mounted) return;
+      setState(() => _image = info.image);
+      widget.onLoaded();
+    },
+    onError: (error, _) {
+      if (mounted) widget.onError(error);
+    },
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _stream?.removeListener(_listener);
+    _stream = CachedNetworkImageProvider(
+      resolveMediaUrl(widget.url),
+      cacheKey: widget.url,
+      headers: widget.headers,
+      cacheManager: widget.cacheManager,
+    ).resolve(createLocalImageConfiguration(context))..addListener(_listener);
+  }
+
+  @override
+  void dispose() {
+    _stream?.removeListener(_listener);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ui.Image? image = _image;
+    if (image == null) {
+      return const Center(child: HexagonalLoadingIndicator(size: 30));
+    }
+    return ClipRect(
+      child: CustomPaint(
+        size: Size.infinite,
+        painter: _SpriteCropPainter(image, widget.crop, widget.fit),
+      ),
+    );
+  }
+}
+
+class _SpriteCropPainter extends CustomPainter {
+  const _SpriteCropPainter(this.image, this.crop, this.fit);
+
+  final ui.Image image;
+  final ({int x, int y, int w, int h}) crop;
+  final BoxFit fit;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final Rect src = Rect.fromLTWH(
+      crop.x.toDouble(),
+      crop.y.toDouble(),
+      crop.w.toDouble(),
+      crop.h.toDouble(),
+    );
+    final FittedSizes fitted = applyBoxFit(fit, src.size, size);
+    final Rect dst = Alignment.center.inscribe(
+      fitted.destination,
+      Offset.zero & size,
+    );
+    canvas.drawImageRect(
+      image,
+      src,
+      dst,
+      Paint()..filterQuality = FilterQuality.medium,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_SpriteCropPainter old) =>
+      old.image != image || old.crop != crop || old.fit != fit;
 }
 
 class ImageProgressWrapper extends StatefulWidget {

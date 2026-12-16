@@ -1405,16 +1405,35 @@ Future<void> pushResolvedPostDetail(
 }) async {
   // A FurAffinity list partial resolved on the FurAffinity source
   // itself still needs its full submission fetch.
-  final Client? client = clientOverride ?? context.read<Client?>();
+  // §558: callers in the app shell (the playback bar)
+  // sit outside the Navigator but inside the providers,
+  // while the Navigator's own context sits outside the
+  // providers — reading Client from it threw silently
+  // and tapping the bar name opened nothing, song or
+  // video. Read providers from the caller's context
+  // (null-safe: shell contexts have no cache-size or
+  // filter provider) and push through the shell
+  // Navigator when the caller has none above it.
+  T? readOrNull<T>() {
+    try {
+      return context.read<T>();
+    } on Object {
+      return null;
+    }
+  }
+
+  final Client? client = clientOverride ?? readOrNull<Client?>();
   if (client != null &&
       isFurAffinityHost(client.identity.host) &&
       isFurAffinityPartialPost(post)) {
     pushPostLoadingPage(context, post.id, clientOverride: client);
     return;
   }
-  final int? cacheSize = context.read<ImageCacheSize?>()?.size;
-  final PostFilter? filter = context.read<PostFilter?>();
-  await Navigator.of(context).push(
+  final int? cacheSize = readOrNull<ImageCacheSize?>()?.size;
+  final PostFilter? filter = readOrNull<PostFilter?>();
+  final NavigatorState? navigator = MenuNavigatorScope.maybeOf(context);
+  if (navigator == null) return;
+  await navigator.push(
     DismissRoute<void>(
       builder: (context) => ImageCacheSizeProvider(
         size: cacheSize,
@@ -1569,8 +1588,56 @@ class _ReferenceGridTile extends StatelessWidget {
   }
 }
 
-/// The shared tile frame: a card with the media filling the tile
-/// and the reference caption below it.
+/// §575: the reference subtitle on the tile strip: its
+/// category (tag `#…`, custom text, or `Work`) with the
+/// medium, like the subtitle of every other post tile.
+String _referenceSubtitle(StudioReference reference) {
+  final String category = switch (reference.categoryType) {
+    StudioReferenceCategory.work => 'Work',
+    StudioReferenceCategory.tag => '#${reference.categoryValue}',
+    StudioReferenceCategory.custom => reference.categoryValue,
+    StudioReferenceCategory.creator => 'Creator',
+  };
+  return [
+    if (category.isNotEmpty) category,
+    if (reference.medium != null) reference.medium!.label,
+  ].join(' • ');
+}
+
+/// §575: the strip actions of a reference tile, white on
+/// the translucent strip like every post tile: Share/Export
+/// (+) and the folder ⋮. The picker (folder menu hidden)
+/// shows neither — its overlay owns taps.
+Widget? _referenceStripMenu(
+  BuildContext context,
+  StudioReference reference, {
+  Widget? trailing,
+}) {
+  final bool show = _ReferenceFolderMenuScope.of(context);
+  if (!show && trailing == null) return null;
+  return Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      if (trailing != null) trailing,
+      if (show)
+        ReferenceShareExportMenu(reference: reference, color: Colors.white),
+      if (show && reference.id != null)
+        SectionFolderItemMenuButton(
+          section: 'references',
+          label: context.tr('References'),
+          itemId: '${reference.id}',
+          compact: true,
+          iconColor: Colors.white,
+        ),
+    ],
+  );
+}
+
+/// The shared tile frame (§575): the correct post design,
+/// ElementTile like Templates/Pools/Characters — cover
+/// fills the tile, title/category on the translucent strip,
+/// bubble section icon, white + and ⋮ in the strip, never
+/// a solid block below the media.
 class _ReferenceTileShell extends StatelessWidget {
   const _ReferenceTileShell({
     required this.reference,
@@ -1578,6 +1645,7 @@ class _ReferenceTileShell extends StatelessWidget {
     this.onTap,
     this.onLongPress,
     this.trailing,
+    this.playable = false,
   });
 
   final StudioReference reference;
@@ -1590,89 +1658,25 @@ class _ReferenceTileShell extends StatelessWidget {
 
   final Widget? trailing;
 
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(child: media),
-            _ReferenceCaption(reference: reference, trailing: trailing),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// The caption under a tile's media: the reference title and its
-/// category (tag `#…`, custom text, or `Work`) with the medium —
-/// the same strip the gallery puts under its tiles.
-class _ReferenceCaption extends StatelessWidget {
-  const _ReferenceCaption({required this.reference, this.trailing});
-
-  final StudioReference reference;
-
-  final Widget? trailing;
+  /// Video/audio: the play affordance in the corner above
+  /// the strip (ElementTile), never dead-center.
+  final bool playable;
 
   @override
   Widget build(BuildContext context) {
-    final String category = switch (reference.categoryType) {
-      StudioReferenceCategory.work => 'Work',
-      StudioReferenceCategory.tag => '#${reference.categoryValue}',
-      StudioReferenceCategory.custom => reference.categoryValue,
-      StudioReferenceCategory.creator => 'Creator',
-    };
-    final String detail = [
-      if (category.isNotEmpty) category,
-      if (reference.medium != null) reference.medium!.label,
-    ].join(' • ');
-    return ColoredBox(
-      color: Theme.of(context).cardColor,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    reference.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  if (detail.isNotEmpty)
-                    Text(
-                      detail,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                ],
-              ),
-            ),
-            if (trailing != null) trailing!,
-            // §495: Share/Export from the library tile too;
-            // the picker (folder menu hidden) shows neither.
-            if (_ReferenceFolderMenuScope.of(context))
-              ReferenceShareExportMenu(reference: reference),
-            if (_ReferenceFolderMenuScope.of(context) && reference.id != null)
-              SectionFolderItemMenuButton(
-                section: 'references',
-                label: context.tr('References'),
-                itemId: '${reference.id}',
-                compact: true,
-              ),
-          ],
-        ),
-      ),
+    return ElementTile(
+      cover: media,
+      title: reference.title,
+      subtitle: _referenceSubtitle(reference),
+      // The picker overlay owns the top-right corner
+      // (checkbox), so the bubble only shows in the library.
+      sectionIcon: _ReferenceFolderMenuScope.of(context)
+          ? Icons.collections_bookmark
+          : null,
+      playable: playable,
+      onTap: onTap,
+      onLongPress: onLongPress,
+      menuWidget: _referenceStripMenu(context, reference, trailing: trailing),
     );
   }
 }
@@ -1731,17 +1735,12 @@ class _LocalFileTile extends StatelessWidget {
         if (_isVideoPath(reference.path)) {
           return _ReferenceTileShell(
             reference: reference,
-            media: Stack(
-              fit: StackFit.expand,
-              children: [
-                _ReferenceThumbnail(
-                  reference: reference,
-                  repository: repository,
-                  fallback: _VideoFirstFrame(url: file.path),
-                ),
-                const Center(child: _PlayBadge()),
-              ],
+            media: _ReferenceThumbnail(
+              reference: reference,
+              repository: repository,
+              fallback: _VideoFirstFrame(url: file.path),
             ),
+            playable: true,
             onTap: () => onOpenViewer(localFile: file),
             onLongPress: onEdit,
           );
@@ -1749,25 +1748,12 @@ class _LocalFileTile extends StatelessWidget {
         if (_isAudioPath(reference.path)) {
           return _ReferenceTileShell(
             reference: reference,
-            media: Stack(
-              fit: StackFit.expand,
-              children: [
-                _ReferenceThumbnail(
-                  reference: reference,
-                  repository: repository,
-                  fallback: _appIconCover(),
-                ),
-                const Positioned(
-                  top: 0,
-                  right: 0,
-                  child: ColoredBox(
-                    color: Colors.black12,
-                    child: Icon(Icons.music_note, color: Colors.white),
-                  ),
-                ),
-                const Center(child: _MusicBadge()),
-              ],
+            media: _ReferenceThumbnail(
+              reference: reference,
+              repository: repository,
+              fallback: _appIconCover(),
             ),
+            playable: true,
             onTap: () => onOpenViewer(localFile: file),
             onLongPress: onEdit,
           );
@@ -1852,17 +1838,12 @@ class _LocalVideoTile extends StatelessWidget {
         }
         return _ReferenceTileShell(
           reference: reference,
-          media: Stack(
-            fit: StackFit.expand,
-            children: [
-              _ReferenceThumbnail(
-                reference: reference,
-                repository: repository,
-                fallback: _VideoFirstFrame(url: file.path),
-              ),
-              const Center(child: _PlayBadge()),
-            ],
+          media: _ReferenceThumbnail(
+            reference: reference,
+            repository: repository,
+            fallback: _VideoFirstFrame(url: file.path),
           ),
+          playable: true,
           onTap: () => onOpenViewer(localFile: file),
           onLongPress: onEdit,
         );
@@ -1893,17 +1874,12 @@ class _DirectVideoTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return _ReferenceTileShell(
       reference: reference,
-      media: Stack(
-        fit: StackFit.expand,
-        children: [
-          _ReferenceThumbnail(
-            reference: reference,
-            repository: repository,
-            fallback: _VideoFirstFrame(url: reference.path),
-          ),
-          const Center(child: _PlayBadge()),
-        ],
+      media: _ReferenceThumbnail(
+        reference: reference,
+        repository: repository,
+        fallback: _VideoFirstFrame(url: reference.path),
       ),
+      playable: true,
       onTap: () => onOpenViewer(),
       onLongPress: onEdit,
     );
@@ -1930,23 +1906,18 @@ class _YouTubeTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return _ReferenceTileShell(
       reference: reference,
-      media: Stack(
-        fit: StackFit.expand,
-        children: [
-          CachedNetworkImage(
-            imageUrl: 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
-            // The app's cache manager, like the gallery: the default
-            // manager would open its own cache directory.
-            cacheManager: context.read<BaseCacheManager>(),
-            fit: BoxFit.cover,
-            width: double.infinity,
-            height: double.infinity,
-            placeholder: (context, url) => _loadingMedia(context),
-            errorWidget: (context, url, error) =>
-                _referenceMediaPlaceholder(context, Icons.play_circle_outline),
-          ),
-          const Center(child: _PlayBadge()),
-        ],
+      playable: true,
+      media: CachedNetworkImage(
+        imageUrl: 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+        // The app's cache manager, like the gallery: the default
+        // manager would open its own cache directory.
+        cacheManager: context.read<BaseCacheManager>(),
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+        placeholder: (context, url) => _loadingMedia(context),
+        errorWidget: (context, url, error) =>
+            _referenceMediaPlaceholder(context, Icons.play_circle_outline),
       ),
       onTap: () => openInlineLink(context, reference.path),
       onLongPress: onEdit,
@@ -2033,12 +2004,59 @@ class _ResolvedLinkTile extends StatelessWidget {
       builder: (context, snapshot) {
         final PublicationLinkResolution? result = snapshot.data;
         return switch (result) {
+          // §575: the post tile fills the tile and the
+          // reference title/category sit on the translucent
+          // strip over it, like every post tile — never a
+          // solid caption block below.
           PublicationLinkResolved(:final post) => GestureDetector(
             onLongPress: onEdit,
-            child: PostImageTile(
-              post: post,
-              bottomBar: _ReferenceCaption(reference: reference),
-              onTap: () => pushResolvedPostDetail(context, post),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                PostImageTile(
+                  post: post,
+                  onTap: () => pushResolvedPostDetail(context, post),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: IgnorePointer(
+                    child: Container(
+                      color: Colors.black54,
+                      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            reference.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                          if (_referenceSubtitle(reference).isNotEmpty)
+                            Text(
+                              _referenceSubtitle(reference),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                if (_referenceStripMenu(context, reference) != null)
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: _referenceStripMenu(context, reference)!,
+                  ),
+              ],
             ),
           ),
           PublicationLinkFailed(:final message) => _ReferenceTileShell(
@@ -2047,7 +2065,7 @@ class _ResolvedLinkTile extends StatelessWidget {
             onTap: onRetry,
             onLongPress: onEdit,
             trailing: IconButton(
-              icon: const Icon(Icons.refresh),
+              icon: const Icon(Icons.refresh, color: Colors.white),
               tooltip: context.tr('Retry'),
               onPressed: onRetry,
             ),
@@ -2064,7 +2082,7 @@ class _ResolvedLinkTile extends StatelessWidget {
                     onTap: onRetry,
                     onLongPress: onEdit,
                     trailing: IconButton(
-                      icon: const Icon(Icons.refresh),
+                      icon: const Icon(Icons.refresh, color: Colors.white),
                       tooltip: context.tr('Retry'),
                       onPressed: onRetry,
                     ),
@@ -2142,30 +2160,6 @@ Widget _appIconCover() => ColoredBox(
     child: Image.asset('assets/icon/app/icon.png', width: 96, height: 96),
   ),
 );
-
-class _MusicBadge extends StatelessWidget {
-  const _MusicBadge();
-
-  @override
-  Widget build(BuildContext context) {
-    return const CircleAvatar(
-      backgroundColor: Colors.black45,
-      child: Icon(Icons.music_note, color: Colors.white),
-    );
-  }
-}
-
-class _PlayBadge extends StatelessWidget {
-  const _PlayBadge();
-
-  @override
-  Widget build(BuildContext context) {
-    return const CircleAvatar(
-      backgroundColor: Colors.black45,
-      child: Icon(Icons.play_arrow, color: Colors.white),
-    );
-  }
-}
 
 /// The first frame of a video, paused — the same still the gallery
 /// shows for video posts (see [PostVideoThumbnail]). The player is

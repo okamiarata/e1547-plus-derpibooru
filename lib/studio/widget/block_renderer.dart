@@ -1332,7 +1332,10 @@ class _PostBlockTileState extends State<_PostBlockTile> {
               aspectRatio: _postAspect(post),
               child: PostImageTile(
                 post: post,
-                bottomBar: _TileCaption(title: context.tr('Post'), subtitle: host),
+                bottomBar: _TileCaption(
+                  title: context.tr('Post'),
+                  subtitle: host,
+                ),
                 onTap: () => pushResolvedPostDetail(context, post),
               ),
             ),
@@ -1795,8 +1798,8 @@ Widget _posterBlockCard({
                       cover,
                     if (folderBadge)
                       const Positioned(
-                        top: 0,
-                        right: 0,
+                        top: 4,
+                        right: 4,
                         child: MediaKindBadge(kind: MediaKind.folder),
                       ),
                   ],

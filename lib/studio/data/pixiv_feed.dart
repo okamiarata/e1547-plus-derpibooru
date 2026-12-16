@@ -451,6 +451,9 @@ Future<List<FeedItem>> enrichPixivFeedThumbnails(
                 if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
               },
               validateStatus: (status) => status != null && status < 500,
+              // §559: same signed-detail rule as Gallery —
+              // guest R-18 detail has no original image.
+              extra: const {'pixivNoGuestFallback': true},
             ),
           );
           final Object? data = response.data;

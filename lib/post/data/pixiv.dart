@@ -36,6 +36,27 @@ String? _string(Object? value) {
   return trimmed.isEmpty ? null : trimmed;
 }
 
+/// §559: Pixiv's unavailable placeholder for a restricted
+/// work is not an image tier. A guest R-18 detail can carry
+/// metadata plus a real regular/small image while
+/// `urls.original` is null (safe works carry the original,
+/// which is why only R-18 feed posts opened unavailable);
+/// placeholder tiers must be skipped so the real tier below
+/// can become the file instead.
+String? _realPixivImageUrl(Object? value) {
+  final String? url = _string(value);
+  if (url == null) return null;
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null || uri.host == 's.pximg.net') return null;
+  final String path = uri.path.toLowerCase();
+  if (path.contains('limit_') ||
+      path.contains('no_image') ||
+      path.contains('unavailable')) {
+    return null;
+  }
+  return url;
+}
+
 int _int(Object? value) =>
     value is num ? value.round() : int.tryParse(value?.toString() ?? '') ?? 0;
 
@@ -243,7 +264,7 @@ Post? pixivPostFromListItem(Object? value) {
   final int id = _int(item['id']);
   if (id <= 0) return null;
   _pixivRecordIllustType(id, _int(item['illustType']));
-  final String? thumb = _string(item['url']);
+  final String? thumb = _realPixivImageUrl(item['url']);
   final String? sample = thumb == null ? null : pixivSampleUrl(thumb);
   final int pageCount = _int(item['pageCount']);
   final int userId = _int(item['userId']);
@@ -439,7 +460,7 @@ List<Post> pixivPostsFromRanking(
     final int id = _int(item['illust_id']);
     if (id <= 0) continue;
     _pixivRecordIllustType(id, _int(item['illust_type']));
-    final String? thumb = _string(item['url']);
+    final String? thumb = _realPixivImageUrl(item['url']);
     final String? sample = thumb == null ? null : pixivSampleUrl(thumb);
     final int pageCount = _int(item['illust_page_count']);
     posts.add(
@@ -496,18 +517,36 @@ Post? pixivPostFromDetail(
   _pixivRecordIllustType(id, _int(body['illustType']));
   final int pageCount = _int(body['pageCount']);
   final Map<String, dynamic> urls = _map(body['urls']);
-  String? file = _string(urls['original']);
-  String? sample = _string(urls['regular']) ?? file;
-  String? preview = _string(urls['small']) ?? _string(urls['thumb']) ?? sample;
+  String? sample =
+      _realPixivImageUrl(urls['regular']) ??
+      _realPixivImageUrl(urls['small']) ??
+      _realPixivImageUrl(urls['thumb']) ??
+      _realPixivImageUrl(urls['mini']);
+  // §559: file null paints "Post is unavailable" even when
+  // a real sample/preview exists. R-18 detail without the
+  // original tier still opens on its real regular image;
+  // safe detail keeps the original exactly as before.
+  String? file = _realPixivImageUrl(urls['original']) ?? sample;
+  String? preview =
+      _realPixivImageUrl(urls['small']) ??
+      _realPixivImageUrl(urls['thumb']) ??
+      _realPixivImageUrl(urls['mini']) ??
+      sample;
   int width = _int(body['width']);
   int height = _int(body['height']);
 
   if (page > 0 && pages != null && page < pages.length) {
     final Map<String, dynamic> pageUrls = _map(_map(pages[page])['urls']);
-    file = _string(pageUrls['original']) ?? file;
-    sample = _string(pageUrls['regular']) ?? file;
+    sample =
+        _realPixivImageUrl(pageUrls['regular']) ??
+        _realPixivImageUrl(pageUrls['small']) ??
+        _realPixivImageUrl(pageUrls['thumb_mini']) ??
+        sample;
+    file = _realPixivImageUrl(pageUrls['original']) ?? sample ?? file;
     preview =
-        _string(pageUrls['small']) ?? _string(pageUrls['thumb_mini']) ?? sample;
+        _realPixivImageUrl(pageUrls['small']) ??
+        _realPixivImageUrl(pageUrls['thumb_mini']) ??
+        sample;
     width = _int(_map(pages[page])['width']);
     height = _int(_map(pages[page])['height']);
   }
@@ -991,6 +1030,16 @@ Future<Map<String, dynamic>> pixivAjaxGet(
   /// which does not exist on desktop (Okami 2026-12-10).
   bool mobile = false,
 }) async {
+  // §559: a work detail must never fall back to guest when
+  // the signed transport is challenged. Guest serves safe
+  // works whole, but an R-18 work comes back with metadata
+  // and no original image — the exact unavailable pattern
+  // from Pixiv Feeds. The interceptor still retries signed
+  // transport-stripped/session-only; it just may not answer
+  // a signed detail read as guest.
+  final bool workDetail = RegExp(
+    r'^/ajax/(?:illust|novel)/\d+(?:/(?:pages|ugoira_meta))?$',
+  ).hasMatch(path);
   final Response response;
   try {
     response = await dio.get(
@@ -1002,6 +1051,7 @@ Future<Map<String, dynamic>> pixivAjaxGet(
           'Referer': '$pixivBaseUrl/',
           if (mobile) 'User-Agent': pixivMobileUserAgent,
         },
+        extra: {if (workDetail) 'pixivNoGuestFallback': true},
         validateStatus: (status) => status != null && status < 500,
       ),
     );

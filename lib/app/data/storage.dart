@@ -890,7 +890,22 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 54;
+  int get schemaVersion => 55;
+
+  /// §576 (schema v55): Shop List hover image (file / image
+  /// URL / post link, NoteImage JSON), assigned on create.
+  Future<void> _applyShopListHover() async {
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_shop_lists_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    if (!columns.any((row) => row.read<String>('name') == 'hover')) {
+      await customStatement(
+        'ALTER TABLE studio_shop_lists_table ADD COLUMN hover '
+        "TEXT NOT NULL DEFAULT ''",
+      );
+    }
+  }
 
   /// §372 (schema v54): Useful Sites / Pages structure —
   /// section kind/name, audience Furry/Brony/General and NSFW
@@ -1338,6 +1353,7 @@ class AppDatabase extends $AppDatabase {
         await _applyMultimediaMarks();
         await _applyStreamingSources();
         await _applyUseful372();
+        await _applyShopListHover();
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -1508,6 +1524,9 @@ CREATE TABLE IF NOT EXISTS feeds (
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
         }
+      }
+      if (from < 55) {
+        await _applyShopListHover();
       }
       if (from < 54) {
         await _applyUseful372();

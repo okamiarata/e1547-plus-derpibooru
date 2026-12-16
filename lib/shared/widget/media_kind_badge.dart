@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
-/// Corner kind badge shared by Gallery/Creator/Fiction/Feeds
-/// tiles (Okami, 2026-12-09): folder, image, video play,
-/// audio music, PDF/EPUB book, web planet, any other file clip.
+/// Bubble kind badge shared by Gallery/Creator/Fiction/Feeds
+/// tiles (Okami, 2026-12-09; bubble form §570–§571, same
+/// black circle as ElementTile/Pools, folders included):
+/// folder, image, video play, audio music, PDF/EPUB book,
+/// web planet, any other file clip.
 enum MediaKind { folder, image, video, audio, book, web, file }
 
 IconData mediaKindIcon(MediaKind kind) => switch (kind) {
@@ -81,18 +83,19 @@ class MediaKindBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
-    child: ColoredBox(
-      color: Colors.black38,
-      child: Padding(
-        padding: const EdgeInsets.all(2),
-        child: Icon(mediaKindIcon(kind), color: Colors.white, size: 18),
+    child: Container(
+      padding: const EdgeInsets.all(6),
+      decoration: const BoxDecoration(
+        color: Colors.black45,
+        shape: BoxShape.circle,
       ),
+      child: Icon(mediaKindIcon(kind), color: Colors.white, size: 18),
     ),
   );
 }
 
 /// Shared thumbnail/page overlay: the kind badge stays in the
-/// corner and, for large reader pages, a video also gets a
+/// bubble and, for large reader pages, a video also gets a
 /// centered play sign before it is selected. The overlay never
 /// intercepts taps, so the existing tile/page tap is unchanged.
 class MediaKindOverlay extends StatelessWidget {
@@ -116,7 +119,7 @@ class MediaKindOverlay extends StatelessWidget {
     children: [
       child,
       if (showBadge)
-        Positioned(top: 0, right: 0, child: MediaKindBadge(kind: kind)),
+        Positioned(top: 4, right: 4, child: MediaKindBadge(kind: kind)),
       if (prominentVideo && kind == MediaKind.video)
         const Positioned.fill(
           child: IgnorePointer(

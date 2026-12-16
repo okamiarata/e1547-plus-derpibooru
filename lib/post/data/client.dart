@@ -2447,8 +2447,13 @@ class PostClient {
           return (response.data as List).map<Post>(E621Post.fromJson).toList();
         } on DioException catch (error) {
           final int? status = error.response?.statusCode;
+          // §554: 503 is site maintenance, not a blip —
+          // retrying only hammers a down server and delays
+          // the honest message.
           final bool transient =
-              status == null || status == 429 || status >= 500;
+              status == null ||
+              status == 429 ||
+              (status >= 500 && status != 503);
           if (CancelToken.isCancel(error)) rethrow;
           if (!transient || attempt == 2) {
             // §549: never surface the raw DioException dump

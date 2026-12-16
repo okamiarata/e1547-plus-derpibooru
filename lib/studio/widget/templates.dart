@@ -276,7 +276,7 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                             crossAxisCount: 2,
                             mainAxisSpacing: 8,
                             crossAxisSpacing: 8,
-                            childAspectRatio: 0.75,
+                            childAspectRatio: 1 / 1.2,
                           ),
                       itemCount: templates.length,
                       itemBuilder: (context, index) =>
@@ -292,162 +292,121 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
     );
   }
 
+  // §574: correct post design (ElementTile like every
+  // other section): cover fills the tile, name/type/cost
+  // on the translucent strip, bubble section icon,
+  // white ⋮ in the strip.
   Widget _templateCard(StudioTemplate template) {
     final CharacterImage? image = template.mainImage;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _showDetail(template),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: image == null
-                  ? ColoredBox(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.surfaceContainerHighest,
-                      child: const Icon(Icons.request_page, size: 48),
-                    )
-                  : TemplateImageView(image: image, repository: _repository),
+    return ElementTile(
+      cover: image == null
+          ? ColoredBox(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: const Icon(Icons.request_page, size: 48),
+            )
+          : TemplateImageView(image: image, repository: _repository),
+      title: template.name,
+      subtitle:
+          '${template.displayType} · '
+          '${formatCurrencyAmount(template.cost, template.currency.code)}',
+      sectionIcon: Icons.request_page,
+      onTap: () => _showDetail(template),
+      menuWidget: PopupMenuButton<String>(
+        icon: const Icon(Icons.more_vert, color: Colors.white),
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+        tooltip: context.tr('Template actions'),
+        onSelected: (String action) async {
+          switch (action) {
+            case 'folder':
+              if (template.id != null) {
+                await moveSectionItemToFolder(
+                  context,
+                  section: 'custom-templates',
+                  label: context.tr('Templates'),
+                  itemId: '${template.id}',
+                );
+              }
+            case 'unfolder':
+              if (template.id != null) {
+                await removeSectionItemFromFolder(
+                  section: 'custom-templates',
+                  itemId: '${template.id}',
+                );
+              }
+            case 'edit':
+              _editTemplate(template);
+            case 'nsfw':
+              ContentMarks.instance.toggleElementNsfw(
+                'template:${template.id}',
+              );
+            case 'share':
+            case 'export':
+              // §495: local reference images
+              // resolve to their real file so
+              // PDF/EPUB embed them (the stored
+              // name alone never resolves).
+              final List<String> templateImages = [
+                for (final image in template.images)
+                  if (image.path.isNotEmpty)
+                    image.isLocal
+                        ? (await _repository.localTemplateFile(
+                                image.path,
+                              ))?.path ??
+                              image.path
+                        : image.path,
+              ];
+              if (!context.mounted) return;
+              await Share.chooseDocument(
+                context,
+                export: action == 'export',
+                title: template.name,
+                subtitle: template.displayType,
+                body: [
+                  'Cost: ${formatCurrencyAmount(template.cost, template.currency.code)}',
+                  'Medium: ${template.medium.label}',
+                  if (template.displaySoftware.isNotEmpty)
+                    'Software: ${template.displaySoftware}',
+                  if (template.materials.isNotEmpty)
+                    '## Materials\n${[for (final material in template.materials) '- ${material.label}: ${formatCurrencyAmount(material.price, material.currency.code)}${material.includePrice ? '' : ' (not included in cost)'}'].join('\n')}',
+                ].join('\n\n'),
+                imageUrls: templateImages,
+              );
+            case 'delete':
+              _confirmDelete(template);
+            case 'request':
+              _useAsWork(template, StudioWorkKind.request);
+            case 'project':
+              _useAsWork(template, StudioWorkKind.project);
+          }
+        },
+        itemBuilder: (context) => [
+          PopupMenuItem(value: 'folder', child: Text(context.tr('Move to…'))),
+          PopupMenuItem(
+            value: 'unfolder',
+            child: Text(context.tr('Remove from folder')),
+          ),
+          PopupMenuItem(
+            value: 'nsfw',
+            child: Text(
+              ContentMarks.instance.isElementNsfw('template:${template.id}')
+                  ? 'Unmark NSFW'
+                  : 'Mark NSFW',
             ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          template.name,
-                          style: Theme.of(context).textTheme.titleMedium,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      PopupMenuButton<String>(
-                        tooltip: context.tr('Template actions'),
-                        onSelected: (String action) async {
-                          switch (action) {
-                            case 'folder':
-                              if (template.id != null) {
-                                await moveSectionItemToFolder(
-                                  context,
-                                  section: 'custom-templates',
-                                  label: context.tr('Templates'),
-                                  itemId: '${template.id}',
-                                );
-                              }
-                            case 'unfolder':
-                              if (template.id != null) {
-                                await removeSectionItemFromFolder(
-                                  section: 'custom-templates',
-                                  itemId: '${template.id}',
-                                );
-                              }
-                            case 'edit':
-                              _editTemplate(template);
-                            case 'nsfw':
-                              ContentMarks.instance.toggleElementNsfw(
-                                'template:${template.id}',
-                              );
-                            case 'share':
-                            case 'export':
-                              // §495: local reference images
-                              // resolve to their real file so
-                              // PDF/EPUB embed them (the stored
-                              // name alone never resolves).
-                              final List<String> templateImages = [
-                                for (final image in template.images)
-                                  if (image.path.isNotEmpty)
-                                    image.isLocal
-                                        ? (await _repository.localTemplateFile(
-                                                image.path,
-                                              ))?.path ??
-                                              image.path
-                                        : image.path,
-                              ];
-                              if (!context.mounted) return;
-                              await Share.chooseDocument(
-                                context,
-                                export: action == 'export',
-                                title: template.name,
-                                subtitle: template.displayType,
-                                body: [
-                                  'Cost: ${formatCurrencyAmount(template.cost, template.currency.code)}',
-                                  'Medium: ${template.medium.label}',
-                                  if (template.displaySoftware.isNotEmpty)
-                                    'Software: ${template.displaySoftware}',
-                                  if (template.materials.isNotEmpty)
-                                    '## Materials\n${[for (final material in template.materials) '- ${material.label}: ${formatCurrencyAmount(material.price, material.currency.code)}${material.includePrice ? '' : ' (not included in cost)'}'].join('\n')}',
-                                ].join('\n\n'),
-                                imageUrls: templateImages,
-                              );
-                            case 'delete':
-                              _confirmDelete(template);
-                            case 'request':
-                              _useAsWork(template, StudioWorkKind.request);
-                            case 'project':
-                              _useAsWork(template, StudioWorkKind.project);
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          PopupMenuItem(
-                            value: 'folder',
-                            child: Text(context.tr('Move to…')),
-                          ),
-                          PopupMenuItem(
-                            value: 'unfolder',
-                            child: Text(context.tr('Remove from folder')),
-                          ),
-                          PopupMenuItem(
-                            value: 'nsfw',
-                            child: Text(
-                              ContentMarks.instance.isElementNsfw(
-                                    'template:${template.id}',
-                                  )
-                                  ? 'Unmark NSFW'
-                                  : 'Mark NSFW',
-                            ),
-                          ),
-                          PopupMenuItem(
-                            value: 'request',
-                            child: Text(context.tr('Use as new Request')),
-                          ),
-                          PopupMenuItem(
-                            value: 'project',
-                            child: Text(context.tr('Use as new Project')),
-                          ),
-                          Share.popupMenuItem(context: context),
-                          Share.exportPopupMenuItem(context: context),
-                          PopupMenuItem(
-                            value: 'edit',
-                            child: Text(context.tr('Edit')),
-                          ),
-                          PopupMenuItem(
-                            value: 'delete',
-                            child: Text(context.tr('Delete')),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  Text(
-                    template.displayType,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    formatCurrencyAmount(template.cost, template.currency.code),
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+          ),
+          PopupMenuItem(
+            value: 'request',
+            child: Text(context.tr('Use as new Request')),
+          ),
+          PopupMenuItem(
+            value: 'project',
+            child: Text(context.tr('Use as new Project')),
+          ),
+          Share.popupMenuItem(context: context),
+          Share.exportPopupMenuItem(context: context),
+          PopupMenuItem(value: 'edit', child: Text(context.tr('Edit'))),
+          PopupMenuItem(value: 'delete', child: Text(context.tr('Delete'))),
+        ],
       ),
     );
   }

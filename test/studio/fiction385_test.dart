@@ -82,5 +82,9 @@ void main() {
     );
     expect(find.byType(SegmentedButton<FanficSavedTab>), findsNothing);
     expect(find.byType(SegmentedButton<int>), findsOneWidget);
+    // §578: Characters favourites really load now; dispose
+    // and pump past their timers.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 5));
   });
 }

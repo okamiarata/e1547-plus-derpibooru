@@ -344,3 +344,30 @@ String resolveMediaUrl(String url) {
       .replace(queryParameters: {...uri.queryParameters, 'sid': sid})
       .toString();
 }
+
+/// §554 E-Hentai sprite thumb: the gallery serves one
+/// thumbnail sheet per HTML page and each page is a CSS
+/// background crop of it. The adapter carries the crop
+/// rect in the URL fragment (`#ehcrop=x-y-w-h`); the
+/// network URL and cache key are the bare sheet (one
+/// download shared by every page), and the image layer
+/// paints only this rect.
+({int x, int y, int w, int h})? mediaSpriteCrop(String? url) {
+  if (url == null) return null;
+  final RegExpMatch? match = RegExp(
+    r'#ehcrop=(\d+)-(\d+)-(\d+)-(\d+)$',
+  ).firstMatch(url.trim());
+  if (match == null) return null;
+  return (
+    x: int.parse(match.group(1)!),
+    y: int.parse(match.group(2)!),
+    w: int.parse(match.group(3)!),
+    h: int.parse(match.group(4)!),
+  );
+}
+
+/// [url] without the §554 sprite-crop fragment: the real
+/// network/cache identity of the shared sheet.
+String mediaUrlWithoutSpriteCrop(String url) => mediaSpriteCrop(url) == null
+    ? url
+    : url.substring(0, url.lastIndexOf('#ehcrop='));

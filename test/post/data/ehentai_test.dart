@@ -498,6 +498,123 @@ void main() {
     expect(mediaHttpHeaders(full.file!)?['Referer'], gallery.url);
   });
 
+  test('§554 sprite thumbs crop, no slow re-reads', () async {
+    // Normal-size thumbs (no large-thumb perk): one sheet,
+    // each page a CSS background crop + blank.gif. The
+    // crop must parse as the page thumb — discarding it
+    // left broken icons and §528 re-read delays.
+    const String spriteHtml =
+        '<div class="gdtm"><div style="width:100px;height:144px;'
+        'background:transparent url(https://ehgt.org/sheet.jpg) '
+        '-0px -0px no-repeat"><a href="/s/aaaa/555001-1">'
+        '<img src="https://ehgt.org/g/blank.gif"></a></div></div>'
+        '<div class="gdtm"><div style="width:100px;height:144px;'
+        'background:transparent url(https://ehgt.org/sheet.jpg) '
+        '-100px -0px no-repeat"><a href="/s/bbbb/555001-2">'
+        '<img src="https://ehgt.org/g/blank.gif"></a></div></div>';
+    final Map<int, ({String? thumb, String pageUrl})> links =
+        ehentaiGalleryPageLinks('https://e-hentai.org', 555001, spriteHtml);
+    expect(links[1]!.thumb, 'https://ehgt.org/sheet.jpg#ehcrop=0-0-100-144');
+    expect(links[2]!.thumb, 'https://ehgt.org/sheet.jpg#ehcrop=100-0-100-144');
+    expect(mediaSpriteCrop(links[2]!.thumb)?.x, 100);
+    expect(
+      mediaUrlWithoutSpriteCrop(links[2]!.thumb!),
+      'https://ehgt.org/sheet.jpg',
+    );
+    // Window read: sprite thumbs are complete, so no
+    // §528 re-read rounds delay the pool.
+    final EhentaiGallery gallery = EhentaiGallery(
+      host: 'https://e-hentai.org',
+      gid: 555001,
+      token: '0123456789',
+      title: 'Sprite',
+      category: 'Manga',
+      thumb: 'https://ehgt.org/cover.jpg',
+      uploader: 'some_uploader',
+      posted: DateTime.fromMillisecondsSinceEpoch(0),
+      fileCount: 2,
+      ratingValue: 4,
+      tags: const {
+        'artist': ['some artist'],
+      },
+      expunged: false,
+    );
+    final List<RequestOptions> requests = [];
+    final Dio dio = Dio()
+      ..httpClientAdapter = _StaticAdapter(200, spriteHtml, requests);
+    final List<Post> thumbs = await ehentaiPageThumbPosts(
+      dio,
+      gallery,
+      startPage: 1,
+      count: 2,
+    );
+    expect(requests.length, 1);
+    expect(thumbs[1].preview, contains('#ehcrop=100-0-100-144'));
+    expect(thumbs[1].sample, thumbs[1].preview);
+    // The sheet crop is never the page file; real aspect.
+    expect(thumbs[1].file, isNull);
+    expect(thumbs[1].width, 100);
+    expect(thumbs[1].height, 144);
+  });
+
+  test('§554 title entities decoded; redirected gid pages', () {
+    final EhentaiGallery gallery = ehentaiGalleryFromMetadata(
+      'https://exhentai.org',
+      metadata(gid: 4319496)
+        ..['title'] = 'Legoshi &amp; Haru &#039;story&#039;',
+    )!;
+    expect(gallery.title, "Legoshi & Haru 'story'");
+    expect(gallery.toPost().description, gallery.title);
+    // Gallery replaced by a newer version: HTML page links
+    // carry the new gid; they are the pool pages, not
+    // "page unavailable".
+    final Map<int, ({String? thumb, String pageUrl})>
+    links = ehentaiGalleryPageLinks(
+      'https://exhentai.org',
+      4319496,
+      '<a href="/s/aaaa/4319999-1"><img src="https://ehgt.org/t1.jpg"></a>'
+          '<a href="/s/bbbb/4319999-2"><img src="https://ehgt.org/t2.jpg"></a>',
+    );
+    expect(links.keys, containsAll([1, 2]));
+    expect(links[2]!.pageUrl, 'https://exhentai.org/s/bbbb/4319999-2');
+  });
+
+  test('§554 missing page link keeps pool complete', () async {
+    final EhentaiGallery gallery = EhentaiGallery(
+      host: 'https://exhentai.org',
+      gid: 4319504,
+      token: '0123456789',
+      title: 'Incomplete',
+      category: 'Manga',
+      thumb: 'https://ehgt.org/cover.jpg',
+      uploader: 'some_uploader',
+      posted: DateTime.fromMillisecondsSinceEpoch(0),
+      fileCount: 3,
+      ratingValue: 4,
+      tags: const {
+        'artist': ['some artist'],
+      },
+      expunged: false,
+    );
+    const String html =
+        '<a href="/s/aaaa/4319504-1"><img src="https://ehgt.org/t1.jpg"></a>'
+        '<a href="/s/cccc/4319504-3"><img src="https://ehgt.org/t3.jpg"></a>';
+    final Dio dio = Dio()..httpClientAdapter = _StaticAdapter(200, html);
+    final List<Post> thumbs = await ehentaiPageThumbPosts(
+      dio,
+      gallery,
+      startPage: 1,
+      count: 3,
+    );
+    expect(thumbs.length, 3);
+    expect(thumbs.map((post) => post.preview), [
+      'https://ehgt.org/t1.jpg',
+      isNull,
+      'https://ehgt.org/t3.jpg',
+    ]);
+    expect(thumbs.map((post) => post.id), gallery.pagePostIds);
+  });
+
   test('509, challenge and sad panda are honest errors', () async {
     for (final (int status, String body, String needle) in [
       (509, 'bandwidth', 'Image limit'),
@@ -628,17 +745,21 @@ class _CaptureAdapter implements HttpClientAdapter {
 }
 
 class _StaticAdapter implements HttpClientAdapter {
-  _StaticAdapter(this.status, this.body);
+  _StaticAdapter(this.status, this.body, [this.requests]);
 
   final int status;
   final String body;
+  final List<RequestOptions>? requests;
 
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
-  ) async => ResponseBody.fromString(body, status);
+  ) async {
+    requests?.add(options);
+    return ResponseBody.fromString(body, status);
+  }
 
   @override
   void close({bool force = false}) {}

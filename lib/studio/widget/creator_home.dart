@@ -625,8 +625,14 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       const SizedBox(height: 8),
       _HomeTileGrid(
         tiles: [
-          for (final SectionFolder folder in folders)
-            _folderTile(context, folder, data.folders),
+          for (int i = 0; i < folders.length; i++)
+            _folderTile(
+              context,
+              folders[i],
+              data.folders,
+              index: i,
+              count: folders.length,
+            ),
         ],
       ),
     ];
@@ -1264,8 +1270,10 @@ String _folderSectionLabel(String section) => switch (section) {
 _HomeTile _folderTile(
   BuildContext context,
   SectionFolder folder,
-  List<SectionFolder> all,
-) => _HomeTile(
+  List<SectionFolder> all, {
+  int index = 0,
+  int count = 1,
+}) => _HomeTile(
   title: folder.title,
   subtitle:
       '${_folderSectionLabel(folder.section)} · '
@@ -1275,6 +1283,12 @@ _HomeTile _folderTile(
   cover: folder.cover,
   fallbackIcon: Icons.folder_outlined,
   badge: MediaKind.folder,
+  menuWidget: SectionFolderMenuButton(
+    folder: folder,
+    index: index,
+    count: count,
+    allFolders: all,
+  ),
   onTap: () => Navigator.of(context).push(
     MaterialPageRoute(
       builder: (context) => SectionFoldersPage(
@@ -1315,8 +1329,14 @@ class _CreatorFoldersPage extends StatelessWidget {
               children: [
                 _HomeTileGrid(
                   tiles: [
-                    for (final SectionFolder folder in creator)
-                      _folderTile(context, folder, all),
+                    for (int i = 0; i < creator.length; i++)
+                      _folderTile(
+                        context,
+                        creator[i],
+                        all,
+                        index: i,
+                        count: creator.length,
+                      ),
                   ],
                 ),
               ],

@@ -8,10 +8,50 @@ import 'package:e1547/studio/data/chrome_images.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/feed_parser.dart';
 import 'package:e1547/studio/data/feed_recommendations.dart';
+import 'package:e1547/studio/data/offline_feed.dart';
 import 'package:e1547/studio/data/ponyvillefm_feed.dart';
 import 'package:e1547/studio/data/telegram_feed.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
+
+/// §560: Share/Export must resolve an excerpt feed item to
+/// the full article first, exactly like reader open and
+/// Download. Global Furry Television's WordPress feed ships
+/// only a short excerpt; exporting the card as-is produced
+/// an incomplete document even though the reader showed
+/// the whole article. [forceResolve] covers surfaces whose
+/// card is a stub by construction (F-List thread). A failed
+/// or no-longer resolution keeps the original item, whose
+/// exportBody honestly notes the excerpt.
+Future<FeedItem> resolveFeedItemForExport(
+  FeedItem item, {
+  required Future<FeedItem> Function(FeedItem item) resolver,
+  bool forceResolve = false,
+}) async {
+  final bool needsFull =
+      forceResolve ||
+      item.isExcerpt ||
+      feedContentIsExcerpt(item.content, item.link) ||
+      offlineSnapshotIsIncomplete(item.content, title: item.title);
+  if (!needsFull) return item;
+  try {
+    final FeedItem full = await resolver(item);
+    if (!full.hasContent ||
+        full.content!.length <= (item.content?.length ?? 0)) {
+      return item;
+    }
+    return full.copyWith(
+      feedTitle: item.feedTitle,
+      feedUrl: item.feedUrl,
+      imageUrl: full.imageUrl ?? item.imageUrl,
+      tags: full.tags.isNotEmpty ? full.tags : item.tags,
+      nsfw: item.nsfw || full.nsfw,
+      isExcerpt: false,
+    );
+  } on Object {
+    return item;
+  }
+}
 
 /// Fetches RSS/Atom feeds over plain HTTP. No account, no key,
 /// no background refresh: the Feeds page calls [fetchFeed] when

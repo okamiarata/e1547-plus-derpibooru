@@ -67,7 +67,10 @@ class _RemindsPageState extends State<RemindsPage> {
               return Center(
                 child: Padding(
                   padding: EdgeInsets.all(32),
-                  child: Text(context.tr('Nothing to remind this week.\nTasks, events, missions and quests due in the next 7 days show here, nearest first.'),
+                  child: Text(
+                    context.tr(
+                      'Nothing to remind this week.\nTasks, events, missions and quests due in the next 7 days show here, nearest first.',
+                    ),
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -94,68 +97,60 @@ class _RemindsPageState extends State<RemindsPage> {
                       },
                     ),
                   ],
-                  Card(
-                    child: ListTile(
-                      leading: Icon(
-                        task.scope == StudioTaskScope.missions
-                            ? (task.isEvent ? Icons.explore : Icons.flag)
-                            : (task.isEvent ? Icons.event : Icons.task_alt),
-                      ),
-                      title: Text(task.title),
-                      subtitle: Text(
-                        [
-                          if (task.scope == StudioTaskScope.missions)
-                            task.isEvent ? 'Quest' : 'Mission',
-                          DateFormatting.named(task.remindAt!),
-                          if (task.location.isNotEmpty) task.location,
-                          if (task.notify) 'Notify me on',
-                        ].join(' • '),
-                      ),
-                      trailing: Checkbox(
-                        value: task.done,
-                        onChanged: (v) async {
-                          // §217: linked tasks finish only when
-                          // the work is Published.
-                          if (!task.isEvent && task.linkedWorkId != null) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(context.tr('This task follows its linked request/project: it is finished only when that work is Published'),
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-                          // §203: unchecked activities block
-                          // finishing.
-                          if ((v ?? false) && !task.canFinish) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(context.tr('Check every activity before marking this task finished'),
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-                          await _repo(context).setTaskDone(task, v ?? false);
-                          if ((v ?? false) && task.id != null) {
-                            final plugin = await NotificationHandler.of(
-                              context,
-                            ).notifications;
-                            await TaskNotificationService(
-                              plugin,
-                            ).cancelTask(task.id!);
-                          }
-                        },
-                      ),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (context) => StudioTaskEditorPage(
-                            task: task,
-                            scope: task.scope,
-                          ),
-                        ),
+                  StudioTaskCard(
+                    task: task,
+                    subtitle: [
+                      if (task.scope == StudioTaskScope.missions)
+                        task.isEvent ? 'Quest' : 'Mission',
+                      DateFormatting.named(task.remindAt!),
+                      if (task.location.isNotEmpty) task.location,
+                      if (task.notify) 'Notify me on',
+                    ].join(' • '),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) =>
+                            StudioTaskEditorPage(task: task, scope: task.scope),
                       ),
                     ),
+                    onToggle: (v) async {
+                      // §217: linked tasks finish only when
+                      // the work is Published.
+                      if (!task.isEvent && task.linkedWorkId != null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              context.tr(
+                                'This task follows its linked request/project: it is finished only when that work is Published',
+                              ),
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                      // §203: unchecked activities block
+                      // finishing.
+                      if (v && !task.canFinish) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              context.tr(
+                                'Check every activity before marking this task finished',
+                              ),
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                      await _repo(context).setTaskDone(task, v);
+                      if (v && task.id != null && context.mounted) {
+                        final plugin = await NotificationHandler.of(
+                          context,
+                        ).notifications;
+                        await TaskNotificationService(
+                          plugin,
+                        ).cancelTask(task.id!);
+                      }
+                    },
                   ),
                 ],
                 const SizedBox(height: 16),
@@ -253,7 +248,8 @@ class _NotificationsCenterPageState extends State<NotificationsCenterPage> {
                 ),
               ),
               const SizedBox(height: 8),
-              Text(context.tr('Tags are managed in Subscriptions only.'),
+              Text(
+                context.tr('Tags are managed in Subscriptions only.'),
                 style: TextStyle(fontSize: 12),
               ),
             ],
@@ -409,7 +405,8 @@ class _NotificationsCenterPageState extends State<NotificationsCenterPage> {
                   label: Text(context.tr('Check for updates')),
                 ),
                 const SizedBox(height: 16),
-                Text(context.tr('Notify me'),
+                Text(
+                  context.tr('Notify me'),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 8),
@@ -467,14 +464,23 @@ class _NotificationsCenterPageState extends State<NotificationsCenterPage> {
                     ),
                   ),
                 if (notifyTasks.isEmpty && subs.isEmpty)
-                  Text(context.tr('Nothing marked yet. Turn on Notify me in a task/event, or add an artist/feed with +.'),
+                  Text(
+                    context.tr(
+                      'Nothing marked yet. Turn on Notify me in a task/event, or add an artist/feed with +.',
+                    ),
                   ),
                 const SizedBox(height: 16),
                 const Divider(),
-                Text(context.tr('Log'), style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  context.tr('Log'),
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 const SizedBox(height: 8),
                 if (entries.isEmpty)
-                  Text(context.tr('No notifications yet. App news and update checks are recorded here.'),
+                  Text(
+                    context.tr(
+                      'No notifications yet. App news and update checks are recorded here.',
+                    ),
                   )
                 else
                   for (final NotificationLogEntry entry in entries)

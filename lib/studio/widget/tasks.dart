@@ -162,7 +162,10 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
     if (!task.isEvent && task.linkedWorkId != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(context.tr('This task follows its linked request/project: it is finished only when that work is Published'),
+          content: Text(
+            context.tr(
+              'This task follows its linked request/project: it is finished only when that work is Published',
+            ),
           ),
         ),
       );
@@ -496,7 +499,8 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                                 children: [
                                   const Icon(Icons.notifications_active),
                                   const SizedBox(width: 8),
-                                  Text(context.tr('Reminders due'),
+                                  Text(
+                                    context.tr('Reminders due'),
                                     style: Theme.of(
                                       context,
                                     ).textTheme.titleMedium,
@@ -508,7 +512,10 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                                 ListTile(
                                   leading: const Icon(Icons.alarm),
                                   title: Text(task.title),
-                                  subtitle: Text(context.tr('Reminder was ${DateFormatting.named(task.reminderAt!)}'),
+                                  subtitle: Text(
+                                    context.tr(
+                                      'Reminder was ${DateFormatting.named(task.reminderAt!)}',
+                                    ),
                                   ),
                                   trailing: Checkbox(
                                     value: task.done,
@@ -536,7 +543,8 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                       for (final _DueItem item in selectedItems) _dueTile(item),
                     if (selectedDayEvents.isNotEmpty) ...[
                       const SizedBox(height: 16),
-                      Text(context.tr('Art events'),
+                      Text(
+                        context.tr('Art events'),
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 8),
@@ -743,25 +751,120 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
   }
 
   Widget _taskTile(StudioTask task) {
+    return StudioTaskCard(
+      task: task,
+      subtitle: [
+        if (task.dueDate != null) 'Due ${DateFormatting.named(task.dueDate!)}',
+        if (task.reminderAt != null)
+          'Reminder ${DateFormatting.named(task.reminderAt!)}',
+        if (task.isEvent)
+          task.eventTypeLabel.isEmpty
+              ? (widget.isMissions ? 'Quest' : 'Event')
+              : '${widget.isMissions ? 'Quest' : 'Event'} · '
+                    '${task.eventTypeLabel}',
+        if (!task.isEvent && widget.isMissions) 'Mission',
+        if (task.location.isNotEmpty) task.location,
+        if (task.notify) 'Notify me',
+        if (task.attendees.isNotEmpty)
+          '${task.attendees.length} attendee'
+              '${task.attendees.length == 1 ? '' : 's'}',
+        if (task.activities.isNotEmpty)
+          'Activities ${task.activitiesDone}'
+              '/${task.activities.length}',
+        if (task.linkedItems.isNotEmpty) '${task.linkedItems.length} linked',
+        if (task.notes.isNotEmpty) task.notes,
+      ].join(' • '),
+      onTap: () => _openEditor(task),
+      onToggle: (value) => _toggleTask(task, value),
+    );
+  }
+}
+
+/// One task/event/mission/quest card (§557): the Tasks
+/// hover design — cover image 16/9 on top when the task has
+/// one (tapping it opens the task too, §244), checkbox,
+/// title and subtitle below. Shared by Tasks and Reminds
+/// so Reminds shows the same hover instead of a plain
+/// icon row (Okami, 2026-12-16: "Tasks hover bien, Reminds
+/// igual").
+class StudioTaskCard extends StatelessWidget {
+  const StudioTaskCard({
+    super.key,
+    required this.task,
+    required this.subtitle,
+    required this.onTap,
+    required this.onToggle,
+  });
+
+  final StudioTask task;
+  final String subtitle;
+  final VoidCallback onTap;
+  final ValueChanged<bool> onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    // §577: with a hover, title/subtitle/checkbox ride the
+    // translucent strip over it, no solid block below;
+    // without one, the plain row stays.
+    if (task.cover != null) {
+      return Card(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: AspectRatio(
+            aspectRatio: 16 / 9,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                CoverImage(image: task.cover!, interactive: false),
+                // §577 Missions/Tasks: kind bubble in the
+                // corner over the hover, like every post.
+                Positioned(
+                  top: 4,
+                  right: 4,
+                  child: CornerBubbleIcon(
+                    icon: task.isQuest
+                        ? Icons.flag
+                        : task.isMissionScope
+                        ? Icons.assignment_outlined
+                        : task.isEvent
+                        ? Icons.event_outlined
+                        : Icons.check_circle_outline,
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: TranslucentCoverStrip(
+                    title: task.title,
+                    subtitle: subtitle,
+                    titleStyle: TextStyle(
+                      color: Colors.white,
+                      decoration: task.done ? TextDecoration.lineThrough : null,
+                    ),
+                    trailing: Checkbox(
+                      value: task.done,
+                      side: const BorderSide(color: Colors.white),
+                      onChanged: (value) => onToggle(value ?? false),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (task.cover != null)
-            // §244: tapping the hover/cover opens the
-            // mission/task too, not only the text row.
-            InkWell(
-              onTap: () => _openEditor(task),
-              child: AspectRatio(
-                aspectRatio: 16 / 9,
-                child: CoverImage(image: task.cover!, interactive: false),
-              ),
-            ),
           ListTile(
             leading: Checkbox(
               value: task.done,
-              onChanged: (value) => _toggleTask(task, value ?? false),
+              onChanged: (value) => onToggle(value ?? false),
             ),
             title: Text(
               task.title,
@@ -769,32 +872,8 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                   ? const TextStyle(decoration: TextDecoration.lineThrough)
                   : null,
             ),
-            subtitle: Text(
-              [
-                if (task.dueDate != null)
-                  'Due ${DateFormatting.named(task.dueDate!)}',
-                if (task.reminderAt != null)
-                  'Reminder ${DateFormatting.named(task.reminderAt!)}',
-                if (task.isEvent)
-                  task.eventTypeLabel.isEmpty
-                      ? (widget.isMissions ? 'Quest' : 'Event')
-                      : '${widget.isMissions ? 'Quest' : 'Event'} · '
-                            '${task.eventTypeLabel}',
-                if (!task.isEvent && widget.isMissions) 'Mission',
-                if (task.location.isNotEmpty) task.location,
-                if (task.notify) 'Notify me',
-                if (task.attendees.isNotEmpty)
-                  '${task.attendees.length} attendee'
-                      '${task.attendees.length == 1 ? '' : 's'}',
-                if (task.activities.isNotEmpty)
-                  'Activities ${task.activitiesDone}'
-                      '/${task.activities.length}',
-                if (task.linkedItems.isNotEmpty)
-                  '${task.linkedItems.length} linked',
-                if (task.notes.isNotEmpty) task.notes,
-              ].join(' • '),
-            ),
-            onTap: () => _openEditor(task),
+            subtitle: subtitle.isEmpty ? null : Text(subtitle),
+            onTap: onTap,
           ),
         ],
       ),
@@ -1450,7 +1529,9 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
     if (!mounted) return;
     if (page == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.tr('That linked element no longer exists.'))),
+        SnackBar(
+          content: Text(context.tr('That linked element no longer exists.')),
+        ),
       );
       return;
     }
@@ -1842,7 +1923,8 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                 Row(
                   children: [
                     Expanded(
-                      child: Text(context.tr('Attendees'),
+                      child: Text(
+                        context.tr('Attendees'),
                         style: TextStyle(fontWeight: FontWeight.bold),
                       ),
                     ),
@@ -1855,7 +1937,10 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                 ),
                 const SizedBox(height: 8),
                 if (_attendees.isEmpty)
-                  Text(context.tr('No attendees yet — add a contact you already have, or create a new one.'),
+                  Text(
+                    context.tr(
+                      'No attendees yet — add a contact you already have, or create a new one.',
+                    ),
                   )
                 else
                   Wrap(
@@ -1887,7 +1972,8 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
             ],
             if (_kind == StudioTaskKind.task) ...[
               const SizedBox(height: 16),
-              Text(context.tr('Activities'),
+              Text(
+                context.tr('Activities'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 4),
@@ -1971,7 +2057,10 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
             ],
             SwitchListTile(
               title: Text(context.tr('Notify me')),
-              subtitle: Text(context.tr('System notification at the reminder (or due date). Also needs notifications on in Settings.'),
+              subtitle: Text(
+                context.tr(
+                  'System notification at the reminder (or due date). Also needs notifications on in Settings.',
+                ),
               ),
               secondary: const Icon(Icons.notifications),
               value: _notify,
@@ -2039,7 +2128,10 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                     ? 'No reminder'
                     : 'Remind ${DateFormatting.named(_reminderAt!)}',
               ),
-              subtitle: Text(context.tr('Shown in Reminds; with Notify me it also sends a notification.'),
+              subtitle: Text(
+                context.tr(
+                  'Shown in Reminds; with Notify me it also sends a notification.',
+                ),
               ),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -2073,7 +2165,9 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                       border: OutlineInputBorder(),
                     ),
                     items: [
-                      DropdownMenuItem<int?>(child: Text(context.tr('No work'))),
+                      DropdownMenuItem<int?>(
+                        child: Text(context.tr('No work')),
+                      ),
                       for (final StudioWork work in works)
                         DropdownMenuItem<int?>(
                           value: work.id,
@@ -2094,7 +2188,8 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
             Row(
               children: [
                 Expanded(
-                  child: Text(context.tr('Linked elements'),
+                  child: Text(
+                    context.tr('Linked elements'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -2107,7 +2202,10 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
             ),
             const SizedBox(height: 8),
             if (_linkedItems.isEmpty)
-              Text(context.tr('No elements linked yet — link a work, character, note, material, reference, story, wiki, contact or a link.'),
+              Text(
+                context.tr(
+                  'No elements linked yet — link a work, character, note, material, reference, story, wiki, contact or a link.',
+                ),
               )
             else
               for (final StudioTaskLink link in _linkedItems)
@@ -2141,7 +2239,8 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                 ownerId: '$_savedId',
               )
             else ...[
-              Text(context.tr('Attached files'),
+              Text(
+                context.tr('Attached files'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
@@ -2162,11 +2261,17 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
               CheckboxListTile(
                 title: Text(context.tr('Finished')),
                 subtitle: _phaseLocked
-                    ? Text(context.tr('Finished only when the linked request/project is Published'),
+                    ? Text(
+                        context.tr(
+                          'Finished only when the linked request/project is Published',
+                        ),
                       )
                     : _canFinish
                     ? null
-                    : Text(context.tr('Check every activity first — the task cannot be finished yet'),
+                    : Text(
+                        context.tr(
+                          'Check every activity first — the task cannot be finished yet',
+                        ),
                       ),
                 value: _done && _canFinish,
                 onChanged: _saving || _phaseLocked || !_canFinish
@@ -2280,7 +2385,11 @@ class _AttendeePickerDialogState extends State<_AttendeePickerDialog> {
               child: shown.isEmpty
                   ? Padding(
                       padding: EdgeInsets.all(16),
-                      child: Text(context.tr('No contacts match. Create a new one below.')),
+                      child: Text(
+                        context.tr(
+                          'No contacts match. Create a new one below.',
+                        ),
+                      ),
                     )
                   : ListView.builder(
                       shrinkWrap: true,

@@ -316,8 +316,8 @@ class PostRowTile extends StatelessWidget {
           ),
         ),
         Positioned(
-          top: 0,
-          right: 0,
+          top: 4,
+          right: 4,
           child: MediaKindBadge(kind: postMediaKind(post)),
         ),
       ],

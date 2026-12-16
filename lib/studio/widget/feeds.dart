@@ -276,6 +276,107 @@ Future<FeedItem> resolveFeedItemForReader(
   return FeedClient().fetchFullArticle(item);
 }
 
+/// §564/§565: a Gallery-source feed card is a list stub by
+/// construction — FurAffinity carries no content at all,
+/// SoFurry only image + byline + title, tag subscriptions
+/// only a cover — so exporting the card exported the image
+/// without the rest (SoFurry/FA, phone 2026-12-16) while
+/// Gallery exported the complete post. Such a stub resolves
+/// its full post detail before Share/Export, exactly like
+/// FANBOX (§539) and excerpt articles (§560). A real article
+/// that merely links a post keeps its own body: only virtual
+/// Gallery feeds, tag-subscription origins and content-less
+/// publication cards count as stubs. Rule34 never resolves
+/// here (only r34-react, in its own source).
+bool galleryFeedItemNeedsPostResolution(FeedItem item) {
+  final CharacterPublicationLink? parsed = parseCharacterPublicationLink(
+    item.link,
+  );
+  if (parsed == null || parsed.kind == 'rule34') return false;
+  final String feedUrl = item.feedUrl.trim().toLowerCase();
+  if (feedUrl.startsWith('furaffinity://') ||
+      feedUrl.startsWith('sofurry://') ||
+      feedUrl.startsWith('tailspace://') ||
+      feedUrl.startsWith('deviantart://')) {
+    return true;
+  }
+  final String feedHost =
+      Uri.tryParse(
+        item.feedUrl,
+      )?.host.toLowerCase().replaceFirst(RegExp(r'^www\.'), '') ??
+      '';
+  if (feedHost == parsed.host) return true;
+  return !item.hasContent;
+}
+
+/// §564/§565: the complete export document of a resolved
+/// Gallery post behind a feed stub — same document Gallery
+/// Share/Export builds (image, description, artist, tags,
+/// sources, metadata), titled by the card when the post
+/// description carries no title line.
+PostDocument galleryFeedExportDocument(
+  FeedItem item,
+  Post post, {
+  required String host,
+}) => postDocument(post, host: host, fallbackTitle: item.title);
+
+/// §564/§565: fetch the full post behind a Gallery feed
+/// stub through its exact saved source first (session/API
+/// key included — FurAffinity/SoFurry), then the public
+/// publication resolver. Null keeps the card export as the
+/// honest fallback.
+Future<PostDocument?> resolveGalleryFeedExportDocument(
+  BuildContext context,
+  FeedItem item,
+) async {
+  if (!galleryFeedItemNeedsPostResolution(item)) return null;
+  final CharacterPublicationLink parsed = parseCharacterPublicationLink(
+    item.link,
+  )!;
+  try {
+    final Client? exact = await exactSourceClient(context, parsed.host);
+    if (!context.mounted) return null;
+    if (exact != null) {
+      try {
+        final Post post = await exact.posts.get(id: parsed.id);
+        return galleryFeedExportDocument(item, post, host: parsed.host);
+      } on Object {
+        // Fall through to the public resolution below.
+      }
+    }
+    if (!context.mounted) return null;
+    String? furAffinityCookie;
+    String? tailspaceCookie;
+    try {
+      furAffinityCookie = await furAffinitySessionCookie(context);
+    } on Object {
+      furAffinityCookie = null;
+    }
+    try {
+      if (context.mounted) {
+        tailspaceCookie = await tailspaceSessionCookie(context);
+      }
+    } on Object {
+      tailspaceCookie = null;
+    }
+    final PublicationLinkResolution resolution = await resolvePublicationLink(
+      item.link,
+      furAffinityCookie: furAffinityCookie,
+      tailspaceCookie: tailspaceCookie,
+    );
+    if (resolution is PublicationLinkResolved) {
+      return galleryFeedExportDocument(
+        item,
+        resolution.post,
+        host: resolution.host,
+      );
+    }
+  } on Object {
+    return null;
+  }
+  return null;
+}
+
 /// "Search Creators and tags" (HAR 2026-12-11): returns the
 /// picked creator or tag feed URL, or null.
 Future<String?> showFanboxSearch(
@@ -4013,9 +4114,9 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
         final String message = resolution is PublicationLinkFailed
             ? resolution.message
             : 'That BOOTH item could not be loaded.';
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(message)));
+        ScaffoldMessenger.of(context).showSnackBar(
+          postFailureSnackBar(context, url: openLink, message: message),
+        );
         return;
       }
       if (parseTailspaceLink(openLink) != null) {
@@ -4025,9 +4126,9 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
         final String message = resolution is PublicationLinkFailed
             ? resolution.message
             : 'That Tailspace post could not be loaded.';
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(message)));
+        ScaffoldMessenger.of(context).showSnackBar(
+          postFailureSnackBar(context, url: openLink, message: message),
+        );
         return;
       }
       if (parseDeviantArtLink(openLink)?.kind == 'deviation') {
@@ -4038,9 +4139,9 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
         final String message = resolution is PublicationLinkFailed
             ? resolution.message
             : 'That DeviantArt post could not be loaded.';
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(message)));
+        ScaffoldMessenger.of(context).showSnackBar(
+          postFailureSnackBar(context, url: openLink, message: message),
+        );
         return;
       }
       if (furAffinityId != null) {
@@ -4050,9 +4151,9 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
         final String message = resolution is PublicationLinkFailed
             ? resolution.message
             : 'That FurAffinity post could not be loaded.';
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(message)));
+        ScaffoldMessenger.of(context).showSnackBar(
+          postFailureSnackBar(context, url: openLink, message: message),
+        );
         return;
       }
     }
@@ -4084,31 +4185,81 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
               InkWell(
                 // Cover tap opens the feed item, not the image.
                 onTap: _openReader,
-                child: MediaKindOverlay(
-                  kind: switch (mediaKindForNames([
-                    item.mediaUrl,
-                    item.imageUrl,
-                  ])) {
-                    MediaKind.file => switch (item.kind) {
-                      FeedItemKind.video => MediaKind.video,
-                      FeedItemKind.audio => MediaKind.audio,
-                      FeedItemKind.article => MediaKind.image,
-                    },
-                    final MediaKind kind => kind,
-                  },
-                  child: item.imageUrl == null
-                      ? _headerFallback(item)
-                      : CachedNetworkImage(
-                          imageUrl: item.imageUrl!,
-                          httpHeaders: mediaHttpHeaders(item.imageUrl!),
-                          height: 180,
-                          width: double.infinity,
-                          fit: BoxFit.cover,
-                          cacheManager: context.read<BaseCacheManager>(),
-                          placeholder: (context, url) => _headerFallback(item),
-                          errorWidget: (context, url, error) =>
-                              _headerFallback(item),
+                child: Stack(
+                  children: [
+                    MediaKindOverlay(
+                      // §581: kind/category bubble sits beside
+                      // the source bubble top-left (below),
+                      // not top-right.
+                      showBadge: false,
+                      kind: switch (mediaKindForNames([
+                        item.mediaUrl,
+                        item.imageUrl,
+                      ])) {
+                        MediaKind.file => switch (item.kind) {
+                          FeedItemKind.video => MediaKind.video,
+                          FeedItemKind.audio => MediaKind.audio,
+                          FeedItemKind.article => MediaKind.image,
+                        },
+                        final MediaKind kind => kind,
+                      },
+                      child: item.imageUrl == null
+                          ? _headerFallback(item)
+                          : CachedNetworkImage(
+                              imageUrl: item.imageUrl!,
+                              httpHeaders: mediaHttpHeaders(item.imageUrl!),
+                              height: 180,
+                              width: double.infinity,
+                              fit: BoxFit.cover,
+                              cacheManager: context.read<BaseCacheManager>(),
+                              placeholder: (context, url) =>
+                                  _headerFallback(item),
+                              errorWidget: (context, url, error) =>
+                                  _headerFallback(item),
+                            ),
+                    ),
+                    // §581 Feeds: source icon in a bubble on
+                    // top of the image, category (kind)
+                    // bubble right beside the source.
+                    Positioned(
+                      top: 4,
+                      left: 4,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IgnorePointer(
+                            child: Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: const BoxDecoration(
+                                color: Colors.black45,
+                                shape: BoxShape.circle,
+                              ),
+                              child: FeedSourceIcon(
+                                feedUrl: item.feedUrl,
+                                size: 18,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          CornerBubbleIcon(icon: feedItemKindIcon(item.kind)),
+                        ],
+                      ),
+                    ),
+                    // §577 Cards: title on the translucent
+                    // strip over the cover, never duplicated
+                    // in a solid block below.
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: IgnorePointer(
+                        child: TranslucentCoverStrip(
+                          title: item.title,
+                          subtitle: item.feedTitle,
                         ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             Padding(
@@ -4126,8 +4277,15 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
                         ],
                         Row(
                           children: [
-                            FeedSourceIcon(feedUrl: item.feedUrl),
-                            const SizedBox(width: 8),
+                            // §581: with a cover the source icon
+                            // rides its bubble on the image;
+                            // only a coverless article keeps it
+                            // in the body row.
+                            if (item.imageUrl == null &&
+                                item.kind == FeedItemKind.article) ...[
+                              FeedSourceIcon(feedUrl: item.feedUrl),
+                              const SizedBox(width: 8),
+                            ],
                             Expanded(
                               child: Text(
                                 [
@@ -4146,11 +4304,14 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          item.title,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
+                        if (item.imageUrl == null &&
+                            item.kind == FeedItemKind.article) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            item.title,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ],
                         if (item.summary != null) ...[
                           const SizedBox(height: 4),
                           Text(
@@ -4554,6 +4715,7 @@ class _FeedItemActionsState extends State<FeedItemActions>
                 final String? fanboxPostId = fanboxPostIdFromLink(
                   widget.item.link,
                 );
+                bool fanboxResolved = false;
                 if (fanboxPostId != null &&
                     widget.shareBody == null &&
                     widget.shareContentLoader == null) {
@@ -4572,6 +4734,7 @@ class _FeedItemActionsState extends State<FeedItemActions>
                             ? full.tags
                             : widget.item.tags,
                       );
+                      fanboxResolved = true;
                     }
                   } on Object catch (_) {
                     // Fall back to the card item.
@@ -4584,9 +4747,23 @@ class _FeedItemActionsState extends State<FeedItemActions>
                     !value.trimLeft().startsWith('[') &&
                     !value.trimLeft().startsWith('{');
                 final String? storedContent = mark?.content;
-                if (htmlBody(storedContent) &&
+                // §561: only some FANBOX exports showed
+                // base64 — the downloaded ones. Their stored
+                // offline snapshot inlines images as data
+                // URIs and is always "longer", so it replaced
+                // the resolved remote FANBOX body. Keep the
+                // remote full body when it resolved; the
+                // snapshot remains the fallback otherwise.
+                if (!fanboxResolved &&
+                    htmlBody(storedContent) &&
                     storedContent!.length > (exportItem.content?.length ?? 0)) {
-                  exportItem = exportItem.copyWith(content: storedContent);
+                  exportItem = exportItem.copyWith(
+                    content: storedContent,
+                    isExcerpt: feedContentIsExcerpt(
+                      storedContent,
+                      exportItem.link,
+                    ),
+                  );
                 }
                 if (widget.shareBody == null &&
                     widget.shareContentLoader == null &&
@@ -4606,11 +4783,54 @@ class _FeedItemActionsState extends State<FeedItemActions>
                     // Fall back to the body the item carries.
                   }
                 }
-                String? shareBody = widget.shareBody ?? exportItem.exportBody;
+                // §564/§565: Gallery-source feed stub
+                // (SoFurry/FA/tag): resolve the full post
+                // document first, so export carries image
+                // AND description/artist/tags/sources like
+                // Gallery — never image without the rest.
+                PostDocument? galleryDocument;
+                if (widget.shareBody == null &&
+                    widget.shareContentLoader == null &&
+                    fanboxPostId == null) {
+                  galleryDocument = await resolveGalleryFeedExportDocument(
+                    context,
+                    exportItem,
+                  );
+                  if (!context.mounted) return;
+                }
+                // §560: generic excerpt feeds (Global Furry
+                // Television) export the full article, not
+                // the card excerpt — same resolution as
+                // reader open/Download, FANBOX above included.
+                if (widget.shareBody == null &&
+                    widget.shareContentLoader == null &&
+                    fanboxPostId == null) {
+                  if (galleryDocument == null) {
+                    exportItem = await resolveFeedItemForExport(
+                      exportItem,
+                      resolver: (item) =>
+                          resolveFeedItemForReader(context, item),
+                      forceResolve: parseFListThreadId(exportItem.link) != null,
+                    );
+                  }
+                  if (!context.mounted) return;
+                }
+                String? shareBody =
+                    widget.shareBody ??
+                    galleryDocument?.body ??
+                    exportItem.exportBody;
                 List<String> shareImages =
-                    widget.shareImageUrls ?? exportItem.exportImages;
+                    widget.shareImageUrls ??
+                    (galleryDocument != null &&
+                            galleryDocument.imageUrls.isNotEmpty
+                        ? galleryDocument.imageUrls
+                        : exportItem.exportImages);
                 List<String> shareTags = {
-                  ...(widget.shareTags ?? widget.item.tags),
+                  ...(widget.shareTags ??
+                      (galleryDocument != null &&
+                              galleryDocument.tags.isNotEmpty
+                          ? galleryDocument.tags
+                          : widget.item.tags)),
                   ...?mark?.customTags,
                 }.toList();
                 String? shareUrl =
@@ -4655,8 +4875,8 @@ class _FeedItemActionsState extends State<FeedItemActions>
                 await Share.chooseDocument(
                   context,
                   export: action == 'export',
-                  title: exportItem.title,
-                  subtitle: exportItem.feedTitle,
+                  title: galleryDocument?.title ?? exportItem.title,
+                  subtitle: galleryDocument?.subtitle ?? exportItem.feedTitle,
                   url: shareUrl,
                   body: (shareBody ?? '').trim().isEmpty ? null : shareBody,
                   tags: shareTags,

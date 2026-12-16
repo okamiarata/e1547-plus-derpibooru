@@ -532,7 +532,10 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
       child: AdaptiveScaffold(
         appBar: DefaultAppBar(title: Text(widget.title)),
         drawer: routerDrawerFor(context),
-        body: _body(context),
+        // §586: Multimedia Favourites/Bookmarks (and every
+        // New Submissions/Timeline surface) ends above the
+        // playback bar, never covered by it.
+        body: PlaybackBodyPadding(child: _body(context)),
       ),
     );
     // The denylist filter, like the Timeline's: without a
@@ -2688,155 +2691,93 @@ class _NewComicsPageState extends State<NewComicsPage> {
                             ),
                             itemCount: _tab == 0 ? poolsCount : parents.length,
                             itemBuilder: (context, i) {
+                              // §582 New Comics: post tile —
+                              // cover fills, title on the
+                              // translucent strip, comic bubble
+                              // icon in the corner, source icon
+                              // in the strip. Never the old
+                              // header + solid caption card.
                               if (_tab == 0 && i < _records.length) {
                                 final PoolSubscriptionRecord r = _records[i];
-                                return Card(
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    onTap: () => _openRecord(context, r),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Padding(
-                                          padding: const EdgeInsets.all(8),
-                                          child: Row(
-                                            children: [
-                                              SiteFavicon(
-                                                url: 'https://${r.host}',
-                                                size: 18,
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Expanded(
-                                                child: Text(
-                                                  r.host,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
+                                return ElementTile(
+                                  cover: r.cover == null
+                                      ? const Center(
+                                          child: Icon(
+                                            Icons.auto_stories,
+                                            size: 48,
+                                          ),
+                                        )
+                                      : Image.network(
+                                          r.cover!,
+                                          fit: BoxFit.cover,
+                                          width: double.infinity,
+                                          height: double.infinity,
+                                          headers: mediaHttpHeaders(r.cover!),
+                                          errorBuilder: (_, _, _) =>
+                                              const Center(
+                                                child: Icon(
+                                                  Icons.broken_image,
+                                                  size: 48,
                                                 ),
                                               ),
-                                            ],
-                                          ),
                                         ),
-                                        Expanded(
-                                          child: MediaKindOverlay(
-                                            kind: mediaKindForNames([
-                                              r.coverExt,
-                                              r.cover,
-                                            ]),
-                                            child: r.cover == null
-                                                ? const Center(
-                                                    child: Icon(
-                                                      Icons.auto_stories,
-                                                    ),
-                                                  )
-                                                : Image.network(
-                                                    r.cover!,
-                                                    fit: BoxFit.cover,
-                                                    width: double.infinity,
-                                                    headers: mediaHttpHeaders(
-                                                      r.cover!,
-                                                    ),
-                                                    errorBuilder: (_, _, _) =>
-                                                        const Center(
-                                                          child: Icon(
-                                                            Icons.broken_image,
-                                                          ),
-                                                        ),
-                                                  ),
-                                          ),
-                                        ),
-                                        Padding(
-                                          padding: const EdgeInsets.all(8),
-                                          child: Text(
-                                            [
-                                              poolSubscriptionTitle(
-                                                r.poolKey,
-                                                stored: r.title,
-                                              ),
-                                              if (r.artist != null) r.artist!,
-                                              if (r.count != null &&
-                                                  r.count! > 0)
-                                                '${r.count} pages',
-                                            ].join(' · '),
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                                  title: poolSubscriptionTitle(
+                                    r.poolKey,
+                                    stored: r.title,
                                   ),
+                                  subtitle: [
+                                    r.host,
+                                    if (r.artist != null) r.artist!,
+                                    if (r.count != null && r.count! > 0)
+                                      '${r.count} pages',
+                                  ].join(' · '),
+                                  sectionIcon: Icons.auto_stories,
+                                  sourceIcon: SiteFavicon(
+                                    url: 'https://${r.host}',
+                                    size: 18,
+                                  ),
+                                  onTap: () => _openRecord(context, r),
                                 );
                               }
                               final SourcedPost item = _tab == 0
                                   ? poolsRelated[i - _records.length]
                                   : parents[i];
                               final String key = comicKeyForPost(item.post)!;
-                              return Card(
-                                clipBehavior: Clip.antiAlias,
-                                child: InkWell(
-                                  onTap: () => _open(context, item, key),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Padding(
-                                        padding: const EdgeInsets.all(8),
-                                        child: Row(
-                                          children: [
-                                            SiteFavicon(
-                                              url: item.identity.host,
-                                              size: 18,
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Expanded(
-                                              child: Text(
-                                                linkToDisplay(
-                                                  item.identity.host,
-                                                ),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          ],
+                              return ElementTile(
+                                cover: item.post.preview == null
+                                    ? const Center(
+                                        child: Icon(
+                                          Icons.auto_stories,
+                                          size: 48,
+                                        ),
+                                      )
+                                    : Image.network(
+                                        item.post.preview!,
+                                        fit: BoxFit.cover,
+                                        width: double.infinity,
+                                        height: double.infinity,
+                                        headers: mediaHttpHeaders(
+                                          item.post.preview!,
+                                        ),
+                                        errorBuilder: (_, _, _) => const Center(
+                                          child: Icon(
+                                            Icons.broken_image,
+                                            size: 48,
+                                          ),
                                         ),
                                       ),
-                                      Expanded(
-                                        child: MediaKindOverlay(
-                                          kind: postMediaKind(item.post),
-                                          child: item.post.preview == null
-                                              ? const Center(
-                                                  child: Icon(
-                                                    Icons.auto_stories,
-                                                  ),
-                                                )
-                                              : Image.network(
-                                                  item.post.preview!,
-                                                  fit: BoxFit.cover,
-                                                  width: double.infinity,
-                                                  headers: mediaHttpHeaders(
-                                                    item.post.preview!,
-                                                  ),
-                                                  errorBuilder: (_, _, _) =>
-                                                      const Center(
-                                                        child: Icon(
-                                                          Icons.broken_image,
-                                                        ),
-                                                      ),
-                                                ),
-                                        ),
-                                      ),
-                                      Padding(
-                                        padding: const EdgeInsets.all(8),
-                                        child: Text(
-                                          '${_humanTitle(item, key)} · ${_countLabel(item)}',
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                                title: _humanTitle(item, key),
+                                subtitle:
+                                    '${linkToDisplay(item.identity.host)} · '
+                                    '${_countLabel(item)}',
+                                sectionIcon: key.startsWith('parent:')
+                                    ? Icons.account_tree
+                                    : Icons.auto_stories,
+                                sourceIcon: SiteFavicon(
+                                  url: item.identity.host,
+                                  size: 18,
                                 ),
+                                onTap: () => _open(context, item, key),
                               );
                             },
                           ),

@@ -44,6 +44,59 @@ Future<void> showPoolPrompt({
   ),
 );
 
+/// §568: a pool page's export image — sample/preview tier,
+/// else the file itself when it is an image (extensionless
+/// CDN files included, §564). Never the post page URL.
+String? poolExportPageImage(Post page) {
+  final String? tier = page.sample ?? page.preview;
+  if (tier != null && tier.trim().isNotEmpty) return tier;
+  final String? file = page.file;
+  if (file == null || file.trim().isEmpty) return null;
+  const Set<String> nonImage = {
+    'mp4',
+    'webm',
+    'mov',
+    'mkv',
+    'avi',
+    'm3u8',
+    'mp3',
+    'ogg',
+    'oga',
+    'opus',
+    'wav',
+    'flac',
+    'm4a',
+    'aac',
+    'txt',
+    'html',
+    'htm',
+    'pdf',
+    'swf',
+    'zip',
+    'epub',
+  };
+  return nonImage.contains(page.ext.toLowerCase()) ? null : file;
+}
+
+/// §568: pool export body — every page as its embedded
+/// image in reading order with a linked caption, never a
+/// bare post URL standing in for the image (phone
+/// 2026-12-16). Pure, for tests.
+String poolExportBody(
+  List<Post> pages, {
+  String description = '',
+  required String Function(Post page) postUrlFor,
+}) => [
+  if (description.trim().isNotEmpty) description.trim(),
+  if (pages.isNotEmpty) '## Pages (${pages.length})',
+  for (int i = 0; i < pages.length; i++) ...[
+    if (poolExportPageImage(pages[i]) case final String image)
+      '![Page ${i + 1}]($image)',
+    '${i + 1}. [Post #${pages[i].id}](${postUrlFor(pages[i])})'
+        '${pages[i].description.trim().isEmpty ? '' : ' — ${pages[i].description.trim()}'}',
+  ],
+].join('\n\n');
+
 /// §495: a pool exports whole, not as a bare .txt of its
 /// name: every page in order with its image and link, plus
 /// description and the original pool link, in the
@@ -71,35 +124,20 @@ Future<void> shareOrExportPool(
     export: export,
     title: title,
     subtitle: subtitle,
-    body: [
-      if (description.trim().isNotEmpty) description.trim(),
-      if (pages.isNotEmpty) '## Pages (${pages.length})',
-      for (int i = 0; i < pages.length; i++)
-        '${i + 1}. Post #${pages[i].id}'
-            '${pages[i].description.trim().isEmpty ? '' : ' — ${pages[i].description.trim()}'}'
-            '\n${client.withHost('/posts/${pages[i].id}')}',
-    ].join('\n\n'),
+    body: poolExportBody(
+      pages,
+      description: description,
+      postUrlFor: (page) => client.withHost('/posts/${page.id}'),
+    ),
     // §495: the cover first (the first page's image when
     // the caller passed none), then every page image,
     // deduplicated; a video/audio file never poses as an
     // image when it has no preview/sample.
-    imageUrls: {
-      ?cover,
-      for (final Post page in pages)
-        if ((page.sample ?? page.preview) != null)
-          (page.sample ?? page.preview)!
-        else if (page.file != null &&
-            const [
-              'jpg',
-              'jpeg',
-              'png',
-              'gif',
-              'webp',
-              'bmp',
-              'avif',
-            ].contains(page.ext.toLowerCase()))
-          page.file!,
-    }.toList(),
+    // §568: cover only — every page image is inline in the
+    // body in reading order, not a gallery after URL lines.
+    imageUrls: [
+      ?cover ?? (pages.isEmpty ? null : poolExportPageImage(pages.first)),
+    ],
     url: url,
   );
 }

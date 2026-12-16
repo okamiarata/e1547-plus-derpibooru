@@ -643,10 +643,30 @@ class _StoriesPageState extends State<StoriesPage> {
                                       ),
                                       const SizedBox(height: 16),
                                     ],
-                                    for (final _StoryTileData tile in stories)
-                                      StoryCard(
-                                        story: tile.story,
-                                        onTap: () => _openDetail(tile.story),
+                                    // §579 Writings: post tiles in
+                                    // a grid, never a list of
+                                    // full-width cards.
+                                    if (stories.isNotEmpty)
+                                      GridView.builder(
+                                        shrinkWrap: true,
+                                        physics:
+                                            const NeverScrollableScrollPhysics(),
+                                        gridDelegate:
+                                            const SliverGridDelegateWithFixedCrossAxisCount(
+                                              crossAxisCount: 2,
+                                              mainAxisSpacing: 8,
+                                              crossAxisSpacing: 8,
+                                              childAspectRatio: 1 / 1.2,
+                                            ),
+                                        itemCount: stories.length,
+                                        itemBuilder: (context, index) =>
+                                            StoryCard(
+                                              story: stories[index].story,
+                                              tile: true,
+                                              onTap: () => _openDetail(
+                                                stories[index].story,
+                                              ),
+                                            ),
                                       ),
                                   ],
                                 );
@@ -935,11 +955,21 @@ class _StoryOptionsButtonState extends State<StoryOptionsButton> {
 /// in both. Tapping opens the story detail unless [onTap] is
 /// given.
 class StoryCard extends StatefulWidget {
-  const StoryCard({super.key, required this.story, this.onTap});
+  const StoryCard({
+    super.key,
+    required this.story,
+    this.onTap,
+    this.tile = false,
+  });
 
   final CharacterStory story;
 
   final VoidCallback? onTap;
+
+  /// §579: post-tile design (cover fills, translucent
+  /// strip, bubble icon) for the Writings grid; the Feeds
+  /// stream keeps the Card with the same strip (§577).
+  final bool tile;
 
   @override
   State<StoryCard> createState() => _StoryCardState();
@@ -1018,6 +1048,40 @@ class _StoryCardState extends State<StoryCard> {
   @override
   Widget build(BuildContext context) {
     final CharacterStory story = widget.story;
+    if (widget.tile) {
+      return ElementTile(
+        cover: story.cover == null
+            ? ColoredBox(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: const Center(child: Icon(Icons.menu_book, size: 40)),
+              )
+            : CoverImage(image: story.cover!, interactive: false),
+        title: story.title,
+        subtitle: [
+          story.kind.label,
+          if (story.finished) 'Finished',
+          if (story.nsfw) 'NSFW',
+          if (story.author != null) 'by ${story.author}',
+          if (story.synopsis.isNotEmpty) story.synopsis,
+        ].join(' • '),
+        sectionIcon: Icons.menu_book,
+        liked: _mark?.favorite ?? false,
+        onLike: !_markLoaded
+            ? null
+            : () => _setMarkFields(favorite: !(_mark?.favorite ?? false)),
+        menuWidget: StoryOptionsButton(story: story, color: Colors.white),
+        onTap:
+            widget.onTap ??
+            () {
+              if (story.id == null) return;
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => StoryDetailPage(storyId: story.id!),
+                ),
+              );
+            },
+      );
+    }
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -1037,7 +1101,28 @@ class _StoryCardState extends State<StoryCard> {
             if (story.cover != null)
               AspectRatio(
                 aspectRatio: 16 / 9,
-                child: CoverImage(image: story.cover!, interactive: false),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    CoverImage(image: story.cover!, interactive: false),
+                    const Positioned(
+                      top: 4,
+                      right: 4,
+                      child: CornerBubbleIcon(icon: Icons.menu_book),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: IgnorePointer(
+                        child: TranslucentCoverStrip(
+                          title: story.title,
+                          subtitle: story.kind.label,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             Padding(
               padding: const EdgeInsets.all(16),
@@ -1047,10 +1132,12 @@ class _StoryCardState extends State<StoryCard> {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          story.title,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
+                        child: story.cover == null
+                            ? Text(
+                                story.title,
+                                style: Theme.of(context).textTheme.titleMedium,
+                              )
+                            : const SizedBox.shrink(),
                       ),
                       if (story.finished)
                         Chip(label: Text(context.tr('Finished')))

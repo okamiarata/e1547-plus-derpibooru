@@ -172,6 +172,11 @@ void main() {
   );
 
   Future<void> pumpGrid(WidgetTester tester) async {
+    // §575: taller surface so every post tile builds (the
+    // 800x600 default left the third grid row unbuilt).
+    tester.view.physicalSize = const Size(800, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(wrap());
     await env.settle(tester, animating: true);
   }
@@ -192,6 +197,20 @@ void main() {
     expect(find.byType(PostImageTile), findsOneWidget);
     // The category strip is on the tiles, not a text list.
     expect(find.text('#pony'), findsWidgets);
+    // §575: correct post design — ElementTile (cover fills,
+    // translucent strip, bubble icon, white + and ⋮) for
+    // file/url/video/board; the resolved post keeps its
+    // gallery tile with the strip over it.
+    expect(find.byType(ElementTile), findsWidgets);
+    expect(find.byIcon(Icons.collections_bookmark), findsWidgets);
+    final Finder whiteAdd = find.byWidgetPredicate(
+      (w) => w is Icon && w.icon == Icons.add && w.color == Colors.white,
+    );
+    final Finder whiteMenu = find.byWidgetPredicate(
+      (w) => w is Icon && w.icon == Icons.more_vert && w.color == Colors.white,
+    );
+    expect(whiteAdd, findsWidgets);
+    expect(whiteMenu, findsWidgets);
   });
 
   testWidgets('manually added files sit at the top of the grid', (
@@ -209,17 +228,20 @@ void main() {
       'Video owo',
       'Url owo',
     ];
+    // §575: strip-text tops differ per tile kind; compare
+    // grid rows (200px bands) then x.
     final List<Offset> tops = [
       for (final String title in titles) tester.getTopLeft(find.text(title)),
     ];
     for (int i = 0; i + 1 < tops.length; i++) {
       final bool before =
-          tops[i].dy < tops[i + 1].dy ||
-          (tops[i].dy == tops[i + 1].dy && tops[i].dx < tops[i + 1].dx);
+          (tops[i].dy ~/ 200) < (tops[i + 1].dy ~/ 200) ||
+          ((tops[i].dy ~/ 200) == (tops[i + 1].dy ~/ 200) &&
+              tops[i].dx < tops[i + 1].dx);
       expect(
         before,
         isTrue,
-        reason: '${titles[i]} should precede ${titles[i + 1]}',
+        reason: '${titles[i]} ${tops[i]} should precede ${titles[i + 1]} ${tops[i + 1]}',
       );
     }
   });
@@ -283,7 +305,11 @@ void main() {
     await pumpGrid(tester);
     await tester.ensureVisible(find.text('Link owo'));
     await tester.pump();
-    await tester.tap(find.text('Link owo'));
+    // Tap the tile itself: the strip title is IgnorePointer
+    // and its center can land on the white menu buttons.
+    await tester.tapAt(
+      tester.getTopLeft(find.text('Link owo')) + const Offset(16, 8),
+    );
     await env.settle(tester, animating: true);
     expect(find.byType(PostDetail), findsOneWidget);
     // The detail page schedules timers on dispose (its image

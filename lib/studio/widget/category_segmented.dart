@@ -38,39 +38,100 @@ class CategorySegmentedButton<T> extends StatelessWidget {
     // horizontally at a readable segment width.
     return LayoutBuilder(
       builder: (context, constraints) {
-        final bool mobile = constraints.maxWidth < 600;
-        final double width = mobile
-            ? (segments.length * 96.0).clamp(
-                constraints.maxWidth,
-                double.infinity,
-              )
+        // §573: segment width from the real label, never a
+        // fixed 96 that wrapped/cut long categories
+        // ("In progress", "Delivered") on the phone. The
+        // row scrolls sideways when the total overflows.
+        final TextStyle labelStyle =
+            Theme.of(context).textTheme.labelLarge ?? const TextStyle();
+        double segmentWidth(CategorySegment<T> segment, int index) {
+          final TextPainter painter = TextPainter(
+            text: TextSpan(text: segment.label, style: labelStyle),
+            maxLines: 1,
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+          )..layout();
+          final double icon = segment.icon == null ? 0 : 32;
+          final double count = counts?[index] == null ? 0 : 28;
+          return (painter.width + icon + count + 28).clamp(88, 220);
+        }
+
+        final List<double> widths = [
+          for (final (int i, CategorySegment<T> segment) in segments.indexed)
+            segmentWidth(segment, i),
+        ];
+        final double total = widths.fold(0.0, (a, b) => a + b);
+        // §582: SegmentedButton split the row into equal
+        // shares, so a long label ("Community" in Feeds)
+        // was cut while short ones ("All") had spare room,
+        // whatever total width §573 computed. Each segment
+        // now gets its real label width (extra room shared
+        // evenly so the row still spans the full width),
+        // and the row scrolls sideways on overflow.
+        final double extra =
+            constraints.maxWidth.isFinite && total < constraints.maxWidth
+            ? (constraints.maxWidth - total) / segments.length
             : 0;
-        final Widget button = SegmentedButton<T>(
-          // §449: no selected checkmark shifting the
-          // icon + label group off center; the accent
-          // fill already marks the selection.
-          showSelectedIcon: false,
-          expandedInsets: mobile ? EdgeInsets.zero : null,
-          segments: [
-            for (final (int index, CategorySegment<T> segment)
-                in segments.indexed)
-              ButtonSegment<T>(
-                value: segment.value,
-                icon: segment.icon == null
-                    ? null
-                    : CharacterGlyphIcon(segment.icon!),
-                label: counts?[index] == null
-                    ? Text(segment.label)
-                    : SegmentCountLabel(segment.label, counts![index]!),
-              ),
-          ],
-          selected: {selected},
-          onSelectionChanged: (selection) => onChanged(selection.single),
+        final ColorScheme colors = Theme.of(context).colorScheme;
+        final Widget button = Container(
+          height: 40,
+          decoration: BoxDecoration(
+            border: Border.all(color: colors.outline),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final (int index, CategorySegment<T> segment)
+                    in segments.indexed) ...[
+                  if (index > 0) Container(width: 1, color: colors.outline),
+                  SizedBox(
+                    width: widths[index] + extra,
+                    child: Material(
+                      color: segment.value == selected
+                          ? colors.secondaryContainer
+                          : colors.surface,
+                      child: InkWell(
+                        onTap: () => onChanged(segment.value),
+                        child: Center(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (segment.icon != null) ...[
+                                CharacterGlyphIcon(segment.icon!),
+                                const SizedBox(width: 8),
+                              ],
+                              Flexible(
+                                child: counts?[index] == null
+                                    ? Text(
+                                        segment.label,
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        style: labelStyle.copyWith(
+                                          color: segment.value == selected
+                                              ? colors.onSecondaryContainer
+                                              : colors.onSurface,
+                                        ),
+                                      )
+                                    : SegmentCountLabel(
+                                        segment.label,
+                                        counts![index]!,
+                                      ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         );
-        final Widget sized = mobile
-            ? SizedBox(width: width, child: button)
-            : button;
-        return scrollable ? HorizontalWheelScrollView(child: sized) : sized;
+        return scrollable ? HorizontalWheelScrollView(child: button) : button;
       },
     );
   }

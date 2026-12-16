@@ -94,6 +94,26 @@ void main() {
     expect(downloadExportTags(d), ['pony', 'furry']);
   });
 
+  test('§584 individual Gallery image export embeds full file', () {
+    const StudioDownload d = StudioDownload(
+      category: DownloadCategory.posts,
+      title: 'owo.png',
+      source: 'e621.net',
+      url: 'https://static1.e621.net/data/full/owo.png',
+      filePath: 'owo.png',
+      metadata: {
+        'ext': 'png',
+        'file_dir': 'content://saf/owo.png',
+        'sample_url': 'https://static1.e621.net/data/sample/owo.jpg',
+        'image_url': 'https://static1.e621.net/data/preview/owo.jpg',
+      },
+    );
+    expect(
+      downloadExportImages(d).first,
+      'https://static1.e621.net/data/full/owo.png',
+    );
+  });
+
   test('§533 character row body never only species', () {
     const StudioDownload d = StudioDownload(
       category: DownloadCategory.characters,

@@ -223,4 +223,28 @@ void main() {
       expect(byId(otherId).name, 'Plushie');
     },
   );
+
+  test('§576 shop list hover file/url/post round-trips', () async {
+    for (final NoteImage hover in [
+      NoteImage.file('hover.png'),
+      NoteImage.url('https://example.com/hover.png'),
+      NoteImage.post('https://derpibooru.org/images/3942193'),
+    ]) {
+      final int id = await repo.saveShopList(
+        ShopList(name: 'Hover ${hover.kind}', hover: hover),
+      );
+      final ShopList saved = (await repo.allShopLists()).firstWhere(
+        (l) => l.id == id,
+      );
+      expect(saved.hover, hover);
+    }
+    // Edit: change then clear the hover; closed toggle keeps it.
+    ShopList list = (await repo.allShopLists()).first;
+    await repo.saveShopList(list.copyWith(closed: true));
+    list = (await repo.allShopLists()).firstWhere((l) => l.id == list.id);
+    expect(list.hover, isNotNull);
+    await repo.saveShopList(list.copyWith(clearHover: true));
+    list = (await repo.allShopLists()).firstWhere((l) => l.id == list.id);
+    expect(list.hover, isNull);
+  });
 }

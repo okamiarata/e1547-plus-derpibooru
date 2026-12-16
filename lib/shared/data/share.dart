@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/chrome_images.dart';
 import 'package:e1547/shared/data/l10n.dart';
 import 'package:e1547/shared/data/media_headers.dart';
 import 'package:e1547/shared/data/pdf_document.dart';
@@ -242,9 +243,23 @@ abstract final class Share {
     List<String> imageUrls = const [],
     String? url,
   }) {
-    String embed(String image, String alt) => image.startsWith('http')
-        ? '![$alt](${sanitizeUrl(image)})'
-        : '![$alt]($image)';
+    String embed(String image, String alt) {
+      // §563: a chrome icon/badge/logo in the cover/gallery
+      // keeps its small display width, never full column.
+      final double? chrome = chromeImageExportWidth(image);
+      if (chrome != null) {
+        final String src = image.startsWith('http')
+            ? sanitizeUrl(image)
+            : image;
+        return '<img src="${src.replaceAll('&', '&amp;')}" '
+            'alt="${alt.replaceAll('"', '&quot;')}" '
+            'width="${chrome.round()}">';
+      }
+      return image.startsWith('http')
+          ? '![$alt](${sanitizeUrl(image)})'
+          : '![$alt]($image)';
+    }
+
     // §518: the cover opens the document even when the
     // body embeds it too (a wiki article's first image) —
     // that body occurrence is removed, not repeated, and
@@ -400,14 +415,24 @@ abstract final class Share {
         if (image.trim().isNotEmpty) image.trim(),
     ];
     final String cover = images.firstOrNull ?? '';
-    String figure(String image, String alt) {
+    String figure(String image, String alt, {double? width}) {
+      // §563: chrome/declared-small images keep their
+      // display width in the EPUB instead of filling the
+      // page (social icons, badges, newsletter logo).
+      final double? chrome = chromeImageExportWidth(image);
+      final double? cap = width == null
+          ? chrome
+          : (chrome == null || width < chrome ? width : chrome);
+      final String style = cap == null
+          ? ''
+          : ' style="width:${cap.round()}px;max-width:100%"';
       final int embeddedIndex = embeddedImages.keys.toList().indexOf(image);
       return embeddedIndex >= 0
           ? '<figure><img src="images/img$embeddedIndex'
-                '${_imageExtension(image)}" alt="${esc(alt)}"/></figure>'
+                '${_imageExtension(image)}" alt="${esc(alt)}"$style/></figure>'
           : image.startsWith('http')
           ? '<figure><img src="${esc(sanitizeUrl(image))}" '
-                'alt="${esc(alt)}"/></figure>'
+                'alt="${esc(alt)}"$style/></figure>'
           : '<p>${esc(alt.isEmpty ? 'Image' : alt)}</p>';
     }
 
@@ -431,23 +456,37 @@ abstract final class Share {
         final RegExpMatch? imageMatch = RegExp(
           r'^!\[([^\]]*)\]\(([^)]+)\)$',
         ).firstMatch(text);
-        if (imageMatch != null &&
-            imageMatch.group(2) == cover &&
+        final RegExpMatch? htmlImageMatch = RegExp(
+          r'^<img[^>]*src="([^"]+)"[^>]*>$',
+          caseSensitive: false,
+        ).firstMatch(text);
+        if (((imageMatch != null && imageMatch.group(2) == cover) ||
+                (htmlImageMatch != null &&
+                    htmlImageMatch.group(1)!.replaceAll('&amp;', '&') ==
+                        cover)) &&
             !coverSkipped) {
           // §540: repeated cover image later stays.
           coverSkipped = true;
           continue;
-        } else if (imageMatch != null) {
-          final String src = imageMatch.group(2)!;
-          final int embeddedIndex = embeddedImages.keys.toList().indexOf(src);
-          chapter.writeln(
-            embeddedIndex >= 0
-                ? '<figure><img src="images/img$embeddedIndex'
-                      '${_imageExtension(src)}" '
-                      'alt="${esc(imageMatch.group(1)!)}"/></figure>'
-                : '<figure><img src="${esc(sanitizeUrl(src))}" '
-                      'alt="${esc(imageMatch.group(1)!)}"/></figure>',
+        } else if (imageMatch != null || htmlImageMatch != null) {
+          final String src = imageMatch != null
+              ? imageMatch.group(2)!
+              : htmlImageMatch!.group(1)!.replaceAll('&amp;', '&');
+          final String alt = imageMatch != null
+              ? imageMatch.group(1)!
+              : (RegExp(
+                      r'alt="([^"]*)"',
+                      caseSensitive: false,
+                    ).firstMatch(text)?.group(1) ??
+                    '');
+          final double? width = double.tryParse(
+            RegExp(
+                  r'width="(\d+(?:\.\d+)?)"',
+                  caseSensitive: false,
+                ).firstMatch(text)?.group(1) ??
+                '',
           );
+          chapter.writeln(figure(src, alt, width: width));
         } else if (text.startsWith('### ')) {
           chapter.writeln('<h3>${esc(text.substring(4))}</h3>');
         } else if (text.startsWith('## ')) {
@@ -553,20 +592,45 @@ abstract final class Share {
     final StringBuffer out = StringBuffer();
     int at = 0;
     for (final RegExpMatch match in RegExp(
-      r'(!?)\[([^\]]*)\]\(([^)\s]+)\)',
+      r'(!?)\[([^\]]*)\]\(([^)\s]+)\)'
+      r'|<img[^>]*src="([^"]+)"[^>]*>',
+      caseSensitive: false,
     ).allMatches(text)) {
       out.write(esc(text.substring(at, match.start)).replaceAll('\n', '<br/>'));
-      final String label = match.group(2) ?? '';
-      final String target = match.group(3) ?? '';
-      if (match.group(1) == '!') {
+      final bool htmlImage = match.group(4) != null;
+      final String label = htmlImage
+          ? (RegExp(
+                  r'alt="([^"]*)"',
+                  caseSensitive: false,
+                ).firstMatch(match.group(0)!)?.group(1) ??
+                '')
+          : match.group(2) ?? '';
+      final String target = htmlImage
+          ? match.group(4)!.replaceAll('&amp;', '&')
+          : match.group(3) ?? '';
+      if (htmlImage || match.group(1) == '!') {
+        final double? declared = double.tryParse(
+          RegExp(
+                r'width="(\d+(?:\.\d+)?)"',
+                caseSensitive: false,
+              ).firstMatch(match.group(0)!)?.group(1) ??
+              '',
+        );
+        final double? chrome = chromeImageExportWidth(target);
+        final double? cap = declared == null
+            ? chrome
+            : (chrome == null || declared < chrome ? declared : chrome);
+        final String style = cap == null
+            ? ''
+            : ' style="width:${cap.round()}px;max-width:100%"';
         final int embeddedIndex = embeddedImages.keys.toList().indexOf(target);
         out.write(
           embeddedIndex >= 0
               ? '<img src="images/img$embeddedIndex'
-                    '${_imageExtension(target)}" alt="${esc(label)}"/>'
+                    '${_imageExtension(target)}" alt="${esc(label)}"$style/>'
               : target.startsWith('http')
               ? '<img src="${esc(sanitizeUrl(target))}" '
-                    'alt="${esc(label)}"/>'
+                    'alt="${esc(label)}"$style/>'
               : esc(label),
         );
       } else if (target.startsWith('http')) {
@@ -592,6 +656,15 @@ abstract final class Share {
       '.tags{color:#555;}';
 
   static String _imageExtension(String source) {
+    // §561: data URI mime decides the embedded extension.
+    if (source.startsWith('data:')) {
+      final String header = source.split(',').first.toLowerCase();
+      if (header.contains('image/png')) return '.png';
+      if (header.contains('image/gif')) return '.gif';
+      if (header.contains('image/webp')) return '.webp';
+      if (header.contains('image/svg')) return '.svg';
+      return '.jpg';
+    }
     final String path = Uri.tryParse(source)?.path ?? source;
     final String ext = extension(path).toLowerCase();
     return const {
@@ -634,10 +707,27 @@ abstract final class Share {
           r'!\[[^\]]*\]\(([^)]+)\)',
         ).allMatches(body))
           match.group(1)!,
+      if (body != null)
+        for (final RegExpMatch match in RegExp(
+          r'<img[^>]*src="([^"]+)"',
+          caseSensitive: false,
+        ).allMatches(body))
+          match.group(1)!.replaceAll('&amp;', '&'),
     };
     for (final String source in sources) {
       try {
-        if (source.startsWith('http')) {
+        if (source.startsWith('data:')) {
+          // §561: offline snapshot images travel embedded,
+          // never as base64 text in the chapter.
+          final int comma = source.indexOf(',');
+          if (comma >= 0) {
+            final String header = source.substring(0, comma).toLowerCase();
+            final String payload = source.substring(comma + 1);
+            embedded[source] = header.contains(';base64')
+                ? base64Decode(payload.replaceAll(RegExp(r'\s+'), ''))
+                : utf8.encode(Uri.decodeComponent(payload));
+          }
+        } else if (source.startsWith('http')) {
           final HttpClient client = HttpClient()
             ..connectionTimeout = const Duration(seconds: 10);
           try {
@@ -971,11 +1061,20 @@ abstract final class Share {
           export: export,
         );
       default:
+        // §562: "Share/Export original link" travels as
+        // title + sanitized link ONLY. It used to carry
+        // the whole body too, and a complete FANBOX/feed
+        // article body (images included) blows past
+        // Android's intent size limit, so tapping it did
+        // nothing at all. The full body still travels in
+        // the Markdown/PDF/EPUB choices; without a link,
+        // "Share as text" keeps title + body.
+        final bool hasUrl = url != null && url.trim().isNotEmpty;
         await content(
           context,
           title: title,
-          url: url,
-          body: body,
+          url: hasUrl ? url : null,
+          body: hasUrl ? null : body,
           export: export,
         );
     }
@@ -1057,7 +1156,23 @@ abstract final class Share {
         ? sanitizeUrl(text)
         : text;
     if (Platform.isAndroid || Platform.isIOS) {
-      await SharePlus.instance.share(ShareParams(text: clean));
+      // §562: anchor the sheet (iPad needs an origin) and
+      // never fail silently: if the system share sheet
+      // refuses, the text lands on the clipboard with a
+      // visible notice instead of "nothing happens".
+      Rect? origin;
+      final RenderObject? box = context.findRenderObject();
+      if (box is RenderBox && box.hasSize) {
+        origin = box.localToGlobal(Offset.zero) & box.size;
+      }
+      try {
+        await SharePlus.instance.share(
+          ShareParams(text: clean, sharePositionOrigin: origin),
+        );
+      } on Object catch (_) {
+        if (!context.mounted) return;
+        await clipboard(context, clean);
+      }
     } else {
       await clipboard(context, clean);
     }

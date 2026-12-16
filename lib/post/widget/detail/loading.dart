@@ -193,11 +193,24 @@ void pushPostLoadingPage(
   int id, {
   Client? clientOverride,
 }) {
-  final filter = context.read<PostFilter?>();
+  // §558: shell callers (playback bar) have providers
+  // but no Navigator above them; read null-safe and
+  // push through the shell Navigator.
+  T? readOrNull<T>() {
+    try {
+      return context.read<T>();
+    } on Object {
+      return null;
+    }
+  }
+
+  final filter = readOrNull<PostFilter?>();
   // §526: cross-source detail (Fluffle result while another
   // source is active) loads through its exact account.
-  final Client? client = clientOverride ?? context.read<Client?>();
-  Navigator.of(context).push(
+  final Client? client = clientOverride ?? readOrNull<Client?>();
+  final NavigatorState? navigator = MenuNavigatorScope.maybeOf(context);
+  if (navigator == null) return;
+  navigator.push(
     DismissRoute<void>(
       builder: (context) => PostRouteScope(
         params: null,

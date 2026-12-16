@@ -526,6 +526,7 @@ class SectionFolderItemMenuButton extends StatelessWidget {
     required this.itemId,
     this.compact = false,
     this.onOpen,
+    this.iconColor,
   });
 
   final String section;
@@ -533,12 +534,17 @@ class SectionFolderItemMenuButton extends StatelessWidget {
   final String itemId;
   final bool compact;
 
+  /// §575: white on the translucent tile strip (References);
+  /// null keeps the theme icon color everywhere else.
+  final Color? iconColor;
+
   /// Opens the item itself (§149); null hides the row.
   final Future<void> Function(BuildContext context)? onOpen;
 
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<String>(
+      icon: Icon(Icons.more_vert, color: iconColor),
       tooltip: context.tr('Organize item'),
       padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
       constraints: compact
@@ -562,7 +568,10 @@ class SectionFolderItemMenuButton extends StatelessWidget {
         if (onOpen != null)
           PopupMenuItem(value: 'open', child: Text(context.tr('Open'))),
         PopupMenuItem(value: 'move', child: Text(context.tr('Move to…'))),
-        PopupMenuItem(value: 'remove', child: Text(context.tr('Remove from folder'))),
+        PopupMenuItem(
+          value: 'remove',
+          child: Text(context.tr('Remove from folder')),
+        ),
       ],
     );
   }
@@ -579,6 +588,7 @@ class _SectionFolderMenuButton extends StatelessWidget {
     required this.count,
     required this.allFolders,
     this.compact = false,
+    this.iconColor,
   });
 
   final SectionFolder folder;
@@ -586,6 +596,7 @@ class _SectionFolderMenuButton extends StatelessWidget {
   final int count;
   final List<SectionFolder> allFolders;
   final bool compact;
+  final Color? iconColor;
 
   Set<String> get _selfAndDescendants {
     final Set<String> excluded = {folder.id};
@@ -607,6 +618,7 @@ class _SectionFolderMenuButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return PopupMenuButton<String>(
       tooltip: context.tr('Organize folder'),
+      icon: Icon(Icons.more_vert, color: iconColor),
       padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
       constraints: compact
           ? const BoxConstraints(minWidth: 32, minHeight: 32)
@@ -657,6 +669,35 @@ class _SectionFolderMenuButton extends StatelessWidget {
       ],
     );
   }
+}
+
+/// §572: folder ⋮ for Home tiles (Creator Home Recent
+/// Folders / See all), same menu as in the sections:
+/// Edit / Move up / Move down / Move to… / Delete, white
+/// on the tile strip like Comics/References Home menus.
+class SectionFolderMenuButton extends StatelessWidget {
+  const SectionFolderMenuButton({
+    super.key,
+    required this.folder,
+    required this.index,
+    required this.count,
+    required this.allFolders,
+  });
+
+  final SectionFolder folder;
+  final int index;
+  final int count;
+  final List<SectionFolder> allFolders;
+
+  @override
+  Widget build(BuildContext context) => _SectionFolderMenuButton(
+    folder: folder,
+    index: index,
+    count: count,
+    allFolders: allFolders,
+    compact: true,
+    iconColor: Colors.white,
+  );
 }
 
 /// Folders of a section, visible in the section itself (§139):
@@ -743,7 +784,10 @@ class SectionFoldersStrip extends StatelessWidget {
                 if (folders.isEmpty)
                   Padding(
                     padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Text(context.tr('No folders yet. Create one, then select items to move into it.'),
+                    child: Text(
+                      context.tr(
+                        'No folders yet. Create one, then select items to move into it.',
+                      ),
                     ),
                   )
                 else
@@ -789,8 +833,8 @@ class SectionFoldersStrip extends StatelessWidget {
                                             interactive: false,
                                           ),
                                         const Positioned(
-                                          top: 0,
-                                          right: 0,
+                                          top: 4,
+                                          right: 4,
                                           child: MediaKindBadge(
                                             kind: MediaKind.folder,
                                           ),
@@ -1801,8 +1845,8 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                   else
                     CoverImage(image: folder.cover!, interactive: false),
                   const Positioned(
-                    top: 0,
-                    right: 0,
+                    top: 4,
+                    right: 4,
                     child: MediaKindBadge(kind: MediaKind.folder),
                   ),
                 ],
@@ -2082,13 +2126,18 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
           }
           final List<_SectionFolderItem> items = snapshot.data ?? const [];
           if (items.isEmpty) {
-            return Center(child: Text(context.tr('No items in this section yet.')));
+            return Center(
+              child: Text(context.tr('No items in this section yet.')),
+            );
           }
           return ListView(
             children: [
               Padding(
                 padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
-                child: Text(context.tr('Tap items to select them, then move them to a folder or the root.'),
+                child: Text(
+                  context.tr(
+                    'Tap items to select them, then move them to a folder or the root.',
+                  ),
                 ),
               ),
               _grid([
@@ -2181,7 +2230,9 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
             if (widget.parentId == null) {
               if (folders.isEmpty) {
                 return Center(
-                  child: Text(context.tr('No folders yet. Create one with + folder.')),
+                  child: Text(
+                    context.tr('No folders yet. Create one with + folder.'),
+                  ),
                 );
               }
               return GridView.builder(
@@ -2213,7 +2264,10 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                 }
                 if (folders.isEmpty && items.isEmpty) {
                   return Center(
-                    child: Text(context.tr('This folder is empty. Tap + to choose items from the section, or create a subfolder.'),
+                    child: Text(
+                      context.tr(
+                        'This folder is empty. Tap + to choose items from the section, or create a subfolder.',
+                      ),
                     ),
                   );
                 }
@@ -2221,7 +2275,8 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                   children: [
                     Padding(
                       padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
-                      child: Text(context.tr('Items'),
+                      child: Text(
+                        context.tr('Items'),
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -2236,7 +2291,9 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                     else if (items.isEmpty)
                       Padding(
                         padding: EdgeInsets.all(12),
-                        child: Text(context.tr('No items assigned to this folder.')),
+                        child: Text(
+                          context.tr('No items assigned to this folder.'),
+                        ),
                       )
                     else
                       _grid([
@@ -2251,7 +2308,8 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                     if (folders.isNotEmpty) ...[
                       Padding(
                         padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
-                        child: Text(context.tr('Subfolders'),
+                        child: Text(
+                          context.tr('Subfolders'),
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,

@@ -42,8 +42,45 @@ PostImageSize postComicReadDownSize(PostSummary post) {
   if (sample == null || sample.contains('-mini')) {
     return PostImageSize.file;
   }
+  // §556: a FurAffinity list post's sample is its gallery
+  // thumbnail, whose list dimensions are the cropped
+  // display box (height capped at 200), not the page's:
+  // the pool reader painted that thumb inside a box of the
+  // cropped aspect and the page never adapted to the
+  // width. The file tier paints the @600 detail thumb at
+  // the page's real aspect, full width, like sideways.
+  if (post.file == null && furAffinityDetailThumbUrl(sample) != null) {
+    return PostImageSize.file;
+  }
   return PostImageSize.sample;
 }
+
+/// The FurAffinity detail-size thumb (`@600`) for a list
+/// thumbnail URL, or null when [url] is not one.
+String? furAffinityDetailThumbUrl(String? url) {
+  if (url == null) return null;
+  final RegExpMatch? match = RegExp(
+    r'^(https://t\.furaffinity\.net/\d+)@\d+(-\d+\.[a-zA-Z]+(?:\?.*)?)$',
+  ).firstMatch(url);
+  return match == null ? null : '${match.group(1)}@600${match.group(2)}';
+}
+
+/// The URL a post image actually paints at [size] (§556):
+/// one definition for the painter and for anything probing
+/// the painted image's aspect, so the two never drift —
+/// a FurAffinity list post has no file URL, only its thumb
+/// as sample/preview, and the file tier paints the same
+/// thumb at the detail size @600.
+String? postImageDisplayUrl(PostSummary post, PostImageSize size) =>
+    switch (size) {
+      PostImageSize.preview => post.preview ?? post.sample ?? post.file,
+      PostImageSize.sample => post.sample ?? post.file ?? post.preview,
+      PostImageSize.file =>
+        post.file ??
+            furAffinityDetailThumbUrl(post.sample ?? post.preview) ??
+            post.sample ??
+            post.preview,
+    };
 
 Future<void> preloadPostImage({
   required BuildContext context,

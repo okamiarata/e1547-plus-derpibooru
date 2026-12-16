@@ -175,7 +175,16 @@ class _FListSearchPageState extends State<FListSearchPage> {
 
   Future<void> _search({bool more = false}) async {
     final String query = _queryController.text.trim();
-    if (widget.feed == null && query.isEmpty && !more) {
+    // §578: Favourites/Bookmarks (Gallery Favourites
+    // Characters) and My characters load without a query —
+    // the empty-query guard is only for the manual search /
+    // user lookup, it was blocking the favourites feed so
+    // no characters ever appeared there.
+    if (widget.feed == null &&
+        _tab == null &&
+        !widget.myCharacters &&
+        query.isEmpty &&
+        !more) {
       setState(
         () => _error = widget.userProfile
             ? 'Type a character name or paste a profile link first.'
@@ -350,7 +359,10 @@ class _FListSearchPageState extends State<FListSearchPage> {
           return Center(
             child: Padding(
               padding: EdgeInsets.all(24),
-              child: Text(context.tr('F-List is an adult character directory and “Hide NSFW works” is on in Settings, so search is hidden. Turn it off to search.'),
+              child: Text(
+                context.tr(
+                  'F-List is an adult character directory and “Hide NSFW works” is on in Settings, so search is hidden. Turn it off to search.',
+                ),
                 textAlign: TextAlign.center,
               ),
             ),
@@ -503,38 +515,73 @@ class _FListSearchPageState extends State<FListSearchPage> {
         ),
       );
     }
-    return ListView.builder(
-      itemCount: _results.length + (_nextUrl == null ? 0 : 1),
-      itemBuilder: (context, index) {
-        if (index == _results.length) {
-          return AutoLoadMoreFooter(
+    // §580 Fiction Favourites Characters (and every
+    // F-List character surface): post tiles in a grid —
+    // avatar fills, name/subtitle on the translucent
+    // strip, bubble icon, import in the strip — never
+    // list rows, same design as the Characters section.
+    return Column(
+      children: [
+        Expanded(
+          child: GridView.builder(
+            padding: const EdgeInsets.all(8),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: 1 / 1.2,
+            ),
+            itemCount: _results.length,
+            itemBuilder: (context, index) {
+              final FListSearchResult result = _results[index];
+              return ElementTile(
+                cover: result.avatarUrl == null
+                    ? ColoredBox(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
+                        child: const Center(
+                          child: Icon(Icons.person, size: 48),
+                        ),
+                      )
+                    : Image.network(
+                        result.avatarUrl!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stack) => ColoredBox(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.surfaceContainerHighest,
+                          child: const Center(
+                            child: Icon(Icons.person, size: 48),
+                          ),
+                        ),
+                      ),
+                title: result.name,
+                subtitle: result.subtitle ?? '',
+                sectionIcon: Icons.pets,
+                menuWidget: IconButton(
+                  icon: const Icon(Icons.download, color: Colors.white),
+                  tooltip: context.tr('Import'),
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.all(6),
+                  constraints: const BoxConstraints.tightFor(
+                    width: 36,
+                    height: 36,
+                  ),
+                  onPressed: () => _import(result),
+                ),
+                onTap: () => _import(result),
+              );
+            },
+          ),
+        ),
+        if (_nextUrl != null)
+          AutoLoadMoreFooter(
             onLoadMore: () => _search(more: true),
             loading: _loading,
             error: _error,
-          );
-        }
-        final FListSearchResult result = _results[index];
-        return ListTile(
-          leading: SizedBox(
-            width: 48,
-            height: 48,
-            child: result.avatarUrl == null
-                ? const Icon(Icons.person)
-                : ClipOval(
-                    child: Image.network(
-                      result.avatarUrl!,
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stack) =>
-                          const Icon(Icons.person),
-                    ),
-                  ),
           ),
-          title: Text(result.name),
-          subtitle: result.subtitle == null ? null : Text(result.subtitle!),
-          trailing: const Icon(Icons.download),
-          onTap: () => _import(result),
-        );
-      },
+      ],
     );
   }
 }

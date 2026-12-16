@@ -156,33 +156,67 @@ class _WikiArticleCardState extends State<WikiArticleCard> {
                 // the wiki, never the image alone (2026-12-06
                 // phone report).
                 onTap: widget.onTap,
-                child: CachedNetworkImage(
-                  imageUrl: cover,
-                  httpHeaders: mediaHttpHeaders(cover, referer: widget.url),
-                  height: 180,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                  cacheManager: context.read<BaseCacheManager>(),
-                  placeholder: (context, url) => ColoredBox(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.surfaceContainerHighest,
-                    child: const SizedBox(
+                child: Stack(
+                  children: [
+                    CachedNetworkImage(
+                      imageUrl: cover,
+                      httpHeaders: mediaHttpHeaders(cover, referer: widget.url),
                       height: 180,
-                      child: Center(child: Icon(Icons.menu_book, size: 40)),
-                    ),
-                  ),
-                  errorWidget: (context, url, error) => ColoredBox(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.surfaceContainerHighest,
-                    child: const SizedBox(
-                      height: 180,
-                      child: Center(
-                        child: Icon(Icons.image_not_supported, size: 40),
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      cacheManager: context.read<BaseCacheManager>(),
+                      placeholder: (context, url) => ColoredBox(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
+                        child: const SizedBox(
+                          height: 180,
+                          child: Center(child: Icon(Icons.menu_book, size: 40)),
+                        ),
+                      ),
+                      errorWidget: (context, url, error) => ColoredBox(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
+                        child: const SizedBox(
+                          height: 180,
+                          child: Center(
+                            child: Icon(Icons.image_not_supported, size: 40),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
+                    // §577 Wikis/Lore: bubble kind icon in the
+                    // corner and title/wiki name on the
+                    // translucent strip over the cover, never
+                    // a solid block below it.
+                    const Positioned(
+                      top: 4,
+                      right: 4,
+                      child: CornerBubbleIcon(icon: Icons.menu_book),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: IgnorePointer(
+                        child: TranslucentCoverStrip(
+                          title: widget.title,
+                          subtitle: widget.wikiName,
+                          trailing: widget.saved
+                              ? const Padding(
+                                  padding: EdgeInsets.only(right: 8),
+                                  child: Icon(
+                                    Icons.download,
+                                    color: Colors.white,
+                                    size: 18,
+                                  ),
+                                )
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             Padding(
@@ -194,27 +228,29 @@ class _WikiArticleCardState extends State<WikiArticleCard> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            const Icon(Icons.menu_book, size: 18),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                widget.wikiName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.bodySmall,
+                        if (cover == null) ...[
+                          Row(
+                            children: [
+                              const Icon(Icons.menu_book, size: 18),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  widget.wikiName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
                               ),
-                            ),
-                            if (widget.saved)
-                              const Icon(Icons.download, size: 18),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          widget.title,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
+                              if (widget.saved)
+                                const Icon(Icons.download, size: 18),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            widget.title,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ],
                         if (summary.isNotEmpty) ...[
                           const SizedBox(height: 4),
                           Text(

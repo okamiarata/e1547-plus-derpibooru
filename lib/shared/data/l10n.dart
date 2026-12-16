@@ -814,6 +814,12 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Import new character': 'Importar personaje nuevo',
   'Import new wiki': 'Importar wiki nueva',
   'Import pool': 'Importar pool',
+  'That URL is not a comic page or pool on a known source.':
+      'Esa URL no es una página o pool de cómic de una fuente conocida.',
+  'From the URL': 'Desde la URL',
+  'Title (optional)': 'Título (opcional)',
+  'Page / pool URL': 'URL de página / pool',
+  'Import comic': 'Importar cómic',
   'Import product from link': 'Importar producto desde enlace',
   'Import resources': 'Importar recursos',
   'Import safe profile fields (name, species, gender, ':
@@ -1243,6 +1249,7 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Open gallery': 'Abrir galería',
   'Open in Gallery': 'Abrir en Galería',
   'Open in browser': 'Abrir en el navegador',
+  'Open in browser alternatively': 'Abrir en el navegador como alternativa',
   'Open in gallery': 'Abrir en galería',
   'Open on YouTube': 'Abrir en YouTube',
   'Open on platform': 'Abrir en la plataforma',

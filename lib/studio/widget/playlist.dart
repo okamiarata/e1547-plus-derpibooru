@@ -664,6 +664,83 @@ void _playlistStep(BuildContext context, int delta) {
 /// volume and close (stops playback). Hidden when nothing
 /// from Playlist is playing. Mounted once in the app shell
 /// so it stays while navigating.
+/// §585: big playback title that scrolls (marquee) when
+/// longer than the bar, looping with a gap; short titles
+/// sit still. Tap handling stays on the parent InkWell.
+class _MarqueeTitle extends StatefulWidget {
+  const _MarqueeTitle(this.text);
+
+  final String text;
+
+  @override
+  State<_MarqueeTitle> createState() => _MarqueeTitleState();
+}
+
+class _MarqueeTitleState extends State<_MarqueeTitle>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 12),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final TextStyle style =
+        Theme.of(context).textTheme.titleLarge ?? const TextStyle(fontSize: 22);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final TextPainter painter = TextPainter(
+          text: TextSpan(text: widget.text, style: style),
+          maxLines: 1,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout();
+        if (!constraints.maxWidth.isFinite ||
+            painter.width <= constraints.maxWidth) {
+          return Text(
+            widget.text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          );
+        }
+        const double gap = 48;
+        final double span = painter.width + gap;
+        return ClipRect(
+          child: SizedBox(
+            height: painter.height,
+            child: AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) {
+                final double offset = -_controller.value * span;
+                return Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned(
+                      left: offset,
+                      child: Text(widget.text, maxLines: 1, style: style),
+                    ),
+                    Positioned(
+                      left: offset + span,
+                      child: Text(widget.text, maxLines: 1, style: style),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class PlaylistPlaybackBar extends StatelessWidget {
   const PlaylistPlaybackBar({super.key});
 
@@ -857,23 +934,26 @@ class PlaylistPlaybackBar extends StatelessWidget {
                           Expanded(
                             // §435: tapping the song name
                             // opens the detail of what is
-                            // playing. The bar sits outside
-                            // the Navigator, so navigate
-                            // through the menu scope's
-                            // Navigator context (§418).
+                            // playing. §558: pass the
+                            // bar's own context — it is
+                            // inside the app providers
+                            // (Client etc. live in the
+                            // MaterialApp builder, below
+                            // the Navigator), while the
+                            // Navigator's context is
+                            // outside them and reading
+                            // Client from it threw
+                            // silently, so the tap opened
+                            // nothing. The push itself
+                            // goes through the shell
+                            // Navigator (§558 in
+                            // pushResolvedPostDetail).
                             child: InkWell(
-                              onTap: () {
-                                final BuildContext navContext =
-                                    MenuNavigatorScope.maybeOf(
-                                      context,
-                                    )?.context ??
-                                    context;
-                                openPlaylistItem(
-                                  navContext,
-                                  item,
-                                  startPlayback: false,
-                                );
-                              },
+                              onTap: () => openPlaylistItem(
+                                context,
+                                item,
+                                startPlayback: false,
+                              ),
                               // §469: full-height tap zone for
                               // the name, not just the text line.
                               child: Padding(
@@ -884,17 +964,12 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Text(
-                                      // §436: the live song
-                                      // leads; the station
-                                      // moves to the subtitle.
+                                    // §585: big title, marquee
+                                    // when it does not fit —
+                                    // never cut with ellipsis.
+                                    _MarqueeTitle(
                                       PlaylistPlayback.instance.nowPlaying ??
                                           item.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.titleSmall,
                                     ),
                                     if (PlaylistPlayback.instance.error != null)
                                       Text(
@@ -941,8 +1016,9 @@ class PlaylistPlaybackBar extends StatelessWidget {
                       // §522 (Okami): controls below the
                       // title, above the progress line —
                       // never beside the title.
+                      // §585: controls centered as one group.
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           // §470: like (Playlist favourite) and
                           // local bookmark of what is playing,
@@ -2439,11 +2515,13 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
     final String url = urlController.text.trim();
     if (ok != true || url.isEmpty || !mounted) return;
-    void snack(String message) {
+    void snack(String message, {bool offerBrowser = false}) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(message)));
+        ScaffoldMessenger.of(context).showSnackBar(
+          offerBrowser
+              ? postFailureSnackBar(context, url: url, message: message)
+              : SnackBar(content: Text(message)),
+        );
       }
     }
 
@@ -2457,7 +2535,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       }
       resolution = await resolvePublicationLink(url, furAffinityCookie: cookie);
     } on Object catch (e) {
-      snack('Could not load that post: $e');
+      snack('Could not load that post: $e', offerBrowser: true);
       return;
     }
     if (!mounted) return;
@@ -2468,7 +2546,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
           'Use URL for a direct audio/video link.',
         );
       case PublicationLinkFailed(:final message):
-        snack(message);
+        snack(message, offerBrowser: true);
       case PublicationLinkResolved(:final post, :final host):
         if (post.type != PostType.audio && post.type != PostType.video) {
           snack(

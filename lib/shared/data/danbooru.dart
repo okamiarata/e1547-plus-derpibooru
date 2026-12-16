@@ -42,6 +42,14 @@ String danbooruHonestErrorMessage(String host, int? statusCode) {
     return '$site is rate-limiting requests right now '
         '(HTTP 429). Wait a moment and try again.';
   }
+  if (statusCode == 503) {
+    // §554: e621 answers 503 while the site is down for
+    // maintenance (Okami, 2026-12-16) — say so plainly
+    // instead of a generic server problem.
+    return '$site is down for maintenance right now '
+        '(HTTP 503). It is not your account or your '
+        'search — try again later.';
+  }
   if (statusCode != null && statusCode >= 500) {
     return '$site is unavailable right now (HTTP $statusCode). '
         'It is a server problem, not your account — '

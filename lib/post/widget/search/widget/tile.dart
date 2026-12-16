@@ -182,7 +182,7 @@ class PostImageTile extends StatelessWidget {
                 if (bottomBar != null) bottomBar!,
               ],
             ),
-            Positioned(top: 0, right: 0, child: PostImageTag(post: post)),
+            Positioned(top: 4, right: 4, child: PostImageTag(post: post)),
             if (prominentVideo && postMediaKind(post) == MediaKind.video)
               const Positioned.fill(
                 child: IgnorePointer(
@@ -462,14 +462,12 @@ class _PostComicTileState extends State<PostComicTile>
   // preview with a different aspect (cropped mini) sized the
   // box taller than the contained image and left a grey
   // band under a long page (Okami, 2026-12-12).
-  String? get _probeUrl => switch (widget.size) {
-    PostImageSize.sample =>
-      widget.post.sample ?? widget.post.preview ?? widget.post.file,
-    PostImageSize.preview =>
-      widget.post.preview ?? widget.post.sample ?? widget.post.file,
-    PostImageSize.file =>
-      widget.post.file ?? widget.post.sample ?? widget.post.preview,
-  };
+  // §556: probe exactly the URL the tile paints
+  // (postImageDisplayUrl): a FurAffinity pool page paints
+  // the @600 detail thumb at the page's real aspect, but
+  // probing the cropped list thumb sized the box to the
+  // crop and the image never adapted to the width.
+  String? get _probeUrl => postImageDisplayUrl(widget.post, widget.size);
 
   @override
   void didChangeDependencies() {
@@ -482,6 +480,8 @@ class _PostComicTileState extends State<PostComicTile>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.post.id != widget.post.id ||
         oldWidget.post.sample != widget.post.sample ||
+        oldWidget.post.file != widget.post.file ||
+        oldWidget.post.preview != widget.post.preview ||
         oldWidget.size != widget.size) {
       _intrinsicAspect = null;
       _resolve();
@@ -493,6 +493,13 @@ class _PostComicTileState extends State<PostComicTile>
     _stream = null;
     final String? url = _probeUrl;
     if (url == null || widget.post.type == PostType.video) return;
+    // §554 E-Hentai sprite thumb: the page aspect is the
+    // crop rect's, never the shared sheet's.
+    final ({int x, int y, int w, int h})? crop = mediaSpriteCrop(url);
+    if (crop != null) {
+      _intrinsicAspect = crop.w / crop.h;
+      return;
+    }
     _stream = CachedNetworkImageProvider(
       resolveMediaUrl(url),
       cacheKey: url,
@@ -746,28 +753,62 @@ class PostFeedTile extends StatelessWidget {
         constraints: const BoxConstraints(maxHeight: 400),
         child: AspectRatio(
           aspectRatio: max(post.safeAspectRatio, 0.9),
-          child: PostImageTile(
-            post: post,
-            // A FurAffinity list post only carries its @200
-            // thumb: at Timeline width that is blurry, so ask
-            // for the file size, which stands in the @600
-            // detail thumb (with the served sizes as fallback).
-            size: isFurAffinityPartialPost(post) ? PostImageSize.file : null,
-            onTap: () => Navigator.of(context).push(
-              DismissRoute<void>(
-                builder: (context) => ImageCacheSizeProvider(
-                  size: cacheSize,
-                  child: PostRouteScope(
-                    params: params,
-                    filter: filter,
-                    client: client,
-                    child: params != null
-                        ? PostFullscreenGallery(initialPostId: post.id)
-                        : PostFullscreen(post: post),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              PostImageTile(
+                post: post,
+                // A FurAffinity list post only carries its @200
+                // thumb: at Timeline width that is blurry, so ask
+                // for the file size, which stands in the @600
+                // detail thumb (with the served sizes as fallback).
+                size: isFurAffinityPartialPost(post)
+                    ? PostImageSize.file
+                    : null,
+                onTap: () => Navigator.of(context).push(
+                  DismissRoute<void>(
+                    builder: (context) => ImageCacheSizeProvider(
+                      size: cacheSize,
+                      child: PostRouteScope(
+                        params: params,
+                        filter: filter,
+                        client: client,
+                        child: params != null
+                            ? PostFullscreenGallery(initialPostId: post.id)
+                            : PostFullscreen(post: post),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
+              // §583 Timeline: source bubble on top of the
+              // image with the kind/category bubble beside
+              // it, same as Feeds (§581).
+              Positioned(
+                top: 4,
+                left: 4,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IgnorePointer(
+                      child: Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: const BoxDecoration(
+                          color: Colors.black45,
+                          shape: BoxShape.circle,
+                        ),
+                        child: SiteFavicon(
+                          url: context.read<Client>().identity.host,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    MediaKindBadge(kind: postMediaKind(post)),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       );

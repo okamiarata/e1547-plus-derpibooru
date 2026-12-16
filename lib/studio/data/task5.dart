@@ -58,6 +58,7 @@ class ShopList {
     this.items = const [],
     this.scope = 'creator',
     this.closed = false,
+    this.hover,
   });
   final int? id;
   final String name;
@@ -69,6 +70,11 @@ class ShopList {
 
   /// §201: closed lists take no new elements until reopened.
   final bool closed;
+
+  /// §576: hover image assigned on create (file / image URL
+  /// / post link, the shared NoteImage), shown as the list
+  /// thumbnail. Null = no hover yet.
+  final NoteImage? hover;
   bool get isWishlist => scope == 'wishlist';
 
   /// Wishlist cart: Finished when every element is marked
@@ -77,13 +83,20 @@ class ShopList {
   bool get isFinished =>
       items.isNotEmpty &&
       items.every((e) => isWishlist ? e.bought : e.bought && e.paid);
-  ShopList copyWith({bool? closed, List<ShopListItem>? items}) => ShopList(
+  ShopList copyWith({
+    String? name,
+    bool? closed,
+    List<ShopListItem>? items,
+    NoteImage? hover,
+    bool clearHover = false,
+  }) => ShopList(
     id: id,
-    name: name,
+    name: name ?? this.name,
     workId: workId,
     items: items ?? this.items,
     scope: scope,
     closed: closed ?? this.closed,
+    hover: clearHover ? null : hover ?? this.hover,
   );
   Map<String, double> get totalsByCurrency {
     final totals = <String, double>{};
@@ -95,6 +108,24 @@ class ShopList {
       );
     return totals;
   }
+}
+
+/// §576: hover JSON column codec ('' = no hover).
+String _encodeShopListHover(NoteImage? hover) =>
+    hover == null ? '' : jsonEncode(hover.toJson());
+
+NoteImage? _shopListHover(Object? raw) {
+  if (raw is! String || raw.isEmpty) return null;
+  try {
+    final Object? decoded = jsonDecode(raw);
+    if (decoded is Map<String, dynamic>) {
+      final NoteImage image = NoteImage.fromJson(decoded);
+      return image.value.isEmpty ? null : image;
+    }
+  } on Object {
+    // A corrupt hover never blocks the list.
+  }
+  return null;
 }
 
 class ShopListItem {
@@ -853,6 +884,7 @@ extension Task5Repository on StudioRepository {
           items: items,
           scope: r.data['scope'] as String? ?? 'creator',
           closed: (r.data['closed'] as int? ?? 0) != 0,
+          hover: _shopListHover(r.data['hover']),
         ),
       );
     }
@@ -864,12 +896,13 @@ extension Task5Repository on StudioRepository {
     int id;
     if (list.id == null) {
       id = await database.customInsert(
-        'INSERT INTO studio_shop_lists_table (name,work_id,scope,closed,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+        'INSERT INTO studio_shop_lists_table (name,work_id,scope,closed,hover,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
         variables: [
           list.name,
           list.workId,
           list.scope,
           list.closed ? 1 : 0,
+          _encodeShopListHover(list.hover),
           now,
           now,
         ].map(Variable.new).toList(),
@@ -877,8 +910,16 @@ extension Task5Repository on StudioRepository {
     } else {
       id = list.id!;
       await database.customStatement(
-        'UPDATE studio_shop_lists_table SET name=?,work_id=?,scope=?,closed=?,updated_at=? WHERE id=?',
-        [list.name, list.workId, list.scope, list.closed ? 1 : 0, now, id],
+        'UPDATE studio_shop_lists_table SET name=?,work_id=?,scope=?,closed=?,hover=?,updated_at=? WHERE id=?',
+        [
+          list.name,
+          list.workId,
+          list.scope,
+          list.closed ? 1 : 0,
+          _encodeShopListHover(list.hover),
+          now,
+          id,
+        ],
       );
     }
     _bumpTask5();

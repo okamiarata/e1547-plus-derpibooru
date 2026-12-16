@@ -21,7 +21,14 @@ import 'package:flutter/material.dart';
 /// carries (preview, search result, saved writing, chapter
 /// reader) — no ⋮ anywhere in Fanfics either.
 class FanficShareMenuButton extends StatelessWidget {
-  const FanficShareMenuButton({super.key, required this.onShareExport});
+  const FanficShareMenuButton({
+    super.key,
+    required this.onShareExport,
+    this.color,
+  });
+
+  /// White on a post tile's translucent strip (§579).
+  final Color? color;
 
   /// Called with `export: false` for Share, true for Export.
   final Future<void> Function(bool export) onShareExport;
@@ -29,8 +36,9 @@ class FanficShareMenuButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<String>(
-      icon: const Icon(Icons.add),
+      icon: Icon(Icons.add, color: color),
       tooltip: context.tr('More options'),
+      padding: const EdgeInsets.all(6),
       onSelected: (choice) => onShareExport(choice == 'export'),
       itemBuilder: (context) => [
         Share.popupMenuItem(context: context),
@@ -938,85 +946,73 @@ class _FanficSavedWritingPanelState extends State<FanficSavedWritingPanel> {
                 ),
               ),
             ),
-          for (final WritingGalleryCandidate candidate in _candidates)
-            Card(
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => _import(candidate),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (candidate.coverUrl != null &&
-                        candidate.coverUrl!.isNotEmpty)
-                      SizedBox(
-                        width: 72,
-                        height: 96,
-                        child: CoverImage(
+          // §579 Writings: post tiles in a grid (cover
+          // fills, translucent strip, bubble icon, source
+          // in the subtitle), never list rows — same in
+          // Gallery Favourites Writing and Saved import.
+          if (_candidates.isNotEmpty)
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 1 / 1.2,
+              ),
+              itemCount: _candidates.length,
+              itemBuilder: (context, index) {
+                final WritingGalleryCandidate candidate = _candidates[index];
+                return ElementTile(
+                  cover:
+                      candidate.coverUrl == null || candidate.coverUrl!.isEmpty
+                      ? ColoredBox(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.surfaceContainerHighest,
+                          child: const Center(
+                            child: Icon(Icons.menu_book, size: 40),
+                          ),
+                        )
+                      : CoverImage(
                           image: NoteImage.url(candidate.coverUrl!),
                           interactive: false,
                         ),
-                      )
-                    else
-                      const SizedBox(
-                        width: 72,
-                        height: 96,
-                        child: Center(child: Icon(Icons.menu_book, size: 32)),
+                  title: candidate.title,
+                  subtitle: [
+                    candidate.sourceLabel,
+                    if (candidate.author.isNotEmpty) 'by ${candidate.author}',
+                    if (candidate.nsfw) 'NSFW',
+                  ].join(' • '),
+                  sectionIcon: Icons.menu_book,
+                  menuWidget: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FanficShareMenuButton(
+                        color: Colors.white,
+                        onShareExport: (export) =>
+                            shareOrExportWritingCandidate(
+                              context,
+                              candidate,
+                              export: export,
+                            ),
                       ),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              candidate.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleSmall,
-                            ),
-                            if (candidate.author.isNotEmpty) ...[
-                              const SizedBox(height: 4),
-                              Text('by ${candidate.author}'),
-                            ],
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                Chip(label: Text(candidate.sourceLabel)),
-                                if (candidate.nsfw)
-                                  const Chip(label: Text('NSFW')),
-                              ],
-                            ),
-                          ],
+                      IconButton(
+                        icon: const Icon(Icons.download, color: Colors.white),
+                        tooltip: context.tr('Import'),
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.all(6),
+                        constraints: const BoxConstraints.tightFor(
+                          width: 36,
+                          height: 36,
                         ),
+                        onPressed: () => _import(candidate),
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // §495: Share/Export from the "+".
-                          FanficShareMenuButton(
-                            onShareExport: (export) =>
-                                shareOrExportWritingCandidate(
-                                  context,
-                                  candidate,
-                                  export: export,
-                                ),
-                          ),
-                          FilledButton.tonalIcon(
-                            onPressed: () => _import(candidate),
-                            icon: const Icon(Icons.download),
-                            label: Text(context.tr('Import')),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+                    ],
+                  ),
+                  onTap: () => _import(candidate),
+                );
+              },
             ),
           if (favourites && _hasMore)
             AutoLoadMoreFooter(
@@ -1178,11 +1174,20 @@ class _FanficsTabState extends State<FanficsTab> {
                 ),
               );
             }
-            return Column(
-              children: [
-                for (final CharacterStory story in imported)
-                  StoryCard(story: story),
-              ],
+            // §579 Writings: imported fanfics as post tiles
+            // in a grid, never a list.
+            return GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 1 / 1.2,
+              ),
+              itemCount: imported.length,
+              itemBuilder: (context, index) =>
+                  StoryCard(story: imported[index], tile: true),
             );
           },
         ),

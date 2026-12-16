@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:e1547/shared/data/chrome_images.dart';
 import 'package:e1547/shared/data/media_headers.dart';
 
 /// §486: styled PDF for Journals/Notes (and every complex
@@ -38,16 +39,25 @@ abstract final class PdfDocument {
             RegExp(r'!\[[^\]]*\]\(' + RegExp.escape(cover) + r'\)'),
             '',
           );
+    final String bodyWithoutCoverHtml = cover.isEmpty
+        ? bodyText
+        : bodyText.replaceFirst(
+            RegExp(
+              r'<img[^>]*src="' + RegExp.escape(cover) + r'"[^>]*>',
+              caseSensitive: false,
+            ),
+            '',
+          );
     final List<_Element> elements = [
-      if (cover.isNotEmpty) _Element.image(cover),
+      if (cover.isNotEmpty) _imageElement(cover),
       _Element.text(title.trim(), size: 22, bold: true, spaceAfter: 6),
       if (subtitle != null && subtitle.trim().isNotEmpty)
         _Element.text(subtitle.trim(), size: 12, italic: true, spaceAfter: 12),
-      ..._bodyElements(bodyText),
+      ..._bodyElements(bodyWithoutCoverHtml),
       // §521: images already inline in the body keep their
       // place; only the rest travel after it, never repeated.
       for (final String image in images.skip(1))
-        if (!bodyText.contains(image)) _Element.image(image),
+        if (!bodyText.contains(image)) _imageElement(image),
       if (tags.isNotEmpty)
         _Element.text(
           tags.map((t) => '#$t').join('  '),
@@ -119,6 +129,49 @@ abstract final class PdfDocument {
     return _render(rendered);
   }
 
+  /// §563: chrome icons/badges/logos keep a small display
+  /// width instead of stretching to the page column.
+  static _Element _imageElement(String source, {double? width}) {
+    final double? chrome = chromeImageExportWidth(source);
+    final double? cap = width == null
+        ? chrome
+        : (chrome == null || width < chrome ? width : chrome);
+    return _Element.image(source, maxWidth: cap);
+  }
+
+  // Markdown image or the HTML img §563 emits for a
+  // declared-small/chrome image (width attribute kept).
+  static final RegExp _imageToken = RegExp(
+    r'!\[([^\]]*)\]\(([^)]+)\)'
+    r'|<img[^>]*src="([^"]+)"[^>]*>',
+    caseSensitive: false,
+  );
+
+  static (String, String, double?) _tokenImage(RegExpMatch match) {
+    if (match.group(2) != null) {
+      return (match.group(2)!.trim(), match.group(1)!.trim(), null);
+    }
+    final String tag = match.group(0)!;
+    final String alt =
+        RegExp(
+          r'alt="([^"]*)"',
+          caseSensitive: false,
+        ).firstMatch(tag)?.group(1) ??
+        '';
+    final double? width = double.tryParse(
+      RegExp(
+            r'width="(\d+(?:\.\d+)?)"',
+            caseSensitive: false,
+          ).firstMatch(tag)?.group(1) ??
+          '',
+    );
+    return (
+      (match.group(3) ?? '').replaceAll('&amp;', '&').trim(),
+      alt.replaceAll('&amp;', '&').trim(),
+      width,
+    );
+  }
+
   static List<_Element> _bodyElements(String body) {
     final List<_Element> out = [];
     for (final String raw in body.split('\n')) {
@@ -152,41 +205,34 @@ abstract final class PdfDocument {
             spaceAfter: 6,
           ),
         );
-      } else if (RegExp(r'^!\[([^\]]*)\]\(([^)]+)\)$').hasMatch(line)) {
-        // §518: a wiki/journal image embedded in the body
+      } else if (_imageToken.hasMatch(line)) {
+        // §518/§543/§563: an image embedded in the body —
+        // standalone, inline in a text line, linked, or an
+        // HTML img carrying its declared icon width —
         // travels as an image in its place, never as the
-        // literal '$1' the old _strip produced.
-        final RegExpMatch match = RegExp(
-          r'^!\[([^\]]*)\]\(([^)]+)\)$',
-        ).firstMatch(line)!;
-        out.add(_Element.image(match.group(2)!.trim()));
-        final String alt = match.group(1)!.trim();
-        if (alt.isNotEmpty) {
-          out.add(_Element.text(alt, size: 10, italic: true, spaceAfter: 6));
-        }
-      } else if (RegExp(r'!\[[^\]]*\]\([^)]+\)').hasMatch(line)) {
-        // §543: an image inline in a text line (newsletter
-        // table cells, linked story images) still travels
-        // as an image in its place — only recognizing a
-        // line that is ONLY an image dropped every
-        // Furry Refuge story image but the cover. Text
-        // segments around it keep their order; a linked
-        // image [![alt](src)](href) unwraps the same way.
+        // literal '$1' the old _strip produced. Text
+        // segments around it keep their order.
         final String unwrapped = line.replaceAllMapped(
           RegExp(r'\[(!\[[^\]]*\]\([^)]+\))\]\([^)]*\)'),
           (match) => match.group(1) ?? '',
         );
         int at = 0;
-        for (final RegExpMatch match in RegExp(
-          r'!\[([^\]]*)\]\(([^)]+)\)',
-        ).allMatches(unwrapped)) {
+        for (final RegExpMatch match in _imageToken.allMatches(unwrapped)) {
           final String before = _strip(
             unwrapped.substring(at, match.start),
           ).trim();
           if (before.isNotEmpty) {
             out.add(_Element.text(before, size: 11, spaceAfter: 4));
           }
-          out.add(_Element.image(match.group(2)!.trim()));
+          final (String src, String alt, double? width) = _tokenImage(match);
+          if (src.isNotEmpty) out.add(_imageElement(src, width: width));
+          // A standalone image keeps its caption; an inline
+          // icon's alt is not a caption paragraph.
+          if (alt.isNotEmpty &&
+              before.isEmpty &&
+              _strip(unwrapped.substring(match.end)).trim().isEmpty) {
+            out.add(_Element.text(alt, size: 10, italic: true, spaceAfter: 6));
+          }
           at = match.end;
         }
         final String after = _strip(unwrapped.substring(at)).trim();
@@ -222,6 +268,11 @@ abstract final class PdfDocument {
   // exports showed a literal $1 for every link/image.
   // replaceAllMapped keeps the link words / image alt.
   static String _strip(String value) => value
+      .replaceAllMapped(
+        RegExp(r'<img[^>]*alt="([^"]*)"[^>]*>', caseSensitive: false),
+        (match) => match.group(1) ?? '',
+      )
+      .replaceAll(RegExp(r'<img[^>]*>', caseSensitive: false), '')
       .replaceAll('**', '')
       .replaceAll('__', '')
       .replaceAll('`', '')
@@ -322,7 +373,20 @@ abstract final class PdfDocument {
   static Future<_DecodedImage?> _decode(String source) async {
     try {
       final Uint8List bytes;
-      if (source.startsWith('http')) {
+      if (source.startsWith('data:')) {
+        // §561: an offline FANBOX snapshot inlines its
+        // images as data URIs. Decoding must read the
+        // base64 payload itself; treating it as a file path
+        // failed and the fallback printed the base64 tail
+        // as "Image: <base64>" text in the PDF.
+        final int comma = source.indexOf(',');
+        if (comma < 0) return null;
+        final String header = source.substring(0, comma).toLowerCase();
+        final String payload = source.substring(comma + 1);
+        bytes = header.contains(';base64')
+            ? base64Decode(payload.replaceAll(RegExp(r'\s+'), ''))
+            : Uint8List.fromList(utf8.encode(Uri.decodeComponent(payload)));
+      } else if (source.startsWith('http')) {
         final HttpClient client = HttpClient()
           ..connectionTimeout = const Duration(seconds: 10);
         try {
@@ -431,15 +495,30 @@ abstract final class PdfDocument {
       if (element.imageSource != null) {
         final _DecodedImage? image = element.decoded;
         if (image == null) {
+          final String label = element.sourceLabel;
           element
             ..imageSource = null
-            ..text = 'Image: ${element.sourceLabel.split('/').last}'
+            // §561: never dump a data URI/base64 payload
+            // (or any huge source) as fallback text.
+            ..text = label.startsWith('data:') || label.length > 160
+                ? 'Image'
+                : 'Image: ${label.split('/').last}'
             ..size = 10;
         } else {
           final double available = contentWidth - element.indent;
-          final double scale = available / image.width;
+          // §563: never stretch an icon/badge/logo (or any
+          // naturally tiny image) to the full column; a
+          // declared/chrome cap wins, else a small source
+          // draws near its natural size. Content images
+          // keep the full width as before.
           double drawWidth = available;
-          double drawHeight = image.height * scale;
+          if (element.maxWidth != null && element.maxWidth! < drawWidth) {
+            drawWidth = element.maxWidth!;
+          } else if (!element.isTextImage && image.width <= 96) {
+            final double natural = (image.width * 1.5).clamp(24, 96);
+            if (natural < drawWidth) drawWidth = natural;
+          }
+          double drawHeight = image.height * (drawWidth / image.width);
           const double maxHeight = 420;
           if (!element.isTextImage && drawHeight > maxHeight) {
             drawHeight = maxHeight;
@@ -593,7 +672,8 @@ class _Element {
     this.indent = 0,
     this.spaceAfter = 4,
   }) : imageSource = null,
-       sourceLabel = '';
+       sourceLabel = '',
+       maxWidth = null;
 
   _Element.textImage(_DecodedImage image, {this.indent = 0})
     : text = '',
@@ -603,10 +683,11 @@ class _Element {
       spaceAfter = 4,
       imageSource = 'text-image',
       sourceLabel = '',
+      maxWidth = null,
       decoded = image,
       isTextImage = true;
 
-  _Element.image(String source)
+  _Element.image(String source, {this.maxWidth})
     : text = '',
       size = 11,
       bold = false,
@@ -624,6 +705,7 @@ class _Element {
   final double spaceAfter;
   String? imageSource;
   final String sourceLabel;
+  final double? maxWidth;
   _DecodedImage? decoded;
   bool isTextImage = false;
 }

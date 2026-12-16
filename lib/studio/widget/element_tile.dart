@@ -229,3 +229,86 @@ class ElementPlayCorner extends StatelessWidget {
     );
   }
 }
+
+/// §577: bubble corner icon (journal/post/kind) over a
+/// cover, same black circle as [ElementTile]'s section
+/// icon — for Cards whose cover is not an ElementTile.
+class CornerBubbleIcon extends StatelessWidget {
+  const CornerBubbleIcon({super.key, required this.icon});
+
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: const BoxDecoration(
+          color: Colors.black45,
+          shape: BoxShape.circle,
+        ),
+        child: Icon(icon, color: Colors.white, size: 18),
+      ),
+    );
+  }
+}
+
+/// §577: translucent title strip over the bottom of a
+/// cover/hover (Cards, Tasks, ShopList) — the same strip
+/// [ElementTile] paints, for surfaces that keep their own
+/// body below the cover. Text never swallows taps; an
+/// optional [trailing] (checkbox, menu) stays tappable.
+class TranslucentCoverStrip extends StatelessWidget {
+  const TranslucentCoverStrip({
+    super.key,
+    required this.title,
+    this.subtitle = '',
+    this.trailing,
+    this.titleStyle,
+  });
+
+  final String title;
+  final String subtitle;
+  final Widget? trailing;
+  final TextStyle? titleStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: Colors.black54,
+      padding: EdgeInsets.fromLTRB(8, 6, trailing == null ? 8 : 0, 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: IgnorePointer(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: titleStyle ?? const TextStyle(color: Colors.white),
+                  ),
+                  if (subtitle.isNotEmpty)
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (trailing != null) trailing!,
+        ],
+      ),
+    );
+  }
+}

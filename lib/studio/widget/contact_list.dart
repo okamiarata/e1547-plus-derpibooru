@@ -199,7 +199,7 @@ class _ContactListPageState extends State<ContactListPage> {
                                           crossAxisCount: 2,
                                           mainAxisSpacing: 8,
                                           crossAxisSpacing: 8,
-                                          childAspectRatio: 0.75,
+                                          childAspectRatio: 1 / 1.2,
                                         ),
                                     itemCount: visible.length,
                                     itemBuilder: (context, index) =>
@@ -482,141 +482,90 @@ class _ContactListPageState extends State<ContactListPage> {
   /// the contact's detail page; edit and delete live in the
   /// card's menu.
   Widget _contactCard(Contact contact) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () async {
-          await Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (context) => ContactDetailPage(contactId: contact.id!),
-            ),
-          );
+    // §577: translucent post design like every tile —
+    // cover fills, name/category on the strip, bubble
+    // icon, white ⋮; no solid block below.
+    return ElementTile(
+      cover: ContactImageView(contact: contact, repository: _repository),
+      title: contact.name,
+      subtitle: [
+        contact.categoryLabel,
+        if (contact.methodsSummary.isNotEmpty) contact.methodsSummary,
+      ].join(' • '),
+      sectionIcon: Icons.contacts_outlined,
+      onTap: () async {
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => ContactDetailPage(contactId: contact.id!),
+          ),
+        );
+      },
+      menuWidget: PopupMenuButton<String>(
+        icon: const Icon(Icons.more_vert, color: Colors.white),
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+        tooltip: context.tr('Contact actions'),
+        onSelected: (String action) async {
+          switch (action) {
+            case 'folder':
+              if (contact.id != null) {
+                await moveSectionItemToFolder(
+                  context,
+                  section: 'contacts',
+                  label: context.tr('Contact List'),
+                  itemId: '${contact.id}',
+                );
+              }
+            case 'unfolder':
+              if (contact.id != null) {
+                await removeSectionItemFromFolder(
+                  section: 'contacts',
+                  itemId: '${contact.id}',
+                );
+              }
+            case 'edit':
+              await showContactEditDialog(context, _repository, contact);
+            case 'nsfw':
+              await ContentMarks.instance.toggleElementNsfw(
+                'contact:${contact.id}',
+              );
+            case 'share':
+            case 'export':
+              // §495: the shared complete-
+              // contact path, same document
+              // as the detail page (avatar,
+              // networks/pages, tags,
+              // characters, notes, sanitized
+              // links).
+              await shareOrExportContact(
+                context,
+                contact,
+                _repository,
+                export: action == 'export',
+              );
+            case 'delete':
+              await _deleteContact(contact);
+          }
         },
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: ContactImageView(
-                contact: contact,
-                repository: _repository,
-              ),
+        itemBuilder: (context) => [
+          PopupMenuItem(value: 'folder', child: Text(context.tr('Move to…'))),
+          PopupMenuItem(
+            value: 'unfolder',
+            child: Text(context.tr('Remove from folder')),
+          ),
+          PopupMenuItem(
+            value: 'nsfw',
+            child: Text(
+              ContentMarks.instance.isElementNsfw('contact:${contact.id}')
+                  ? 'Unmark NSFW'
+                  : 'Mark NSFW',
             ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          contact.name,
-                          style: Theme.of(context).textTheme.titleMedium,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      PopupMenuButton<String>(
-                        tooltip: context.tr('Contact actions'),
-                        onSelected: (String action) async {
-                          switch (action) {
-                            case 'folder':
-                              if (contact.id != null) {
-                                await moveSectionItemToFolder(
-                                  context,
-                                  section: 'contacts',
-                                  label: context.tr('Contact List'),
-                                  itemId: '${contact.id}',
-                                );
-                              }
-                            case 'unfolder':
-                              if (contact.id != null) {
-                                await removeSectionItemFromFolder(
-                                  section: 'contacts',
-                                  itemId: '${contact.id}',
-                                );
-                              }
-                            case 'edit':
-                              await showContactEditDialog(
-                                context,
-                                _repository,
-                                contact,
-                              );
-                            case 'nsfw':
-                              await ContentMarks.instance.toggleElementNsfw(
-                                'contact:${contact.id}',
-                              );
-                            case 'share':
-                            case 'export':
-                              // §495: the shared complete-
-                              // contact path, same document
-                              // as the detail page (avatar,
-                              // networks/pages, tags,
-                              // characters, notes, sanitized
-                              // links).
-                              await shareOrExportContact(
-                                context,
-                                contact,
-                                _repository,
-                                export: action == 'export',
-                              );
-                            case 'delete':
-                              await _deleteContact(contact);
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          PopupMenuItem(
-                            value: 'folder',
-                            child: Text(context.tr('Move to…')),
-                          ),
-                          PopupMenuItem(
-                            value: 'unfolder',
-                            child: Text(context.tr('Remove from folder')),
-                          ),
-                          PopupMenuItem(
-                            value: 'nsfw',
-                            child: Text(
-                              ContentMarks.instance.isElementNsfw(
-                                    'contact:${contact.id}',
-                                  )
-                                  ? 'Unmark NSFW'
-                                  : 'Mark NSFW',
-                            ),
-                          ),
-                          Share.popupMenuItem(context: context),
-                          Share.exportPopupMenuItem(context: context),
-                          PopupMenuItem(
-                            value: 'edit',
-                            child: Text(context.tr('Edit')),
-                          ),
-                          PopupMenuItem(
-                            value: 'delete',
-                            child: Text(context.tr('Delete')),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  Text(
-                    contact.categoryLabel,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  if (contact.methodsSummary.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      contact.methodsSummary,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
+          ),
+          Share.popupMenuItem(context: context),
+          Share.exportPopupMenuItem(context: context),
+          PopupMenuItem(value: 'edit', child: Text(context.tr('Edit'))),
+          PopupMenuItem(value: 'delete', child: Text(context.tr('Delete'))),
+        ],
       ),
     );
   }

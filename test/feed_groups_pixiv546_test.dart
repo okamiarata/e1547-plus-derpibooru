@@ -144,7 +144,7 @@ void main() {
 
   test('§549 e621 503 is an honest retry message, not Dio raw', () {
     final String message = danbooruHonestErrorMessage('https://e621.net', 503);
-    expect(message, contains('e621.net is unavailable'));
+    expect(message, contains('e621.net is down for maintenance'));
     expect(message, contains('HTTP 503'));
     expect(message, contains('try again'));
     expect(message, isNot(contains('DioException')));
