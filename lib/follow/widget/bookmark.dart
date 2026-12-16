@@ -7,6 +7,7 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/post_link.dart';
 import 'package:e1547/studio/data/tag_sync.dart';
 import 'package:e1547/studio/widget/references.dart';
+import 'package:e1547/studio/widget/element_tile.dart';
 import 'package:flutter/material.dart';
 
 /// §323: Bookmarks are posts saved locally in FluffyHoofs — the
@@ -287,55 +288,30 @@ class _BookmarkTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Post post = record.post;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: PostImageTile(
-              post: post,
-              onTap: () => pushResolvedPostDetail(context, post),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
-            child: Row(
-              children: [
-                SiteFavicon(url: 'https://${record.host}', size: 16),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        record.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      Text(
-                        [
-                          if (record.artist != null) record.artist!,
-                          record.host,
-                        ].join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-                LocalBookmarkButton(
-                  post: post,
-                  host: record.host,
-                  compact: true,
-                ),
-              ],
-            ),
-          ),
-        ],
+    // §498: bookmarks wear the agreed post design
+    // (ElementTile): cover fills the tile, title/artist/host
+    // on the semi-transparent strip, bookmark toggle in the
+    // strip — never a solid info block under the cover.
+    return ElementTile(
+      cover: PostImageTile(
+        post: post,
+        onTap: () => pushResolvedPostDetail(context, post),
       ),
+      title: record.title,
+      subtitle: [
+        if (record.artist != null) record.artist!,
+        record.host,
+      ].join(' · '),
+      sectionIcon: Icons.bookmark,
+      menuWidget: IconTheme(
+        data: const IconThemeData(color: Colors.white),
+        child: LocalBookmarkButton(
+          post: post,
+          host: record.host,
+          compact: true,
+        ),
+      ),
+      onTap: () => pushResolvedPostDetail(context, post),
     );
   }
 }

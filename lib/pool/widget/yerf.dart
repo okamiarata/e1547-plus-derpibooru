@@ -4,6 +4,7 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/element_tile.dart';
 import 'package:flutter/material.dart';
 
 /// The Pools page for Yerf: the archive has no pools, so each
@@ -149,67 +150,42 @@ class _YerfPoolTile extends StatelessWidget {
       artist.slug,
       () => client.posts.yerfArtistPoolPreview(pool: pool),
     );
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) =>
-                preserveClientRoute(context, YerfArtistPoolPage(pool: pool)),
+    // §498: agreed post design (ElementTile).
+    return FutureBuilder<YerfArtistPool>(
+      future: preview,
+      builder: (context, snapshot) {
+        final YerfArtistPool? loaded = snapshot.data;
+        final String? cover = loaded?.cover;
+        final String label = loaded == null
+            ? 'Artist pool'
+            : loaded.count != null
+            ? '${loaded.count} posts'
+            : loaded.totalPages != null
+            ? '${loaded.totalPages} pages of posts'
+            : 'Artist pool';
+        return ElementTile(
+          cover: cover == null
+              ? const Center(child: Icon(Icons.auto_stories))
+              : Image.network(
+                  cover,
+                  fit: BoxFit.cover,
+                  width: double.infinity,
+                  height: double.infinity,
+                  headers: mediaHttpHeaders(cover),
+                  errorBuilder: (_, _, _) =>
+                      const Center(child: Icon(Icons.auto_stories)),
+                ),
+          title: artist.name,
+          subtitle: label,
+          sectionIcon: Icons.auto_stories,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) =>
+                  preserveClientRoute(context, YerfArtistPoolPage(pool: pool)),
+            ),
           ),
-        ),
-        child: FutureBuilder<YerfArtistPool>(
-          future: preview,
-          builder: (context, snapshot) {
-            final YerfArtistPool? loaded = snapshot.data;
-            final String? cover = loaded?.cover;
-            final String label = loaded == null
-                ? 'Artist pool'
-                : loaded.count != null
-                ? '${loaded.count} posts'
-                : loaded.totalPages != null
-                ? '${loaded.totalPages} pages of posts'
-                : 'Artist pool';
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: cover == null
-                      ? const Center(child: Icon(Icons.auto_stories))
-                      : Image.network(
-                          cover,
-                          fit: BoxFit.cover,
-                          width: double.infinity,
-                          headers: mediaHttpHeaders(cover),
-                          errorBuilder: (_, _, _) =>
-                              const Center(child: Icon(Icons.auto_stories)),
-                        ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        artist.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: dimTextColor(context),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
+        );
+      },
     );
   }
 }

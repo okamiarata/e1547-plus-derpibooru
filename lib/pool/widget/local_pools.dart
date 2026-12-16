@@ -1,6 +1,7 @@
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/element_tile.dart';
 import 'package:flutter/material.dart';
 
 /// §425: create a local pool from a Gallery multiple
@@ -273,66 +274,28 @@ class _LocalPoolTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final Post? cover = pool.cover;
     final String? coverUrl = cover?.preview ?? cover?.sample;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) =>
-                preserveClientRoute(context, LocalPoolPage(poolId: pool.id)),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (coverUrl == null)
-                    const Center(child: Icon(Icons.collections))
-                  else
-                    Image.network(
-                      coverUrl,
-                      fit: BoxFit.cover,
-                      headers: mediaHttpHeaders(coverUrl),
-                      errorBuilder: (context, error, stack) =>
-                          const Center(child: Icon(Icons.collections)),
-                    ),
-                  Positioned(
-                    top: 0,
-                    right: 0,
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: _LocalPoolMenu(pool: pool),
-                    ),
-                  ),
-                ],
-              ),
+    // §498: agreed post design (ElementTile).
+    return ElementTile(
+      cover: coverUrl == null
+          ? const Center(child: Icon(Icons.collections))
+          : Image.network(
+              coverUrl,
+              fit: BoxFit.cover,
+              headers: mediaHttpHeaders(coverUrl),
+              errorBuilder: (context, error, stack) =>
+                  const Center(child: Icon(Icons.collections)),
             ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    pool.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Text(
-                    '${pool.posts.length} posts · ${pool.host}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: dimTextColor(context),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+      title: pool.title,
+      subtitle: '${pool.posts.length} posts · ${pool.host}',
+      sectionIcon: Icons.collections,
+      menuWidget: IconTheme(
+        data: const IconThemeData(color: Colors.white),
+        child: _LocalPoolMenu(pool: pool),
+      ),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) =>
+              preserveClientRoute(context, LocalPoolPage(poolId: pool.id)),
         ),
       ),
     );

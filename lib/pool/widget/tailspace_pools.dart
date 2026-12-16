@@ -6,6 +6,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/element_tile.dart';
 import 'package:flutter/material.dart';
 
 /// Synthesize a Pool from a Tailspace comic card post.
@@ -133,69 +134,39 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
   }
 
   Widget _collectionCard(TailspaceCollectionPool pool) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => preserveClientRoute(
-              context,
-              TailspaceCollectionPoolPage(pool: pool),
+    // §498: agreed post design (ElementTile); artist stays
+    // tappable through the strip subtitle.
+    return ElementTile(
+      cover: pool.cover == null
+          ? const Center(child: Icon(Icons.folder_outlined))
+          : Image.network(
+              pool.cover!,
+              fit: BoxFit.cover,
+              width: double.infinity,
+              height: double.infinity,
+              headers: mediaHttpHeaders(pool.cover!),
+              errorBuilder: (_, _, _) =>
+                  const Center(child: Icon(Icons.folder_outlined)),
             ),
+      title: pool.title,
+      subtitle: pool.count == null
+          ? '${pool.artist} · Collection pool'
+          : '${pool.artist} · ${pool.count} posts',
+      sectionIcon: Icons.folder_outlined,
+      onSubtitleTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => preserveClientRoute(
+            context,
+            TailspacePoolsPage(initialQuery: 'artist:${pool.artist}'),
           ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: pool.cover == null
-                  ? const Center(child: Icon(Icons.folder_outlined))
-                  : Image.network(
-                      pool.cover!,
-                      fit: BoxFit.cover,
-                      width: double.infinity,
-                      headers: mediaHttpHeaders(pool.cover!),
-                      errorBuilder: (_, _, _) =>
-                          const Center(child: Icon(Icons.folder_outlined)),
-                    ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    pool.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  InkWell(
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (context) => preserveClientRoute(
-                          context,
-                          TailspacePoolsPage(
-                            initialQuery: 'artist:${pool.artist}',
-                          ),
-                        ),
-                      ),
-                    ),
-                    child: Text(
-                      pool.artist,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    pool.count == null
-                        ? 'Collection pool'
-                        : 'Collection pool · ${pool.count} posts',
-                  ),
-                ],
-              ),
-            ),
-          ],
+      ),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => preserveClientRoute(
+            context,
+            TailspaceCollectionPoolPage(pool: pool),
+          ),
         ),
       ),
     );
@@ -268,81 +239,46 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
                       }
                       final Post post = _posts[index];
                       final Pool pool = tailspacePoolFromPost(post);
-                      return Card(
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => preserveClientRoute(
-                                context,
-                                TailspacePoolReaderPage(
-                                  pool: pool,
-                                  cover: post.preview,
-                                  url: post.sources.firstOrNull,
+                      // §498: agreed post design (ElementTile).
+                      return ElementTile(
+                        cover: post.preview == null
+                            ? const Center(child: Icon(Icons.auto_stories))
+                            : Image.network(
+                                post.preview!,
+                                fit: BoxFit.cover,
+                                width: double.infinity,
+                                height: double.infinity,
+                                errorBuilder: (_, _, _) => const Center(
+                                  child: Icon(Icons.broken_image),
                                 ),
+                              ),
+                        title: pool.name,
+                        subtitle: [
+                          if (post.uploaderName != null) post.uploaderName!,
+                          pool.postCount > 0
+                              ? '${pool.postCount} pages'
+                              : 'Pages',
+                        ].join(' · '),
+                        sectionIcon: Icons.auto_stories,
+                        onSubtitleTap: post.uploaderName == null
+                            ? null
+                            : () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (context) => TailspacePoolsPage(
+                                    initialQuery: 'artist:${post.uploaderName}',
+                                  ),
+                                ),
+                              ),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => preserveClientRoute(
+                              context,
+                              TailspacePoolReaderPage(
+                                pool: pool,
+                                cover: post.preview,
+                                url: post.sources.firstOrNull,
                               ),
                             ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: MediaKindOverlay(
-                                  kind: postMediaKind(post),
-                                  child: post.preview == null
-                                      ? const Center(
-                                          child: Icon(Icons.auto_stories),
-                                        )
-                                      : Image.network(
-                                          post.preview!,
-                                          fit: BoxFit.cover,
-                                          width: double.infinity,
-                                          errorBuilder: (_, _, _) =>
-                                              const Center(
-                                                child: Icon(Icons.broken_image),
-                                              ),
-                                        ),
-                                ),
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      pool.name,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    if (post.uploaderName != null)
-                                      InkWell(
-                                        onTap: () => Navigator.of(context).push(
-                                          MaterialPageRoute(
-                                            builder: (context) =>
-                                                TailspacePoolsPage(
-                                                  initialQuery:
-                                                      'artist:${post.uploaderName}',
-                                                ),
-                                          ),
-                                        ),
-                                        child: Text(
-                                          post.uploaderName!,
-                                          style: TextStyle(
-                                            color: Theme.of(
-                                              context,
-                                            ).colorScheme.primary,
-                                          ),
-                                        ),
-                                      ),
-                                    Text(
-                                      pool.postCount > 0
-                                          ? '${pool.postCount} pages'
-                                          : 'Pages',
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
                           ),
                         ),
                       );

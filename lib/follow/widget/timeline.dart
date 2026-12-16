@@ -1497,111 +1497,34 @@ class _PoolTimelineTile extends StatelessWidget {
         : children > 0
         ? '${children + 1} pages'
         : 'Pages';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (showSource)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            child: Row(
-              children: [
-                SiteFavicon(url: item.identity.host, size: 18),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Dimmed(
-                    opacity: 0.6,
-                    child: Text(
-                      linkToDisplay(item.identity.host),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        Card(
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => openComicPool(context, item, poolKey),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            poolKey.startsWith('parent:')
-                                ? Icons.account_tree
-                                : Icons.auto_stories,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              comicPoolTitle(item, poolKey),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      TimedText(
-                        created: post.createdAt,
-                        child: Text(
-                          artist ?? 'Pool',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: cover == null || cover.isEmpty
-                      ? const Center(child: Icon(Icons.auto_stories, size: 48))
-                      : Image.network(
-                          cover,
-                          fit: BoxFit.cover,
-                          headers: mediaHttpHeaders(cover),
-                          errorBuilder: (_, _, _) => const Center(
-                            child: Icon(Icons.broken_image, size: 48),
-                          ),
-                        ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                  child: Row(
-                    children: [
-                      Icon(
-                        poolKey.startsWith('parent:')
-                            ? Icons.account_tree
-                            : Icons.collections_bookmark,
-                        size: 18,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${poolKey.startsWith('parent:') ? 'Parent' : 'Pool'}'
-                        ' · $count',
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
+    // §498: updates wear the agreed post design
+    // (ElementTile): cover fills, title/artist/count/host
+    // on the strip, pool/parent icon top-right.
+    return AspectRatio(
+      aspectRatio: 16 / 9,
+      child: ElementTile(
+        cover: cover == null || cover.isEmpty
+            ? const Center(child: Icon(Icons.auto_stories, size: 48))
+            : Image.network(
+                cover,
+                fit: BoxFit.cover,
+                width: double.infinity,
+                height: double.infinity,
+                headers: mediaHttpHeaders(cover),
+                errorBuilder: (_, _, _) =>
+                    const Center(child: Icon(Icons.broken_image, size: 48)),
+              ),
+        title: comicPoolTitle(item, poolKey),
+        subtitle: [
+          artist ?? 'Pool',
+          '${poolKey.startsWith('parent:') ? 'Parent' : 'Pool'} · $count',
+          if (showSource) linkToDisplay(item.identity.host),
+        ].join(' · '),
+        sectionIcon: poolKey.startsWith('parent:')
+            ? Icons.account_tree
+            : Icons.auto_stories,
+        onTap: () => openComicPool(context, item, poolKey),
+      ),
     );
   }
 }
@@ -1624,62 +1547,27 @@ class _ComicGroupGridTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String? cover = item.post.preview ?? item.post.sample;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => openComicPool(context, item, poolKey),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Row(
-                children: [
-                  SiteFavicon(url: item.identity.host, size: 18),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      linkToDisplay(item.identity.host),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  Icon(
-                    poolKey.startsWith('parent:')
-                        ? Icons.account_tree
-                        : Icons.auto_stories,
-                    size: 16,
-                  ),
-                ],
-              ),
+    // §498: agreed post design (ElementTile).
+    return ElementTile(
+      cover: cover == null || cover.isEmpty
+          ? const Center(child: Icon(Icons.auto_stories))
+          : Image.network(
+              cover,
+              fit: BoxFit.cover,
+              width: double.infinity,
+              height: double.infinity,
+              headers: mediaHttpHeaders(cover),
+              errorBuilder: (_, _, _) =>
+                  const Center(child: Icon(Icons.broken_image)),
             ),
-            Expanded(
-              child: MediaKindOverlay(
-                kind: postMediaKind(item.post),
-                child: cover == null || cover.isEmpty
-                    ? const Center(child: Icon(Icons.auto_stories))
-                    : Image.network(
-                        cover,
-                        fit: BoxFit.cover,
-                        width: double.infinity,
-                        headers: mediaHttpHeaders(cover),
-                        errorBuilder: (_, _, _) =>
-                            const Center(child: Icon(Icons.broken_image)),
-                      ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Text(
-                '${comicPoolTitle(item, poolKey)} · '
-                '$newPages new ${newPages == 1 ? 'page' : 'pages'}',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-      ),
+      title: comicPoolTitle(item, poolKey),
+      subtitle:
+          '${linkToDisplay(item.identity.host)} · '
+          '$newPages new ${newPages == 1 ? 'page' : 'pages'}',
+      sectionIcon: poolKey.startsWith('parent:')
+          ? Icons.account_tree
+          : Icons.auto_stories,
+      onTap: () => openComicPool(context, item, poolKey),
     );
   }
 }

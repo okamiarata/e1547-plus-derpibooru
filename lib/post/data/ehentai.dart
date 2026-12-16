@@ -130,7 +130,11 @@ class EhentaiGallery {
     final List<int> children = [
       for (int p = 2; p <= fileCount; p++) ehentaiPagePostId(gid, p),
     ];
-    final String? preview = thumbUrl ?? thumb;
+    // §497: only page 1 may fall back to the gallery cover.
+    // A later page whose thumbnail did not parse must show
+    // no preview (placeholder, full image on open) instead
+    // of repeating the cover through the whole pool reader.
+    final String? preview = thumbUrl ?? fullUrl ?? (page <= 1 ? thumb : null);
     return Post(
       id: ehentaiPagePostId(gid, page),
       file: fullUrl ?? preview,
@@ -284,7 +288,19 @@ Map<int, ({String? thumb, String pageUrl})> ehentaiGalleryPageLinks(
     final int page = int.parse(match.group(3)!);
     if (result.containsKey(page)) continue;
     final Element? img = anchor.querySelector('img');
-    String? thumb = img?.attributes['src'] ?? img?.attributes['data-src'];
+    // §497: normal-size gallery thumbs are CSS sprites —
+    // the <img> is a blank.gif placeholder and the real
+    // thumb is a cropped sprite sheet, which cannot paint
+    // as a plain image URL. Never take the placeholder (or
+    // a sprite sheet) as the page thumb; the gallery HTML
+    // is requested with large thumbnails (inline_set=ts_l)
+    // so each page carries its own <img>. A lazy data-src
+    // wins over a placeholder src.
+    String? thumb = img?.attributes['data-src'] ?? img?.attributes['src'];
+    if (thumb != null &&
+        (thumb.contains('blank.gif') || thumb.contains('/g/blank'))) {
+      thumb = null;
+    }
     if (thumb != null && thumb.startsWith('//')) thumb = 'https:$thumb';
     result[page] = (
       thumb: thumb,
@@ -665,7 +681,9 @@ Future<Map<int, ({String? thumb, String pageUrl})>> _ehentaiPageLinks(
   final String html = await ehentaiHtmlGet(
     dio,
     gallery.url,
-    queryParameters: {if (htmlPage > 0) 'p': htmlPage},
+    // §497: large thumbnails, so every page carries its
+    // own <img> instead of a sprite crop + blank.gif.
+    queryParameters: {if (htmlPage > 0) 'p': htmlPage, 'inline_set': 'ts_l'},
     cancelToken: cancelToken,
   );
   final Map<int, ({String? thumb, String pageUrl})> links =
@@ -675,6 +693,70 @@ Future<Map<int, ({String? thumb, String pageUrl})>> _ehentaiPageLinks(
       _ehentaiPageLinksCache.remove(_ehentaiPageLinksCache.keys.first);
     }
     _ehentaiPageLinksCache[key] = links;
+  }
+  return links;
+}
+
+/// Page links covering [startPage]..[last] (§497). The
+/// gallery HTML page size is an account setting (20/40/
+/// 100/200 thumbs), so assuming 40 silently dropped every
+/// page past the first HTML page when the account used a
+/// smaller size — the reader then repeated the cover for
+/// the missing pages. Fetch the estimated HTML pages in
+/// parallel, then keep walking in whichever direction the
+/// parsed page numbers say the window continues, bounded.
+Future<Map<int, ({String? thumb, String pageUrl})>> _ehentaiLinksForWindow(
+  Dio dio,
+  EhentaiGallery gallery,
+  int startPage,
+  int last, {
+  CancelToken? cancelToken,
+}) async {
+  final Map<int, ({String? thumb, String pageUrl})> links = {};
+  final Set<int> fetched = {};
+  Future<void> fetchHtmlPage(int htmlPage) async {
+    if (htmlPage < 0 || !fetched.add(htmlPage)) return;
+    links.addAll(
+      await _ehentaiPageLinks(dio, gallery, htmlPage, cancelToken: cancelToken),
+    );
+  }
+
+  final List<int> estimated = [
+    for (int p = (startPage - 1) ~/ 40; p <= (last - 1) ~/ 40; p++) p,
+  ];
+  for (int i = 0; i < estimated.length; i += 4) {
+    final List<int> chunk = estimated.sublist(
+      i,
+      i + 4 > estimated.length ? estimated.length : i + 4,
+    );
+    await Future.wait([
+      for (final int htmlPage in chunk) fetchHtmlPage(htmlPage),
+    ]);
+  }
+  bool covered() {
+    for (int page = startPage; page <= last; page++) {
+      if (!links.containsKey(page)) return false;
+    }
+    return true;
+  }
+
+  for (int attempt = 0; attempt < 12 && !covered(); attempt++) {
+    if (links.isEmpty) break;
+    final List<int> known = links.keys.toList()..sort();
+    final int candidate;
+    if (known.first > startPage) {
+      // HTML pages are larger than estimated: the window
+      // starts on an earlier HTML page.
+      candidate = fetched.reduce((a, b) => a < b ? a : b) - 1;
+    } else if (known.last < last) {
+      candidate = fetched.reduce((a, b) => a > b ? a : b) + 1;
+    } else {
+      break;
+    }
+    if (candidate < 0 || fetched.contains(candidate)) break;
+    final int before = links.length;
+    await fetchHtmlPage(candidate);
+    if (links.length == before) break;
   }
   return links;
 }
@@ -694,24 +776,14 @@ Future<List<Post>> ehentaiPageThumbPosts(
   final int end = startPage + count - 1;
   final int last = end > gallery.fileCount ? gallery.fileCount : end;
   if (startPage > last) return const [];
-  final List<int> htmlPages = [
-    for (int p = (startPage - 1) ~/ 40; p <= (last - 1) ~/ 40; p++) p,
-  ];
-  final Map<int, ({String? thumb, String pageUrl})> links = {};
-  for (int i = 0; i < htmlPages.length; i += 4) {
-    final List<int> chunk = htmlPages.sublist(
-      i,
-      i + 4 > htmlPages.length ? htmlPages.length : i + 4,
-    );
-    final List<Map<int, ({String? thumb, String pageUrl})>> results =
-        await Future.wait([
-          for (final int htmlPage in chunk)
-            _ehentaiPageLinks(dio, gallery, htmlPage, cancelToken: cancelToken),
-        ]);
-    for (final result in results) {
-      links.addAll(result);
-    }
-  }
+  final Map<int, ({String? thumb, String pageUrl})> links =
+      await _ehentaiLinksForWindow(
+        dio,
+        gallery,
+        startPage,
+        last,
+        cancelToken: cancelToken,
+      );
   return [
     for (int page = startPage; page <= last; page++)
       if (links[page] != null)
@@ -728,9 +800,14 @@ Future<Post> ehentaiPageFullPost(
   int page, {
   CancelToken? cancelToken,
 }) async {
-  final int htmlPage = (page - 1) ~/ 40;
   final Map<int, ({String? thumb, String pageUrl})> links =
-      await _ehentaiPageLinks(dio, gallery, htmlPage, cancelToken: cancelToken);
+      await _ehentaiLinksForWindow(
+        dio,
+        gallery,
+        page,
+        page,
+        cancelToken: cancelToken,
+      );
   final ({String? thumb, String pageUrl})? link = links[page];
   if (link == null) {
     throw const EhentaiException(

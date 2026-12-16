@@ -1,5 +1,6 @@
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/element_tile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -78,5 +79,14 @@ void main() {
     ];
     expect(counts.first, counts.last);
     expect(find.textContaining('two lines'), findsOneWidget);
+  });
+
+  displayTest('§498 pool tiles wear the agreed post design', (tester) async {
+    await coverHeights(tester, GridQuilt.square);
+    // Cover fills the tile; title/count ride the strip.
+    expect(find.byType(ElementTile), findsNWidgets(2));
+    expect(find.text('3 posts'), findsNWidgets(2));
+    expect(find.byIcon(Icons.auto_stories), findsNWidgets(2));
+    expect(find.byIcon(Icons.more_vert), findsNWidgets(2));
   });
 }

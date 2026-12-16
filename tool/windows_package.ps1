@@ -201,6 +201,11 @@ Filename: "{app}\\FluffyHoofs.exe"; Description: "{cm:LaunchProgram,FluffyHoofs}
 } else {
   $installers = @(Get-ChildItem dist -Recurse -Filter *.exe -File -ErrorAction SilentlyContinue)
   if ($installers.Count -ne 1) { throw "Expected exactly one installer EXE under dist, found $($installers.Count)" }
-  Assert-X64 $installers
+  # The Inno Setup stub itself is a 32-bit PE by design; the x64 payload
+  # was already verified in -Mode Bundle. Only require a real PE here.
+  foreach ($installer in $installers) {
+    if ($installer.Length -eq 0) { throw "Empty installer: $($installer.FullName)" }
+    $null = Get-PeMachine $installer.FullName
+  }
   Invoke-Signing $installers
 }

@@ -3,9 +3,15 @@ import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/element_tile.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
 
+/// §498: pools wear the agreed post design (ElementTile,
+/// §414): cover fills the tile, title/count on the
+/// semi-transparent strip, section icon top-right and the
+/// pool prompt on long-press / the strip ⋮ — never a solid
+/// info block under the cover.
 class PoolTile extends StatelessWidget {
   const PoolTile({super.key, required this.pool, this.onPressed});
 
@@ -29,89 +35,23 @@ class PoolTile extends StatelessWidget {
     final String titleText = isPhilomenaHost(client.host)
         ? pool.name.replaceAll('_', ' ')
         : tagToName(pool.name);
-    final Widget title = Text(
-      titleText,
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontSize: 14, height: titleLineHeight / 14),
-    );
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
-      child: Stack(
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 6,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(
-                  AppStyle.of(context).smallRadius,
-                ),
-                child: staggered
-                    ? philomenaCover
-                          ? PhilomenaPoolCover(
-                              tag: pool.name,
-                              adaptive: true,
-                              emptyRatio:
-                                  PostGhost.ratios[pool.id.abs() %
-                                      PostGhost.ratios.length],
-                            )
-                          : PoolCover(
-                              id: pool.postIds.firstOrNull,
-                              adaptive: true,
-                              emptyRatio:
-                                  PostGhost.ratios[pool.id.abs() %
-                                      PostGhost.ratios.length],
-                            )
-                    : AspectRatio(
-                        aspectRatio: 1 / layout.tileHeightFactor,
-                        child: philomenaCover
-                            ? PhilomenaPoolCover(tag: pool.name)
-                            : PoolCover(id: pool.postIds.firstOrNull),
-                      ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (staggered)
-                      title
-                    else
-                      SizedBox(
-                        height: titleLineHeight * 2,
-                        child: Align(
-                          alignment: AlignmentDirectional.topStart,
-                          child: title,
-                        ),
-                      ),
-                    Text(
-                      '${pool.postCount} posts',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: dimTextColor(context),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          Positioned.fill(
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                onTap: onPressed,
-                onLongPress: () => showPoolPrompt(context: context, pool: pool),
-                onSecondaryTap: () =>
-                    showPoolPrompt(context: context, pool: pool),
-                borderRadius: BorderRadius.circular(
-                  AppStyle.of(context).smallRadius,
-                ),
-              ),
-            ),
-          ),
-        ],
+      child: AspectRatio(
+        aspectRatio: staggered
+            ? PostGhost.ratios[pool.id.abs() % PostGhost.ratios.length]
+            : 1 / layout.tileHeightFactor,
+        child: ElementTile(
+          cover: philomenaCover
+              ? PhilomenaPoolCover(tag: pool.name)
+              : PoolCover(id: pool.postIds.firstOrNull),
+          title: titleText,
+          subtitle: '${pool.postCount} posts',
+          sectionIcon: Icons.auto_stories,
+          onTap: onPressed,
+          onLongPress: () => showPoolPrompt(context: context, pool: pool),
+          onMenu: () => showPoolPrompt(context: context, pool: pool),
+        ),
       ),
     );
   }
@@ -177,11 +117,6 @@ class PoolCover extends StatelessWidget {
                   cacheSize: context.watch<ImageCacheSize?>()?.size,
                 ),
               ),
-              Positioned(
-                top: 0,
-                right: 0,
-                child: MediaKindBadge(kind: postMediaKind(post)),
-              ),
             ],
           ),
           post.file == null
@@ -220,7 +155,7 @@ class GalleryTile extends StatelessWidget {
       );
     }
     final int? thumbnailId = gallery.thumbnailId;
-    Widget cover = thumbnailId == null
+    final Widget cover = thumbnailId == null
         ? empty
         : QueryBuilder(
             query: client.posts.useGet(id: thumbnailId, vendored: true),
@@ -242,76 +177,23 @@ class GalleryTile extends StatelessWidget {
                             withLowRes: false,
                           ),
                   ),
-                  Positioned(
-                    top: 0,
-                    right: 0,
-                    child: MediaKindBadge(kind: postMediaKind(post)),
-                  ),
                 ],
               );
             },
           );
-    if (staggered) {
-      cover = AspectRatio(
-        aspectRatio:
-            PostGhost.ratios[gallery.id.abs() % PostGhost.ratios.length],
-        child: cover,
-      );
-    } else {
-      cover = AspectRatio(
-        aspectRatio: 1 / layout.tileHeightFactor,
-        child: cover,
-      );
-    }
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
-      child: Stack(
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 6,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(
-                  AppStyle.of(context).smallRadius,
-                ),
-                child: cover,
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      gallery.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 14, height: 20 / 14),
-                    ),
-                    Text(
-                      gallery.creator,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: dimTextColor(context),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          Positioned.fill(
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                onTap: onPressed,
-                borderRadius: BorderRadius.circular(
-                  AppStyle.of(context).smallRadius,
-                ),
-              ),
-            ),
-          ),
-        ],
+      child: AspectRatio(
+        aspectRatio: staggered
+            ? PostGhost.ratios[gallery.id.abs() % PostGhost.ratios.length]
+            : 1 / layout.tileHeightFactor,
+        child: ElementTile(
+          cover: cover,
+          title: gallery.title,
+          subtitle: gallery.creator,
+          sectionIcon: Icons.collections_bookmark,
+          onTap: onPressed,
+        ),
       ),
     );
   }
@@ -387,11 +269,6 @@ class PhilomenaPoolCover extends StatelessWidget {
                         showProgress: false,
                         withLowRes: false,
                       ),
-              ),
-              Positioned(
-                top: 0,
-                right: 0,
-                child: MediaKindBadge(kind: postMediaKind(post)),
               ),
             ],
           ),

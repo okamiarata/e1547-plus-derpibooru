@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/element_tile.dart';
 import 'package:flutter/material.dart';
 
 typedef WildDreamPoolsLoader =
@@ -179,72 +180,44 @@ class _WildDreamFolderTile extends StatelessWidget {
       );
       return pages.firstOrNull?.preview;
     });
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => preserveClientRoute(
-              context,
-              PostsPage(params: PostParams(tags: folder.searchTags)),
-            ),
+    // §498: agreed post design (ElementTile); artist stays
+    // tappable through the strip subtitle.
+    return ElementTile(
+      cover: FutureBuilder<String?>(
+        future: cover,
+        builder: (context, snapshot) {
+          final String? url = snapshot.data;
+          if (url == null) {
+            return const Center(child: Icon(Icons.auto_stories));
+          }
+          return Image.network(
+            url,
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+            headers: mediaHttpHeaders(url),
+            errorBuilder: (_, _, _) =>
+                const Center(child: Icon(Icons.auto_stories)),
+          );
+        },
+      ),
+      title: folder.name,
+      subtitle: folder.username,
+      sectionIcon: Icons.auto_stories,
+      onSubtitleTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => preserveClientRoute(
+            context,
+            PostsPage(params: PostParams(tags: 'user:${folder.username}')),
           ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: FutureBuilder<String?>(
-                future: cover,
-                builder: (context, snapshot) {
-                  final String? url = snapshot.data;
-                  if (url == null) {
-                    return const Center(child: Icon(Icons.auto_stories));
-                  }
-                  return Image.network(
-                    url,
-                    fit: BoxFit.cover,
-                    width: double.infinity,
-                    headers: mediaHttpHeaders(url),
-                    errorBuilder: (_, _, _) =>
-                        const Center(child: Icon(Icons.auto_stories)),
-                  );
-                },
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    folder.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  InkWell(
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => preserveClientRoute(
-                          context,
-                          PostsPage(
-                            params: PostParams(tags: 'user:${folder.username}'),
-                          ),
-                        ),
-                      ),
-                    ),
-                    child: Text(
-                      folder.username,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+      ),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => preserveClientRoute(
+            context,
+            PostsPage(params: PostParams(tags: folder.searchTags)),
+          ),
         ),
       ),
     );

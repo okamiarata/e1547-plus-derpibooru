@@ -4,6 +4,7 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/element_tile.dart';
 import 'package:flutter/material.dart';
 
 typedef FListPoolsLoader =
@@ -307,51 +308,28 @@ class _FListPoolTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => preserveClientRoute(
-              context,
-              FListCharacterPoolPage(pool: pool),
-            ),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Image.network(
-                pool.avatar,
-                fit: BoxFit.cover,
-                width: double.infinity,
-                headers: mediaHttpHeaders(pool.avatar),
-                errorBuilder: (_, _, _) =>
-                    const Center(child: Icon(Icons.auto_stories)),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(pool.name, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  Text(
-                    pool.count != null
-                        ? '${pool.count} images'
-                        : pool.bookmarked
-                        ? 'Bookmarked character pool'
-                        : 'Character pool',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: dimTextColor(context),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+    // §498: agreed post design (ElementTile).
+    return ElementTile(
+      cover: Image.network(
+        pool.avatar,
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+        headers: mediaHttpHeaders(pool.avatar),
+        errorBuilder: (_, _, _) =>
+            const Center(child: Icon(Icons.auto_stories)),
+      ),
+      title: pool.name,
+      subtitle: pool.count != null
+          ? '${pool.count} images'
+          : pool.bookmarked
+          ? 'Bookmarked character pool'
+          : 'Character pool',
+      sectionIcon: Icons.auto_stories,
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) =>
+              preserveClientRoute(context, FListCharacterPoolPage(pool: pool)),
         ),
       ),
     );

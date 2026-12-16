@@ -31,6 +31,7 @@ class ElementTile extends StatelessWidget {
     this.onLongPress,
     this.onMenu,
     this.menuWidget,
+    this.onSubtitleTap,
   });
 
   final Widget cover;
@@ -45,6 +46,7 @@ class ElementTile extends StatelessWidget {
   final VoidCallback? onLongPress;
   final VoidCallback? onMenu;
   final Widget? menuWidget;
+  final VoidCallback? onSubtitleTap;
 
   @override
   Widget build(BuildContext context) {
@@ -144,13 +146,16 @@ class ElementTile extends StatelessWidget {
                             style: const TextStyle(color: Colors.white),
                           ),
                           if (subtitle.isNotEmpty)
-                            Text(
-                              subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 12,
+                            GestureDetector(
+                              onTap: onSubtitleTap,
+                              child: Text(
+                                subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                ),
                               ),
                             ),
                         ],

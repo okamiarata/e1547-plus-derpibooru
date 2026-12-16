@@ -5,6 +5,7 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/element_tile.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
 
@@ -204,45 +205,32 @@ class _PixivCollectionsPageState extends State<PixivCollectionsPage> {
       itemCount: _entries.length,
       itemBuilder: (context, index) {
         final PixivCollectionEntry entry = _entries[index];
-        return Card(
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => preserveClientRoute(
-                  context,
-                  PixivCollectionPoolPage(
-                    collectionId: entry.id,
-                    title: entry.title,
-                    cover: entry.cover,
-                  ),
+        // §498: agreed post design (ElementTile).
+        return ElementTile(
+          cover: entry.cover == null
+              ? const Center(child: Icon(Icons.collections_bookmark))
+              : Image.network(
+                  entry.cover!,
+                  fit: BoxFit.cover,
+                  width: double.infinity,
+                  height: double.infinity,
+                  headers: mediaHttpHeaders(entry.cover!),
+                  errorBuilder: (_, _, _) =>
+                      const Center(child: Icon(Icons.broken_image)),
+                ),
+          title: entry.title,
+          subtitle: 'Collection pool',
+          sectionIcon: Icons.collections_bookmark,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => preserveClientRoute(
+                context,
+                PixivCollectionPoolPage(
+                  collectionId: entry.id,
+                  title: entry.title,
+                  cover: entry.cover,
                 ),
               ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: entry.cover == null
-                      ? const Center(child: Icon(Icons.collections_bookmark))
-                      : Image.network(
-                          entry.cover!,
-                          fit: BoxFit.cover,
-                          width: double.infinity,
-                          headers: mediaHttpHeaders(entry.cover!),
-                          errorBuilder: (_, _, _) =>
-                              const Center(child: Icon(Icons.broken_image)),
-                        ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Text(
-                    entry.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
             ),
           ),
         );
@@ -281,64 +269,43 @@ class _PixivCollectionsPageState extends State<PixivCollectionsPage> {
             ? 'Pixiv artwork'
             : post.description.split('\n').first.trim();
         final int pageCount = post.relationships.children.length + 1;
-        return Card(
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => openPixivMultiPagePool(
-              context,
-              client,
-              rootId: rootId,
-              title: title,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: MediaKindOverlay(
-                    kind: postMediaKind(post),
-                    child: post.preview == null
-                        ? const Center(child: Icon(Icons.auto_stories))
-                        : Image.network(
-                            post.preview!,
-                            fit: BoxFit.cover,
-                            width: double.infinity,
-                            headers: mediaHttpHeaders(post.preview!),
-                            errorBuilder: (_, _, _) =>
-                                const Center(child: Icon(Icons.broken_image)),
-                          ),
+        // §498: agreed post design (ElementTile); artist
+        // stays tappable through the strip subtitle.
+        return ElementTile(
+          cover: post.preview == null
+              ? const Center(child: Icon(Icons.auto_stories))
+              : Image.network(
+                  post.preview!,
+                  fit: BoxFit.cover,
+                  width: double.infinity,
+                  height: double.infinity,
+                  headers: mediaHttpHeaders(post.preview!),
+                  errorBuilder: (_, _, _) =>
+                      const Center(child: Icon(Icons.broken_image)),
+                ),
+          title: title,
+          subtitle: [
+            if (post.uploaderName != null) post.uploaderName!,
+            '$pageCount pages',
+          ].join(' · '),
+          sectionIcon: Icons.auto_stories,
+          onSubtitleTap: post.uploaderName == null
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => preserveClientRoute(
+                      context,
+                      PixivCollectionsPage(
+                        initialQuery: 'user:${post.uploaderId}',
+                      ),
+                    ),
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                      if (post.uploaderName != null)
-                        InkWell(
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => preserveClientRoute(
-                                context,
-                                PixivCollectionsPage(
-                                  initialQuery: 'user:${post.uploaderId}',
-                                ),
-                              ),
-                            ),
-                          ),
-                          child: Text(
-                            post.uploaderName!,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                          ),
-                        ),
-                      Text('$pageCount pages'),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+          onTap: () => openPixivMultiPagePool(
+            context,
+            client,
+            rootId: rootId,
+            title: title,
           ),
         );
       },

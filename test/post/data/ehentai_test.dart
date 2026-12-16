@@ -296,6 +296,89 @@ void main() {
     );
   });
 
+  test('§497 pool pages never repeat the cover', () async {
+    // Sprite thumbs (blank.gif placeholder) parse as no
+    // thumb; a lazy data-src wins over the placeholder.
+    final Map<int, ({String? thumb, String pageUrl})> links =
+        ehentaiGalleryPageLinks(
+          'https://exhentai.org',
+          777,
+          '<a href="/s/aaaa/777-1"><img src="https://ehgt.org/g/blank.gif"></a>'
+              '<a href="/s/bbbb/777-2">'
+              '<img src="https://ehgt.org/g/blank.gif" '
+              'data-src="https://ehgt.org/t2.jpg"></a>',
+        );
+    expect(links[1]!.thumb, isNull);
+    expect(links[2]!.thumb, 'https://ehgt.org/t2.jpg');
+    // Page > 1 without a thumb shows no preview, never the
+    // gallery cover; page 1 keeps the cover fallback.
+    final EhentaiGallery gallery = ehentaiGalleryFromMetadata(
+      'https://exhentai.org',
+      metadata(gid: 777),
+    )!;
+    expect(gallery.toPost(page: 1).preview, 'https://ehgt.org/thumb.jpg');
+    expect(gallery.toPost(page: 2).preview, isNull);
+    expect(gallery.toPost(page: 2).file, isNull);
+    // Account HTML page size is not 40: with 2 thumbs per
+    // HTML page, a 6-page window walks p=0..2 (large
+    // thumbnails requested) and every page gets its thumb.
+    final EhentaiGallery big = EhentaiGallery(
+      host: 'https://exhentai.org',
+      gid: 888,
+      token: '0123456789',
+      title: 'Big',
+      category: 'Manga',
+      thumb: 'https://ehgt.org/cover.jpg',
+      uploader: 'some_uploader',
+      posted: DateTime.fromMillisecondsSinceEpoch(0),
+      fileCount: 6,
+      ratingValue: 4,
+      tags: const {
+        'artist': ['some artist'],
+      },
+      expunged: false,
+    );
+    final List<RequestOptions> requests = [];
+    final Dio dio = Dio()
+      ..httpClientAdapter = _PagedGalleryAdapter(requests, perHtmlPage: 2);
+    final List<Post> thumbs = await ehentaiPageThumbPosts(
+      dio,
+      big,
+      startPage: 1,
+      count: 6,
+    );
+    expect(thumbs.map((post) => post.preview), [
+      for (int page = 1; page <= 6; page++) 'https://ehgt.org/t$page.jpg',
+    ]);
+    expect(
+      requests.map((r) => r.uri.queryParameters['inline_set']),
+      everyElement('ts_l'),
+    );
+    expect(requests.map((r) => r.uri.queryParameters['p'] ?? '0').toSet(), {
+      '0',
+      '1',
+      '2',
+    });
+    // Children (pages 2..n, the parent:<gid> route) are
+    // distinct pages too, never the cover repeated.
+    final List<Post> children = await ehentaiPageThumbPosts(
+      dio,
+      big,
+      startPage: 2,
+      count: 5,
+    );
+    expect(children.map((post) => post.preview), [
+      for (int page = 2; page <= 6; page++) 'https://ehgt.org/t$page.jpg',
+    ]);
+    expect(children.map((post) => post.preview).toSet(), hasLength(5));
+    expect(children.any((post) => post.preview == big.thumb), isFalse);
+    // Full page deep in the gallery resolves through the
+    // same adaptive window, not the 40-per-page estimate.
+    final Post full = await ehentaiPageFullPost(dio, big, 5);
+    expect(full.file, 'https://hath.network/full5.jpg');
+    expect(full.preview, 'https://ehgt.org/t5.jpg');
+  });
+
   test('509, challenge and sad panda are honest errors', () async {
     for (final (int status, String body, String needle) in [
       (509, 'bandwidth', 'Image limit'),
@@ -315,6 +398,46 @@ void main() {
       );
     }
   });
+}
+
+/// Gallery HTML with [perHtmlPage] thumbs per `?p=N` page
+/// (§497: the account setting, not always 40).
+class _PagedGalleryAdapter implements HttpClientAdapter {
+  _PagedGalleryAdapter(this.requests, {required this.perHtmlPage});
+
+  final List<RequestOptions> requests;
+  final int perHtmlPage;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    final String path = options.uri.path;
+    if (path.startsWith('/s/')) {
+      final String page = path.split('-').last;
+      return ResponseBody.fromString(
+        '<img id="img" src="https://hath.network/full$page.jpg">',
+        200,
+      );
+    }
+    final int htmlPage =
+        int.tryParse(options.uri.queryParameters['p'] ?? '0') ?? 0;
+    final int first = htmlPage * perHtmlPage + 1;
+    return ResponseBody.fromString(
+      [
+        for (int page = first; page < first + perHtmlPage; page++)
+          '<a href="/s/aaaa$page/888-$page">'
+              '<img src="https://ehgt.org/t$page.jpg"></a>',
+      ].join(),
+      200,
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _CaptureAdapter implements HttpClientAdapter {
