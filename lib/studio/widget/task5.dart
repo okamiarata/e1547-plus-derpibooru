@@ -60,14 +60,22 @@ Widget _page(
     child: DefaultAppBar(title: Text(title), actions: actions),
   ),
   drawer: routerDrawerFor(context),
+  // §523: these plain Scaffolds (Downloads and its detail
+  // included) end above the playback bar like every other
+  // section (§496): content slides until it rests above
+  // the player, the bar is the interface's bottom limit,
+  // and the + button floats just above it. Without this
+  // the Downloads grid ended covered under the bar.
   floatingActionButton: add == null
       ? null
-      : FloatingActionButton(
-          onPressed: add,
-          tooltip: addTip,
-          child: const Icon(Icons.add),
+      : PlaybackFabPadding(
+          child: FloatingActionButton(
+            onPressed: add,
+            tooltip: addTip,
+            child: const Icon(Icons.add),
+          ),
         ),
-  body: LimitedWidthLayout(child: body),
+  body: PlaybackBodyPadding(child: LimitedWidthLayout(child: body)),
 );
 
 Widget _empty(IconData icon, String title, String body) => Center(
@@ -2863,6 +2871,24 @@ Future<int> recordCharacterDownload(
 /// Null when the row has nothing playable/viewable as a
 /// post (PDF, text, queued without a file yet): those
 /// keep the Downloads detail page.
+/// §524: the recorded thumbnail of a download row, from
+/// whichever metadata key its source used. Null when the
+/// row recorded none (the embedded cover of a local song
+/// is resolved on open, see [openDownloadGalleryPost]).
+String? downloadCover(StudioDownload d) {
+  for (final String key in const [
+    'image_url',
+    'sample_url',
+    'cover_path',
+    'thumbnail_url',
+    'thumbnail',
+  ]) {
+    final String value = d.metadata[key]?.toString().trim() ?? '';
+    if (value.isNotEmpty) return value;
+  }
+  return d.imageUrl.isEmpty ? null : d.imageUrl;
+}
+
 Post? downloadGalleryPost(StudioDownload d) {
   final Map<String, Object?> meta = d.metadata;
   String metaText(String key) => meta[key]?.toString().trim() ?? '';
@@ -3005,10 +3031,13 @@ Post? downloadGalleryPost(StudioDownload d) {
         ? originalPostId
         : -((d.id ?? file.hashCode.abs()) + 1),
     file: file,
-    sample: metaText('sample_url').isNotEmpty
-        ? metaText('sample_url')
-        : (d.imageUrl.isEmpty ? null : d.imageUrl),
-    preview: d.imageUrl.isEmpty ? null : d.imageUrl,
+    // §524: a downloaded song's thumbnail lives under
+    // whichever key its source recorded (image_url,
+    // sample_url, cover_path, thumbnail_url); the detail
+    // cover and the playback bar both read preview/sample,
+    // so the whole chain feeds them, not image_url alone.
+    sample: downloadCover(d),
+    preview: downloadCover(d),
     width: metaInt('width', 400),
     height: metaInt('height', 400),
     ext: ext,
@@ -3047,6 +3076,47 @@ Post? downloadGalleryPost(StudioDownload d) {
   );
 }
 
+/// §535: a recorded Downloads file the player can actually
+/// open: a local file that exists, a content URI, or a
+/// direct media URL with a media extension. A post page
+/// URL (a SoFurry song saved from a list, where the list
+/// item carries only its cover) is NOT playable — handing
+/// it to the player sat at 00:00 forever.
+bool downloadFilePlayable(String? file) {
+  final String value = (file ?? '').trim();
+  if (value.isEmpty) return false;
+  if (value.startsWith('content://')) return true;
+  final Uri? uri = Uri.tryParse(value);
+  if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+    final String path = uri.path.toLowerCase();
+    return const {
+      '.mp3',
+      '.ogg',
+      '.oga',
+      '.opus',
+      '.wav',
+      '.flac',
+      '.m4a',
+      '.aac',
+      '.wma',
+      '.mp4',
+      '.webm',
+      '.mov',
+      '.mkv',
+      '.avi',
+      '.m4v',
+      '.jpg',
+      '.jpeg',
+      '.png',
+      '.gif',
+      '.webp',
+      '.bmp',
+      '.avif',
+    }.any(path.endsWith);
+  }
+  return File(value).existsSync();
+}
+
 /// §509: original source host of a download row.
 String downloadOriginalHost(StudioDownload d) {
   for (final String candidate in [
@@ -3074,8 +3144,40 @@ Future<void> openDownloadGalleryPost(
   BuildContext context,
   StudioDownload d,
 ) async {
-  final Post? post = downloadGalleryPost(d);
+  Post? post = downloadGalleryPost(d);
   if (post == null) return;
+  // §524: a downloaded song with no recorded thumbnail
+  // still shows its embedded cover in the detail and the
+  // playback bar (the tile already extracted it, §495):
+  // resolve it here and hand it to the post as
+  // preview/sample before opening.
+  if ((post.preview ?? '').isEmpty &&
+      d.filePath.isNotEmpty &&
+      !d.filePath.startsWith('content://') &&
+      File(d.filePath).existsSync()) {
+    final String ext = post.ext.toLowerCase();
+    const Set<String> audioExts = {
+      'mp3',
+      'ogg',
+      'oga',
+      'opus',
+      'wav',
+      'flac',
+      'm4a',
+      'aac',
+    };
+    const Set<String> videoExts = {'mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi'};
+    if (audioExts.contains(ext) || videoExts.contains(ext)) {
+      final String? cover = await saveEmbeddedMediaCover(
+        d.filePath,
+        video: videoExts.contains(ext),
+      );
+      if (!context.mounted) return;
+      if (cover != null && cover.isNotEmpty) {
+        post = post.copyWith(preview: cover, sample: cover);
+      }
+    }
+  }
   final String host = downloadOriginalHost(d);
   Client? override;
   bool original = false;
@@ -3089,9 +3191,57 @@ Future<void> openDownloadGalleryPost(
         : currentHost;
     original = override != null || bare == host;
   }
+  // §535: a song/video row whose recorded file is not
+  // playable (SoFurry list save: only the cover/page URL
+  // was recorded) brings its full post detail from the
+  // exact source before opening, so the player gets the
+  // real media file instead of sitting at 00:00 on the
+  // post page. A local downloaded file stays offline.
+  const Set<String> avExts = {
+    'mp3',
+    'ogg',
+    'oga',
+    'opus',
+    'wav',
+    'flac',
+    'm4a',
+    'aac',
+    'mp4',
+    'webm',
+    'mov',
+    'm4v',
+    'mkv',
+    'avi',
+  };
+  if (avExts.contains(post.ext.toLowerCase()) &&
+      !downloadFilePlayable(post.file) &&
+      post.id > 0 &&
+      original) {
+    final Client? exact = override ?? context.read<Client?>();
+    if (exact != null) {
+      try {
+        final Post fresh = await exact.posts.get(id: post.id);
+        if (!context.mounted) return;
+        if (downloadFilePlayable(fresh.file)) {
+          post = post.copyWith(
+            file: fresh.file,
+            sample: (post.sample ?? '').isEmpty ? fresh.sample : post.sample,
+            preview: (post.preview ?? '').isEmpty
+                ? fresh.preview
+                : post.preview,
+            ext: fresh.ext,
+          );
+        }
+      } on Object {
+        // Keep the recorded copy; the detail shows its
+        // honest player error instead of blocking opening.
+      }
+    }
+  }
+  if (!context.mounted) return;
   await pushResolvedPostDetail(
     context,
-    post,
+    post!,
     clientOverride: override,
     syntheticMultimedia: !original,
   );
@@ -3492,6 +3642,111 @@ class DownloadThumbnail extends StatelessWidget {
 /// the app, only the file on the phone when there is one,
 /// delete per item (its own file goes too). Opening it also
 /// syncs everything downloaded/imported before the wiring.
+
+/// §533: images a Downloads export embeds, local first —
+/// the downloaded image file itself (offline, always
+/// embeds in PDF/EPUB), then the recorded cover/sample/
+/// thumbnail chain (§524). A remote image URL alone failed
+/// to embed (headers/403) and the PDF showed only the URL.
+List<String> downloadExportImages(StudioDownload d) {
+  final List<String> images = [];
+  void add(String? value) {
+    final String v = (value ?? '').trim();
+    if (v.isNotEmpty && !images.contains(v)) images.add(v);
+  }
+
+  final String ext =
+      (d.metadata['ext'] as String? ??
+              (d.filePath.contains('.') ? d.filePath.split('.').last : ''))
+          .toLowerCase();
+  if (const {
+        'jpg',
+        'jpeg',
+        'png',
+        'gif',
+        'webp',
+        'bmp',
+        'avif',
+      }.contains(ext) &&
+      d.filePath.isNotEmpty &&
+      !d.filePath.startsWith('content://') &&
+      File(d.filePath).existsSync()) {
+    add(d.filePath);
+  }
+  for (final String key in [
+    'cover_path',
+    'sample_url',
+    'image_url',
+    'thumbnail_url',
+    'thumbnail',
+  ]) {
+    add(d.metadata[key] as String?);
+  }
+  return images;
+}
+
+/// §533: complete Downloads export body — description, tags
+/// by group and every recorded metadata field, never only
+/// the one field the row happened to carry (a Character row
+/// exported only "species").
+String downloadExportBody(StudioDownload d) {
+  String pretty(Object? value) => switch (value) {
+    List() => value.join(', '),
+    Map() => value.entries.map((e) => '${e.key}: ${e.value}').join('\n'),
+    _ => '$value',
+  };
+  final List<String> parts = [];
+  final String description = (d.metadata['description'] as String? ?? '')
+      .trim();
+  if (description.isNotEmpty) parts.add(description);
+  final String content = (d.metadata['content'] as String? ?? '').trim();
+  if (content.isNotEmpty && content != description) parts.add(content);
+  final Object? tags = d.metadata['tags'];
+  if (tags is Map && tags.isNotEmpty) {
+    parts.add(
+      '## Tags\n\n${tags.entries.map((e) => '- ${e.key}: ${e.value}').join('\n')}',
+    );
+  } else if (tags is List && tags.isNotEmpty) {
+    parts.add('## Tags\n\n${tags.join(', ')}');
+  }
+  final List<String> details = [
+    '- Category: ${d.category.label}',
+    if (d.source.isNotEmpty) '- Source: ${d.source}',
+    for (final MapEntry<String, Object?> e in d.metadata.entries)
+      if (!DownloadDetailPage._hiddenKeys.contains(e.key) &&
+          e.key != 'description' &&
+          e.key != 'content' &&
+          e.key != 'tags' &&
+          e.value != null &&
+          '${e.value}'.trim().isNotEmpty)
+        '- ${e.key}: ${pretty(e.value)}',
+  ];
+  parts.add('## Details\n\n${details.join('\n')}');
+  final Object? sources = d.metadata['sources'];
+  if (sources is List) {
+    final List<String> links = [
+      for (final Object? source in sources)
+        if ('$source'.startsWith('http')) Share.sanitizeUrl('$source'),
+    ];
+    if (links.isNotEmpty) parts.add('## Sources\n\n${links.join('\n')}');
+  }
+  return parts.join('\n\n');
+}
+
+List<String> downloadExportTags(StudioDownload d) {
+  final Object? tags = d.metadata['tags'];
+  return switch (tags) {
+    final Map<dynamic, dynamic> map => [
+      for (final Object? value in map.values)
+        ...'$value'.split(',').map((tag) => tag.trim()),
+    ].where((tag) => tag.isNotEmpty).toList(),
+    final List<Object?> list => [
+      for (final Object? value in list) '$value'.trim(),
+    ].where((tag) => tag.isNotEmpty).toList(),
+    _ => const [],
+  };
+}
+
 class DownloadsPage extends StatefulWidget {
   const DownloadsPage({super.key, this.initialCategory, this.highlightId});
   final DownloadCategory? initialCategory;
@@ -3740,6 +3995,114 @@ class _DownloadsPageState extends State<DownloadsPage> {
     );
   }
 
+  /// §533: Share/Export a Downloads row complete: a
+  /// Character row resolves its local character and exports
+  /// the full §511 document (never only "species"); a post
+  /// embeds its local image file first (never only a URL in
+  /// the PDF); every other row carries description, tags,
+  /// all metadata and the cover chain.
+  Future<void> _shareDownload(StudioDownload d, {required bool export}) async {
+    if (d.category == DownloadCategory.characters && d.localId != null) {
+      final CharacterRepository characters = CharacterRepository(
+        database: context.read<AppStorage>().sqlite,
+      );
+      final StudioCharacter? character = await characters.get(d.localId!);
+      if (!mounted) return;
+      if (character != null) {
+        await shareOrExportCharacter(
+          context,
+          character,
+          characters,
+          export: export,
+        );
+        return;
+      }
+    }
+    await Share.chooseDocument(
+      context,
+      export: export,
+      title: d.title,
+      subtitle: [
+        d.category.label,
+        if (d.source.isNotEmpty) d.source,
+      ].join(' • '),
+      body: downloadExportBody(d),
+      tags: downloadExportTags(d),
+      imageUrls: downloadExportImages(d),
+      url: d.url.isEmpty ? null : d.url,
+      filePath: d.filePath.isEmpty ? null : d.filePath,
+    );
+  }
+
+  /// §533: Downloads options as a bottom sheet from the
+  /// page context — the tile-anchored PopupMenuButton died
+  /// with a RenderBox/FractionalTranslation layout error on
+  /// the phone; the sheet needs no tile anchor and matches
+  /// the post options sheet.
+  void _options(StudioDownload d) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.open_in_new),
+                title: Text(sheetContext.tr('Open')),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _open(d);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.info_outline),
+                title: Text(sheetContext.tr('Download info')),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _details(d);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.share_outlined),
+                title: Text(sheetContext.tr('Share')),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _shareDownload(d, export: false);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.file_download_outlined),
+                title: Text(sheetContext.tr('Export')),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _shareDownload(d, export: true);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.link),
+                title: Text(sheetContext.tr('Copy link')),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  Share.clipboard(context, d.url.isEmpty ? d.filePath : d.url);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.delete_outline),
+                title: Text(sheetContext.tr('Delete download')),
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  await _repo(context).deleteDownload(d.id!);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final hide = _hideNsfw(context);
@@ -3834,77 +4197,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                               url: 'https://${downloadOriginalHost(d)}',
                               size: 18,
                             ),
-                      menuWidget: PopupMenuButton<String>(
-                        icon: const Icon(Icons.more_vert, color: Colors.white),
-                        tooltip: context.tr('Download options'),
-                        // §517: same 36dp strip ⋮ as every post tile.
-                        padding: const EdgeInsets.all(6),
-                        onSelected: (value) async {
-                          switch (value) {
-                            case 'open':
-                              await _open(d);
-                            case 'info':
-                              _details(d);
-                            case 'share':
-                            case 'export':
-                              await Share.chooseDocument(
-                                context,
-                                export: value == 'export',
-                                title: d.title,
-                                subtitle: [
-                                  d.category.label,
-                                  if (d.source.isNotEmpty) d.source,
-                                ].join(' • '),
-                                body: [
-                                  if ((d.metadata['description'] as String? ??
-                                          '')
-                                      .isNotEmpty)
-                                    d.metadata['description'] as String,
-                                  for (final e in d.metadata.entries)
-                                    if (!DownloadDetailPage._hiddenKeys
-                                            .contains(e.key) &&
-                                        e.value != null &&
-                                        '${e.value}'.isNotEmpty)
-                                      '- ${e.key}: ${e.value}',
-                                ].join('\n\n'),
-                                imageUrls: [
-                                  if (d.imageUrl.isNotEmpty) d.imageUrl,
-                                ],
-                                url: d.url.isEmpty ? null : d.url,
-                                filePath: d.filePath.isEmpty
-                                    ? null
-                                    : d.filePath,
-                              );
-                            case 'copy':
-                              await Share.clipboard(
-                                context,
-                                d.url.isEmpty ? d.filePath : d.url,
-                              );
-                            case 'delete':
-                              await _repo(context).deleteDownload(d.id!);
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          PopupMenuItem(
-                            value: 'open',
-                            child: Text(context.tr('Open')),
-                          ),
-                          PopupMenuItem(
-                            value: 'info',
-                            child: Text(context.tr('Download info')),
-                          ),
-                          Share.popupMenuItem(context: context),
-                          Share.exportPopupMenuItem(context: context),
-                          PopupMenuItem(
-                            value: 'copy',
-                            child: Text(context.tr('Copy link')),
-                          ),
-                          PopupMenuItem(
-                            value: 'delete',
-                            child: Text(context.tr('Delete download')),
-                          ),
-                        ],
-                      ),
+                      onMenu: () => _options(d),
                       onTap: () => _open(d),
                       onLongPress: () => _details(d),
                     );

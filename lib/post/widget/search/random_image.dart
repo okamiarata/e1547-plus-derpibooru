@@ -1,8 +1,12 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/studio_repository.dart';
+import 'package:e1547/studio/data/task5.dart';
 import 'package:e1547/studio/widget/media_viewer.dart';
+import 'package:e1547/studio/widget/task5.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
@@ -48,6 +52,7 @@ class RandomImageBody extends StatefulWidget {
     this.service,
     this.onTapImage,
     this.onOpenCredit,
+    this.onDownload,
   });
 
   final FurryIstRandomImageService? service;
@@ -61,6 +66,12 @@ class RandomImageBody extends StatefulWidget {
   /// [furryIstThankUrl] in the browser.
   final void Function(BuildContext context)? onOpenCredit;
 
+  /// §550: what tapping Download does; defaults to saving the
+  /// current photo to the chosen download folder and recording
+  /// it in Downloads (Posts) with the FurryAPI credit.
+  final Future<void> Function(BuildContext context, FurryIstRandomImage image)?
+  onDownload;
+
   @override
   State<RandomImageBody> createState() => _RandomImageBodyState();
 }
@@ -73,6 +84,7 @@ class _RandomImageBodyState extends State<RandomImageBody> {
   Object? _error;
   bool _loading = false;
   bool _started = false;
+  bool _downloading = false;
 
   @override
   void didChangeDependencies() {
@@ -126,6 +138,82 @@ class _RandomImageBodyState extends State<RandomImageBody> {
     }
   }
 
+  Future<void> _download(FurryIstRandomImage image) async {
+    if (_downloading) return;
+    setState(() => _downloading = true);
+    try {
+      final handler = widget.onDownload;
+      if (handler != null) {
+        await handler(context, image);
+      } else {
+        await _downloadToDevice(image);
+      }
+    } on Object catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Download failed: $error')));
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
+
+  /// §550: the photo file itself (not just its URL) lands in
+  /// the same download folder post downloads use, and the
+  /// Downloads row keeps the credit/thank link as its info.
+  Future<void> _downloadToDevice(FurryIstRandomImage image) async {
+    final Settings settings = context.read<Settings>();
+    final BaseCacheManager cache = context.read<BaseCacheManager>();
+    final file = await cache.getSingleFile(image.url);
+    final String fileName = 'furryapi-${image.type}-${image.filename}';
+    final String? location = await FileDownloader.downloadImage(
+      file: file,
+      directory: settings.downloadPath.value,
+      folderName: AppInfo.instance.appName,
+      fileName: fileName,
+      onDirectoryChanged: (dir) => settings.downloadPath.value = dir,
+    );
+    if (!mounted) return;
+    int? downloadId;
+    try {
+      final bool saf = location?.startsWith('content://') ?? false;
+      downloadId =
+          await StudioRepository(
+            database: context.read<AppStorage>().sqlite,
+          ).recordDownload(
+            StudioDownload(
+              category: DownloadCategory.posts,
+              title: fileName,
+              source: 'api.furry.ist',
+              url: image.url,
+              filePath: saf ? fileName : (location ?? fileName),
+              metadata: {
+                'status': 'downloaded',
+                'file_name': fileName,
+                'image_url': image.url,
+                'sample_url': image.url,
+                'direct_url': image.url,
+                'ext': image.filename.split('.').last.toLowerCase(),
+                'description': '$furryIstCredit — $furryIstThankUrl',
+                'sources': [furryIstThankUrl],
+                if (saf) 'file_dir': location,
+                if (location != null) 'own_file': true,
+              },
+            ),
+          );
+    } on Object catch (_) {
+      // The file is saved even if bookkeeping is unavailable
+      // in this tree; never report a saved photo as failed.
+    }
+    if (!mounted) return;
+    showDownloadRecordedSnackBar(
+      context,
+      message: 'Downloaded $fileName',
+      category: DownloadCategory.posts,
+      downloadId: downloadId,
+    );
+  }
+
   void _openCredit() {
     final void Function(BuildContext)? handler = widget.onOpenCredit;
     if (handler != null) {
@@ -146,10 +234,34 @@ class _RandomImageBodyState extends State<RandomImageBody> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              FilledButton.icon(
-                onPressed: _loading ? null : _load,
-                icon: const Icon(Icons.refresh),
-                label: Text(context.tr('Another photo')),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _loading || _downloading ? null : _load,
+                      icon: const Icon(Icons.refresh),
+                      label: Text(context.tr('Another photo')),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      // §550: download the photo on screen; no
+                      // photo (loading/error) means no download.
+                      onPressed: _image == null || _loading || _downloading
+                          ? null
+                          : () => _download(_image!),
+                      icon: _downloading
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.download),
+                      label: Text(context.tr('Download')),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
               // The credit and its link stay visible in every

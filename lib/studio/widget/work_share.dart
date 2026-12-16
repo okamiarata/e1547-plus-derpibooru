@@ -148,6 +148,12 @@ WorkDocument workDocument(
   List<StudioNote> notes = const [],
   Map<int, String> referenceFiles = const {},
   String? characterName,
+
+  /// §531: pre-resolved complete notes section
+  /// ([notesExportSection]); when given it replaces the
+  /// plain sync note text and the raw note images (already
+  /// inline, resolved, in the section).
+  String? notesSection,
 }) {
   final List<String> published = _dedup([
     for (final StudioWorkLink link in links) _cleanUrl(link.url),
@@ -168,7 +174,8 @@ WorkDocument workDocument(
           _isImagePath(referenceFiles[reference.id]!))
         referenceFiles[reference.id]!,
     ],
-    for (final StudioNote note in notes) ...note.exportImages,
+    if (notesSection == null)
+      for (final StudioNote note in notes) ...note.exportImages,
   ]);
   final String character = [
     if (characterName != null && characterName.trim().isNotEmpty)
@@ -210,7 +217,10 @@ WorkDocument workDocument(
       '## References\n${references.map((r) => _referenceLines(r, referenceFiles)).join('\n')}',
     if (published.isNotEmpty)
       '## Published at\n${_publishedLines(links, published)}',
-    if (notes.isNotEmpty) '## Notes\n${notes.map(_noteSection).join('\n\n')}',
+    if (notesSection != null && notesSection.trim().isNotEmpty)
+      notesSection.trim()
+    else if (notes.isNotEmpty)
+      '## Notes\n${notes.map(_noteSection).join('\n\n')}',
   ].join('\n\n');
   return WorkDocument(
     title: work.title.trim().isEmpty ? 'Untitled work' : work.title.trim(),
@@ -241,6 +251,10 @@ WorkDocument manualWorkDocument(
   String? localFilePath,
   String? coverPath,
   String? localText,
+
+  /// §531: complete added-notes section, when the element
+  /// has notes in its Creator detail.
+  String? notesSection,
 }) {
   final List<String> published = _dedup([
     if (entry.url.trim().isNotEmpty) _cleanUrl(entry.url),
@@ -271,6 +285,8 @@ WorkDocument manualWorkDocument(
       '## Depicted characters\n${characters.map(_characterLine).join('\n')}',
     if (published.isNotEmpty)
       '## Published at\n${published.map((url) => '- $url').join('\n')}',
+    if (notesSection != null && notesSection.trim().isNotEmpty)
+      notesSection.trim(),
   ].join('\n\n');
   final List<String> images = _dedup([
     if (coverPath != null && coverPath.isNotEmpty) coverPath,
@@ -358,6 +374,11 @@ Future<void> shareOrExportWork(
       characterName = null;
     }
   }
+  // §531: linked notes complete (resolved blocks/images),
+  // not only their plain text.
+  final String? notesSection = notes.isEmpty
+      ? null
+      : await notesExportSection(context, notes);
   if (!context.mounted) return;
   await _choose(
     context,
@@ -368,6 +389,7 @@ Future<void> shareOrExportWork(
       notes: notes,
       referenceFiles: referenceFiles,
       characterName: characterName,
+      notesSection: notesSection,
     ),
     export: export,
   );
@@ -427,6 +449,14 @@ Future<void> shareOrExportManualWork(
       requester = null;
     }
   }
+  // §531: notes added in the Creator detail travel
+  // complete with the exported post/element.
+  final String? notesSection = await creatorNotesExportSection(
+    context,
+    repository: repository,
+    itemKey: creatorManualItemKey(entry),
+    manualId: entry.id,
+  );
   if (!context.mounted) return;
   await _choose(
     context,
@@ -437,6 +467,7 @@ Future<void> shareOrExportManualWork(
       localFilePath: localFilePath,
       coverPath: coverPath,
       localText: localText,
+      notesSection: notesSection,
     ),
     export: export,
   );

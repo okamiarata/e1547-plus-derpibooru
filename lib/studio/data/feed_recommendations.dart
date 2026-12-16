@@ -509,6 +509,30 @@ const List<FeedResolverRecommendation> feedResolverRecommendations = [
   ),
 ];
 
+/// §544/§545 (Okami 2026-12-16): the itch.io and
+/// Newgrounds feeds live together in one collapsible
+/// group each in the add-feed dialog, like SoFurry —
+/// never as loose cards scattered across the topic and
+/// "More sources" lists. These predicates are the single
+/// definition of group membership, so a card can never
+/// appear both inside its group and loose outside it.
+bool isItchFeedRecommendation(FeedRecommendation recommendation) =>
+    Uri.tryParse(recommendation.url)?.host == 'itch.io';
+
+bool isNewgroundsFeedRecommendation(FeedRecommendation recommendation) =>
+    Uri.tryParse(recommendation.url)?.host.endsWith('newgrounds.com') ?? false;
+
+bool isGroupedFeedRecommendation(FeedRecommendation recommendation) =>
+    isItchFeedRecommendation(recommendation) ||
+    isNewgroundsFeedRecommendation(recommendation);
+
+bool isItchFeedResolver(FeedResolverRecommendation resolver) => const {
+  FeedResolverKind.itchUser,
+  FeedResolverKind.itchTag,
+  FeedResolverKind.itchProject,
+  FeedResolverKind.itchDevlogs,
+}.contains(resolver.kind);
+
 /// A bare name, an `@name`, or a profile URL — the username
 /// part, or null when the input carries nothing usable.
 String? _usernameFromInput(String input) {

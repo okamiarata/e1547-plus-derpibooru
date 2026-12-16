@@ -1,5 +1,9 @@
+import 'package:e1547/app/app.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/studio_repository.dart';
+import 'package:e1547/studio/widget/creator_detail.dart';
+import 'package:e1547/studio/widget/notes.dart';
 import 'package:flutter/material.dart';
 
 /// §491: the complete styled document of one post, shared
@@ -60,6 +64,7 @@ PostDocument _document({
   String? artistName,
   String? host,
   String? fallbackTitle,
+  String? notesSection,
 }) {
   final List<String> lines = (description ?? '').trim().split('\n');
   final String firstLine = lines.isEmpty ? '' : lines.first.trim();
@@ -113,6 +118,9 @@ PostDocument _document({
     '## Details\n${details.join('\n')}',
     if (tagLines.isNotEmpty) '## Tags\n${tagLines.join('\n')}',
     if (sourceLines.isNotEmpty) '## Sources\n${sourceLines.join('\n')}',
+    // §531: notes added to this post in Creator, complete.
+    if (notesSection != null && notesSection.trim().isNotEmpty)
+      notesSection.trim(),
   ].join('\n\n');
   final bool imagePost = post.type == PostType.image && post.ext != 'txt';
   final List<String> candidates = [
@@ -152,6 +160,7 @@ PostDocument postDocument(
   String? artistName,
   String? host,
   String? fallbackTitle,
+  String? notesSection,
 }) => _document(
   post: post,
   description: post.description,
@@ -165,6 +174,7 @@ PostDocument postDocument(
   artistName: artistName,
   host: host,
   fallbackTitle: fallbackTitle,
+  notesSection: notesSection,
 );
 
 /// §491: document from a Gallery tile summary (no
@@ -172,6 +182,29 @@ PostDocument postDocument(
 /// metadata still travel in every format.
 PostDocument postSummaryDocument(PostSummary post, {String? host}) =>
     _document(post: post, host: host);
+
+/// §531: notes added to this post in Creator, complete —
+/// loaded by its exact source identity so exporting the
+/// same post from Gallery (detail or tile) carries them
+/// too, not only exporting from Creator. Best-effort: a
+/// post with no added notes (or no local database in scope)
+/// exports exactly as before.
+Future<String?> _creatorNotesSection(
+  BuildContext context, {
+  required String? host,
+  required int postId,
+}) async {
+  if (host == null || host.trim().isEmpty) return null;
+  try {
+    return await creatorNotesExportSection(
+      context,
+      repository: StudioRepository(database: context.read<AppStorage>().sqlite),
+      itemKey: creatorSourceItemKey(host, postId),
+    );
+  } on Object {
+    return null;
+  }
+}
 
 /// §491: Share/Export one post through the shared format
 /// chooser. A local Creator file also offers itself as-is.
@@ -183,12 +216,18 @@ Future<void> shareOrExportPost(
   String? artistName,
   String? host,
   String? fallbackTitle,
-}) {
+  String? notesSection,
+}) async {
+  final String? section =
+      notesSection ??
+      await _creatorNotesSection(context, host: host, postId: post.id);
+  if (!context.mounted) return;
   final PostDocument document = postDocument(
     post,
     artistName: artistName,
     host: host,
     fallbackTitle: fallbackTitle,
+    notesSection: section,
   );
   return Share.chooseDocument(
     context,
@@ -211,8 +250,17 @@ Future<void> shareOrExportPostSummary(
   required bool export,
   String? shareUrl,
   String? host,
-}) {
-  final PostDocument document = postSummaryDocument(post, host: host);
+  String? notesSection,
+}) async {
+  final String? section =
+      notesSection ??
+      await _creatorNotesSection(context, host: host, postId: post.id);
+  if (!context.mounted) return;
+  final PostDocument document = _document(
+    post: post,
+    host: host,
+    notesSection: section,
+  );
   return Share.chooseDocument(
     context,
     export: export,

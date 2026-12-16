@@ -30,6 +30,31 @@ bool isDanbooruUploadHost(String host) =>
 /// must use rating `s`.
 bool isE926Host(String host) => _normalizedHostName(host) == 'e926.net';
 
+/// §549: honest Danbooru-family failure message. A raw
+/// DioException ("DioException [bad response]: ... status
+/// code of 503") reached the phone when e621 answered 503;
+/// the user gets what happened and the retry, never the
+/// transport dump.
+String danbooruHonestErrorMessage(String host, int? statusCode) {
+  final String name = _normalizedHostName(host);
+  final String site = name.isEmpty ? 'The source' : name;
+  if (statusCode == 429) {
+    return '$site is rate-limiting requests right now '
+        '(HTTP 429). Wait a moment and try again.';
+  }
+  if (statusCode != null && statusCode >= 500) {
+    return '$site is unavailable right now (HTTP $statusCode). '
+        'It is a server problem, not your account — '
+        'try again in a moment.';
+  }
+  if (statusCode != null) {
+    return '$site answered HTTP $statusCode. Try again, '
+        'or check the search.';
+  }
+  return 'Could not reach $site. Check your connection '
+      'and try again.';
+}
+
 /// §454: Danbooru-family artist query translation. The artist
 /// is a plain tag there (`junoandmaxx`), not a namespaced
 /// search: `artist:<name>` / `creator:<name>` become the tag,

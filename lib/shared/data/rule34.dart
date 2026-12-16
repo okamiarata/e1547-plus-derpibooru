@@ -49,6 +49,10 @@ const String rule34GuestExplanation =
 /// (and web-storage entries) whose descriptor names them.
 /// Password fields are only read when their descriptor says
 /// API key/token — a login password is never harvested.
+/// §527: a storage entry whose *value* carries the pair
+/// (JSON `{"apiKey":...,"userId":...}` under a generic key
+/// such as `preferences`) is emitted too — gating on the
+/// key name alone kept the check grey with the pair saved.
 const String rule34CaptureProbeScript = r'''
 (() => {
   const lines = [document.documentElement.outerHTML];
@@ -66,7 +70,7 @@ const String rule34CaptureProbeScript = r'''
     if (/user[_ -]?id/.test(desc) && /^\d+$/.test(v)) {
       lines.push('user_id=' + v);
     }
-    if (v.includes('api_key=') || v.includes('user_id=')) lines.push(v);
+    if (/api_?key|user_?id/i.test(v)) lines.push(v);
   };
   document.querySelectorAll('input,textarea').forEach((e) => {
     emit(descriptor(e), e.value);
@@ -144,7 +148,10 @@ String rule34UserUrl(String username) =>
   final String text = pageHtml
       .replaceAll('&amp;', '&')
       .replaceAll('&#38;', '&')
-      .replaceAll('&quot;', '"');
+      .replaceAll('&quot;', '"')
+      // §527: pair nested as an escaped JSON string inside a
+      // storage value (`{\"apiKey\":\"...\"}`).
+      .replaceAll(r'\"', '"');
   final RegExpMatch? key =
       RegExp(r'api_key=([A-Za-z0-9_-]{8,})').firstMatch(text) ??
       RegExp(
@@ -194,14 +201,48 @@ bool rule34CaptureNeedsFallback({String? pageHtml, String? pageUrl}) {
   if (parseRule34CredentialsFromPage(pageHtml, pageUrl: pageUrl) != null) {
     return false;
   }
-  final String text = html
+  // §527: judge the *body* only. The SPA shell's head
+  // (title/meta) and <noscript> boilerplate carried enough
+  // text to pass the old whole-document count, so the grey
+  // blank page never raised the fallback banner (phone
+  // 2026-12-16: grey Preferences, dim check, no banner).
+  final RegExpMatch? body = RegExp(
+    r'<body[^>]*>([\s\S]*?)</body>',
+  ).firstMatch(html);
+  final String text = (body?.group(1) ?? html)
       .replaceAll(RegExp(r'<script[\s\S]*?</script>'), ' ')
       .replaceAll(RegExp(r'<style[\s\S]*?</style>'), ' ')
+      .replaceAll(RegExp(r'<noscript[\s\S]*?</noscript>'), ' ')
       .replaceAll(RegExp(r'<[^>]+>'), ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
   return text.length < 20;
 }
+
+/// §527 grey-page recovery, run only on the r34-react
+/// origin: r34-react is a cached PWA, and a stale service
+/// worker / app-shell cache can leave Preferences a grey
+/// blank in the WebView. Drop that origin's service
+/// workers and Cache Storage (never localStorage, where
+/// Preferences itself keeps its values), then the caller
+/// reloads Preferences once.
+const String rule34CaptureRecoveryScript = r'''
+(async () => {
+  try {
+    if (navigator.serviceWorker) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    }
+  } catch (_) {}
+  try {
+    if (window.caches) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+  } catch (_) {}
+  return 'recovered';
+})()
+''';
 
 class Rule34Link {
   const Rule34Link({required this.kind, this.postId, this.searchTags});

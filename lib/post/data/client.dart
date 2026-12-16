@@ -2138,12 +2138,20 @@ class PostClient {
         post,
       ], parsePhilomenaInteractions(data['interactions'])).first;
     }
-    final Response response = await dio.get(
-      '/posts/$id.json',
-      queryParameters: {'v2': true, 'mode': 'extended'},
-      cancelToken: cancelToken,
-    );
-    return E621Post.fromJson(response.data);
+    try {
+      final Response response = await dio.get(
+        '/posts/$id.json',
+        queryParameters: {'v2': true, 'mode': 'extended'},
+        cancelToken: cancelToken,
+      );
+      return E621Post.fromJson(response.data);
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) rethrow;
+      // §549: same honest message as search, no raw Dio dump.
+      throw UnsupportedError(
+        danbooruHonestErrorMessage(identity.host, error.response?.statusCode),
+      );
+    }
   }
 
   Future<List<Post>> page({
@@ -2441,8 +2449,13 @@ class PostClient {
           final int? status = error.response?.statusCode;
           final bool transient =
               status == null || status == 429 || status >= 500;
-          if (!transient || attempt == 2 || CancelToken.isCancel(error)) {
-            rethrow;
+          if (CancelToken.isCancel(error)) rethrow;
+          if (!transient || attempt == 2) {
+            // §549: never surface the raw DioException dump
+            // (e621 503 on the phone); honest message + retry.
+            throw UnsupportedError(
+              danbooruHonestErrorMessage(identity.host, status),
+            );
           }
           await Future<void>.delayed(
             Duration(milliseconds: 1000 * (1 << attempt)),

@@ -24,6 +24,39 @@ final Map<String, Map<String, String>> _mediaSessionHeaders = {};
 /// never logged.
 final Map<String, Map<String, String>> _mediaApiKeyHeaders = {};
 
+/// §530 E-Hentai and ExHentai serve gallery media from the
+/// same ehgt.org/hath.network CDNs, so the media URL alone
+/// cannot say which side of the archive hotlinked it. The
+/// gallery adapter registers the exact gallery page as the
+/// referer for each thumb/full-page URL it parses; an
+/// ExHentai pool page then carries an exhentai.org Referer
+/// instead of the E-Hentai fallback §528 used for both.
+/// Referer only: the website session cookie is never
+/// registered here and never travels to the CDN.
+final Map<String, String> _mediaReferers = {};
+
+void registerMediaReferer(String? url, String? referer) {
+  if (url == null || referer == null) return;
+  final Uri? media = Uri.tryParse(url.trim());
+  final Uri? source = Uri.tryParse(referer.trim());
+  if (media == null || source == null) return;
+  final String mediaHost = media.host.toLowerCase();
+  final String sourceHost = source.host.toLowerCase();
+  final bool ehentaiMedia =
+      mediaHost == 'ehgt.org' ||
+      mediaHost.endsWith('.ehgt.org') ||
+      mediaHost == 'hath.network' ||
+      mediaHost.endsWith('.hath.network');
+  if (!ehentaiMedia ||
+      (sourceHost != 'e-hentai.org' && sourceHost != 'exhentai.org')) {
+    return;
+  }
+  if (_mediaReferers.length > 2000 && !_mediaReferers.containsKey(url.trim())) {
+    _mediaReferers.remove(_mediaReferers.keys.first);
+  }
+  _mediaReferers[url.trim()] = referer.trim();
+}
+
 void registerMediaApiKeyHeaders(String base, {String? apiKey}) {
   final Uri? uri = Uri.tryParse(base.trim());
   if (uri == null || uri.host.isEmpty) return;
@@ -128,6 +161,49 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     fallback = 'https://sofurry.com/';
   } else if (host == 'ych.commishes.com' || host == 'www.ych.commishes.com') {
     fallback = 'https://ych.commishes.com/';
+  } else if (host == 'inkbunny.net' || host == 'www.inkbunny.net') {
+    // §526 Inkbunny Home tiles black like e621: thumbnails
+    // and private_files are only hotlinked from inkbunny.net
+    // pages; bare grid-burst requests fail while the site
+    // serves them. Referer + browser UA below (the sid for
+    // private_files still rides in the query, resolveMediaUrl).
+    fallback = 'https://inkbunny.net/';
+  } else if (host == 'static1.e621.net' || host == 'static1.e926.net') {
+    // §526 e621/e926 Home tiles black: the static CDN is
+    // only ever hotlinked from the site itself; bare app
+    // requests in a grid burst are throttled/403ed while
+    // the same URL loads in a browser. Referer + browser
+    // UA below, like the other CDNs here.
+    fallback = host == 'static1.e926.net'
+        ? 'https://e926.net/'
+        : 'https://e621.net/';
+  } else if (host == 'ehgt.org' ||
+      host.endsWith('.ehgt.org') ||
+      host == 'hath.network' ||
+      host.endsWith('.hath.network')) {
+    // §528 E-Hentai pool page blank at random, fine on
+    // reopen: gallery thumbs (ehgt.org) and full pages
+    // (hath.network) are only hotlinked from e-hentai.org /
+    // exhentai.org pages; bare app requests in a pool-reader
+    // burst intermittently fail while the same URL serves
+    // on reopen. Referer + browser UA below, like §526.
+    // §530: the same blank page happened in ExHentai pools,
+    // whose media must carry the exhentai.org gallery page
+    // that served it (registered by the adapter), not the
+    // E-Hentai origin. Unregistered media keeps the
+    // E-Hentai fallback.
+    fallback = _mediaReferers[url.trim()] ?? 'https://e-hentai.org/';
+  } else if (host == 'img.itch.zone' || host.endsWith('.itch.zone')) {
+    // §529 itch.io Home grey tiles under a 429: covers on
+    // img.itch.zone are only hotlinked from itch.io pages;
+    // bare grid-burst requests are the ones rate-limited.
+    // Referer + browser UA below, like §526/§528.
+    fallback = 'https://itch.io/';
+  } else if (host == 'downloads.fanbox.cc' || host.endsWith('.fanbox.cc')) {
+    // §539 FANBOX post images (downloads.fanbox.cc) are
+    // only hotlinked from fanbox.cc pages; bare export
+    // downloads failed and images vanished from the PDF.
+    fallback = 'https://www.fanbox.cc/';
   } else if (host == 'preview.redd.it' ||
       host == 'i.redd.it' ||
       host == 'external-preview.redd.it' ||
@@ -148,7 +224,14 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     if (value != null) 'Referer': value,
     ...?session,
     ...?apiKey,
-    if (fallback == 'https://www.reddit.com/')
+    if (fallback == 'https://www.reddit.com/' ||
+        fallback == 'https://e621.net/' ||
+        fallback == 'https://e926.net/' ||
+        fallback == 'https://inkbunny.net/' ||
+        fallback == 'https://itch.io/' ||
+        fallback == 'https://www.fanbox.cc/' ||
+        (fallback?.startsWith('https://e-hentai.org/') ?? false) ||
+        (fallback?.startsWith('https://exhentai.org/') ?? false))
       'User-Agent':
           'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
           '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
@@ -189,7 +272,12 @@ void registerInkbunnyMediaSid(
     _inkbunnyMediaSidSignedIn = false;
     _inkbunnyMediaSidRefresher = null;
     _inkbunnyRefresherSignedIn = false;
-  } else if (signedIn || !_inkbunnyMediaSidSignedIn) {
+  } else if (sid != null &&
+      sid.isNotEmpty &&
+      (signedIn || !_inkbunnyMediaSidSignedIn)) {
+    // §526: registering only a refresher (sid null) must not
+    // wipe a live signed-in sid — Home tiles then loaded
+    // private_files with no sid and stayed black.
     _inkbunnyMediaSid = sid;
     _inkbunnyMediaSidSignedIn = signedIn;
   }

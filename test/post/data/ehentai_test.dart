@@ -379,6 +379,125 @@ void main() {
     expect(full.preview, 'https://ehgt.org/t5.jpg');
   });
 
+  test('§528 blank pool page retries without reopening', () async {
+    // First gallery HTML answer is sprite thumbs (blank.gif,
+    // no usable thumb for page 2 — the blank pool page);
+    // the automatic re-read gets real thumbs, same open.
+    final EhentaiGallery gallery = EhentaiGallery(
+      host: 'https://e-hentai.org',
+      gid: 999001,
+      token: '0123456789',
+      title: 'Flaky',
+      category: 'Manga',
+      thumb: 'https://ehgt.org/cover.jpg',
+      uploader: 'some_uploader',
+      posted: DateTime.fromMillisecondsSinceEpoch(0),
+      fileCount: 3,
+      ratingValue: 4,
+      tags: const {
+        'artist': ['some artist'],
+      },
+      expunged: false,
+    );
+    final List<RequestOptions> requests = [];
+    final Dio dio = Dio()
+      ..httpClientAdapter = _FlakyGalleryAdapter(requests, gid: 999001);
+    final List<Post> thumbs = await ehentaiPageThumbPosts(
+      dio,
+      gallery,
+      startPage: 1,
+      count: 3,
+    );
+    expect(thumbs.map((post) => post.preview), [
+      'https://ehgt.org/t1.jpg',
+      'https://ehgt.org/t2.jpg',
+      'https://ehgt.org/t3.jpg',
+    ]);
+    expect(requests.length, greaterThan(1));
+    // Transient HTTP failure on the gallery HTML also
+    // retries in place instead of an empty pool.
+    final EhentaiGallery gallery2 = EhentaiGallery(
+      host: 'https://e-hentai.org',
+      gid: 999002,
+      token: '0123456789',
+      title: 'Flaky 2',
+      category: 'Manga',
+      thumb: 'https://ehgt.org/cover.jpg',
+      uploader: 'some_uploader',
+      posted: DateTime.fromMillisecondsSinceEpoch(0),
+      fileCount: 2,
+      ratingValue: 4,
+      tags: const {
+        'artist': ['some artist'],
+      },
+      expunged: false,
+    );
+    final Dio dio2 = Dio()
+      ..httpClientAdapter = _FlakyGalleryAdapter(
+        <RequestOptions>[],
+        gid: 999002,
+        failFirst: true,
+      );
+    final List<Post> thumbs2 = await ehentaiPageThumbPosts(
+      dio2,
+      gallery2,
+      startPage: 1,
+      count: 2,
+    );
+    expect(thumbs2.map((post) => post.preview), [
+      'https://ehgt.org/t1.jpg',
+      'https://ehgt.org/t2.jpg',
+    ]);
+  });
+
+  test('§530 ExHentai blank pool page retries on exhentai', () async {
+    // Same flaky sprite answer as §528, but on ExHentai:
+    // the gallery HTML, image page and media referer must
+    // all stay on exhentai.org (the session host), never
+    // fall back to e-hentai.org.
+    final EhentaiGallery gallery = EhentaiGallery(
+      host: 'https://exhentai.org',
+      gid: 999530,
+      token: '0123456789',
+      title: 'Flaky EX',
+      category: 'Manga',
+      thumb: 'https://ehgt.org/ex530-cover.jpg',
+      uploader: 'some_uploader',
+      posted: DateTime.fromMillisecondsSinceEpoch(0),
+      fileCount: 3,
+      ratingValue: 4,
+      tags: const {
+        'artist': ['some artist'],
+      },
+      expunged: false,
+    );
+    final List<RequestOptions> requests = [];
+    final Dio dio = Dio()
+      ..httpClientAdapter = _FlakyGalleryAdapter(requests, gid: 999530);
+    final List<Post> thumbs = await ehentaiPageThumbPosts(
+      dio,
+      gallery,
+      startPage: 1,
+      count: 3,
+    );
+    expect(thumbs.map((post) => post.preview), [
+      'https://ehgt.org/t1.jpg',
+      'https://ehgt.org/t2.jpg',
+      'https://ehgt.org/t3.jpg',
+    ]);
+    expect(requests.length, greaterThan(1));
+    expect(requests.map((r) => r.uri.host), everyElement('exhentai.org'));
+    for (final Post post in thumbs) {
+      expect(post.sources.single, startsWith('https://exhentai.org/g/'));
+      expect(mediaHttpHeaders(post.preview!)?['Referer'], post.sources.single);
+    }
+    final Post full = await ehentaiPageFullPost(dio, gallery, 2);
+    expect(full.file, 'https://hath.network/full2.jpg');
+    expect(requests.last.uri.host, 'exhentai.org');
+    expect(requests.last.uri.path, startsWith('/s/'));
+    expect(mediaHttpHeaders(full.file!)?['Referer'], gallery.url);
+  });
+
   test('509, challenge and sad panda are honest errors', () async {
     for (final (int status, String body, String needle) in [
       (509, 'bandwidth', 'Image limit'),
@@ -431,6 +550,54 @@ class _PagedGalleryAdapter implements HttpClientAdapter {
         for (int page = first; page < first + perHtmlPage; page++)
           '<a href="/s/aaaa$page/888-$page">'
               '<img src="https://ehgt.org/t$page.jpg"></a>',
+      ].join(),
+      200,
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+/// §528: first gallery HTML answer is flaky — sprite
+/// blank.gif thumbs, or an HTTP 500 with [failFirst] — and
+/// later answers carry real thumbs.
+class _FlakyGalleryAdapter implements HttpClientAdapter {
+  _FlakyGalleryAdapter(
+    this.requests, {
+    required this.gid,
+    this.failFirst = false,
+  });
+
+  final List<RequestOptions> requests;
+  final int gid;
+  final bool failFirst;
+  int _calls = 0;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    if (options.uri.path.startsWith('/s/')) {
+      final String page = options.uri.path.split('-').last;
+      return ResponseBody.fromString(
+        '<img id="img" src="https://hath.network/full$page.jpg">',
+        200,
+      );
+    }
+    _calls++;
+    if (_calls == 1 && failFirst) {
+      return ResponseBody.fromString('server error', 500);
+    }
+    final bool sprite = _calls == 1;
+    return ResponseBody.fromString(
+      [
+        for (int page = 1; page <= 3; page++)
+          '<a href="/s/aaaa$page/$gid-$page">'
+              '<img src="${sprite && page > 1 ? 'https://ehgt.org/g/blank.gif' : 'https://ehgt.org/t$page.jpg'}"></a>',
       ].join(),
       200,
     );

@@ -474,57 +474,562 @@ String? noteFeedLink(StudioNote note) {
 /// document chooser (Markdown/PDF/EPUB with the complete
 /// content, §486–§489). Plain notes use the same path as
 /// journals — body, attached images and links included.
-Future<void> shareOrExportNote(
+/// §521: the resolved export document of a note/journal —
+/// body with every element in order and its cover image.
+Future<({StudioNote note, String body, String? cover})> noteExportDocument(
   BuildContext context,
   StudioNote passed, {
-  required bool export,
   bool reload = true,
 }) async {
-  // §516: journal export vacío — a card/list copy can be
-  // partial, so reload the complete stored note/journal
-  // before exporting (the editor draft passes reload:false
-  // so unsaved changes travel instead).
-  // §512: notas exportadas con toda la información — local
-  // images resolve to real files (PDF/EPUB embed them, cover
-  // on top §510), linked content travels by name, and the
-  // metadata (type/category/dates/tags/work) is in the body.
+  // §516: reload the complete stored note/journal before
+  // exporting (editor draft passes reload:false).
+  // §521: every element exports in block order with its
+  // real image, title and info — local images resolve to
+  // their file (never a bare filename), and comic/folder/
+  // character/wiki/grid/reference/creator blocks resolve
+  // to the element they show in the journal, instead of
+  // only their caption or nothing.
   final database = context.read<AppStorage>().sqlite;
   final StudioRepository studio = StudioRepository(database: database);
+  final CharacterRepository characters = CharacterRepository(
+    database: database,
+  );
   final StudioNote note = reload && passed.id != null
       ? await studio.getNote(passed.id!) ?? passed
       : passed;
-  final List<String> images = [];
-  for (final String image in note.exportImages) {
-    if (image.startsWith('http')) {
-      images.add(image);
-    } else {
-      final File? file = await studio.localBlockImageFile(image);
-      images.add(file?.path ?? image);
+  final PublicationLinkResolver postResolver = PublicationLinkResolver();
+
+  String cleanAlt(String value) =>
+      value.replaceAll('[', '').replaceAll(']', '').trim();
+  String imagePart(String source, String alt) => '![${cleanAlt(alt)}]($source)';
+  String infoLine(Iterable<String?> values) => values
+      .map((value) => (value ?? '').trim())
+      .where((value) => value.isNotEmpty)
+      .join(' · ');
+
+  Future<String?> postImage(String url) async {
+    if (!context.mounted) return null;
+    try {
+      final PublicationLinkResolution resolution = await resolvePostLinkForTile(
+        context,
+        url,
+        postResolver,
+      );
+      return switch (resolution) {
+        PublicationLinkResolved(:final post) => publicationPostCoverUrl(post),
+        _ => null,
+      };
+    } on Object {
+      return null;
     }
   }
+
+  Future<String?> noteImageSource(NoteImage image) async {
+    final String value = image.value.trim();
+    if (value.isEmpty) return null;
+    if (image.isFile) {
+      return (await studio.localBlockImageFile(value))?.path;
+    }
+    if (image.isPost || parseCharacterPublicationLink(value) != null) {
+      return await postImage(value) ??
+          (value.startsWith('http') && isDirectImageUrl(value) ? value : null);
+    }
+    return value.startsWith('http') ? Share.sanitizeUrl(value) : null;
+  }
+
+  Future<String?> characterImageSource(CharacterImage? image) async {
+    if (image == null || image.path.trim().isEmpty) return null;
+    if (image.isLocal) {
+      return (await characters.localImageFile(image.path))?.path;
+    }
+    return image.path.startsWith('http') ? Share.sanitizeUrl(image.path) : null;
+  }
+
+  Future<List<String>> elementParts(
+    String kind,
+    String title,
+    String info, {
+    String? image,
+    String? description,
+    String? link,
+    String? caption,
+  }) async => [
+    if (image != null && image.isNotEmpty) imagePart(image, title),
+    '**${title.trim().isEmpty ? kind : title.trim()}**',
+    if (info.trim().isNotEmpty) info.trim(),
+    if (description != null && description.trim().isNotEmpty)
+      description.trim(),
+    if (link != null && link.trim().isNotEmpty)
+      '[${cleanAlt(title.trim().isEmpty ? kind : title.trim())}]'
+          '(${Share.sanitizeUrl(link.trim())})',
+    if (caption != null && caption.trim().isNotEmpty) '*${caption.trim()}*',
+  ];
+
+  Future<List<String>> blockParts(JournalBlock block) async {
+    switch (block.type) {
+      case JournalBlockType.image:
+        final String caption = (block.imageCaption ?? '').trim();
+        final String? source = await noteImageSource(
+          NoteImage(kind: block.imageKind, value: block.imageValue),
+        );
+        if (source != null) {
+          return [
+            imagePart(source, caption),
+            if (caption.isNotEmpty) '*$caption*',
+          ];
+        }
+        // Unresolved post image: the post link travels, never
+        // a bare local filename.
+        final String value = block.imageValue.trim();
+        return [
+          if (value.startsWith('http'))
+            '[${cleanAlt(caption.isEmpty ? 'Image' : caption)}]'
+                '(${Share.sanitizeUrl(value)})'
+          else
+            'Image',
+          if (caption.isNotEmpty) '*$caption*',
+        ];
+      case JournalBlockType.grid:
+        final List<String> parts = [];
+        for (final JournalBlock element in block.gridElements) {
+          parts.addAll(await blockParts(element));
+        }
+        final String caption = (block.blockCaption ?? '').trim();
+        if (caption.isNotEmpty) parts.add('*$caption*');
+        return parts;
+      case JournalBlockType.table:
+        final String table = journalBlocksExportBody([
+          JournalBlock.table(
+            block.tableRows,
+            hasHeader: block.tableHasHeader,
+            cellSpans: block.tableCellSpans,
+          ),
+        ]);
+        final List<String> parts = [if (table.isNotEmpty) table];
+        for (final List<List<JournalBlock>> row in block.tableCellBlocks) {
+          for (final List<JournalBlock> cell in row) {
+            for (final JournalBlock element in cell) {
+              parts.addAll(await blockParts(element));
+            }
+          }
+        }
+        final String caption = (block.blockCaption ?? '').trim();
+        if (caption.isNotEmpty) parts.add('*$caption*');
+        return parts;
+      case JournalBlockType.character:
+        final StudioCharacter? character = block.characterId == null
+            ? null
+            : await characters.get(block.characterId!);
+        if (character == null) {
+          return elementParts(
+            'Character',
+            'Character',
+            '',
+            caption: block.blockCaption,
+          );
+        }
+        return elementParts(
+          'Character',
+          character.name,
+          infoLine([
+            character.type.label,
+            character.species,
+            character.franchise,
+            if (character.nicknames.isNotEmpty) character.nicknames.join(', '),
+            if (character.tags.isNotEmpty) character.tags.join(', '),
+          ]),
+          image: await characterImageSource(character.images.firstOrNull),
+          description: character.description,
+          caption: block.blockCaption,
+        );
+      case JournalBlockType.context:
+        final LoreEntry? entry = block.loreEntryId == null
+            ? null
+            : await studio.getLoreEntry(block.loreEntryId!);
+        if (entry == null) {
+          return elementParts(
+            'Lore / Wiki',
+            'Lore / Wiki',
+            '',
+            caption: block.blockCaption,
+          );
+        }
+        final String? cover = entry.coverImageUrl;
+        return elementParts(
+          'Lore / Wiki',
+          entry.title,
+          infoLine([
+            'Lore / Wiki',
+            entry.source.label,
+            if (entry.sourceUrl != null) linkHost(entry.sourceUrl!),
+          ]),
+          image: cover == null
+              ? null
+              : await noteImageSource(NoteImage.url(cover)),
+          description: entry.plainText,
+          link: entry.sourceUrl,
+          caption: block.blockCaption,
+        );
+      case JournalBlockType.comic:
+        final CreatorComic? comic = (await CreatorComicsStore.all())
+            .where((candidate) => candidate.id == block.comicId)
+            .firstOrNull;
+        if (comic == null) {
+          return elementParts(
+            'Comic',
+            'Comic',
+            infoLine(['Comic', block.comicScope]),
+            caption: block.blockCaption,
+          );
+        }
+        return elementParts(
+          'Comic',
+          comic.title,
+          infoLine([
+            'Comic',
+            comic.scope == 'fiction' ? 'Fiction' : 'Creator',
+            '${comic.pageCount} pages',
+            if (comic.chapters.isNotEmpty)
+              comic.chapters
+                  .map(
+                    (chapter) =>
+                        '${chapter.title} (${chapter.pageCount} pages)',
+                  )
+                  .join(', '),
+          ]),
+          image: comic.cover == null
+              ? null
+              : await noteImageSource(comic.cover!),
+          caption: block.blockCaption,
+        );
+      case JournalBlockType.folder:
+        final SectionFolder? folder = block.folderId == null
+            ? null
+            : await SectionFoldersStore.byId(block.folderId!);
+        if (folder == null) {
+          return elementParts(
+            'Folder',
+            'Folder',
+            infoLine(['Folder', block.folderSection]),
+            caption: block.blockCaption,
+          );
+        }
+        return elementParts(
+          'Folder',
+          folder.title,
+          infoLine([
+            'Folder',
+            folder.section,
+            '${folder.itemIds.length} items',
+          ]),
+          image: folder.cover == null
+              ? null
+              : await noteImageSource(folder.cover!),
+          caption: block.blockCaption,
+        );
+      case JournalBlockType.reference:
+        final StudioReference? reference = block.referenceId == null
+            ? null
+            : await studio.getReference(block.referenceId!);
+        if (reference == null) {
+          return elementParts(
+            'Reference',
+            'Reference',
+            '',
+            caption: block.blockCaption,
+          );
+        }
+        String? image;
+        final String? thumbnail = reference.thumbnailPath;
+        if (thumbnail != null && thumbnail.isNotEmpty) {
+          image = (await studio.localReferenceFile(thumbnail))?.path;
+        }
+        if (image == null && reference.path.startsWith('http')) {
+          image = await noteImageSource(NoteImage.url(reference.path));
+        }
+        if (image == null && reference.isManualFile) {
+          final File? file = await studio.localReferenceFile(reference.path);
+          if (file != null && isDirectImageUrl(file.path)) image = file.path;
+        }
+        return elementParts(
+          'Reference',
+          reference.title,
+          infoLine([
+            'Reference',
+            reference.kind.label,
+            reference.categoryValue,
+            reference.medium?.label,
+          ]),
+          image: image,
+          description: reference.note,
+          link: reference.path.startsWith('http') ? reference.path : null,
+          caption: block.blockCaption,
+        );
+      case JournalBlockType.material:
+        final StudioMaterial? material = block.creatorItemId == null
+            ? null
+            : await studio.getMaterial(block.creatorItemId!);
+        if (material == null) {
+          return elementParts(
+            'Material',
+            'Material',
+            '',
+            caption: block.blockCaption,
+          );
+        }
+        String? image;
+        final CharacterImage? main = material.mainImage;
+        if (main != null) {
+          image = main.isLocal
+              ? (await studio.localMaterialFile(main.path))?.path
+              : await characterImageSource(main);
+        }
+        return elementParts(
+          'Material',
+          material.name,
+          infoLine([
+            'Material',
+            material.category,
+            if (material.tags.isNotEmpty) material.tags.join(', '),
+            material.provider,
+            if (material.price > 0)
+              '${material.price} ${material.currency.code}',
+            if (material.stock > 0) 'Stock: ${material.stock}',
+          ]),
+          image: image,
+          link: material.link,
+          caption: block.blockCaption,
+        );
+      case JournalBlockType.template:
+        final StudioTemplate? template = block.creatorItemId == null
+            ? null
+            : await studio.getTemplate(block.creatorItemId!);
+        if (template == null) {
+          return elementParts(
+            'Custom Template',
+            'Custom Template',
+            '',
+            caption: block.blockCaption,
+          );
+        }
+        String? image;
+        final CharacterImage? main = template.mainImage;
+        if (main != null) {
+          image = main.isLocal
+              ? (await studio.localTemplateFile(main.path))?.path
+              : await characterImageSource(main);
+        }
+        return elementParts(
+          'Custom Template',
+          template.name,
+          infoLine([
+            'Custom Template',
+            template.type.label,
+            template.customType,
+            template.medium.label,
+          ]),
+          image: image,
+          caption: block.blockCaption,
+        );
+      case JournalBlockType.work:
+        final StudioWork? work = block.creatorItemId == null
+            ? null
+            : await studio.getWork(block.creatorItemId!);
+        if (work == null) {
+          return elementParts(
+            'Request / Project',
+            'Request / Project',
+            '',
+            caption: block.blockCaption,
+          );
+        }
+        return elementParts(
+          'Request / Project',
+          work.title,
+          infoLine([
+            work.kind.label,
+            work.status.label,
+            work.requester,
+            work.technique,
+            if (work.tags.isNotEmpty) work.tags.join(', '),
+          ]),
+          description: work.description,
+          link: work.externalUrl.isNotEmpty
+              ? work.externalUrl
+              : work.publishedUrls.firstOrNull,
+          caption: block.blockCaption,
+        );
+      case JournalBlockType.manual:
+        final ManualPublishedWork? manual = block.creatorItemId == null
+            ? null
+            : await studio.getManualPublished(block.creatorItemId!);
+        if (manual == null) {
+          return elementParts(
+            'Published work',
+            'Published work',
+            '',
+            caption: block.blockCaption,
+          );
+        }
+        String? image;
+        if (manual.cover != null) {
+          image = await noteImageSource(manual.cover!);
+        }
+        image ??= manual.thumbnailUrl == null
+            ? null
+            : await noteImageSource(NoteImage.url(manual.thumbnailUrl!));
+        if (image == null && manual.localFile != null) {
+          final File? file = await studio.localManualFile(manual.localFile!);
+          if (file != null && isDirectImageUrl(file.path)) image = file.path;
+        }
+        if (image == null && manual.url.isNotEmpty) {
+          image = await postImage(manual.url);
+        }
+        return elementParts(
+          'Published work',
+          manual.title,
+          infoLine([
+            manual.kind.label,
+            manual.host,
+            if (manual.tags.isNotEmpty) manual.tags.join(', '),
+          ]),
+          image: image,
+          description: manual.description,
+          link: manual.url,
+          caption: block.blockCaption,
+        );
+      case JournalBlockType.post:
+        final String url = (block.postUrl ?? '').trim();
+        final String caption = (block.blockCaption ?? '').trim();
+        final String? image = url.isEmpty ? null : await postImage(url);
+        return elementParts(
+          'Post',
+          caption.isEmpty ? 'Post' : caption,
+          infoLine(['Post', linkHost(url)]),
+          image: image,
+          link: url,
+        );
+      case JournalBlockType.video:
+      case JournalBlockType.music:
+        final String url = (block.videoUrl ?? '').trim();
+        final String label = (block.blockCaption ?? block.musicTitle ?? '')
+            .trim();
+        String? image;
+        final String poster = (block.videoPoster ?? '').trim();
+        if (poster.isNotEmpty) {
+          image = await noteImageSource(
+            NoteImage(kind: block.mediaPosterKind, value: poster),
+          );
+        }
+        if (image == null && block.mediaKind == 'post' && url.isNotEmpty) {
+          image = await postImage(url);
+        }
+        return elementParts(
+          block.type.label,
+          label.isEmpty ? block.type.label : label,
+          infoLine([block.type.label, linkHost(url)]),
+          image: image,
+          link: url.startsWith('http') ? url : null,
+        );
+      case JournalBlockType.link:
+        final String url = (block.linkUrl ?? '').trim();
+        String? image;
+        if (url.isNotEmpty && parseCharacterPublicationLink(url) != null) {
+          image = await postImage(url);
+        }
+        return elementParts(
+          'Link',
+          (block.linkTitle ?? '').trim().isEmpty
+              ? linkHost(url)
+              : block.linkTitle!.trim(),
+          infoLine(['Link', linkHost(url)]),
+          image: image,
+          description: block.linkDescription,
+          link: url,
+          caption: block.blockCaption,
+        );
+      case JournalBlockType.file:
+        return elementParts(
+          'File',
+          block.fileTitle,
+          'Attached file',
+          caption: block.blockCaption,
+        );
+      case JournalBlockType.text:
+      case JournalBlockType.heading:
+        final String text = journalBlocksExportBody([block]);
+        return [if (text.isNotEmpty) text];
+    }
+  }
+
+  // Blocks in their real order; plain body first only when
+  // it is not already a text block.
+  final List<String> content = [];
+  for (final JournalBlock block in note.blocks) {
+    content.addAll(await blockParts(block));
+  }
+  final String plainBody = note.body.trim();
+  if (plainBody.isNotEmpty &&
+      !content.any((part) => part.trim() == plainBody)) {
+    content.insert(0, plainBody);
+  }
+  // Attached images that are not already in the blocks
+  // travel after them, in their stored order, resolved.
+  for (final NoteImage attached in note.images) {
+    final String? source = await noteImageSource(attached);
+    if (source != null && !content.join('\n').contains(source)) {
+      content.add(imagePart(source, note.title));
+    }
+  }
+  if (content.isEmpty) {
+    content.add(note.title.isEmpty ? note.type.name : note.title);
+  }
+
+  // Cover on top: the hero when set, else the first image
+  // of the content. Only the cover travels in imageUrls —
+  // every other image is already inline in block order, so
+  // no gallery repeats or reorders them at the end.
+  String? cover;
+  if (note.heroImage != null && note.heroImage!.trim().isNotEmpty) {
+    final NoteImage hero =
+        note.images
+            .where((image) => image.value == note.heroImage)
+            .firstOrNull ??
+        NoteImage.url(note.heroImage!);
+    cover = await noteImageSource(hero);
+  }
+  cover ??= RegExp(
+    r'!\[[^\]]*\]\(([^)]+)\)',
+  ).firstMatch(content.join('\n\n'))?.group(1);
+
   final List<String> linked = [];
   for (final NoteLink link in note.links) {
     String? name;
     final int? id = link.targetId;
     if (id != null) {
       name = switch (link.targetType) {
-        'character' => (await CharacterRepository(
-          database: database,
-        ).get(id))?.name,
+        'character' => (await characters.get(id))?.name,
         'contact' => (await ContactRepository(
           database: database,
         ).all()).where((contact) => contact.id == id).firstOrNull?.name,
-        'work' || 'request' || 'project' =>
-          (await studio.allWorks())
-              .where((work) => work.id == id)
-              .firstOrNull
-              ?.title,
+        'work' || 'request' || 'project' => (await studio.getWork(id))?.title,
         'note' || 'journal' => (await studio.getNote(id))?.title,
-        'reference' =>
-          (await studio.allReferences())
-              .where((reference) => reference.id == id)
+        'reference' => (await studio.getReference(id))?.title,
+        'material' => (await studio.getMaterial(id))?.name,
+        'template' => (await studio.getTemplate(id))?.name,
+        'manual' => (await studio.getManualPublished(id))?.title,
+        'lore' || 'wiki' || 'context' => (await studio.getLoreEntry(id))?.title,
+        _ => null,
+      };
+    }
+    if (name == null && link.targetLink != null) {
+      name = switch (link.targetType) {
+        'comic' =>
+          (await CreatorComicsStore.all())
+              .where((comic) => comic.id == link.targetLink)
               .firstOrNull
               ?.title,
+        'folder' => (await SectionFoldersStore.byId(link.targetLink!))?.title,
         _ => null,
       };
     }
@@ -532,19 +1037,15 @@ Future<void> shareOrExportNote(
       [
         '${link.targetType}${id == null ? '' : ' #$id'}',
         if (name != null && name.isNotEmpty) name,
-        if (link.targetLink != null && link.targetLink!.isNotEmpty)
+        if (link.targetLink != null && link.targetLink!.startsWith('http'))
           Share.sanitizeUrl(link.targetLink!),
       ].join(' — '),
     );
   }
   String? workTitle;
   if (note.workId != null) {
-    workTitle = (await studio.allWorks())
-        .where((work) => work.id == note.workId)
-        .firstOrNull
-        ?.title;
+    workTitle = (await studio.getWork(note.workId!))?.title;
   }
-  if (!context.mounted) return;
   final String body = [
     '## Details\n\n'
         'Type: ${note.type.name}\n'
@@ -553,29 +1054,91 @@ Future<void> shareOrExportNote(
         '${workTitle == null ? '' : '\nWork: $workTitle'}'
         '${note.createdAt.millisecondsSinceEpoch == 0 ? '' : '\nCreated: ${note.createdAt.toIso8601String()}'}'
         '${note.updatedAt.millisecondsSinceEpoch == 0 ? '' : '\nUpdated: ${note.updatedAt.toIso8601String()}'}',
-    // Rich block export (spans/links/tables/captions) plus
-    // the plain body and links; never an empty journal.
-    if (note.blocks.isNotEmpty &&
-        journalBlocksExportBody(note.blocks).isNotEmpty)
-      journalBlocksExportBody(note.blocks),
-    if (note.body.trim().isNotEmpty &&
-        !journalBlocksExportBody(note.blocks).contains(note.body.trim()))
-      note.body.trim(),
-    if (note.blocks.isEmpty && note.body.trim().isEmpty)
-      note.title.isEmpty ? note.type.name : note.title,
+    content.join('\n\n'),
     if (linked.isNotEmpty) '## Linked\n\n${linked.join('\n')}',
   ].join('\n\n');
+  return (note: note, body: body, cover: cover);
+}
+
+Future<void> shareOrExportNote(
+  BuildContext context,
+  StudioNote passed, {
+  required bool export,
+  bool reload = true,
+}) async {
+  final ({StudioNote note, String body, String? cover}) document =
+      await noteExportDocument(context, passed, reload: reload);
+  if (!context.mounted) return;
+  final StudioNote note = document.note;
   await Share.chooseDocument(
     context,
     export: export,
     title: note.title,
     subtitle: note.subtitle,
     url: noteFeedLink(note),
-    body: body,
+    body: document.body,
     tags: note.tags,
-    // Hero/cover first: export image on top, never after.
-    imageUrls: images,
+    imageUrls: [
+      if (document.cover != null && document.cover!.isNotEmpty) document.cover!,
+    ],
   );
+}
+
+/// §531: the complete added-notes section of an exported
+/// post/work/character/contact — every linked note/journal
+/// resolved through [noteExportDocument] (blocks in order,
+/// local images resolved to their real file, cover, details
+/// and links), under its own title/subtitle, so PDF/MD/EPUB
+/// carry the notes whole instead of dropping them or leaving
+/// bare local filenames. Null when there are no notes.
+Future<String?> notesExportSection(
+  BuildContext context,
+  List<StudioNote> notes, {
+  String heading = '## Notes',
+}) async {
+  if (notes.isEmpty) return null;
+  final List<String> parts = [if (heading.isNotEmpty) heading];
+  for (final StudioNote passed in notes) {
+    final ({StudioNote note, String body, String? cover}) document =
+        await noteExportDocument(context, passed);
+    final StudioNote note = document.note;
+    final String title = note.title.trim().isEmpty
+        ? 'Untitled'
+        : note.title.trim();
+    final String? cover = document.cover;
+    parts.add(
+      [
+        '### $title',
+        if (note.subtitle != null && note.subtitle!.trim().isNotEmpty)
+          '> ${note.subtitle!.trim()}',
+        // The note cover travels inline under its title (the
+        // post cover already owns imageUrls/on top); skip it
+        // only when the resolved body already carries it.
+        if (cover != null && cover.isNotEmpty && !document.body.contains(cover))
+          '![$title]($cover)',
+        document.body,
+      ].join('\n\n'),
+    );
+  }
+  return parts.join('\n\n');
+}
+
+/// §531: [notesExportSection] for the notes added to one
+/// Creator element (manual entry or source post), loaded
+/// fresh so a note added in the detail exports at once.
+Future<String?> creatorNotesExportSection(
+  BuildContext context, {
+  required StudioRepository repository,
+  required String itemKey,
+  int? manualId,
+}) async {
+  final List<StudioNote> notes = creatorNotesFor(
+    await repository.allNotes(),
+    itemKey,
+    manualId: manualId,
+  );
+  if (!context.mounted || notes.isEmpty) return null;
+  return notesExportSection(context, notes);
 }
 
 /// §490: the "+" options of a plain note — the same button

@@ -240,6 +240,47 @@ Future<String> loreEntryExportBody(
 /// the entry detail and by the editor, which passes the
 /// current draft as [entry] so Share/Export carry what is
 /// on screen, not the last saved copy.
+
+/// §538: lore ⋮ options for Home tiles (Share / Export /
+/// Open; Edit/Delete stay in the entry's "+" menu).
+class LoreOptionsButton extends StatelessWidget {
+  const LoreOptionsButton({super.key, required this.entry});
+
+  final LoreEntry entry;
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<String>(
+    icon: const Icon(Icons.more_vert, color: Colors.white),
+    tooltip: context.tr('Lore options'),
+    padding: const EdgeInsets.all(6),
+    onSelected: (choice) async {
+      switch (choice) {
+        case 'open':
+          await Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => LoreEntryDetailPage(entryId: entry.id!),
+            ),
+          );
+        case 'share':
+        case 'export':
+          await shareOrExportLoreEntry(
+            context,
+            entry,
+            export: choice == 'export',
+            characterName: (id) async => (await CharacterRepository(
+              database: context.read<AppStorage>().sqlite,
+            ).get(id))?.name,
+          );
+      }
+    },
+    itemBuilder: (context) => [
+      PopupMenuItem<String>(value: 'open', child: Text(context.tr('Open'))),
+      Share.popupMenuItem(context: context),
+      Share.exportPopupMenuItem(context: context),
+    ],
+  );
+}
+
 Future<void> shareOrExportLoreEntry(
   BuildContext context,
   LoreEntry entry, {

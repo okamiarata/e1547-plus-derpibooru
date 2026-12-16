@@ -406,7 +406,15 @@ void registerGalleryMediaPlayback(
       sourcePostId: post.id,
       url: postPageUrl(post: post, host: host),
       filePath: playerKey,
-      thumbnailUrl: post.preview ?? post.sample ?? '',
+      // §524: a downloaded song's cover can be a local
+      // file (embedded art); the bar paints coverPath
+      // from disk and thumbnailUrl from the network.
+      thumbnailUrl: (post.preview ?? post.sample ?? '').startsWith('http')
+          ? (post.preview ?? post.sample ?? '')
+          : '',
+      coverPath: (post.preview ?? post.sample ?? '').startsWith('http')
+          ? ''
+          : (post.preview ?? post.sample ?? ''),
       nsfw: post.rating != Rating.s,
       liked: post.isFavorited,
     ),
@@ -815,6 +823,10 @@ class PlaylistPlaybackBar extends StatelessWidget {
             color: Colors.transparent,
             child: Stack(
               children: [
+                // §534: opaque grey base under the artwork —
+                // without it the page content showed through
+                // the translucent top of the bar.
+                Positioned.fill(child: ColoredBox(color: grey)),
                 Positioned.fill(
                   child: _PlaybackBarBackground(item: item, player: player),
                 ),
@@ -826,8 +838,8 @@ class PlaylistPlaybackBar extends StatelessWidget {
                         end: Alignment.bottomCenter,
                         stops: const [0, 0.45, 1],
                         colors: [
-                          grey.withValues(alpha: 0.10),
                           grey.withValues(alpha: 0.45),
+                          grey.withValues(alpha: 0.82),
                           grey,
                         ],
                       ),
@@ -924,6 +936,14 @@ class PlaylistPlaybackBar extends StatelessWidget {
                               ),
                             ),
                           ),
+                        ],
+                      ),
+                      // §522 (Okami): controls below the
+                      // title, above the progress line —
+                      // never beside the title.
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
                           // §470: like (Playlist favourite) and
                           // local bookmark of what is playing,
                           // in the same row, bar unchanged.
@@ -1109,6 +1129,11 @@ class _PlaybackBarBackground extends StatelessWidget {
             controller: player.controller,
             fill: Colors.transparent,
             controls: null,
+            // §525: videos keep sounding in the
+            // background when leaving the app, like
+            // songs (media_kit pauses video surfaces
+            // on background by default).
+            pauseUponEnteringBackgroundMode: false,
             fit: BoxFit.cover,
           );
         },
@@ -1116,6 +1141,16 @@ class _PlaybackBarBackground extends StatelessWidget {
     } else if (item.coverPath.isNotEmpty) {
       media = Image.file(
         File(item.coverPath),
+        fit: BoxFit.cover,
+        alignment: Alignment.topCenter,
+        errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
+      );
+    } else if (item.thumbnailUrl.isNotEmpty &&
+        !item.thumbnailUrl.startsWith('http') &&
+        !manualThumbnailIsMediaFile(item.thumbnailUrl)) {
+      // §524: local cover file recorded as thumbnail.
+      media = Image.file(
+        File(item.thumbnailUrl),
         fit: BoxFit.cover,
         alignment: Alignment.topCenter,
         errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),

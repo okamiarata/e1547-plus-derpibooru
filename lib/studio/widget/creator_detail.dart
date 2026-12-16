@@ -929,6 +929,12 @@ class _CreatorManualDetailPageState extends State<CreatorManualDetailPage> {
           onEdit: _edit,
           onDelete: _confirmDelete,
           shareUrl: entry.url.isEmpty ? null : entry.url,
+          exportNotesSection: () => creatorNotesExportSection(
+            context,
+            repository: widget.repository,
+            itemKey: itemKey,
+            manualId: entry.id,
+          ),
           notesBuilder: (_) => CreatorNotesSection(
             repository: widget.repository,
             itemKey: itemKey,
@@ -1161,6 +1167,11 @@ class _CreatorSourceDetailPageState extends State<_CreatorSourceDetailPage> {
       clientMatches: matches,
       onEdit: _edit,
       shareUrl: post.sources.firstOrNull,
+      exportNotesSection: () => creatorNotesExportSection(
+        context,
+        repository: widget.repository,
+        itemKey: itemKey,
+      ),
       notesBuilder: (_) =>
           CreatorNotesSection(repository: widget.repository, itemKey: itemKey),
       fromArtistBuilder: (_) => CreatorFromArtistSection(
@@ -1411,7 +1422,8 @@ class _CreatorNotesSectionState extends State<CreatorNotesSection> {
         Row(
           children: [
             Expanded(
-              child: Text(context.tr('Notes'),
+              child: Text(
+                context.tr('Notes'),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
@@ -1514,7 +1526,10 @@ class _CreatorFromArtistSectionState extends State<CreatorFromArtistSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(context.tr('From the artist'), style: Theme.of(context).textTheme.titleMedium),
+        Text(
+          context.tr('From the artist'),
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
@@ -1965,7 +1980,10 @@ class _CreatorFolderRelationshipSectionState
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(context.tr('Parent'), style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              context.tr('Parent'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             Card(
               clipBehavior: Clip.antiAlias,
               child: ListTile(
@@ -1984,7 +2002,10 @@ class _CreatorFolderRelationshipSectionState
             ),
             if (children.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text(context.tr('Children'), style: Theme.of(context).textTheme.titleMedium),
+              Text(
+                context.tr('Children'),
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
               const SizedBox(height: 8),
               GridView.builder(
                 shrinkWrap: true,
@@ -2197,7 +2218,8 @@ class _CreatorManualExtra extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const SizedBox(height: 16),
-                  Text(context.tr('Depicted characters'),
+                  Text(
+                    context.tr('Depicted characters'),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
@@ -2248,7 +2270,10 @@ class _CreatorManualExtra extends StatelessWidget {
           ),
         if (links.isNotEmpty) ...[
           const SizedBox(height: 16),
-          Text(context.tr('Published at'), style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            context.tr('Published at'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           for (final String link in links)
             ListTile(
               contentPadding: EdgeInsets.zero,

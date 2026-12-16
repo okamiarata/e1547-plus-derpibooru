@@ -167,6 +167,10 @@ Future<void> shareOrExportContact(
   if (image != null && image.isLocal) {
     avatarPath = (await repository.localImageFile(image.path))?.path;
   }
+  // §531: linked notes complete and resolved, like posts.
+  final String? notesSection = notes.isEmpty
+      ? null
+      : await notesExportSection(context, notes, heading: '');
   if (!context.mounted) return;
   final ContactDocument document = contactDocument(
     contact,
@@ -206,13 +210,7 @@ Future<void> shareOrExportContact(
           'Stock: ${material.stock}',
         ].join(' — '),
     ],
-    notes: [
-      for (final StudioNote note in notes)
-        [
-          '### ${note.title}',
-          if (note.exportBody.isNotEmpty) note.exportBody,
-        ].join('\n\n'),
-    ],
+    notes: [if (notesSection != null) notesSection],
   );
   await Share.chooseDocument(
     context,

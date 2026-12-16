@@ -724,6 +724,210 @@ class _MarkedComicTile extends StatelessWidget {
   }
 }
 
+/// §537: story options menu (Watch Later / read / NSFW /
+/// folder / Share / Export / browser), shared by the
+/// Stories card ("+") and the Fiction Home story tile
+/// (white ⋮ in the strip — Home had no options button).
+class StoryOptionsButton extends StatefulWidget {
+  const StoryOptionsButton({
+    super.key,
+    required this.story,
+    this.icon = Icons.more_vert,
+    this.color,
+  });
+
+  final CharacterStory story;
+  final IconData icon;
+  final Color? color;
+
+  @override
+  State<StoryOptionsButton> createState() => _StoryOptionsButtonState();
+}
+
+class _StoryOptionsButtonState extends State<StoryOptionsButton> {
+  late final CharacterRepository _repository = CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+  late final StudioRepository _marks = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+  FeedMark? _mark;
+
+  String get _key => 'story:${widget.story.id ?? 0}';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMark();
+  }
+
+  Future<void> _loadMark() async {
+    if (widget.story.id == null) return;
+    final FeedMark? mark = await _marks.getFeedMark(_key);
+    if (mounted) setState(() => _mark = mark);
+  }
+
+  Future<void> _setMarkFields({
+    bool? watchLater,
+    bool? read,
+    bool? nsfw,
+  }) async {
+    await _marks.setFeedMarkFields(
+      _key,
+      watchLater: watchLater,
+      read: read,
+      nsfw: nsfw,
+      title: widget.story.title,
+    );
+    await _loadMark();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final FeedMark? mark = _mark;
+    return PopupMenuButton<String>(
+      icon: Icon(widget.icon, color: widget.color),
+      tooltip: context.tr('Story options'),
+      padding: const EdgeInsets.all(6),
+      onSelected: (choice) async {
+        switch (choice) {
+          case 'watch_later':
+            await _setMarkFields(watchLater: !(mark?.watchLater ?? false));
+          case 'read':
+            await _setMarkFields(read: !(mark?.read ?? false));
+          case 'nsfw':
+            final bool next = !(mark?.nsfw ?? false);
+            await _setMarkFields(nsfw: next);
+            if (widget.story.id != null) {
+              await ContentMarks.instance.setElementNsfw(
+                'story:${widget.story.id}',
+                next,
+              );
+            }
+          case 'folder':
+            if (widget.story.id != null) {
+              await moveSectionItemToFolder(
+                context,
+                section: 'stories',
+                label: context.tr('Stories'),
+                itemId: '${widget.story.id}',
+              );
+            }
+          case 'unfolder':
+            if (widget.story.id != null) {
+              await removeSectionItemFromFolder(
+                section: 'stories',
+                itemId: '${widget.story.id}',
+              );
+            }
+          case 'share':
+          case 'export':
+            final List<CharacterChapter> chapters = widget.story.id == null
+                ? const []
+                : await _repository.chaptersForStory(widget.story.id!);
+            if (!context.mounted) return;
+            final StudioRepository studio = StudioRepository(
+              database: context.read<AppStorage>().sqlite,
+            );
+            final List<String> images = [];
+            for (final String image in characterStoryExportImages(
+              widget.story,
+              chapters,
+            )) {
+              if (image.startsWith('http')) {
+                images.add(image);
+              } else {
+                final file = await studio.localBlockImageFile(image);
+                images.add(file?.path ?? image);
+              }
+            }
+            if (!context.mounted) return;
+            await Share.chooseDocument(
+              context,
+              export: choice == 'export',
+              title: widget.story.title,
+              subtitle: widget.story.author,
+              url: shareableOriginalUrl(widget.story.sourceUrl),
+              body: characterStoryExportBody(widget.story, chapters),
+              tags: widget.story.tags,
+              imageUrls: images,
+            );
+          case 'browser':
+            final String? link = widget.story.sourceUrl;
+            if (link != null) launch(link);
+        }
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem<String>(
+          value: 'watch_later',
+          child: ListTile(
+            leading: Icon(
+              (mark?.watchLater ?? false)
+                  ? Icons.check
+                  : Icons.watch_later_outlined,
+            ),
+            title: Text(
+              (mark?.watchLater ?? false)
+                  ? 'Remove from Watch Later'
+                  : 'Watch Later',
+            ),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'read',
+          child: ListTile(
+            leading: Icon(
+              (mark?.read ?? false)
+                  ? Icons.remove_circle_outline
+                  : Icons.mark_email_read_outlined,
+            ),
+            title: Text(
+              (mark?.read ?? false) ? 'Mark as unread' : 'Mark as read',
+            ),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'nsfw',
+          child: ListTile(
+            leading: const Icon(Icons.visibility_off_outlined),
+            title: Text((mark?.nsfw ?? false) ? 'Unmark NSFW' : 'Mark NSFW'),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'folder',
+          child: ListTile(
+            leading: const Icon(Icons.folder_outlined),
+            title: Text(context.tr('Move to…')),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'unfolder',
+          child: ListTile(
+            leading: const Icon(Icons.folder_off_outlined),
+            title: Text(context.tr('Remove from folder')),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+        Share.popupMenuItem(context: context),
+        Share.exportPopupMenuItem(context: context),
+        if (widget.story.sourceUrl != null)
+          PopupMenuItem<String>(
+            value: 'browser',
+            child: ListTile(
+              leading: const Icon(Icons.open_in_browser),
+              title: Text(context.tr('Open in browser')),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 /// One story as a card: the cover header when it has one,
 /// title with its status chips, synopsis, tags, modification
 /// date and chapter/cast counts. Shared by the stories list
@@ -806,150 +1010,7 @@ class _StoryCardState extends State<StoryCard> {
               ? null
               : () => _setMarkFields(favorite: !(mark?.favorite ?? false)),
         ),
-        PopupMenuButton<String>(
-          icon: const Icon(Icons.add),
-          tooltip: context.tr('More options'),
-          onSelected: (choice) async {
-            switch (choice) {
-              case 'watch_later':
-                await _setMarkFields(watchLater: !(mark?.watchLater ?? false));
-              case 'read':
-                await _setMarkFields(read: !(mark?.read ?? false));
-              case 'nsfw':
-                final bool next = !(mark?.nsfw ?? false);
-                await _setMarkFields(nsfw: next);
-                if (widget.story.id != null) {
-                  await ContentMarks.instance.setElementNsfw(
-                    'story:${widget.story.id}',
-                    next,
-                  );
-                }
-              case 'folder':
-                if (widget.story.id != null) {
-                  await moveSectionItemToFolder(
-                    context,
-                    section: 'stories',
-                    label: context.tr('Stories'),
-                    itemId: '${widget.story.id}',
-                  );
-                }
-              case 'unfolder':
-                if (widget.story.id != null) {
-                  await removeSectionItemFromFolder(
-                    section: 'stories',
-                    itemId: '${widget.story.id}',
-                  );
-                }
-              case 'share':
-              case 'export':
-                final List<CharacterChapter> chapters = widget.story.id == null
-                    ? const []
-                    : await _repository.chaptersForStory(widget.story.id!);
-                if (!context.mounted) return;
-                // §514: same complete writings export as
-                // Fanfics (all chapters, cover on top),
-                // local images resolved to real files.
-                final StudioRepository studio = StudioRepository(
-                  database: context.read<AppStorage>().sqlite,
-                );
-                final List<String> images = [];
-                for (final String image in characterStoryExportImages(
-                  widget.story,
-                  chapters,
-                )) {
-                  if (image.startsWith('http')) {
-                    images.add(image);
-                  } else {
-                    final file = await studio.localBlockImageFile(image);
-                    images.add(file?.path ?? image);
-                  }
-                }
-                if (!context.mounted) return;
-                await Share.chooseDocument(
-                  context,
-                  export: choice == 'export',
-                  title: widget.story.title,
-                  subtitle: widget.story.author,
-                  url: shareableOriginalUrl(widget.story.sourceUrl),
-                  body: characterStoryExportBody(widget.story, chapters),
-                  tags: widget.story.tags,
-                  imageUrls: images,
-                );
-              case 'browser':
-                final String? link = widget.story.sourceUrl;
-                if (link != null) launch(link);
-            }
-          },
-          itemBuilder: (context) => [
-            PopupMenuItem<String>(
-              value: 'watch_later',
-              child: ListTile(
-                leading: Icon(
-                  (mark?.watchLater ?? false)
-                      ? Icons.check
-                      : Icons.watch_later_outlined,
-                ),
-                title: Text(
-                  (mark?.watchLater ?? false)
-                      ? 'Remove from Watch Later'
-                      : 'Watch Later',
-                ),
-                contentPadding: EdgeInsets.zero,
-              ),
-            ),
-            PopupMenuItem<String>(
-              value: 'read',
-              child: ListTile(
-                leading: Icon(
-                  (mark?.read ?? false)
-                      ? Icons.remove_circle_outline
-                      : Icons.mark_email_read_outlined,
-                ),
-                title: Text(
-                  (mark?.read ?? false) ? 'Mark as unread' : 'Mark as read',
-                ),
-                contentPadding: EdgeInsets.zero,
-              ),
-            ),
-            PopupMenuItem<String>(
-              value: 'nsfw',
-              child: ListTile(
-                leading: const Icon(Icons.visibility_off_outlined),
-                title: Text(
-                  (mark?.nsfw ?? false) ? 'Unmark NSFW' : 'Mark NSFW',
-                ),
-                contentPadding: EdgeInsets.zero,
-              ),
-            ),
-            PopupMenuItem<String>(
-              value: 'folder',
-              child: ListTile(
-                leading: Icon(Icons.folder_outlined),
-                title: Text(context.tr('Move to…')),
-                contentPadding: EdgeInsets.zero,
-              ),
-            ),
-            PopupMenuItem<String>(
-              value: 'unfolder',
-              child: ListTile(
-                leading: Icon(Icons.folder_off_outlined),
-                title: Text(context.tr('Remove from folder')),
-                contentPadding: EdgeInsets.zero,
-              ),
-            ),
-            Share.popupMenuItem(context: context),
-            Share.exportPopupMenuItem(context: context),
-            if (widget.story.sourceUrl != null)
-              PopupMenuItem<String>(
-                value: 'browser',
-                child: ListTile(
-                  leading: Icon(Icons.open_in_browser),
-                  title: Text(context.tr('Open in browser')),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-          ],
-        ),
+        StoryOptionsButton(story: widget.story, icon: Icons.add),
       ],
     );
   }

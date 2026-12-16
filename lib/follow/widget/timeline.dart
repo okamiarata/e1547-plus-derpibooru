@@ -430,6 +430,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
           ? await _source.fetchFavouritesPage(
               1,
               includeIdentity: _includeIdentity,
+              multimediaMedia: widget._multimediaMedia,
               onPartial: (partial) {
                 if (!mounted) return;
                 setState(() {
@@ -442,6 +443,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
               1,
               onlyIdentityId: onlyIdentityId,
               includeIdentity: _includeIdentity,
+              multimediaMedia: widget._multimediaMedia,
               onPartial: (partial) {
                 if (!mounted) return;
                 setState(() {
@@ -480,11 +482,13 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
           ? await _source.fetchFavouritesPage(
               _page + 1,
               includeIdentity: _includeIdentity,
+              multimediaMedia: widget._multimediaMedia,
             )
           : await _source.fetchPage(
               _page + 1,
               onlyIdentityId: _onlyIdentityId,
               includeIdentity: _includeIdentity,
+              multimediaMedia: widget._multimediaMedia,
             );
     } on Object catch (error) {
       if (mounted) {
@@ -570,8 +574,14 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
               ? allowed
                     .where(
                       (item) =>
-                          (item.post.type == PostType.audio ||
-                              item.post.type == PostType.video) &&
+                          // §553: contentType, not type — an
+                          // animated GIF or Pixiv ugoira is
+                          // Video here even though its viewer
+                          // stays image-typed; type alone hid
+                          // most Philomena/Pixiv video.
+                          (item.post.contentType == GalleryContentType.music ||
+                              item.post.contentType ==
+                                  GalleryContentType.video) &&
                           !postIsProhibited(
                             host: item.identity.host,
                             post: item.post,
@@ -599,8 +609,10 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                             post: item.post,
                           ) &&
                           (_multimediaTab == 0
-                              ? item.post.type == PostType.audio
-                              : item.post.type == PostType.video),
+                              ? item.post.contentType ==
+                                    GalleryContentType.music
+                              : item.post.contentType ==
+                                    GalleryContentType.video),
                     )
                     .toList()
               : visible;
@@ -608,7 +620,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
               ? visible
                     .where(
                       (item) =>
-                          item.post.type == PostType.audio &&
+                          item.post.contentType == GalleryContentType.music &&
                           !postIsProhibited(
                             host: item.identity.host,
                             post: item.post,
@@ -620,7 +632,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
               ? visible
                     .where(
                       (item) =>
-                          item.post.type == PostType.video &&
+                          item.post.contentType == GalleryContentType.video &&
                           !postIsProhibited(
                             host: item.identity.host,
                             post: item.post,
@@ -686,8 +698,17 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                       ),
                     ),
                   ),
+                // §552: a Music error card never paints on
+                // the Video tab (and vice versa); untagged
+                // errors always show.
                 for (final MapEntry<String, String> error in _errors.entries)
-                  SliverToBoxAdapter(child: _errorCard(error)),
+                  if (!widget._multimediaMedia ||
+                      (!error.key.endsWith(' • Music') &&
+                          !error.key.endsWith(' • Video')) ||
+                      error.key.endsWith(
+                        _multimediaTab == 0 ? ' • Music' : ' • Video',
+                      ))
+                    SliverToBoxAdapter(child: _errorCard(error)),
                 if (!_hasSubscriptions)
                   SliverToBoxAdapter(child: _emptySubscriptions(context))
                 else if ((widget.comicsTimeline

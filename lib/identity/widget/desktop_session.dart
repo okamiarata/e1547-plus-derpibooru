@@ -716,6 +716,20 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                         child: Text(
                           _signedIn
                               ? 'Signed in — tap Confirm to keep the session'
+                              // §527: a grey/blank r34-react
+                              // Preferences page says so instead
+                              // of sitting at "Not signed in".
+                              : isRule34Host(widget.identity.host) &&
+                                    rule34CaptureNeedsFallback(
+                                      pageHtml: _pageHtml,
+                                      pageUrl: _pageUrl,
+                                    )
+                              ? 'r34-react Preferences did not load '
+                                    '(grey page) — reload it in the '
+                                    'browser window, enter or save '
+                                    'your user_id and api_key there, '
+                                    'or paste them manually in Edit '
+                                    'account. Nothing was saved.'
                               : 'Not signed in yet',
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),

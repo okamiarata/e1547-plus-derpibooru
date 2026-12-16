@@ -127,4 +127,66 @@ void main() {
     await tester.tap(find.byType(GestureDetector).first);
     expect(tapped?.filename, '00001055.webp');
   });
+
+  testWidgets('§550 download button downloads the photo on screen', (
+    tester,
+  ) async {
+    int call = 0;
+    final FurryIstRandomImageService service = FurryIstRandomImageService(
+      fetcher: (uri) async {
+        call++;
+        return (statusCode: 200, data: answer('box', '0000000$call.webp'));
+      },
+    );
+    final List<String> downloaded = [];
+    await tester.pumpWidget(
+      wrap(
+        RandomImageBody(
+          service: service,
+          onDownload: (context, image) async => downloaded.add(image.filename),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Download'), findsOneWidget);
+    expect(find.byIcon(Icons.download), findsOneWidget);
+    await tester.tap(find.text('Download'));
+    await tester.pump();
+    expect(downloaded, ['00000001.webp']);
+
+    // After Another photo, Download targets the new photo.
+    await tester.tap(find.text('Another photo'));
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.text('Download'));
+    await tester.pump();
+    expect(downloaded, ['00000001.webp', '00000002.webp']);
+  });
+
+  testWidgets('§550 download is disabled with no photo (error state)', (
+    tester,
+  ) async {
+    final FurryIstRandomImageService service = FurryIstRandomImageService(
+      fetcher: (uri) async => (statusCode: 503, data: 'down for now'),
+    );
+    await tester.pumpWidget(
+      wrap(
+        RandomImageBody(
+          service: service,
+          onDownload: (context, image) async => fail('no photo to download'),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    final FilledButton button = tester.widget<FilledButton>(
+      find.ancestor(
+        of: find.text('Download'),
+        matching: find.byType(FilledButton),
+      ),
+    );
+    expect(button.onPressed, isNull);
+  });
 }

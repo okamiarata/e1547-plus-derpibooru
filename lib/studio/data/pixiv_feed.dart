@@ -149,6 +149,30 @@ String? pixivFeedUrlFromInput(String input) {
   return pixivFeedUrl;
 }
 
+/// §546: Pixiv serves an "unavailable" placeholder image
+/// (s.pximg.net limit_*/no_image) as the thumbnail of a
+/// restricted work (e.g. R-18 artwork 133288022 in the
+/// feed). That placeholder is not the work's image: it
+/// must never paint as the card cover. The real thumbnail
+/// comes from the signed illust detail instead
+/// ([enrichPixivFeedThumbnails]); without a session the
+/// card honestly carries no image.
+bool isPixivPlaceholderImageUrl(String? url) {
+  final String value = (url ?? '').trim().toLowerCase();
+  if (value.isEmpty) return true;
+  final Uri? uri = Uri.tryParse(value);
+  if (uri == null) return true;
+  if (uri.host == 's.pximg.net') return true;
+  return uri.path.contains('limit_') ||
+      uri.path.contains('no_image') ||
+      uri.path.contains('unavailable');
+}
+
+String? _realPixivImage(Object? value) {
+  final String? url = value is String ? value.trim() : null;
+  return isPixivPlaceholderImageUrl(url) ? null : url;
+}
+
 String _text(String html) => html
     .replaceAll(RegExp(r'<[^>]+>'), ' ')
     .replaceAll('&amp;', '&')
@@ -285,10 +309,14 @@ List<FeedItem> pixivFeedItemsFromJson(
     }
     seen.add(illustId);
     final Map<String, dynamic> urls = _map(illust['url']);
+    // §546: first REAL thumbnail among the served sizes;
+    // an unavailable placeholder never becomes the cover.
     final String? image =
-        (urls['240'] as String?) ??
-        (urls['m'] as String?) ??
-        (urls['s'] as String?);
+        _realPixivImage(urls['240']) ??
+        _realPixivImage(urls['m']) ??
+        _realPixivImage(urls['s']) ??
+        _realPixivImage(urls['128']) ??
+        _realPixivImage(illust['url']);
     final String posterId = '${status['post_user'] ?? ''}';
     final String poster =
         (_map(users[posterId])['name'] as String?)?.trim() ?? '';
@@ -308,6 +336,9 @@ List<FeedItem> pixivFeedItemsFromJson(
         ].join(' · '),
         imageUrl: image,
         published: DateTime.tryParse('${status['post_date'] ?? ''}'),
+        // §546: x_restrict is the work's rating — an R-18
+        // feed item is marked NSFW like everywhere else.
+        nsfw: restrict > 0,
         feedTitle: variant.title,
         feedUrl: variant.url,
       ),
@@ -352,12 +383,13 @@ Future<List<FeedItem>> fetchPixivFeed({
   Set<int> blockedUserIds = const {},
 }) => pixivFamilyGate(() async {
   try {
-    return await _fetchPixivFeed(
+    final List<FeedItem> items = await _fetchPixivFeed(
       headers: headers,
       dio: dio,
       variant: variant,
       blockedUserIds: blockedUserIds,
     );
+    return await enrichPixivFeedThumbnails(items, headers: headers, dio: dio);
   } on PixivChallengeException {
     // Dio stayed walled even signed (phone 2026-12-12,
     // after the §64/§65 ladder) while Gallery Pixiv works
@@ -371,10 +403,82 @@ Future<List<FeedItem>> fetchPixivFeed({
       variant: variant,
       blockedUserIds: blockedUserIds,
     );
-    if (items != null && items.isNotEmpty) return items;
+    if (items != null && items.isNotEmpty) {
+      return enrichPixivFeedThumbnails(items, headers: headers, dio: dio);
+    }
     rethrow;
   }
 });
+
+/// §546: items whose stacc thumbnail was Pixiv's
+/// unavailable placeholder (restricted works) get their
+/// real thumbnail from the signed illust detail — the
+/// same ajax Gallery reads. Guest/no session: the item
+/// keeps no image instead of the placeholder. One failed
+/// detail never drops the item; bounded and parallel.
+Future<List<FeedItem>> enrichPixivFeedThumbnails(
+  List<FeedItem> items, {
+  required Map<String, String>? headers,
+  Dio? dio,
+}) async {
+  if (!hasPixivSession(headers)) return items;
+  final List<int> missing = [
+    for (int i = 0; i < items.length; i++)
+      if (isPixivPlaceholderImageUrl(items[i].imageUrl)) i,
+  ];
+  if (missing.isEmpty) return items;
+  final Dio client = dio ?? Dio();
+  final String? cookie = pixivFamilyCookieHeader(headers, 'www.pixiv.net');
+  final List<FeedItem> out = [...items];
+  await Future.wait([
+    for (final int index in missing.take(24))
+      () async {
+        final List<String> segments =
+            Uri.tryParse(items[index].link)?.pathSegments ?? const [];
+        final int? id = segments.isEmpty ? null : int.tryParse(segments.last);
+        if (id == null) return;
+        try {
+          final Response response = await client.get(
+            '$pixivBaseUrl/ajax/illust/$id',
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: {
+                'Referer': pixivArtworkUrl(id),
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'User-Agent':
+                    philomenaBrowserUserAgent(headers) ?? pixivBrowserUserAgent,
+                if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
+              },
+              validateStatus: (status) => status != null && status < 500,
+            ),
+          );
+          final Object? data = response.data;
+          final Map<String, dynamic> json = data is Map
+              ? _map(data)
+              : data is String
+              ? _map(jsonDecode(data))
+              : const {};
+          final Map<String, dynamic> body = _map(json['body']);
+          final Map<String, dynamic> urls = _map(body['urls']);
+          final String? image =
+              _realPixivImage(urls['small']) ??
+              _realPixivImage(urls['thumb']) ??
+              _realPixivImage(urls['regular']) ??
+              _realPixivImage(urls['mini']);
+          if (image == null) return;
+          final int restrict = int.tryParse('${body['xRestrict'] ?? ''}') ?? 0;
+          out[index] = items[index].copyWith(
+            imageUrl: image,
+            nsfw: items[index].nsfw || restrict > 0,
+          );
+        } on Object {
+          // Keep the honest no-image card.
+        }
+      }(),
+  ]);
+  return out;
+}
 
 /// stacc through the hidden WebView: page shell for
 /// unify_token/tt/max_sid, then the activity JSON document

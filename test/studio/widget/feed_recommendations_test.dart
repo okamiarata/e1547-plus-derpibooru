@@ -99,6 +99,41 @@ void main() {
     expect(find.text('DeviantArt Feeds'), findsOneWidget);
     expect(find.text('SoFurry Feeds'), findsOneWidget);
     expect(find.text('Tailspace Feeds'), findsNothing);
+    // §544/§545: itch.io and Newgrounds feeds are grouped
+    // in collapsible menus like SoFurry, never loose cards.
+    expect(find.text('itch.io Newest Games'), findsNothing);
+    expect(find.text('itch.io user'), findsNothing);
+    expect(find.text('Newgrounds Weekly Top 10'), findsNothing);
+    await tester.ensureVisible(find.text('itch.io Feeds'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('itch.io Feeds'));
+    await tester.pumpAndSettle();
+    expect(find.text('itch.io Newest Games'), findsOneWidget);
+    expect(find.text('itch.io Featured Games'), findsOneWidget);
+    expect(find.text('itch.io Newest Tools'), findsOneWidget);
+    expect(find.text('itch.io Newest Comics'), findsOneWidget);
+    expect(find.text('itch.io Devlogs'), findsOneWidget);
+    expect(find.text('itch.io user'), findsOneWidget);
+    expect(find.text('itch.io tag'), findsOneWidget);
+    expect(find.text('itch.io project devlog'), findsOneWidget);
+    expect(find.text('itch.io devlogs by classification'), findsOneWidget);
+    await tester.ensureVisible(find.text('itch.io Feeds'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('itch.io Feeds'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Newgrounds Feeds'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Newgrounds Feeds'));
+    await tester.pumpAndSettle();
+    expect(find.text('Newgrounds Weekly Top 10'), findsOneWidget);
+    expect(find.text('Newgrounds Site News'), findsOneWidget);
+    expect(find.text('Newgrounds Daily Top 5'), findsOneWidget);
+    expect(find.text('Newgrounds Latest Submissions'), findsOneWidget);
+    expect(find.text('Newgrounds Weekly Audio Top 5'), findsOneWidget);
+    await tester.ensureVisible(find.text('Newgrounds Feeds'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Newgrounds Feeds'));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('DeviantArt Feeds'),
       100,
@@ -123,8 +158,14 @@ void main() {
     // No form sits at the bottom: the custom source is the
     // last card and only expands when chosen.
     expect(find.text('Add a custom feed'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.textContaining('RSS 2.0, Atom, RDF (RSS 1.0), JSON Feed'),
+      100,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
     expect(
-      find.textContaining('RSS 2.0, Atom, RDF (RSS 1.0) and JSON Feed'),
+      find.textContaining('RSS 2.0, Atom, RDF (RSS 1.0), JSON Feed'),
       findsOneWidget,
     );
     expect(find.text('Feed URL'), findsNothing);

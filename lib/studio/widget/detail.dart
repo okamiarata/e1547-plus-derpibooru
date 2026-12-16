@@ -316,9 +316,9 @@ Future<void> shareOrExportCharacter(
                 full.tags.contains(reference.categoryValue)),
       )
       .toList();
-  for (final StudioNote note in linkedNotes) {
-    extraImages.addAll(note.exportImages);
-  }
+  // §531: linked notes export complete and resolved
+  // (inline images), never raw local filenames in
+  // extraImages.
   for (final StudioReference reference in references) {
     if (reference.path.startsWith('http')) extraImages.add(reference.path);
     if (reference.thumbnailPath != null &&
@@ -335,6 +335,9 @@ Future<void> shareOrExportCharacter(
     final file = await repository.localImageFile(image.path);
     if (file != null) localPaths[image.path] = file.path;
   }
+  final String? notesSection = linkedNotes.isEmpty
+      ? null
+      : await notesExportSection(context, linkedNotes, heading: '');
   if (!context.mounted) return;
   final CharacterDocument document = characterDocument(
     full,
@@ -352,16 +355,7 @@ Future<void> shareOrExportCharacter(
           ...contact.artistPages.map(Share.sanitizeUrl),
         ].join(' — '),
     ],
-    notes: [
-      for (final StudioNote note in linkedNotes)
-        [
-          '### ${note.title}',
-          if (note.subtitle != null && note.subtitle!.isNotEmpty)
-            note.subtitle!,
-          if (note.exportBody.isNotEmpty) note.exportBody,
-          if (note.tags.isNotEmpty) 'Tags: ${note.tags.join(', ')}',
-        ].join('\n\n'),
-    ],
+    notes: [if (notesSection != null) notesSection],
     works: [
       for (final StudioWork work in works)
         [

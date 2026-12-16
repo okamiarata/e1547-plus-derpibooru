@@ -53,6 +53,21 @@ class FeedClient {
     HttpHeaders.acceptLanguageHeader: 'en-US,en;q=0.9',
   };
 
+  /// §542: browser-shaped headers for the one article retry.
+  /// A linked Flayrah article (tapped inside its own feed)
+  /// came back unextractable with the app agent and the
+  /// reader fell to the embedded browser showing the whole
+  /// site, while the same article adapts fine as a feed
+  /// item: retry once as a browser before giving up.
+  static const Map<String, String> _browserArticleHeaders = {
+    HttpHeaders.userAgentHeader:
+        'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+    HttpHeaders.acceptHeader:
+        'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    HttpHeaders.acceptLanguageHeader: 'en-US,en;q=0.9',
+  };
+
   /// Pacing wait between Telegram preview requests (test seam).
   final Future<void> Function(Duration) _telegramDelay;
 
@@ -381,42 +396,79 @@ class FeedClient {
     if (!item.isExcerpt && !feedContentIsExcerpt(item.content, item.link)) {
       return item;
     }
-    try {
-      final Response<String> response = await _dio.get<String>(item.link);
-      final int? status = response.statusCode;
-      if (status != null && (status < 200 || status >= 300)) return item;
-      final String pageHtml = response.data ?? '';
-      final String? body =
-          extractPixivisionArticleHtml(pageHtml, item.link) ??
-          extractArticleBodyHtml(pageHtml);
-      if (body == null) return item;
-      final int excerptLength = _plainLength(item.content);
-      final int bodyLength = _plainLength(body);
-      // A pixivision collection article is mostly work images:
-      // its text may barely beat the excerpt while carrying
-      // every image the RSS omitted, so more images also
-      // counts as the full body.
-      final bool moreImages =
-          _imageCount(body) > _imageCount(item.content) && bodyLength >= 100;
-      if (bodyLength < 200 && !moreImages) return item;
-      if (bodyLength <= excerptLength && !moreImages) return item;
-      final String host = Uri.tryParse(item.link)?.host ?? '';
-      final bool placeholderTitle =
-          item.title.trim().isEmpty || item.title.trim() == host;
-      return item.copyWith(
-        title: placeholderTitle
-            ? (extractArticleTitle(pageHtml) ?? item.title)
-            : item.title,
-        imageUrl:
-            item.imageUrl ??
-            extractArticleImageUrl(pageHtml, item.link) ??
-            extractFirstArticleImageUrl(pageHtml, item.link),
-        content: body,
-        isExcerpt: false,
-      );
-    } on Object catch (_) {
-      return item;
+    // §542: one retry as a browser when the app-agent read
+    // fails or extracts nothing (linked Flayrah article,
+    // phone 2026-12-16: embedded browser with the whole
+    // site instead of the adapted article). A 404 is final.
+    for (int attempt = 0; attempt < 2; attempt++) {
+      try {
+        final Response<String> response = await _dio.get<String>(
+          item.link,
+          options: attempt == 0
+              ? null
+              : Options(headers: _browserArticleHeaders),
+        );
+        final int? status = response.statusCode;
+        if (status != null && (status < 200 || status >= 300)) {
+          if (status == 404) return item;
+          continue;
+        }
+        final String pageHtml = response.data ?? '';
+        final String? body =
+            extractPixivisionArticleHtml(pageHtml, item.link) ??
+            extractArticleBodyHtml(pageHtml);
+        if (body == null) continue;
+        final int excerptLength = _plainLength(item.content);
+        final int bodyLength = _plainLength(body);
+        // A pixivision collection article is mostly work images:
+        // its text may barely beat the excerpt while carrying
+        // every image the RSS omitted, so more images also
+        // counts as the full body.
+        final bool moreImages =
+            _imageCount(body) > _imageCount(item.content) && bodyLength >= 100;
+        if (bodyLength < 200 && !moreImages) continue;
+        if (bodyLength <= excerptLength && !moreImages) continue;
+        final String host = Uri.tryParse(item.link)?.host ?? '';
+        final bool placeholderTitle =
+            item.title.trim().isEmpty || item.title.trim() == host;
+        return item.copyWith(
+          title: placeholderTitle
+              ? (_cleanArticleTitle(extractArticleTitle(pageHtml), host) ??
+                    item.title)
+              : item.title,
+          imageUrl:
+              item.imageUrl ??
+              extractArticleImageUrl(pageHtml, item.link) ??
+              extractFirstArticleImageUrl(pageHtml, item.link),
+          content: body,
+          isExcerpt: false,
+        );
+      } on Object catch (error) {
+        if (error is DioException && error.response?.statusCode == 404) {
+          return item;
+        }
+        // Fall through to the browser retry, then the excerpt.
+      }
     }
+    return item;
+  }
+
+  /// Drops a trailing " | <site>" from an extracted title
+  /// when it just repeats the host (Flayrah's og:title ends
+  /// " | flayrah"); the reader bar shows the article title.
+  static String? _cleanArticleTitle(String? title, String host) {
+    if (title == null) return null;
+    final String root = host
+        .toLowerCase()
+        .replaceFirst(RegExp(r'^www\.'), '')
+        .split('.')
+        .first;
+    final RegExp suffix = RegExp(
+      r'\s*[|–—-]\s*' + RegExp.escape(root) + r'\s*$',
+      caseSensitive: false,
+    );
+    final String cleaned = title.replaceFirst(suffix, '').trim();
+    return cleaned.isEmpty ? title : cleaned;
   }
 
   String _readableError(String url, DioException error) {
@@ -625,11 +677,19 @@ String? extractArticleBodyHtml(String pageHtml) {
   final dom.Document document = html_parser.parse(pageHtml);
   const List<String> selectors = [
     '[itemprop="articleBody"]',
+    '[property="schema:text"]',
     '.field--name-body',
+    // §542: Drupal 7 shape (Flayrah): the body field and the
+    // node content wrapper use single hyphens, and the page
+    // carries featured/header chrome the generic containers
+    // below would drag in — or miss entirely.
+    '.field-name-body',
     '.node__content',
+    '.node-content',
     '.entry-content',
     '.post-content',
     'article .content',
+    '.node .content',
     'article',
     'main',
     '#content',
@@ -660,9 +720,66 @@ String? extractArticleBodyHtml(String pageHtml) {
     }
     if (bestLength >= 200) break;
   }
+  if (bestLength < 200) {
+    // §542 fallback: no known container carried the body —
+    // take the smallest block holding most of the page's
+    // paragraph text (chrome stripped), instead of giving
+    // up and loading the whole site in the embedded browser.
+    final dom.Element? block = _largestParagraphBlock(document);
+    if (block != null) {
+      best = block;
+      bestLength = block.text.replaceAll(RegExp(r'\s+'), ' ').trim().length;
+    }
+  }
   if (best == null || bestLength < 200) return null;
   final String html = best.innerHtml.trim();
   return html.isEmpty ? null : html;
+}
+
+/// The smallest block (div/section/article/main) holding at
+/// least 80% of the page's paragraph text, chrome stripped
+/// and images normalized; null when the page has no real
+/// paragraph body. §542 fallback for article pages whose
+/// container classes extraction does not know yet.
+dom.Element? _largestParagraphBlock(dom.Document document) {
+  final dom.Element? body = document.body;
+  if (body == null) return null;
+  int paragraphLength(dom.Element element) {
+    int total = 0;
+    for (final dom.Element p in element.querySelectorAll('p')) {
+      total += p.text.replaceAll(RegExp(r'\s+'), ' ').trim().length;
+    }
+    return total;
+  }
+
+  final int pageParagraphs = paragraphLength(body);
+  if (pageParagraphs < 200) return null;
+  dom.Element? best;
+  int bestParagraphs = 0;
+  int bestText = 1 << 62;
+  for (final dom.Element candidate in body.querySelectorAll(
+    'div, section, article, main',
+  )) {
+    final int paragraphs = paragraphLength(candidate);
+    if (paragraphs < pageParagraphs * 0.8) continue;
+    final int text = candidate.text
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim()
+        .length;
+    // Among blocks holding the article, the one with the
+    // least extra text is the article itself, not an
+    // ancestor dragging in featured/sidebar chrome.
+    if (text < bestText) {
+      best = candidate;
+      bestParagraphs = paragraphs;
+      bestText = text;
+    }
+  }
+  if (best == null || bestParagraphs < 200) return null;
+  final dom.Element clone = best.clone(true);
+  _stripArticleChrome(clone);
+  _normalizeArticleImages(clone);
+  return clone;
 }
 
 int _imageCount(String? html) => html == null
@@ -828,6 +945,19 @@ void _stripArticleChrome(dom.Element root) {
     '.breadcrumb',
     '.pager',
     '.pagination',
+    // §542: Drupal page furniture around a Flayrah article
+    // (site header, featured block, sidebars) is never body.
+    '#header',
+    '#featured',
+    '.featured',
+    '#sidebar-first',
+    '#sidebar-second',
+    '.sidebar',
+    '#footer',
+    '.region-header',
+    '.region-sidebar-first',
+    '.region-sidebar-second',
+    '.region-footer',
   ];
   for (final String selector in selectors) {
     for (final dom.Element element

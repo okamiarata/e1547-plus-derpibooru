@@ -18,13 +18,25 @@ class ActionButton extends StatelessWidget {
   /// shorter button so it fits beside the artist name.
   final bool compact;
 
-  /// §422 Subscribe state colour: white when not
-  /// subscribed, accent/yellow when subscribed.
+  /// §422 Subscribe state colour: white (onSurface in
+  /// dark themes) when not subscribed, accent/yellow
+  /// when subscribed. §519: null means the theme
+  /// foreground, never black icons on a dark sheet.
   final Color? color;
 
   @override
   Widget build(BuildContext context) {
+    // §519: an IconThemeData with a null colour wiped the
+    // inherited theme and Icons fell back to black, so
+    // pool/Tailspace sheet buttons (share/export/
+    // Subscribe/Mark) showed black glyphs over white
+    // labels. §448 had only whitened the tag sheet by
+    // hand. Default every ActionButton to onSurface —
+    // white on the dark sheets Okami uses, readable on
+    // light palettes — so all sheets sweep together.
+    final Color foreground = color ?? Theme.of(context).colorScheme.onSurface;
     return MaterialButton(
+      textColor: foreground,
       onPressed: onTap,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
       minWidth: compact ? 54 : 60,
@@ -45,7 +57,10 @@ class ActionButton extends StatelessWidget {
                 vertical: compact ? 0 : 2,
               ),
               child: IconTheme(
-                data: IconThemeData(size: compact ? 18 : null, color: color),
+                data: IconThemeData(
+                  size: compact ? 18 : null,
+                  color: foreground,
+                ),
                 child: icon,
               ),
             ),
@@ -56,14 +71,14 @@ class ActionButton extends StatelessWidget {
               style: compact
                   ? (Theme.of(context).textTheme.bodySmall ??
                             const TextStyle(fontSize: 10))
-                        .copyWith(fontSize: 10, height: 1.1, color: color)
+                        .copyWith(fontSize: 10, height: 1.1, color: foreground)
                   : (Theme.of(context).textTheme.bodyMedium ??
                             TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w500,
                               color: Colors.grey[700],
                             ))
-                        .copyWith(color: color),
+                        .copyWith(color: foreground),
               child: label,
             ),
           ],

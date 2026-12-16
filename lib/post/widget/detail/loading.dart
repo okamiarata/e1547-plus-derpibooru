@@ -188,9 +188,15 @@ class PostFullscreenLoadingPage extends StatelessWidget {
   }
 }
 
-void pushPostLoadingPage(BuildContext context, int id) {
+void pushPostLoadingPage(
+  BuildContext context,
+  int id, {
+  Client? clientOverride,
+}) {
   final filter = context.read<PostFilter?>();
-  final Client? client = context.read<Client?>();
+  // §526: cross-source detail (Fluffle result while another
+  // source is active) loads through its exact account.
+  final Client? client = clientOverride ?? context.read<Client?>();
   Navigator.of(context).push(
     DismissRoute<void>(
       builder: (context) => PostRouteScope(

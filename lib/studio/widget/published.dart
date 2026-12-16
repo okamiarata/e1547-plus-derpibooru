@@ -1715,6 +1715,21 @@ class _PublishedSourceTileState extends State<_PublishedSourceTile> {
                           ))
                             'NSFW',
                         ].join(' · ');
+                        // §531: notes added to this Creator
+                        // post export complete from the tile
+                        // too, not only from its detail.
+                        final String? notesSection =
+                            await creatorNotesExportSection(
+                              context,
+                              repository: StudioRepository(
+                                database: context.read<AppStorage>().sqlite,
+                              ),
+                              itemKey: creatorSourceItemKey(
+                                widget.host,
+                                post.id,
+                              ),
+                            );
+                        if (!context.mounted) return;
                         await shareOrExportPost(
                           context,
                           post.copyWith(
@@ -1734,6 +1749,7 @@ class _PublishedSourceTileState extends State<_PublishedSourceTile> {
                           fallbackTitle:
                               widget.renamedTitle ??
                               publishedPostTitle(post, widget.host),
+                          notesSection: notesSection,
                         );
                     }
                   },

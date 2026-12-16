@@ -178,6 +178,12 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   // credentials; two in a row raise the fallback banner.
   int _rule34BlankPolls = 0;
 
+  // §527: one automatic grey-page recovery per capture
+  // (drop r34-react's stale service worker/app-shell cache
+  // and reload Preferences) before the banner. Reset when
+  // the user taps Preferences/Reload themselves.
+  bool _rule34RecoveryTried = false;
+
   // §253: blank-WebView guard — load progress and the last
   // main-frame error, with a Reload that re-runs the load.
   int _loadProgress = 0;
@@ -481,6 +487,85 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     return _saveCapture(context, cookies);
   }
 
+  /// §527 Rule34 grey-page handling: Preferences blank/grey,
+  /// unreadable, or never finishing (stale PWA service
+  /// worker/app-shell cache in the WebView — phone
+  /// 2026-12-16: grey page, dim check, no banner) first
+  /// gets one automatic recovery (drop that origin's
+  /// service workers + Cache Storage, reload Preferences;
+  /// localStorage untouched), then the honest fallback
+  /// banner with Preferences / Reload and the manual paste
+  /// route. Never rule34.xxx, never saves anything.
+  Future<void> _rule34BlankCheck({
+    required String? html,
+    required String? url,
+    required bool ready,
+  }) async {
+    if (ready) {
+      _rule34BlankPolls = 0;
+      return;
+    }
+    // Never interrupt an external sign-in round-trip
+    // (Google/Apple): its page is intentionally unreadable
+    // here and is not a grey Preferences page.
+    final Uri? current = Uri.tryParse(url ?? '');
+    if (current != null &&
+        current.host.isNotEmpty &&
+        !isRule34CapturePageUrl(current)) {
+      _rule34BlankPolls = 0;
+      return;
+    }
+    final bool returnedToPreferences =
+        _sawExternalAuth &&
+        url != null &&
+        url.contains('kurozenzen.github.io/r34-react');
+    final bool blank =
+        returnedToPreferences ||
+        html == null ||
+        rule34CaptureNeedsFallback(pageHtml: html, pageUrl: url);
+    // A page still loading normally gets its time; only a
+    // finished blank, an unreadable page, or a load that
+    // never finishes across polls counts as grey.
+    if (!blank || (_pageFinished == false && _rule34BlankPolls < 3)) {
+      if (!blank) _rule34BlankPolls = 0;
+      if (blank) _rule34BlankPolls++;
+      return;
+    }
+    _rule34BlankPolls++;
+    if (_rule34BlankPolls < 2) return;
+    if (!_rule34RecoveryTried) {
+      _rule34RecoveryTried = true;
+      _rule34BlankPolls = 0;
+      final Uri? uri = Uri.tryParse(url ?? '');
+      if (uri != null && isRule34CapturePageUrl(uri)) {
+        try {
+          await controller.runJavaScriptReturningResult(
+            rule34CaptureRecoveryScript,
+          );
+        } on Object catch (_) {
+          // Reload anyway; the banner is the next step.
+        }
+      }
+      if (mounted) {
+        await controller.loadRequest(Uri.parse(rule34ReactPreferencesUrl));
+      }
+      return;
+    }
+    if (mounted && _loadError == null) {
+      setState(
+        () => _loadError =
+            'r34-react Preferences did not load (grey page) '
+            'or Google sign-in did not provide Rule34 '
+            'credentials — Google only syncs r34-react '
+            'preferences. Tap Preferences or Reload to '
+            'retry, enter or save your user_id and api_key '
+            'in Preferences, or go back and paste user_id + '
+            'api_key manually in Edit account. Nothing was '
+            'saved.',
+      );
+    }
+  }
+
   /// Re-checks whether the capture is complete, lighting the
   /// check button when it is. Never saves and never closes: the
   /// user taps the check to save (see [_saveFromCheckButton]).
@@ -615,38 +700,13 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             pageUrl: url,
           );
           ready = _rule34Credentials != null;
-          // §351 anti-grey: blank/grey return from Google, a
-          // Google WebView block, or landing back on
-          // Preferences after Google without the credential
-          // pair raises an honest banner with Preferences /
-          // Reload and the manual fallback — never a grey
-          // page forever and never rule34.xxx.
-          final bool returnedToPreferences =
-              _sawExternalAuth &&
-              url != null &&
-              url.contains('kurozenzen.github.io/r34-react');
-          if (ready) {
-            _rule34BlankPolls = 0;
-          } else if (_pageFinished &&
-              (returnedToPreferences ||
-                  rule34CaptureNeedsFallback(pageHtml: html, pageUrl: url))) {
-            _rule34BlankPolls++;
-            if (_rule34BlankPolls >= 2 && mounted && _loadError == null) {
-              setState(
-                () => _loadError =
-                    'This page is blank or Google sign-in did '
-                    'not provide Rule34 credentials — Google '
-                    'only syncs r34-react preferences. Stay in '
-                    'r34-react Preferences and enter or save '
-                    'your user_id and api_key there, tap Reload '
-                    'to retry, or go back and paste user_id + '
-                    'api_key manually in Edit account. Nothing '
-                    'was saved.',
-              );
-            }
-          } else {
-            _rule34BlankPolls = 0;
-          }
+          // §351/§527 anti-grey: blank/grey Preferences,
+          // a Google WebView block, or landing back on
+          // Preferences after Google without the pair gets
+          // one automatic recovery, then the honest banner
+          // — never a grey page forever, never rule34.xxx.
+          await _rule34BlankCheck(html: html, url: url, ready: ready);
+          if (!mounted) return;
         } else if (isWeasylHost(host)) {
           ready = weasylCaptureSessionReady(
             cookies: byName,
@@ -745,7 +805,21 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
               !isFurAffinityChallengeHtml(html);
         }
       }
-      ready = ready && _pageFinished;
+      // §527: an unreadable Rule34 page (html null) is grey
+      // too — it used to skip every fallback and sit grey
+      // with a dim check forever.
+      if (html == null && isRule34Host(host)) {
+        await _rule34BlankCheck(html: null, url: url, ready: false);
+        if (!mounted) return;
+      }
+      // §527: r34-react is a hash-routed SPA; same-document
+      // navigation to #/preferences can fire onPageStarted
+      // without onPageFinished, leaving _pageFinished false
+      // and the check dim even with the complete pair on
+      // the page. The pair itself is the proof.
+      ready =
+          ready &&
+          (_pageFinished || (isRule34Host(host) && _rule34Credentials != null));
       if (mounted && ready != _sessionReady) {
         setState(() => _sessionReady = ready);
       }
@@ -923,11 +997,17 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
               actions: [
                 if (isRule34Host(_targetHost))
                   TextButton(
-                    onPressed: () => unawaited(
-                      controller.loadRequest(
-                        Uri.parse(rule34ReactPreferencesUrl),
-                      ),
-                    ),
+                    onPressed: () {
+                      // §527: a manual retry earns a fresh
+                      // automatic grey-page recovery cycle.
+                      _rule34RecoveryTried = false;
+                      _rule34BlankPolls = 0;
+                      unawaited(
+                        controller.loadRequest(
+                          Uri.parse(rule34ReactPreferencesUrl),
+                        ),
+                      );
+                    },
                     child: Text(context.tr('Preferences')),
                   ),
                 if (isWildDreamHost(_targetHost))
@@ -938,7 +1018,11 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
                     child: Text(context.tr('WildDream Home')),
                   ),
                 TextButton(
-                  onPressed: () => unawaited(_clearThenLoad(controller)),
+                  onPressed: () {
+                    _rule34RecoveryTried = false;
+                    _rule34BlankPolls = 0;
+                    unawaited(_clearThenLoad(controller));
+                  },
                   child: Text(context.tr('Reload')),
                 ),
               ],

@@ -293,10 +293,45 @@ String multimediaGalleryTypeQuery(String host, {required bool music}) {
       isDeviantArtHost(host) ||
       isPixivHost(host) ||
       isPixivR18Host(host) ||
-      isWildDreamHost(host)) {
+      isWildDreamHost(host) ||
+      // §553: Itaku maps type:video to is_video server-side
+      // and Rule34 filters it locally across raw pages.
+      isItakuHost(host) ||
+      isRule34Host(host)) {
     return 'type:video';
   }
   return '';
+}
+
+/// §552/§553: the media queries one Gallery source is
+/// asked for inside Multimedia New Submissions/Timeline/
+/// Favourites — Music only from music-capable sources
+/// (Derpibooru/e621 are never asked for music, so they
+/// cannot paint Music error cards), Video from every
+/// video-capable source, each with its server-side type
+/// query so SoFurry/Inkbunny music and every source's
+/// video actually load instead of filtering an unfiltered
+/// first page locally. [musicOnly] narrows to one section
+/// (the per-source Music/Video page); null asks both.
+/// Empty query = no server filter known (Weasyl music,
+/// Bluesky/Weasyl video): the caller pages deeper and
+/// filters locally.
+List<({bool music, String query})> multimediaMediaQueries(
+  String host, {
+  Map<String, String>? headers,
+  bool? musicOnly,
+}) {
+  final ({bool music, bool video})? capabilities = sourceAudioVideoCapabilities(
+    host,
+    headers: headers,
+  );
+  if (capabilities == null) return const [];
+  return [
+    if (capabilities.music && musicOnly != false)
+      (music: true, query: multimediaGalleryTypeQuery(host, music: true)),
+    if (capabilities.video && musicOnly != true)
+      (music: false, query: multimediaGalleryTypeQuery(host, music: false)),
+  ];
 }
 
 /// §430: the exact labels under a Gallery account in

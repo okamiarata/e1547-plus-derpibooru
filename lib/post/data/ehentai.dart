@@ -135,6 +135,13 @@ class EhentaiGallery {
     // no preview (placeholder, full image on open) instead
     // of repeating the cover through the whole pool reader.
     final String? preview = thumbUrl ?? fullUrl ?? (page <= 1 ? thumb : null);
+    // §530: ehgt/hath media is shared by E-Hentai and
+    // ExHentai; register this gallery's own page so an
+    // ExHentai pool page sends an exhentai.org Referer to
+    // the CDN (session cookies still never leave exhentai.org).
+    registerMediaReferer(preview, url);
+    registerMediaReferer(fullUrl, url);
+    registerMediaReferer(thumb, url);
     return Post(
       id: ehentaiPagePostId(gid, page),
       file: fullUrl ?? preview,
@@ -673,26 +680,65 @@ Future<Map<int, ({String? thumb, String pageUrl})>> _ehentaiPageLinks(
   EhentaiGallery gallery,
   int htmlPage, {
   CancelToken? cancelToken,
+  bool forceRefresh = false,
 }) async {
   final String key = '${gallery.host}:${gallery.gid}:$htmlPage';
-  final Map<int, ({String? thumb, String pageUrl})>? cached =
-      _ehentaiPageLinksCache[key];
-  if (cached != null) return cached;
-  final String html = await ehentaiHtmlGet(
-    dio,
-    gallery.url,
-    // §497: large thumbnails, so every page carries its
-    // own <img> instead of a sprite crop + blank.gif.
-    queryParameters: {if (htmlPage > 0) 'p': htmlPage, 'inline_set': 'ts_l'},
-    cancelToken: cancelToken,
-  );
-  final Map<int, ({String? thumb, String pageUrl})> links =
-      ehentaiGalleryPageLinks(gallery.host, gallery.gid, html);
-  if (links.isNotEmpty) {
+  if (!forceRefresh) {
+    final Map<int, ({String? thumb, String pageUrl})>? cached =
+        _ehentaiPageLinksCache[key];
+    if (cached != null) return cached;
+  }
+  // §528: a pool page sometimes came up blank and loaded
+  // on reopen — the gallery HTML read itself is flaky
+  // (transient failure, or a sprite-thumb answer with no
+  // usable thumb for some pages). Retry the read a couple
+  // of times here instead of making Okami close and
+  // reopen the pool; quota/challenge answers are final
+  // and never retried.
+  Map<int, ({String? thumb, String pageUrl})> links = const {};
+  for (int attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) {
+      await Future<void>.delayed(Duration(milliseconds: 700 * attempt));
+    }
+    try {
+      final String html = await ehentaiHtmlGet(
+        dio,
+        gallery.url,
+        // §497: large thumbnails, so every page carries its
+        // own <img> instead of a sprite crop + blank.gif.
+        queryParameters: {
+          if (htmlPage > 0) 'p': htmlPage,
+          'inline_set': 'ts_l',
+        },
+        cancelToken: cancelToken,
+      );
+      links = ehentaiGalleryPageLinks(gallery.host, gallery.gid, html);
+    } on EhentaiException catch (e) {
+      final bool finalAnswer =
+          e.statusCode == 509 ||
+          e.message.contains('bot check') ||
+          e.message.contains('sad panda') ||
+          e.message.contains('approved account');
+      if (finalAnswer || attempt == 2) rethrow;
+      continue;
+    }
+    // A parsed answer ends here even if some thumbs are
+    // missing; the window re-reads those HTML pages fresh
+    // (§528) instead of multiplying retries here.
+    break;
+  }
+  // §528: never cache an incomplete page (missing thumbs):
+  // the cached null-thumb links made every later open
+  // replay the same blank page. A complete page caches;
+  // an incomplete one is returned for now and re-read on
+  // the next open.
+  if (links.isNotEmpty && links.values.every((link) => link.thumb != null)) {
     if (_ehentaiPageLinksCache.length > 200) {
       _ehentaiPageLinksCache.remove(_ehentaiPageLinksCache.keys.first);
     }
     _ehentaiPageLinksCache[key] = links;
+  } else {
+    _ehentaiPageLinksCache.remove(key);
   }
   return links;
 }
@@ -714,10 +760,36 @@ Future<Map<int, ({String? thumb, String pageUrl})>> _ehentaiLinksForWindow(
 }) async {
   final Map<int, ({String? thumb, String pageUrl})> links = {};
   final Set<int> fetched = {};
-  Future<void> fetchHtmlPage(int htmlPage) async {
-    if (htmlPage < 0 || !fetched.add(htmlPage)) return;
-    links.addAll(
-      await _ehentaiPageLinks(dio, gallery, htmlPage, cancelToken: cancelToken),
+  final Map<int, int> htmlPageOf = {};
+  void merge(int htmlPage, Map<int, ({String? thumb, String pageUrl})> page) {
+    for (final MapEntry<int, ({String? thumb, String pageUrl})> entry
+        in page.entries) {
+      htmlPageOf[entry.key] = htmlPage;
+      final ({String? thumb, String pageUrl})? existing = links[entry.key];
+      // §528: a re-read must never downgrade a page that
+      // already has a thumb to a thumb-less sprite answer.
+      if (existing != null &&
+          existing.thumb != null &&
+          entry.value.thumb == null) {
+        continue;
+      }
+      links[entry.key] = entry.value;
+    }
+  }
+
+  Future<void> fetchHtmlPage(int htmlPage, {bool forceRefresh = false}) async {
+    if (htmlPage < 0) return;
+    if (!forceRefresh && !fetched.add(htmlPage)) return;
+    fetched.add(htmlPage);
+    merge(
+      htmlPage,
+      await _ehentaiPageLinks(
+        dio,
+        gallery,
+        htmlPage,
+        cancelToken: cancelToken,
+        forceRefresh: forceRefresh,
+      ),
     );
   }
 
@@ -757,6 +829,21 @@ Future<Map<int, ({String? thumb, String pageUrl})>> _ehentaiLinksForWindow(
     final int before = links.length;
     await fetchHtmlPage(candidate);
     if (links.length == before) break;
+  }
+  // §528: pages still missing or thumb-less after the walk
+  // (the blank pool page Okami saw) get their HTML page
+  // re-read fresh, bounded, without closing the pool.
+  for (int attempt = 0; attempt < 2; attempt++) {
+    final Set<int> incompleteHtmlPages = {
+      for (int page = startPage; page <= last; page++)
+        if (links[page]?.thumb == null && htmlPageOf[page] != null)
+          htmlPageOf[page]!,
+    };
+    if (incompleteHtmlPages.isEmpty) break;
+    await Future<void>.delayed(Duration(milliseconds: 700 * (attempt + 1)));
+    for (final int htmlPage in incompleteHtmlPages) {
+      await fetchHtmlPage(htmlPage, forceRefresh: true);
+    }
   }
   return links;
 }

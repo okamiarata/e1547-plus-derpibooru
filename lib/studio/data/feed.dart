@@ -305,10 +305,11 @@ class FeedItem {
     ].join('\n\n');
   }
 
-  /// §495: every image of the item for Share/Export — the
-  /// featured image, the author avatar and every image in
-  /// the full body, resolved and deduplicated (the old
-  /// export carried only the featured image).
+  /// §495/§539: every image of the item for Share/Export —
+  /// the featured image and every image in the full body,
+  /// resolved and deduplicated. The author avatar is NOT
+  /// an export image (FANBOX exports carried it as an
+  /// extra picture while the post images were missing).
   List<String> get exportImages {
     final List<String> out = [];
     void add(String? url) {
@@ -321,7 +322,6 @@ class FeedItem {
     }
 
     add(imageUrl);
-    add(authorAvatarUrl);
     if (hasContent) {
       for (final String image in htmlImageUrls(content!, baseUrl: link)) {
         add(image);

@@ -417,37 +417,52 @@ class _DirectVideoPlayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final VideoPlayer player = context.watch<VideoService>().getVideo(url);
-    // §495: fit the available width with the video's own
-    // aspect ratio once known, not a fixed 16/9 box.
-    final int vw = player.state.width ?? 0;
-    final int vh = player.state.height ?? 0;
+    // §495/§551: fit the available width with the video's
+    // own aspect ratio once known (reactively: reading the
+    // size once left vertical/square videos in the initial
+    // 16/9 box), not a fixed 16/9 box.
     return Align(
       alignment: Alignment.center,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => player.state.playing ? player.pause() : player.play(),
-        child: SizedBox(
-          width: double.infinity,
-          child: AspectRatio(
-            aspectRatio: vw > 0 && vh > 0 ? vw / vh : 16 / 9,
-            child: Stack(
-              alignment: Alignment.center,
-              fit: StackFit.expand,
-              children: [
-                Video(
-                  controller: player.controller,
-                  fill: Colors.transparent,
-                  controls: null,
-                ),
-                VideoButton(player: player),
-                const Positioned(
-                  right: 8,
-                  bottom: 8,
-                  child: VideoServiceVolumeControl(),
-                ),
-              ],
-            ),
-          ),
+        child: StreamBuilder(
+          stream: player.stream.videoParams,
+          builder: (context, params) {
+            final videoParams = params.data ?? player.state.videoParams;
+            return VideoFitWidthBox(
+              aspectRatio: videoDisplayAspectRatio(
+                fallback: 16 / 9,
+                width: player.state.width,
+                height: player.state.height,
+                displayWidth: videoParams.dw,
+                displayHeight: videoParams.dh,
+                aspect: videoParams.aspect,
+              ),
+              child: Stack(
+                alignment: Alignment.center,
+                fit: StackFit.expand,
+                children: [
+                  Video(
+                    controller: player.controller,
+                    fill: Colors.transparent,
+                    controls: null,
+                    // §525: videos keep sounding in the
+                    // background when leaving the app, like
+                    // songs (media_kit pauses video surfaces
+                    // on background by default).
+                    pauseUponEnteringBackgroundMode: false,
+                  ),
+                  VideoButton(player: player),
+                  const Positioned(
+                    right: 8,
+                    bottom: 8,
+                    child: VideoServiceVolumeControl(),
+                  ),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );

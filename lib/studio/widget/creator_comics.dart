@@ -13,6 +13,7 @@ import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/studio_repository.dart';
 import 'package:e1547/studio/widget/category_segmented.dart';
 import 'package:e1547/studio/widget/cover_image.dart';
+import 'package:e1547/studio/widget/element_tile.dart';
 import 'package:e1547/studio/widget/manual_editor.dart';
 import 'package:e1547/studio/widget/materials.dart'
     show studioImagePickerExtensions;
@@ -177,6 +178,46 @@ String? creatorComicReadDownUrl(CreatorComicPage page) =>
 /// Full tier for sideways/fullscreen reading.
 String? creatorComicFullUrl(CreatorComicPage page) =>
     page.fullUrl ?? page.sampleUrl ?? page.imageUrl ?? page.previewUrl;
+
+/// §532: every persisted tier of a page in reader order, so a
+/// failing sample/full falls back to the next tier instead of
+/// "Could not load" while a usable image is stored.
+List<String> creatorComicPageTierUrls(
+  CreatorComicPage page, {
+  bool full = false,
+}) {
+  final List<String?> tiers = full
+      ? [page.fullUrl, page.sampleUrl, page.imageUrl, page.previewUrl]
+      : [page.sampleUrl, page.imageUrl, page.previewUrl, page.fullUrl];
+  final List<String> urls = [];
+  for (final String? tier in tiers) {
+    final String url = tier?.trim() ?? '';
+    if (url.isNotEmpty && !urls.contains(url)) urls.add(url);
+  }
+  return urls;
+}
+
+/// §532: a source page needs its full post detail when the
+/// complete tiers are missing — a lone low-resolution
+/// preview thumbnail (page 1 of the imported comic) is not
+/// a readable page, and pages with no tier at all rendered
+/// "Could not load" (posts 4939171…, phone 2026-12-16).
+bool creatorComicPageNeedsDetail(CreatorComicPage page) =>
+    page.fileName == null &&
+    page.sourcePostId != null &&
+    (page.fullUrl == null || page.sampleUrl == null);
+
+/// §532: byIds in bounded chunks — one bulk call silently
+/// truncated at the page limit, leaving later comic pages
+/// unresolved.
+Future<List<Post>> creatorComicPostsByIds(Client client, List<int> ids) async {
+  final List<Post> posts = [];
+  for (int start = 0; start < ids.length; start += 100) {
+    final int end = start + 100 > ids.length ? ids.length : start + 100;
+    posts.addAll(await client.posts.byIds(ids: ids.sublist(start, end)));
+  }
+  return posts;
+}
 
 /// §388: every chapter title + page image of a comic, for
 /// PDF/Markdown/EPUB export — nothing excluded.
@@ -525,6 +566,8 @@ CreatorComic backfillCreatorComic(CreatorComic comic) {
         }.contains(comicBareHost(Uri.tryParse(page.postUrl!)?.host ?? ''));
     if (page.previewUrl != null &&
         page.postUrl != null &&
+        page.sourcePostId != null &&
+        page.host != null &&
         !bogusHost &&
         !bogusPostUrl) {
       return page;
@@ -1128,7 +1171,7 @@ Future<List<CreatorComicPage>> fetchComicPoolPages(
   final int? numericId = int.tryParse(poolKey);
   if (numericId != null) {
     final pool = await client.pools.get(id: numericId);
-    posts = await client.posts.byIds(ids: pool.postIds);
+    posts = await creatorComicPostsByIds(client, pool.postIds);
     final Map<int, Post> byId = {for (final Post p in posts) p.id: p};
     return [
       for (final int id in pool.postIds)
@@ -1910,6 +1953,123 @@ Future<bool?> sendToComicsDestination(
   return true;
 }
 
+/// §538: comic ⋮ options (updates / Share / Export /
+/// wallpaper / publication status, Fiction watch-later and
+/// read), shared by the Comics section tile and the Home
+/// comic tiles (Creator and Fiction Home had no ⋮).
+class CreatorComicOptionsButton extends StatelessWidget {
+  const CreatorComicOptionsButton({
+    super.key,
+    required this.comic,
+    this.scope = 'creator',
+  });
+
+  final CreatorComic comic;
+  final String scope;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      PopupMenuButton<String>(
+        icon: const Icon(Icons.more_vert, color: Colors.white),
+        padding: const EdgeInsets.all(6),
+        tooltip: context.tr('Comic options'),
+        onSelected: (value) {
+          if (value == 'share' || value == 'export') {
+            Share.chooseDocument(
+              context,
+              export: value == 'export',
+              title: comic.title,
+              subtitle:
+                  '${comic.pageCount} pages · '
+                  '${comic.publicationStatus.label}',
+              body: creatorComicChapterLines(comic.chapters).join('\n'),
+              imageUrls: creatorComicAllPageUrls(comic),
+              url: comic.coverPostUrl,
+            );
+            return;
+          }
+          if (value == 'wallpaper') {
+            // §399: comic cover
+            // as background.
+            final List<String> pages = creatorComicAllPageUrls(comic);
+            if (pages.isNotEmpty) {
+              showWallpaperResult(
+                context,
+                setBackgroundFromUrl(pages.first, title: comic.title),
+              );
+            }
+            return;
+          }
+          if (value == 'check-updates') {
+            checkComicForUpdates(context, comic);
+            return;
+          }
+          CreatorComicsStore.update(
+            comic.copyWith(
+              publicationStatus: ComicPublicationStatus.fromName(value),
+            ),
+          );
+        },
+        itemBuilder: (context) => [
+          if (comicUpdateSources(comic).isNotEmpty)
+            PopupMenuItem<String>(
+              value: 'check-updates',
+              child: ListTile(
+                leading: Icon(Icons.update),
+                title: Text(context.tr('Check for updates')),
+              ),
+            ),
+          Share.popupMenuItem(context: context),
+          Share.exportPopupMenuItem(context: context),
+          if (creatorComicAllPageUrls(comic).any(wallpaperImageUrl))
+            wallpaperPopupMenuItem(),
+          for (final ComicPublicationStatus status in [
+            ComicPublicationStatus.ongoing,
+            ComicPublicationStatus.finished,
+            if (scope == 'fiction') ComicPublicationStatus.unknown,
+          ])
+            CheckedPopupMenuItem<String>(
+              value: status.name,
+              checked: status == comic.publicationStatus,
+              child: Text('Mark as ${status.label}'),
+            ),
+        ],
+      ),
+      if (scope == 'fiction') ...[
+        IconButton(
+          icon: Icon(
+            comic.watchLater ? Icons.watch_later : Icons.watch_later_outlined,
+            color: Colors.white,
+            size: 20,
+          ),
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+          tooltip: context.tr('Watch Later'),
+          onPressed: () => CreatorComicsStore.update(
+            comic.copyWith(watchLater: !comic.watchLater),
+          ),
+        ),
+        IconButton(
+          icon: Icon(
+            comic.read ? Icons.check_circle : Icons.check_circle_outline,
+            color: Colors.white,
+            size: 20,
+          ),
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+          tooltip: context.tr('Mark as Read'),
+          onPressed: () =>
+              CreatorComicsStore.update(comic.copyWith(read: !comic.read)),
+        ),
+      ],
+    ],
+  );
+}
+
 class CreatorComicsPage extends StatefulWidget {
   const CreatorComicsPage({
     super.key,
@@ -2076,219 +2236,53 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
                             padding: const EdgeInsets.all(12),
                             gridDelegate: customGridDelegate(
                               context,
-                              aspectRatio: 0.72,
+                              aspectRatio: 1 / 1.2,
                               spacing: 12,
                             ),
                             itemCount: comics.length,
                             itemBuilder: (context, i) {
                               final CreatorComic comic = comics[i];
-                              return Card(
-                                clipBehavior: Clip.antiAlias,
-                                child: InkWell(
-                                  onTap: () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          CreatorComicReaderPage(comic: comic),
-                                    ),
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Expanded(
-                                        child: Stack(
-                                          fit: StackFit.expand,
-                                          children: [
-                                            _coverTile(comic.cover),
-                                            const Positioned(
-                                              top: 0,
-                                              right: 0,
-                                              child: MediaKindBadge(
-                                                kind: MediaKind.folder,
-                                              ),
-                                            ),
-                                          ],
+                              // §536: the Comics section tile is
+                              // the Home version (ElementTile:
+                              // cover fills, title/counts on
+                              // the strip, section icon
+                              // top-right) with its ⋮ in the
+                              // strip — never the old Card with
+                              // text and buttons below.
+                              return ElementTile(
+                                cover: comic.cover == null
+                                    ? ColoredBox(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.surfaceContainerHighest,
+                                        child: const Icon(
+                                          Icons.auto_stories,
+                                          size: 40,
                                         ),
-                                      ),
-                                      Padding(
-                                        padding: const EdgeInsets.all(8),
-                                        child: FolderCountsText(
-                                          title: comic.title,
-                                          fileCount: comic.pageCount,
-                                          subfolderCount: comic.chapters.length,
-                                          suffix:
-                                              '${comic.nsfw ? ' · NSFW' : ''}'
-                                              '${comic.ai ? ' · AI' : ''}',
-                                        ),
-                                      ),
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.end,
-                                        children: [
-                                          PopupMenuButton<String>(
-                                            icon: const Icon(Icons.more_vert),
-                                            tooltip: context.tr(
-                                              'Comic options',
-                                            ),
-                                            onSelected: (value) {
-                                              if (value == 'share' ||
-                                                  value == 'export') {
-                                                Share.chooseDocument(
-                                                  context,
-                                                  export: value == 'export',
-                                                  title: comic.title,
-                                                  subtitle:
-                                                      '${comic.pageCount} pages · '
-                                                      '${comic.publicationStatus.label}',
-                                                  body:
-                                                      creatorComicChapterLines(
-                                                        comic.chapters,
-                                                      ).join('\n'),
-                                                  imageUrls:
-                                                      creatorComicAllPageUrls(
-                                                        comic,
-                                                      ),
-                                                  url: comic.coverPostUrl,
-                                                );
-                                                return;
-                                              }
-                                              if (value == 'wallpaper') {
-                                                // §399: comic cover
-                                                // as background.
-                                                final List<String> pages =
-                                                    creatorComicAllPageUrls(
-                                                      comic,
-                                                    );
-                                                if (pages.isNotEmpty) {
-                                                  showWallpaperResult(
-                                                    context,
-                                                    setBackgroundFromUrl(
-                                                      pages.first,
-                                                      title: comic.title,
-                                                    ),
-                                                  );
-                                                }
-                                                return;
-                                              }
-                                              if (value == 'check-updates') {
-                                                checkComicForUpdates(
-                                                  context,
-                                                  comic,
-                                                );
-                                                return;
-                                              }
-                                              CreatorComicsStore.update(
-                                                comic.copyWith(
-                                                  publicationStatus:
-                                                      ComicPublicationStatus.fromName(
-                                                        value,
-                                                      ),
-                                                ),
-                                              );
-                                            },
-                                            itemBuilder: (context) => [
-                                              if (comicUpdateSources(
-                                                comic,
-                                              ).isNotEmpty)
-                                                PopupMenuItem<String>(
-                                                  value: 'check-updates',
-                                                  child: ListTile(
-                                                    leading: Icon(Icons.update),
-                                                    title: Text(
-                                                      context.tr(
-                                                        'Check for updates',
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              Share.popupMenuItem(
-                                                context: context,
-                                              ),
-                                              Share.exportPopupMenuItem(
-                                                context: context,
-                                              ),
-                                              if (creatorComicAllPageUrls(
-                                                comic,
-                                              ).any(wallpaperImageUrl))
-                                                wallpaperPopupMenuItem(),
-                                              for (final ComicPublicationStatus
-                                                  status
-                                                  in [
-                                                    ComicPublicationStatus
-                                                        .ongoing,
-                                                    ComicPublicationStatus
-                                                        .finished,
-                                                    if (widget.scope ==
-                                                        'fiction')
-                                                      ComicPublicationStatus
-                                                          .unknown,
-                                                  ])
-                                                CheckedPopupMenuItem<String>(
-                                                  value: status.name,
-                                                  checked:
-                                                      status ==
-                                                      comic.publicationStatus,
-                                                  child: Text(
-                                                    'Mark as ${status.label}',
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                          if (widget.scope == 'fiction') ...[
-                                            IconButton(
-                                              icon: Icon(
-                                                comic.liked
-                                                    ? Icons.favorite
-                                                    : Icons.favorite_border,
-                                              ),
-                                              tooltip: context.tr('Like'),
-                                              onPressed: () =>
-                                                  CreatorComicsStore.update(
-                                                    comic.copyWith(
-                                                      liked: !comic.liked,
-                                                    ),
-                                                  ),
-                                            ),
-                                            IconButton(
-                                              icon: Icon(
-                                                comic.watchLater
-                                                    ? Icons.watch_later
-                                                    : Icons
-                                                          .watch_later_outlined,
-                                              ),
-                                              tooltip: context.tr(
-                                                'Watch Later',
-                                              ),
-                                              onPressed: () =>
-                                                  CreatorComicsStore.update(
-                                                    comic.copyWith(
-                                                      watchLater:
-                                                          !comic.watchLater,
-                                                    ),
-                                                  ),
-                                            ),
-                                            IconButton(
-                                              icon: Icon(
-                                                comic.read
-                                                    ? Icons.check_circle
-                                                    : Icons
-                                                          .check_circle_outline,
-                                              ),
-                                              tooltip: context.tr(
-                                                'Mark as Read',
-                                              ),
-                                              onPressed: () =>
-                                                  CreatorComicsStore.update(
-                                                    comic.copyWith(
-                                                      read: !comic.read,
-                                                    ),
-                                                  ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ],
+                                      )
+                                    : _coverTile(comic.cover),
+                                title: comic.title,
+                                subtitle:
+                                    '${comic.pageCount} files · '
+                                    '${comic.chapters.length} subfolders'
+                                    '${comic.nsfw ? ' · NSFW' : ''}'
+                                    '${comic.ai ? ' · AI' : ''}',
+                                sectionIcon: Icons.auto_stories,
+                                liked: comic.liked,
+                                onLike: widget.scope == 'fiction'
+                                    ? () => CreatorComicsStore.update(
+                                        comic.copyWith(liked: !comic.liked),
+                                      )
+                                    : null,
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        CreatorComicReaderPage(comic: comic),
                                   ),
+                                ),
+                                menuWidget: CreatorComicOptionsButton(
+                                  comic: comic,
+                                  scope: widget.scope,
                                 ),
                               );
                             },
@@ -2516,26 +2510,26 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _resolveMissing());
   }
 
-  /// Pages imported before media tiers persisted resolve by
-  /// host + source post id through the active source client
-  /// and persist preview/sample/full, so grid and reader both
-  /// show the real image next time without re-resolving.
+  /// §532: every source page missing its complete tiers
+  /// brings its full post detail — grouped by the page's own
+  /// source (exact saved identity/guest, never only the
+  /// active source or an exact host-string match), byIds in
+  /// chunks, then a per-page detail fetch for any post the
+  /// bulk read left without sample/full. Fresh tiers replace
+  /// stale stored ones and persist, so grid, Read down,
+  /// Sideways and fullscreen all show the complete page.
   Future<void> _resolveMissing() async {
     if (_resolving || !mounted) return;
-    final Client client = context.read<Client>();
-    final String activeHost = client.identity.host;
-    bool missing(CreatorComicPage page) =>
-        page.fileName == null &&
-        page.fullUrl == null &&
-        page.sampleUrl == null &&
-        page.previewUrl == null &&
-        page.imageUrl == null &&
-        page.sourcePostId != null &&
-        (page.host == null || page.host == activeHost);
-    final List<int> ids = [];
+    final Map<String, List<int>> idsByHost = {};
     void collect(List<CreatorComicPage> pages) {
       for (final CreatorComicPage page in pages) {
-        if (missing(page)) ids.add(page.sourcePostId!);
+        if (!creatorComicPageNeedsDetail(page)) continue;
+        final String host = comicBareHost(
+          page.host ?? Uri.tryParse(page.postUrl ?? '')?.host ?? '',
+        );
+        if (host.isEmpty) continue;
+        final List<int> ids = idsByHost.putIfAbsent(host, () => []);
+        if (!ids.contains(page.sourcePostId)) ids.add(page.sourcePostId!);
       }
     }
 
@@ -2548,36 +2542,78 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
     }
 
     collectChapters(_comic.chapters);
-    if (ids.isEmpty) return;
+    if (idsByHost.isEmpty) return;
     setState(() {
       _resolving = true;
       _resolveError = null;
     });
+    final Client? active = context.read<Client?>();
+    final List<Client> owned = [];
     try {
-      final List<Post> posts = await client.posts.byIds(ids: ids);
-      final Map<int, Post> byId = {
-        for (final Post post in posts) post.id: post,
-      };
+      final Map<String, Post> byHostId = {};
+      int unresolved = 0;
+      for (final MapEntry<String, List<int>> entry in idsByHost.entries) {
+        if (!mounted) return;
+        final Client? client = await _clientForComicHost(context, entry.key);
+        if (client == null) {
+          unresolved += entry.value.length;
+          continue;
+        }
+        if (!identical(client, active)) owned.add(client);
+        List<Post> posts = const [];
+        try {
+          posts = await creatorComicPostsByIds(client, entry.value);
+        } on Object {
+          posts = const [];
+        }
+        final Map<int, Post> byId = {
+          for (final Post post in posts) post.id: post,
+        };
+        // Full detail per page the bulk read could not
+        // complete (missing post, or no sample/full tier).
+        for (final int id in entry.value) {
+          final Post? bulk = byId[id];
+          if (bulk != null && bulk.file != null && bulk.sample != null) {
+            continue;
+          }
+          try {
+            byId[id] = await client.posts.get(id: id);
+          } on Object {
+            // Keep the bulk copy; counted unresolved below
+            // only when it still has no complete tier.
+          }
+        }
+        for (final int id in entry.value) {
+          final Post? post = byId[id];
+          if (post == null || (post.file == null && post.sample == null)) {
+            unresolved++;
+          } else {
+            byHostId['${entry.key}:$id'] = post;
+          }
+        }
+      }
       CreatorComicPage enrich(CreatorComicPage page) {
-        final Post? post = page.sourcePostId == null
-            ? null
-            : byId[page.sourcePostId];
+        if (!creatorComicPageNeedsDetail(page)) return page;
+        final String host = comicBareHost(
+          page.host ?? Uri.tryParse(page.postUrl ?? '')?.host ?? '',
+        );
+        final Post? post = byHostId['$host:${page.sourcePostId}'];
         if (post == null) return page;
         final CreatorComicPage fresh = creatorComicPageFromPost(
           post,
-          host: page.host ?? activeHost,
+          host: page.host ?? host,
         );
         return page.copyWith(
           title: page.title.startsWith('Post ') ? fresh.title : page.title,
-          imageUrl: page.imageUrl ?? fresh.imageUrl,
-          postUrl: page.postUrl ?? fresh.postUrl,
-          previewUrl: page.previewUrl ?? fresh.previewUrl,
-          sampleUrl: page.sampleUrl ?? fresh.sampleUrl,
-          fullUrl: page.fullUrl ?? fresh.fullUrl,
-          artist: page.artist ?? fresh.artist,
+          imageUrl: fresh.imageUrl ?? page.imageUrl,
+          postUrl: fresh.postUrl ?? page.postUrl,
+          previewUrl: fresh.previewUrl ?? page.previewUrl,
+          sampleUrl: fresh.sampleUrl ?? page.sampleUrl,
+          fullUrl: fresh.fullUrl ?? page.fullUrl,
+          artist: fresh.artist ?? page.artist,
           host: page.host ?? fresh.host,
-          width: page.width ?? fresh.width,
-          height: page.height ?? fresh.height,
+          width: fresh.width ?? page.width,
+          height: fresh.height ?? page.height,
         );
       }
 
@@ -2597,18 +2633,19 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
         pages: pages,
         chapters: enrichChapters(_comic.chapters),
         coverUrl:
-            _comic.coverUrl ??
             pages.firstOrNull?.previewUrl ??
-            pages.firstOrNull?.sampleUrl,
+            pages.firstOrNull?.sampleUrl ??
+            _comic.coverUrl,
       );
       if (!mounted) return;
       setState(() => _comic = updated);
       await CreatorComicsStore.update(updated);
-      if (posts.isEmpty && mounted) {
+      if (unresolved > 0 && mounted) {
         setState(
           () => _resolveError =
-              'Could not resolve page images from $activeHost. '
-              'Check the connection/source and retry.',
+              'Could not load the full detail of $unresolved '
+              'page${unresolved == 1 ? '' : 's'}. Check the '
+              'connection/source account and retry.',
         );
       }
     } on Object catch (error) {
@@ -2618,6 +2655,9 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
         );
       }
     } finally {
+      for (final Client client in owned) {
+        client.dispose();
+      }
       if (mounted) setState(() => _resolving = false);
     }
   }
@@ -2874,6 +2914,7 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
     if (url != null) {
       return _ReaderNetworkImage(
         url: url,
+        fallbackUrls: creatorComicPageTierUrls(page),
         placeholderUrl: page.previewUrl,
         aspectRatio: page.aspectRatio,
         fit: BoxFit.fitWidth,
@@ -2943,6 +2984,7 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
     if (url != null) {
       return _ReaderNetworkImage(
         url: url,
+        fallbackUrls: creatorComicPageTierUrls(page),
         placeholderUrl: page.previewUrl,
         aspectRatio: page.aspectRatio,
       );
@@ -3018,148 +3060,59 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
     CreatorComicChapter chapter,
     int index,
   ) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => setState(() => _chapterId = chapter.id),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  _coverTile(chapter.cover),
-                  const Positioned(
-                    top: 0,
-                    right: 0,
-                    child: MediaKindBadge(kind: MediaKind.folder),
-                  ),
-                ],
-              ),
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.all(8),
-                    child: FolderCountsText(
-                      title: chapter.title,
-                      fileCount: chapter.pageCount,
-                      subfolderCount: chapter.children.length,
-                      suffix:
-                          '${chapter.nsfw ? ' · NSFW' : ''}'
-                          '${chapter.ai ? ' · AI' : ''}',
-                    ),
-                  ),
-                ),
-                PopupMenuButton<String>(
-                  onSelected: (value) =>
-                      _chapterAction(context, chapter, index, value),
-                  itemBuilder: (context) => [
-                    PopupMenuItem(
-                      value: 'edit',
-                      child: Text(context.tr('Edit chapter')),
-                    ),
-                    PopupMenuItem(
-                      value: 'up',
-                      child: Text(context.tr('Move up')),
-                    ),
-                    PopupMenuItem(
-                      value: 'down',
-                      child: Text(context.tr('Move down')),
-                    ),
-                    PopupMenuItem(
-                      value: 'move',
-                      child: Text(context.tr('Move to…')),
-                    ),
-                    PopupMenuItem(
-                      value: 'delete',
-                      child: Text(context.tr('Delete')),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ],
-        ),
+    // §536: chapter tile = Home ElementTile + ⋮ in strip.
+    return ElementTile(
+      cover: chapter.cover == null
+          ? ColoredBox(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: const Icon(Icons.auto_stories, size: 40),
+            )
+          : _coverTile(chapter.cover),
+      title: chapter.title,
+      subtitle:
+          '${chapter.pageCount} files · '
+          '${chapter.children.length} subfolders'
+          '${chapter.nsfw ? ' · NSFW' : ''}'
+          '${chapter.ai ? ' · AI' : ''}',
+      sectionIcon: Icons.folder_outlined,
+      onTap: () => setState(() => _chapterId = chapter.id),
+      menuWidget: PopupMenuButton<String>(
+        onSelected: (value) => _chapterAction(context, chapter, index, value),
+        itemBuilder: (context) => [
+          PopupMenuItem(value: 'edit', child: Text(context.tr('Edit chapter'))),
+          PopupMenuItem(value: 'up', child: Text(context.tr('Move up'))),
+          PopupMenuItem(value: 'down', child: Text(context.tr('Move down'))),
+          PopupMenuItem(value: 'move', child: Text(context.tr('Move to…'))),
+          PopupMenuItem(value: 'delete', child: Text(context.tr('Delete'))),
+        ],
+        icon: const Icon(Icons.more_vert, color: Colors.white),
+        padding: const EdgeInsets.all(6),
       ),
     );
   }
 
   Widget _pageCard(BuildContext context, CreatorComicPage page, int index) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _openReader(context, index),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  _coverTile(page.image),
-                  Positioned(
-                    top: 0,
-                    right: 0,
-                    child: MediaKindBadge(
-                      kind: mediaKindForNames([
-                        page.fileName,
-                        page.fullUrl,
-                        page.sampleUrl,
-                        page.imageUrl,
-                        page.previewUrl,
-                        page.postUrl,
-                      ]),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.all(8),
-                    child: Text(
-                      '${index + 1}. ${page.title}'
-                      '${page.manualWorkId == null ? '' : ' · Creator'}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-                PopupMenuButton<String>(
-                  onSelected: (value) =>
-                      _pageAction(context, page, index, value),
-                  itemBuilder: (context) => [
-                    PopupMenuItem(
-                      value: 'details',
-                      child: Text(context.tr('Creator details / category')),
-                    ),
-                    PopupMenuItem(
-                      value: 'up',
-                      child: Text(context.tr('Move up')),
-                    ),
-                    PopupMenuItem(
-                      value: 'down',
-                      child: Text(context.tr('Move down')),
-                    ),
-                    PopupMenuItem(
-                      value: 'move',
-                      child: Text(context.tr('Move to…')),
-                    ),
-                    PopupMenuItem(
-                      value: 'remove',
-                      child: Text(context.tr('Remove')),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ],
-        ),
+    // §536: page tile = Home ElementTile + ⋮ in strip.
+    return ElementTile(
+      cover: _coverTile(page.image),
+      title: '${index + 1}. ${page.title}',
+      subtitle: page.manualWorkId == null ? '' : 'Creator',
+      sectionIcon: Icons.image_outlined,
+      onTap: () => _openReader(context, index),
+      menuWidget: PopupMenuButton<String>(
+        onSelected: (value) => _pageAction(context, page, index, value),
+        itemBuilder: (context) => [
+          PopupMenuItem(
+            value: 'details',
+            child: Text(context.tr('Creator details / category')),
+          ),
+          PopupMenuItem(value: 'up', child: Text(context.tr('Move up'))),
+          PopupMenuItem(value: 'down', child: Text(context.tr('Move down'))),
+          PopupMenuItem(value: 'move', child: Text(context.tr('Move to…'))),
+          PopupMenuItem(value: 'remove', child: Text(context.tr('Remove'))),
+        ],
+        icon: const Icon(Icons.more_vert, color: Colors.white),
+        padding: const EdgeInsets.all(6),
       ),
     );
   }
@@ -3714,6 +3667,7 @@ class _ComicPoolReaderPageState extends State<_ComicPoolReaderPage> {
     if (url != null) {
       return _ReaderNetworkImage(
         url: url,
+        fallbackUrls: creatorComicPageTierUrls(page, full: true),
         // The sample already read down/sideways is the
         // placeholder while the full file arrives (§141).
         placeholderUrl: creatorComicReadDownUrl(page),
@@ -3842,11 +3796,16 @@ class _LocalComicImageState extends State<_LocalComicImage> {
 class _ReaderNetworkImage extends StatefulWidget {
   const _ReaderNetworkImage({
     required this.url,
+    this.fallbackUrls = const [],
     this.placeholderUrl,
     this.aspectRatio,
     this.fit = BoxFit.contain,
   });
   final String url;
+
+  /// §532: remaining stored tiers, tried in order before
+  /// the page is declared unloadable.
+  final List<String> fallbackUrls;
   final String? placeholderUrl;
   final double? aspectRatio;
   final BoxFit fit;
@@ -3856,27 +3815,43 @@ class _ReaderNetworkImage extends StatefulWidget {
 
 class _ReaderNetworkImageState extends State<_ReaderNetworkImage> {
   int _attempt = 0;
+  int _tier = 0;
+
+  List<String> get _urls {
+    final List<String> urls = [widget.url];
+    for (final String url in widget.fallbackUrls) {
+      if (!urls.contains(url)) urls.add(url);
+    }
+    return urls;
+  }
+
+  String get _url => _urls[_tier.clamp(0, _urls.length - 1)];
 
   Future<void> _retry() async {
     final BaseCacheManager cacheManager = context.read<BaseCacheManager>();
     PaintingBinding.instance.imageCache.evict(
       CachedNetworkImageProvider(
-        widget.url,
-        headers: mediaHttpHeaders(widget.url),
+        _url,
+        headers: mediaHttpHeaders(_url),
         cacheManager: cacheManager,
       ),
     );
     try {
-      await cacheManager.removeFile(widget.url);
+      await cacheManager.removeFile(_url);
     } on Object {
       // A cache that cannot evict still gets the retry.
     }
-    if (mounted) setState(() => _attempt++);
+    if (mounted) {
+      setState(() {
+        _attempt++;
+        _tier = 0;
+      });
+    }
   }
 
   Widget _placeholder(BuildContext context, int cacheWidth) {
     final String? placeholderUrl = widget.placeholderUrl;
-    if (placeholderUrl != null && placeholderUrl != widget.url) {
+    if (placeholderUrl != null && placeholderUrl != _url) {
       return CachedNetworkImage(
         imageUrl: placeholderUrl,
         httpHeaders: mediaHttpHeaders(placeholderUrl),
@@ -3915,9 +3890,9 @@ class _ReaderNetworkImageState extends State<_ReaderNetworkImage> {
         .round()
         .clamp(720, widget.fit == BoxFit.fitWidth ? 1600 : 2048);
     return CachedNetworkImage(
-      key: ValueKey('${widget.url}#$_attempt'),
-      imageUrl: widget.url,
-      httpHeaders: mediaHttpHeaders(widget.url),
+      key: ValueKey('$_url#$_attempt'),
+      imageUrl: _url,
+      httpHeaders: mediaHttpHeaders(_url),
       cacheManager: context.read<BaseCacheManager>(),
       width: widget.fit == BoxFit.fitWidth ? double.infinity : null,
       fit: widget.fit,
@@ -3926,10 +3901,19 @@ class _ReaderNetworkImageState extends State<_ReaderNetworkImage> {
       fadeOutDuration: Duration.zero,
       useOldImageOnUrlChange: true,
       placeholder: (context, url) => _placeholder(context, cacheWidth),
-      errorWidget: (context, url, error) => _ReaderError(
-        message: 'Could not load this page image.',
-        onRetry: _retry,
-      ),
+      errorWidget: (context, url, error) {
+        // §532: next stored tier before giving up.
+        if (_tier < _urls.length - 1) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) setState(() => _tier++);
+          });
+          return _placeholder(context, cacheWidth);
+        }
+        return _ReaderError(
+          message: 'Could not load this page image.',
+          onRetry: _retry,
+        );
+      },
     );
   }
 }

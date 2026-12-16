@@ -250,7 +250,14 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     final bool refreshSid =
         isInkbunnyPrivateMediaUrl(url) && !_inkbunnySidForceRetried;
     if (refreshSid) _inkbunnySidForceRetried = true;
-    _retryTimer = Timer(Duration(milliseconds: 900 * (_attempt + 1)), () async {
+    // §529 itch.io 429: a whole grid retrying at 0.9s steps
+    // re-trips the limit. itch.zone covers back off longer
+    // and spread by URL hash so tiles do not retry in sync.
+    final bool itchMedia = url.contains('.itch.zone/');
+    final int retryMs = itchMedia
+        ? 4000 * (_attempt + 1) + (url.hashCode.abs() % 2000)
+        : 900 * (_attempt + 1);
+    _retryTimer = Timer(Duration(milliseconds: retryMs), () async {
       if (refreshSid) {
         ensureInkbunnyMediaRefresher();
         await refreshInkbunnyMediaSid(force: true);
@@ -265,7 +272,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
         CachedNetworkImageProvider(
           resolveMediaUrl(url),
           cacheKey: url,
-          headers: mediaHttpHeaders(url),
+          headers: _headers(url),
           cacheManager: cacheManager,
         ),
       );
@@ -311,7 +318,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
         CachedNetworkImageProvider(
           resolveMediaUrl(url),
           cacheKey: url,
-          headers: mediaHttpHeaders(url),
+          headers: _headers(url),
           cacheManager: cacheManager,
         ),
       );
@@ -359,6 +366,25 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     return match == null ? null : '${match.group(1)}@600${match.group(2)}';
   }
 
+  /// §530: E-Hentai/ExHentai media shares the ehgt/hath
+  /// CDNs; the post's own gallery source says which side
+  /// hotlinked it, including after an app restart when no
+  /// referer was registered this run. Referer only — the
+  /// website session never travels to the CDN.
+  Map<String, String>? _headers(String url) {
+    final PostSummary post = widget.post;
+    String? referer;
+    if (post is Post) {
+      for (final String source in post.sources) {
+        if (isEhentaiFamilyHost(source)) {
+          referer = source;
+          break;
+        }
+      }
+    }
+    return mediaHttpHeaders(url, referer: referer);
+  }
+
   String? get _baseUrl => _baseUrlFor(widget.post, widget.size);
 
   String? get _url => _overrideUrl ?? _baseUrl;
@@ -370,7 +396,10 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     if (current == null) return null;
     final String? otherSize = switch (widget.size) {
       PostImageSize.preview => widget.post.sample ?? widget.post.file,
-      PostImageSize.sample => widget.post.file ?? widget.post.preview,
+      // §526: a failed sample falls back to the tile-sized
+      // preview before the huge original, which left e621
+      // Home tiles black while it downloaded/failed.
+      PostImageSize.sample => widget.post.preview ?? widget.post.file,
       PostImageSize.file => widget.post.sample ?? widget.post.preview,
     };
     final List<String?> candidates = [
@@ -428,7 +457,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       CachedNetworkImageProvider(
         resolveMediaUrl(url),
         cacheKey: url,
-        headers: mediaHttpHeaders(url),
+        headers: _headers(url),
         cacheManager: context.read<BaseCacheManager>(),
       ),
     );
@@ -546,7 +575,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       fadeOutDuration: fades,
       imageUrl: resolveMediaUrl(url),
       cacheKey: url,
-      httpHeaders: mediaHttpHeaders(url),
+      httpHeaders: _headers(url),
       cacheManager: context.read<BaseCacheManager>(),
       errorWidget: (context, url, error) {
         load?.report(url, ImageFailed(error));

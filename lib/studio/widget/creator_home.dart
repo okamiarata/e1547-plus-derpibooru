@@ -317,12 +317,16 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                       children: [
                         const Icon(Icons.brush, size: 48),
                         const SizedBox(height: 16),
-                        Text(context.tr('Nothing in the studio yet'),
+                        Text(
+                          context.tr('Nothing in the studio yet'),
                           style: TextStyle(fontSize: 20),
                           textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 8),
-                        Text(context.tr('Add a request, a project, a reference or a note — recent activity will show up here.'),
+                        Text(
+                          context.tr(
+                            'Add a request, a project, a reference or a note — recent activity will show up here.',
+                          ),
                           textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 16),
@@ -521,7 +525,10 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                           child: ListTile(
                             leading: Icon(Icons.history),
                             title: Text(context.tr('No changes yet')),
-                            subtitle: Text(context.tr('Changes in the creator sections will show up here.'),
+                            subtitle: Text(
+                              context.tr(
+                                'Changes in the creator sections will show up here.',
+                              ),
                             ),
                           ),
                         )
@@ -583,6 +590,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
               cover: comic.cover,
               fallbackIcon: Icons.auto_stories,
               badge: MediaKind.folder,
+              menuWidget: CreatorComicOptionsButton(comic: comic),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(
                   builder: (context) => CreatorComicReaderPage(comic: comic),
@@ -720,6 +728,11 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
               subtitle: reference.kind.label,
               cover: _referenceCover(reference),
               fallbackIcon: Icons.collections_bookmark,
+              menuWidget: ReferenceShareExportMenu(
+                reference: reference,
+                icon: Icons.more_vert,
+                color: Colors.white,
+              ),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (context) => const ReferencesPage()),
               ),
@@ -833,7 +846,8 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
               ? request.description
               : 'Request to artist',
         ),
-        subtitle: Text('${context.tr('Artist request • Agreed')} ${request.agreedDate == null ? context.tr('no date') : DateFormatting.named(request.agreedDate!)}',
+        subtitle: Text(
+          '${context.tr('Artist request • Agreed')} ${request.agreedDate == null ? context.tr('no date') : DateFormatting.named(request.agreedDate!)}',
         ),
         trailing: Chip(label: Text(context.tr('Overdue'))),
         onTap: () => _openArtistRequest(request),
@@ -1324,6 +1338,7 @@ class _HomeTile extends StatelessWidget {
     required this.fallbackIcon,
     required this.onTap,
     this.badge,
+    this.menuWidget,
   });
 
   final String title;
@@ -1332,6 +1347,7 @@ class _HomeTile extends StatelessWidget {
   final IconData fallbackIcon;
   final VoidCallback onTap;
   final MediaKind? badge;
+  final Widget? menuWidget;
 
   @override
   Widget build(BuildContext context) {
@@ -1346,6 +1362,7 @@ class _HomeTile extends StatelessWidget {
       title: title,
       subtitle: subtitle,
       sectionIcon: fallbackIcon,
+      menuWidget: menuWidget,
       onTap: onTap,
     );
   }

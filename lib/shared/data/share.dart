@@ -256,8 +256,11 @@ abstract final class Share {
     final String cover = allImages.firstOrNull ?? '';
     String bodyText = body?.trim() ?? '';
     if (cover.isNotEmpty) {
+      // §540: only the first body occurrence is the cover
+      // duplicate; a repeated image later in the body is
+      // content and stays in place.
       bodyText = bodyText
-          .replaceAll(
+          .replaceFirst(
             RegExp(r'!\[[^\]]*\]\(' + RegExp.escape(cover) + r'\)'),
             '',
           )
@@ -405,7 +408,7 @@ abstract final class Share {
           : image.startsWith('http')
           ? '<figure><img src="${esc(sanitizeUrl(image))}" '
                 'alt="${esc(alt)}"/></figure>'
-          : '<p>Image: ${esc(image)}</p>';
+          : '<p>${esc(alt.isEmpty ? 'Image' : alt)}</p>';
     }
 
     final StringBuffer chapter = StringBuffer()
@@ -422,12 +425,17 @@ abstract final class Share {
       chapter.writeln('<p><em>${esc(subtitle.trim())}</em></p>');
     }
     if (body != null && body.trim().isNotEmpty) {
+      bool coverSkipped = false;
       for (final String paragraph in body.trim().split(RegExp(r'\n\s*\n'))) {
         final String text = paragraph.trim();
         final RegExpMatch? imageMatch = RegExp(
           r'^!\[([^\]]*)\]\(([^)]+)\)$',
         ).firstMatch(text);
-        if (imageMatch != null && imageMatch.group(2) == cover) {
+        if (imageMatch != null &&
+            imageMatch.group(2) == cover &&
+            !coverSkipped) {
+          // §540: repeated cover image later stays.
+          coverSkipped = true;
           continue;
         } else if (imageMatch != null) {
           final String src = imageMatch.group(2)!;

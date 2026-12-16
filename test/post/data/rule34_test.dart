@@ -145,6 +145,67 @@ void main() {
     );
   });
 
+  test('§527 grey SPA shell needs fallback despite head/noscript text', () {
+    // Phone 2026-12-16: grey Preferences, dim check, no
+    // banner — head title/meta + noscript boilerplate used
+    // to pass the whole-document text count.
+    const String shell =
+        '<html><head><title>r34-react</title> '
+        '<meta name="description" content="A modern tag-based '
+        ' rule 34 browsing site focused on simplicity"></head> '
+        '<body><noscript>You need to enable JavaScript to run '
+        'this app.</noscript><div id="root"></div></body></html>';
+    expect(
+      rule34CaptureNeedsFallback(
+        pageHtml: shell,
+        pageUrl: rule34ReactPreferencesUrl,
+      ),
+      isTrue,
+    );
+    // A rendered Preferences body never trips it.
+    expect(
+      rule34CaptureNeedsFallback(
+        pageHtml:
+            '<html><head><title>r34-react</title></head><body>'
+            'Preferences API credentials user_id api_key Save '
+            '</body></html>',
+        pageUrl: rule34ReactPreferencesUrl,
+      ),
+      isFalse,
+    );
+  });
+
+  test('§527 pair parses from generic-key JSON storage shapes', () {
+    // Probe emits storage values carrying the pair even
+    // under a generic key; parser reads plain and escaped
+    // JSON. Still r34-react only, never rule34.xxx.
+    expect(rule34CaptureProbeScript, contains(r'/api_?key|user_?id/i'));
+    final plain = parseRule34CredentialsFromPage(
+      '{"preferences":{"apiKey":"abc123XYZ","userId":42}}',
+      pageUrl: rule34ReactPreferencesUrl,
+    );
+    expect(plain?.userId, '42');
+    expect(plain?.apiKey, 'abc123XYZ');
+    final escaped = parseRule34CredentialsFromPage(
+      r'{\"apiKey\":\"abc123XYZ\",\"userId\":\"42\"}',
+      pageUrl: rule34ReactPreferencesUrl,
+    );
+    expect(escaped?.userId, '42');
+    expect(escaped?.apiKey, 'abc123XYZ');
+    expect(
+      parseRule34CredentialsFromPage(
+        '{"apiKey":"abc123XYZ","userId":42}',
+        pageUrl: 'https://rule34.xxx/index.php?page=account&s=options',
+      ),
+      isNull,
+    );
+    // Recovery drops service workers/Cache Storage only —
+    // never localStorage, where Preferences keeps values.
+    expect(rule34CaptureRecoveryScript, contains('getRegistrations'));
+    expect(rule34CaptureRecoveryScript, contains('caches.delete'));
+    expect(rule34CaptureRecoveryScript, isNot(contains('localStorage')));
+  });
+
   test('§352 guest explanation names own credentials, no borrowed backend', () {
     expect(rule34GuestExplanation, contains('no guest mode'));
     expect(rule34GuestExplanation, contains('your own user_id and api_key'));

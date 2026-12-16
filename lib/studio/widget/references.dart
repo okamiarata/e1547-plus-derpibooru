@@ -227,15 +227,23 @@ Future<void> shareOrExportReference(
 /// §495: the "+" Share/Export menu of one reference, shared
 /// by the viewer and the library tile caption.
 class ReferenceShareExportMenu extends StatelessWidget {
-  const ReferenceShareExportMenu({super.key, required this.reference});
+  const ReferenceShareExportMenu({
+    super.key,
+    required this.reference,
+    this.icon = Icons.add,
+    this.color,
+  });
 
   final StudioReference reference;
+  final IconData icon;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<String>(
-      icon: const Icon(Icons.add),
+      icon: Icon(icon, color: color),
       tooltip: context.tr('More options'),
+      padding: const EdgeInsets.all(6),
       onSelected: (choice) => shareOrExportReference(
         context,
         reference,
@@ -1397,11 +1405,11 @@ Future<void> pushResolvedPostDetail(
 }) async {
   // A FurAffinity list partial resolved on the FurAffinity source
   // itself still needs its full submission fetch.
-  final Client? client = context.read<Client?>();
+  final Client? client = clientOverride ?? context.read<Client?>();
   if (client != null &&
       isFurAffinityHost(client.identity.host) &&
       isFurAffinityPartialPost(post)) {
-    pushPostLoadingPage(context, post.id);
+    pushPostLoadingPage(context, post.id, clientOverride: client);
     return;
   }
   final int? cacheSize = context.read<ImageCacheSize?>()?.size;
@@ -1413,7 +1421,7 @@ Future<void> pushResolvedPostDetail(
         child: PostRouteScope(
           params: null,
           filter: filter,
-          client: clientOverride ?? client,
+          client: client,
           child: MultimediaDetailScope(
             synthetic: syntheticMultimedia,
             child: PostDetail(post: post),
@@ -2184,6 +2192,11 @@ class _VideoFirstFrame extends StatelessWidget {
             controller: player.controller,
             fill: Colors.transparent,
             controls: null,
+            // §525: videos keep sounding in the
+            // background when leaving the app, like
+            // songs (media_kit pauses video surfaces
+            // on background by default).
+            pauseUponEnteringBackgroundMode: false,
           ),
         );
       },
@@ -2538,6 +2551,11 @@ class _ReferenceVideoPlayer extends StatelessWidget {
               controller: player.controller,
               fill: Colors.transparent,
               controls: null,
+              // §525: videos keep sounding in the
+              // background when leaving the app, like
+              // songs (media_kit pauses video surfaces
+              // on background by default).
+              pauseUponEnteringBackgroundMode: false,
             ),
             VideoButton(player: player),
           ],

@@ -568,6 +568,14 @@ class NewSubmissionsSource {
     bool Function(Identity identity)? includeIdentity,
     void Function(NewSubmissionsLoad load)? onPartial,
     Duration sourceTimeout = const Duration(seconds: 25),
+    // §552/§553: Multimedia New Submissions/Timeline (null
+    // musicOnly = both tabs) and the per-source Music/Video
+    // Subscriptions mode (musicOnly set). Each identity is
+    // asked only for the media it can hold, with its
+    // server-side type query appended to every subscribed
+    // tag; errors are keyed per tab (`host • Music`).
+    bool multimediaMedia = false,
+    bool? multimediaMusicOnly,
   }) async {
     final List<TagSubscription> subscribed = addToFeedOnly
         ? await subscriptions.addToFeed()
@@ -625,23 +633,63 @@ class NewSubmissionsSource {
     await Future.wait(
       tagsByIdentity.entries.map((entry) async {
         final Identity identity = byId[entry.key]!;
-        try {
-          final List<Post> fetched = await fetch(
-            identity: identity,
-            tags: entry.value,
-            page: page,
-          ).timeout(sourceTimeout);
-          for (final Post post in fetched) {
-            posts.add((post: post, identity: identity));
+        // §552/§553: one ask per media kind this source can
+        // hold; a plain load asks once with the tags as-is.
+        final List<({bool? music, List<String> tags})> asks = multimediaMedia
+            ? [
+                for (final media in multimediaMediaQueries(
+                  identity.host,
+                  headers: identity.headers,
+                  musicOnly: multimediaMusicOnly,
+                ))
+                  (
+                    music: media.music,
+                    tags: [
+                      for (final String tag in entry.value)
+                        media.query.isEmpty ? tag : '$tag ${media.query}',
+                    ],
+                  ),
+              ]
+            : [(music: null, tags: entry.value)];
+        for (final ask in asks) {
+          final String errorKey = ask.music == null
+              ? linkToDisplay(identity.host)
+              : '${linkToDisplay(identity.host)} • '
+                    '${ask.music! ? 'Music' : 'Video'}';
+          try {
+            // No server type filter (Weasyl music, Bluesky/
+            // Weasyl video): page deeper so the local media
+            // filter has something to find.
+            final bool deepPage =
+                multimediaMedia &&
+                multimediaGalleryTypeQuery(
+                  identity.host,
+                  music: ask.music ?? true,
+                ).isEmpty;
+            for (
+              int atPage = page;
+              atPage <= page + (deepPage ? 2 : 0);
+              atPage++
+            ) {
+              final List<Post> fetched = await fetch(
+                identity: identity,
+                tags: ask.tags,
+                page: atPage,
+              ).timeout(sourceTimeout);
+              for (final Post post in fetched) {
+                posts.add((post: post, identity: identity));
+              }
+              if (fetched.isEmpty) break;
+            }
+          } on TimeoutException {
+            errors[errorKey] =
+                'Took too long to answer. Check your connection '
+                'and try again.';
+          } on Object catch (error) {
+            errors[errorKey] = error.toString();
           }
-        } on TimeoutException {
-          errors[linkToDisplay(identity.host)] =
-              'Took too long to answer. Check your connection '
-              'and try again.';
-        } on Object catch (error) {
-          errors[linkToDisplay(identity.host)] = error.toString();
+          onPartial?.call(snapshot());
         }
-        onPartial?.call(snapshot());
       }),
     );
     return snapshot();
@@ -662,6 +710,10 @@ class NewSubmissionsSource {
     Duration sourceTimeout = const Duration(seconds: 25),
     bool Function(Identity identity)? includeIdentity,
     String querySuffix = '',
+    // §552/§553: Multimedia Favourites ask each source only
+    // for the media it can hold, fav query + type query.
+    bool multimediaMedia = false,
+    bool? multimediaMusicOnly,
   }) async {
     final List<Identity> accounts = (await identities.all())
         .where(
@@ -700,23 +752,52 @@ class NewSubmissionsSource {
 
     await Future.wait(
       accounts.map((identity) async {
-        try {
-          final List<Post> fetched = await _favouritesFetcher(
-            identity: identity,
-            page: page,
-            querySuffix: querySuffix,
-          ).timeout(sourceTimeout);
-          for (final Post post in fetched) {
-            posts.add((post: post, identity: identity));
+        final List<({bool? music, String suffix})> asks = multimediaMedia
+            ? [
+                for (final media in multimediaMediaQueries(
+                  identity.host,
+                  headers: identity.headers,
+                  musicOnly: multimediaMusicOnly,
+                ))
+                  (music: media.music, suffix: media.query),
+              ]
+            : [(music: null, suffix: querySuffix)];
+        for (final ask in asks) {
+          final String errorKey = ask.music == null
+              ? linkToDisplay(identity.host)
+              : '${linkToDisplay(identity.host)} • '
+                    '${ask.music! ? 'Music' : 'Video'}';
+          try {
+            final bool deepPage =
+                multimediaMedia &&
+                multimediaGalleryTypeQuery(
+                  identity.host,
+                  music: ask.music ?? true,
+                ).isEmpty;
+            for (
+              int atPage = page;
+              atPage <= page + (deepPage ? 2 : 0);
+              atPage++
+            ) {
+              final List<Post> fetched = await _favouritesFetcher(
+                identity: identity,
+                page: atPage,
+                querySuffix: ask.suffix,
+              ).timeout(sourceTimeout);
+              for (final Post post in fetched) {
+                posts.add((post: post, identity: identity));
+              }
+              if (fetched.isEmpty) break;
+            }
+          } on TimeoutException {
+            errors[errorKey] =
+                'Took too long to answer. Check your connection '
+                'and try again.';
+          } on Object catch (error) {
+            errors[errorKey] = error.toString();
           }
-        } on TimeoutException {
-          errors[linkToDisplay(identity.host)] =
-              'Took too long to answer. Check your connection '
-              'and try again.';
-        } on Object catch (error) {
-          errors[linkToDisplay(identity.host)] = error.toString();
+          onPartial?.call(snapshot());
         }
-        onPartial?.call(snapshot());
       }),
     );
     return snapshot();
@@ -812,6 +893,10 @@ class NewSubmissionsSource {
   Future<List<Post>> fetchIdentityFollows({
     required Identity identity,
     required int page,
+    // §552/§553: the Multimedia per-source Follows mode
+    // appends its server-side type query when the follows
+    // listing is a tag search.
+    String tagsSuffix = '',
   }) async {
     final FollowedSection section = followedSectionForHost(identity.host);
     if (!section.visible) return const [];
@@ -827,7 +912,7 @@ class NewSubmissionsSource {
     }
     return fetchIdentityTags(
       identity: identity,
-      tags: section.tags!,
+      tags: tagsSuffix.isEmpty ? section.tags! : '${section.tags} $tagsSuffix',
       page: page,
     );
   }

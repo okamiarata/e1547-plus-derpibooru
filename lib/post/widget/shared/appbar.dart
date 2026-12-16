@@ -41,28 +41,42 @@ List<PopupMenuItem<VoidCallback>> postMenuPostActions(
     // of dropping straight to a .txt with only the link.
     // Shown even without a share URL (local Creator work).
     PopupMenuTile(
-      value: () async => shareOrExportPost(
-        context,
-        post,
-        export: false,
-        shareUrl: shareUrl,
-        artistName: creator?.artistName,
-        host: creator == null ? context.read<Client>().identity.host : null,
-        fallbackTitle: creator == null ? null : 'Creator work',
-      ),
+      value: () async {
+        // §531: added Creator notes travel complete in
+        // every format, loaded fresh at export time.
+        final String? notesSection = await creator?.exportNotesSection?.call();
+        if (!context.mounted) return;
+        await shareOrExportPost(
+          context,
+          post,
+          export: false,
+          shareUrl: shareUrl,
+          artistName: creator?.artistName,
+          host: creator == null ? context.read<Client>().identity.host : null,
+          fallbackTitle: creator == null ? null : 'Creator work',
+          notesSection: notesSection,
+        );
+      },
       title: context.tr('Share'),
       icon: Icons.share,
     ),
     PopupMenuTile(
-      value: () async => shareOrExportPost(
-        context,
-        post,
-        export: true,
-        shareUrl: shareUrl,
-        artistName: creator?.artistName,
-        host: creator == null ? context.read<Client>().identity.host : null,
-        fallbackTitle: creator == null ? null : 'Creator work',
-      ),
+      value: () async {
+        // §531: added Creator notes travel complete in
+        // every format, loaded fresh at export time.
+        final String? notesSection = await creator?.exportNotesSection?.call();
+        if (!context.mounted) return;
+        await shareOrExportPost(
+          context,
+          post,
+          export: true,
+          shareUrl: shareUrl,
+          artistName: creator?.artistName,
+          host: creator == null ? context.read<Client>().identity.host : null,
+          fallbackTitle: creator == null ? null : 'Creator work',
+          notesSection: notesSection,
+        );
+      },
       title: context.tr('Export'),
       icon: Icons.file_download_outlined,
     ),

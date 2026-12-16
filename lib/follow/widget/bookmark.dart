@@ -233,13 +233,17 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
                           onChanged: (_) => setState(() {}),
                         ),
                         SizedBox(height: 12),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
+                        // §520: category rows span the full
+                        // width in equal parts (like §450
+                        // Pools/My Pools and §466), never a
+                        // Wrap hugging the left edge.
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (!widget.embeddedAllSources)
+                            if (!widget.embeddedAllSources) ...[
                               SegmentedButton<bool>(
+                                showSelectedIcon: false,
+                                expandedInsets: EdgeInsets.zero,
                                 segments: [
                                   ButtonSegment(
                                     value: false,
@@ -255,7 +259,11 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
                                   () => _allSources = selection.first,
                                 ),
                               ),
+                              const SizedBox(height: 8),
+                            ],
                             SegmentedButton<LocalBookmarkSort>(
+                              showSelectedIcon: false,
+                              expandedInsets: EdgeInsets.zero,
                               segments: [
                                 ButtonSegment(
                                   value: LocalBookmarkSort.newest,

@@ -128,9 +128,16 @@ PlaylistItem? downloadedMediaPlaylistItem(StudioDownload download) {
         : directUrl.isNotEmpty
         ? directUrl
         : download.url,
-    thumbnailUrl: download.imageUrl.isNotEmpty
-        ? download.imageUrl
-        : metaText('sample_url'),
+    // §524: same thumbnail chain as the Downloads detail
+    // (image_url/sample_url/cover_path/thumbnail_url), so
+    // the Multimedia item and its playback bar show the
+    // song's cover too.
+    thumbnailUrl: [
+      download.imageUrl,
+      metaText('sample_url'),
+      metaText('thumbnail_url'),
+      metaText('thumbnail'),
+    ].firstWhere((value) => value.isNotEmpty, orElse: () => ''),
     coverPath: metaText('cover_path'),
     nsfw: download.nsfw,
     tags: tags.toList(),

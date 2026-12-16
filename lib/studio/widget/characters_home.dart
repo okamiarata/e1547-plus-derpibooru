@@ -645,6 +645,11 @@ class _ComicHomeTile extends StatelessWidget {
           '${comic.pageCount} files · ${comic.chapters.length} subfolders'
           '${comic.nsfw ? ' · NSFW' : ''}${comic.ai ? ' · AI' : ''}',
       sectionIcon: Icons.auto_stories,
+      liked: comic.liked,
+      onLike: () =>
+          CreatorComicsStore.update(comic.copyWith(liked: !comic.liked)),
+      // §538: Fiction Home comic tile carries its ⋮.
+      menuWidget: CreatorComicOptionsButton(comic: comic, scope: 'fiction'),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(
           builder: (context) => CreatorComicReaderPage(comic: comic),
@@ -679,6 +684,40 @@ class _MissionCard extends StatelessWidget {
           ? 'Quest'
           : 'Mission',
       sectionIcon: mission.isQuest ? Icons.flag : Icons.assignment_outlined,
+      // §538: Missions/Quests Home tile carries its ⋮.
+      menuWidget: PopupMenuButton<String>(
+        icon: const Icon(Icons.more_vert, color: Colors.white),
+        tooltip: context.tr('Mission options'),
+        padding: const EdgeInsets.all(6),
+        onSelected: (choice) async {
+          if (choice == 'open') {
+            await Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) =>
+                    const StudioTasksPage(scope: StudioTaskScope.missions),
+              ),
+            );
+            return;
+          }
+          await Share.chooseDocument(
+            context,
+            export: choice == 'export',
+            title: mission.title,
+            subtitle: mission.isQuest ? 'Quest' : 'Mission',
+            body: [
+              if (mission.notes.trim().isNotEmpty) mission.notes.trim(),
+              'Status: ${mission.done ? 'Finished' : 'Open'}',
+              if (mission.linkedItems.isNotEmpty)
+                'Linked: ${mission.linkedItems.map((l) => '${l.label}: ${l.title.isEmpty ? l.ref : l.title}').join(', ')}',
+            ].join('\n\n'),
+          );
+        },
+        itemBuilder: (context) => [
+          PopupMenuItem<String>(value: 'open', child: Text(context.tr('Open'))),
+          Share.popupMenuItem(context: context),
+          Share.exportPopupMenuItem(context: context),
+        ],
+      ),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(
           builder: (context) =>
@@ -880,6 +919,9 @@ class _StoryCard extends StatelessWidget {
         if (story.synopsis.isNotEmpty) story.synopsis,
       ].join(' • '),
       sectionIcon: Icons.menu_book,
+      // §537: Fiction Home story tile carries its ⋮ options
+      // in the strip, same menu as the Stories section.
+      menuWidget: StoryOptionsButton(story: story, color: Colors.white),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(
           builder: (context) => StoryDetailPage(storyId: story.id!),
@@ -909,6 +951,7 @@ class _LoreCard extends StatelessWidget {
           '${entry.source.label} • ${DateFormatting.named(entry.updatedAt)}'
           '${entry.plainText.isEmpty ? '' : ' • ${entry.plainText}'}',
       sectionIcon: Icons.psychology,
+      menuWidget: LoreOptionsButton(entry: entry),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(
           builder: (context) => LoreEntryDetailPage(entryId: entry.id!),

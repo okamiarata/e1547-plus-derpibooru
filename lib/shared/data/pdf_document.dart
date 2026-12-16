@@ -30,9 +30,11 @@ abstract final class PdfDocument {
         if (image.trim().isNotEmpty) image.trim(),
     ];
     final String cover = images.firstOrNull ?? '';
+    // §540: only first cover occurrence removed; repeats
+    // in the body are content and stay in place.
     final String bodyText = cover.isEmpty
         ? (body ?? '')
-        : (body ?? '').replaceAll(
+        : (body ?? '').replaceFirst(
             RegExp(r'!\[[^\]]*\]\(' + RegExp.escape(cover) + r'\)'),
             '',
           );
@@ -42,7 +44,10 @@ abstract final class PdfDocument {
       if (subtitle != null && subtitle.trim().isNotEmpty)
         _Element.text(subtitle.trim(), size: 12, italic: true, spaceAfter: 12),
       ..._bodyElements(bodyText),
-      for (final String image in images.skip(1)) _Element.image(image),
+      // §521: images already inline in the body keep their
+      // place; only the rest travel after it, never repeated.
+      for (final String image in images.skip(1))
+        if (!bodyText.contains(image)) _Element.image(image),
       if (tags.isNotEmpty)
         _Element.text(
           tags.map((t) => '#$t').join('  '),
@@ -54,13 +59,64 @@ abstract final class PdfDocument {
         _Element.text(url.trim(), size: 10, spaceAfter: 6),
     ];
     // Decode every image first; one that fails keeps its
-    // reference as text instead of vanishing.
+    // reference as text instead of vanishing. §543: in
+    // parallel, once per source — a newsletter export
+    // carries dozens of story images and decoding them
+    // one by one made the export crawl/time out.
+    final Map<String, Future<_DecodedImage?>> decoding = {};
+    await Future.wait([
+      for (final _Element element in elements)
+        if (element.imageSource != null)
+          decoding
+              .putIfAbsent(
+                element.imageSource!,
+                () => _decode(element.imageSource!),
+              )
+              .then((decoded) => element.decoded = decoded),
+    ]);
+    // §539: Helvetica/WinAnsi cannot carry Japanese (or
+    // any non-latin1 script) — it exported as '??'. Those
+    // text elements render through the system font (CJK
+    // fallback on the phone) into an embedded image, so
+    // the PDF shows the real text. Latin text stays real
+    // selectable PDF text.
+    final List<_Element> rendered = [];
     for (final _Element element in elements) {
-      if (element.imageSource != null) {
-        element.decoded = await _decode(element.imageSource!);
+      if (element.imageSource == null &&
+          element.text.runes.any(
+            (rune) =>
+                rune > 0xFF &&
+                !const {
+                  0x2022,
+                  0x2013,
+                  0x2014,
+                  0x2018,
+                  0x2019,
+                  0x201C,
+                  0x201D,
+                  0x2026,
+                }.contains(rune),
+          )) {
+        for (final String chunk in _chunks(element.text)) {
+          final _DecodedImage? image = await _renderTextImage(
+            chunk,
+            size: element.size,
+            bold: element.bold,
+            italic: element.italic,
+            indent: element.indent,
+          );
+          if (image != null) {
+            rendered.add(_Element.textImage(image, indent: element.indent));
+            continue;
+          }
+          rendered.add(element);
+          break;
+        }
+      } else {
+        rendered.add(element);
       }
     }
-    return _render(elements);
+    return _render(rendered);
   }
 
   static List<_Element> _bodyElements(String body) {
@@ -108,6 +164,35 @@ abstract final class PdfDocument {
         if (alt.isNotEmpty) {
           out.add(_Element.text(alt, size: 10, italic: true, spaceAfter: 6));
         }
+      } else if (RegExp(r'!\[[^\]]*\]\([^)]+\)').hasMatch(line)) {
+        // §543: an image inline in a text line (newsletter
+        // table cells, linked story images) still travels
+        // as an image in its place — only recognizing a
+        // line that is ONLY an image dropped every
+        // Furry Refuge story image but the cover. Text
+        // segments around it keep their order; a linked
+        // image [![alt](src)](href) unwraps the same way.
+        final String unwrapped = line.replaceAllMapped(
+          RegExp(r'\[(!\[[^\]]*\]\([^)]+\))\]\([^)]*\)'),
+          (match) => match.group(1) ?? '',
+        );
+        int at = 0;
+        for (final RegExpMatch match in RegExp(
+          r'!\[([^\]]*)\]\(([^)]+)\)',
+        ).allMatches(unwrapped)) {
+          final String before = _strip(
+            unwrapped.substring(at, match.start),
+          ).trim();
+          if (before.isNotEmpty) {
+            out.add(_Element.text(before, size: 11, spaceAfter: 4));
+          }
+          out.add(_Element.image(match.group(2)!.trim()));
+          at = match.end;
+        }
+        final String after = _strip(unwrapped.substring(at)).trim();
+        if (after.isNotEmpty) {
+          out.add(_Element.text(after, size: 11, spaceAfter: 4));
+        }
       } else if (line.startsWith('- ') || line.startsWith('* ')) {
         out.add(
           _Element.text(
@@ -148,6 +233,91 @@ abstract final class PdfDocument {
         RegExp(r'\[([^\]]*)\]\([^)]*\)'),
         (match) => match.group(1) ?? '',
       );
+
+  static List<String> _chunks(String text) {
+    if (text.length <= 500) return [text];
+    final List<String> out = [];
+    String current = '';
+    for (final String word in text.split(RegExp(r'\s+'))) {
+      if (current.isNotEmpty && current.length + 1 + word.length > 500) {
+        out.add(current);
+        current = word;
+      } else {
+        current = current.isEmpty ? word : '$current $word';
+      }
+      while (current.length > 500) {
+        out.add(current.substring(0, 500));
+        current = current.substring(500);
+      }
+    }
+    if (current.isNotEmpty) out.add(current);
+    return out;
+  }
+
+  static Future<_DecodedImage?> _renderTextImage(
+    String text, {
+    required double size,
+    required bool bold,
+    required bool italic,
+    required double indent,
+  }) async {
+    try {
+      const double scale = 2;
+      const double contentWidth = 612 - 96;
+      final double width = (contentWidth - indent) * scale;
+      final ui.ParagraphBuilder builder =
+          ui.ParagraphBuilder(
+              ui.ParagraphStyle(
+                fontSize: size * scale,
+                fontWeight: bold ? ui.FontWeight.bold : ui.FontWeight.normal,
+                fontStyle: italic ? ui.FontStyle.italic : ui.FontStyle.normal,
+                height: 1.35,
+              ),
+            )
+            ..pushStyle(
+              ui.TextStyle(
+                color: const ui.Color(0xFF000000),
+                fontSize: size * scale,
+                fontWeight: bold ? ui.FontWeight.bold : ui.FontWeight.normal,
+                fontStyle: italic ? ui.FontStyle.italic : ui.FontStyle.normal,
+              ),
+            )
+            ..addText(text);
+      final ui.Paragraph paragraph = builder.build()
+        ..layout(ui.ParagraphConstraints(width: width));
+      final double height = paragraph.height;
+      final ui.PictureRecorder recorder = ui.PictureRecorder();
+      final ui.Canvas canvas = ui.Canvas(recorder);
+      canvas.drawRect(
+        ui.Rect.fromLTWH(0, 0, width, height),
+        ui.Paint()..color = const ui.Color(0xFFFFFFFF),
+      );
+      canvas.drawParagraph(paragraph, ui.Offset.zero);
+      final ui.Image image = await recorder.endRecording().toImage(
+        width.ceil(),
+        height.ceil(),
+      );
+      final ByteData? rgba = await image.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      );
+      if (rgba == null) return null;
+      final Uint8List source = rgba.buffer.asUint8List();
+      final Uint8List rgb = Uint8List(image.width * image.height * 3);
+      int o = 0;
+      for (int i = 0; i < source.length; i += 4) {
+        rgb[o++] = source[i];
+        rgb[o++] = source[i + 1];
+        rgb[o++] = source[i + 2];
+      }
+      return _DecodedImage(
+        image.width,
+        image.height,
+        ZLibEncoder().convert(rgb),
+      );
+    } on Object {
+      return null;
+    }
+  }
 
   static Future<_DecodedImage?> _decode(String source) async {
     try {
@@ -263,27 +433,30 @@ abstract final class PdfDocument {
         if (image == null) {
           element
             ..imageSource = null
-            ..text = 'Image: ${element.sourceLabel}'
+            ..text = 'Image: ${element.sourceLabel.split('/').last}'
             ..size = 10;
         } else {
-          final double scale = contentWidth / image.width;
-          double drawWidth = contentWidth;
+          final double available = contentWidth - element.indent;
+          final double scale = available / image.width;
+          double drawWidth = available;
           double drawHeight = image.height * scale;
           const double maxHeight = 420;
-          if (drawHeight > maxHeight) {
+          if (!element.isTextImage && drawHeight > maxHeight) {
             drawHeight = maxHeight;
             drawWidth = image.width * (maxHeight / image.height);
           }
           if (y - drawHeight < margin) newPage();
           images.add(image);
           final int index = images.length - 1;
-          final double x = margin + (contentWidth - drawWidth) / 2;
+          final double x = element.isTextImage
+              ? margin + element.indent
+              : margin + (contentWidth - drawWidth) / 2;
           pages.last.add(
             'q ${drawWidth.toStringAsFixed(1)} 0 0 '
             '${drawHeight.toStringAsFixed(1)} ${x.toStringAsFixed(1)} '
             '${(y - drawHeight).toStringAsFixed(1)} cm /Im$index Do Q',
           );
-          y -= drawHeight + 12;
+          y -= drawHeight + (element.isTextImage ? 4 : 12);
           continue;
         }
       }
@@ -422,6 +595,17 @@ class _Element {
   }) : imageSource = null,
        sourceLabel = '';
 
+  _Element.textImage(_DecodedImage image, {this.indent = 0})
+    : text = '',
+      size = 11,
+      bold = false,
+      italic = false,
+      spaceAfter = 4,
+      imageSource = 'text-image',
+      sourceLabel = '',
+      decoded = image,
+      isTextImage = true;
+
   _Element.image(String source)
     : text = '',
       size = 11,
@@ -441,6 +625,7 @@ class _Element {
   String? imageSource;
   final String sourceLabel;
   _DecodedImage? decoded;
+  bool isTextImage = false;
 }
 
 class _DecodedImage {

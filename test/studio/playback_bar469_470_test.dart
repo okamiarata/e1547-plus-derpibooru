@@ -162,6 +162,17 @@ void main() {
     expect(find.byIcon(Icons.repeat), findsOneWidget);
     final double barTop = tester.getTopLeft(find.text('Song 1')).dy;
     expect(barTop, greaterThan(650));
+    // §522: controls below the title, above the progress
+    // line — never beside the title.
+    final double titleBottom = tester.getBottomLeft(find.text('Song 1')).dy;
+    final double controlsY = tester
+        .getCenter(find.byIcon(Icons.skip_previous))
+        .dy;
+    expect(controlsY, greaterThan(titleBottom));
+    expect(
+      controlsY,
+      lessThan(tester.getTopLeft(find.byType(Slider).first).dy),
+    );
 
     // Like toggles in place; mode cycles.
     await tester.tap(find.byIcon(Icons.favorite_border));

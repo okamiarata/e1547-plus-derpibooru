@@ -126,11 +126,13 @@ class TagListActions extends StatelessWidget {
                         children: [
                           ActionButton(
                             compact: compactSubscribe,
-                            // §422: Subscribe white, subscribed
+                            // §422/§519: Subscribe white/onSurface, subscribed
                             // accent/yellow.
+                            // §519: unsubscribed uses the
+                            // shared onSurface default.
                             color: following
                                 ? Theme.of(context).colorScheme.primary
-                                : Colors.white,
+                                : null,
                             icon: following
                                 ? const Icon(Icons.person_remove_alt_1)
                                 : const Icon(Icons.person_add_alt_1),
@@ -145,7 +147,6 @@ class TagListActions extends StatelessWidget {
                             CrossFade(
                               showChild: following,
                               child: ActionButton(
-                                color: Colors.white,
                                 icon: notifying
                                     ? const Icon(Icons.notifications_active)
                                     : const Icon(Icons.notifications_none),
@@ -166,7 +167,6 @@ class TagListActions extends StatelessWidget {
                             ),
                           if (!compactSubscribe)
                             ActionButton(
-                              color: Colors.white,
                               icon: bookmarked
                                   ? const Icon(Icons.turned_in)
                                   : const Icon(Icons.turned_in_not),
@@ -186,7 +186,6 @@ class TagListActions extends StatelessWidget {
                           // a browser and never a crash.
                           if (!profileMode)
                             ActionButton(
-                              color: Colors.white,
                               icon: const Icon(Icons.menu_book),
                               label: Text(context.tr('Watch in wiki')),
                               onTap: () => openTagWikiPage(context, tag: tag),
@@ -283,7 +282,6 @@ class TagListActions extends StatelessWidget {
                         // with no block button (Okami 2026-12-12).
                         showChild: profileMode || !hasFollow,
                         child: ActionButton(
-                          color: Colors.white,
                           icon: CrossFade(
                             showChild: denied,
                             secondChild: const Icon(Icons.block),
@@ -347,7 +345,6 @@ class TagListActions extends StatelessWidget {
                     // horizontally, so the labels fit.
                     if (!profileMode && !tag.startsWith('pool:')) ...[
                       ActionButton(
-                        color: Colors.white,
                         icon: const Icon(Icons.pets),
                         label: Text(context.tr('Characters')),
                         onTap: () => showAddTagToCharacterDialog(
@@ -357,7 +354,6 @@ class TagListActions extends StatelessWidget {
                         ),
                       ),
                       ActionButton(
-                        color: Colors.white,
                         icon: const Icon(Icons.person_add),
                         label: Text(context.tr('Contact')),
                         onTap: () => showAddTagToContactDialog(
@@ -388,7 +384,6 @@ class RemoveTagAction extends StatelessWidget {
     final controller = context.watch<PostParamsController>();
 
     return ActionButton(
-      color: Colors.white,
       icon: const Icon(Icons.search_off),
       label: Text(context.tr('Remove')),
       onTap: () {
@@ -409,7 +404,6 @@ class AddTagAction extends StatelessWidget {
     final controller = context.watch<PostParamsController>();
 
     return ActionButton(
-      color: Colors.white,
       icon: const Icon(Icons.zoom_in),
       label: Text(context.tr('Add')),
       onTap: () {
@@ -430,7 +424,6 @@ class SubtractTagAction extends StatelessWidget {
     final controller = context.watch<PostParamsController>();
 
     return ActionButton(
-      color: Colors.white,
       icon: const Icon(Icons.zoom_out),
       label: Text(context.tr('Subtract')),
       onTap: () {

@@ -655,6 +655,69 @@ class PostVideoRouteState extends State<PostVideoRoute> {
       KeyedSubtree(key: ValueKey(widget.post.id), child: widget.child);
 }
 
+/// §551: the aspect a video must be boxed at. The player's
+/// own display size wins over the post metadata: several
+/// sources report a landscape/square placeholder size for a
+/// vertical or square video, and boxing by metadata left it
+/// letterboxed narrow instead of adapting to the width in
+/// detail and fullscreen. Falls back to [fallback] (the
+/// post aspect) until the player knows its real size.
+double videoDisplayAspectRatio({
+  required double fallback,
+  int? width,
+  int? height,
+  int? displayWidth,
+  int? displayHeight,
+  double? aspect,
+}) {
+  if (aspect != null && aspect.isFinite && aspect > 0) return aspect;
+  final int dw = displayWidth ?? 0;
+  final int dh = displayHeight ?? 0;
+  if (dw > 0 && dh > 0) return dw / dh;
+  final int w = width ?? 0;
+  final int h = height ?? 0;
+  if (w > 0 && h > 0) return w / h;
+  return fallback.isFinite && fallback > 0 ? fallback : 1;
+}
+
+/// §551: a video box that always adapts to the available
+/// width (detail: full width, height from the real aspect;
+/// fullscreen: full width unless that would overflow the
+/// height, then the largest fitting size, never cropped).
+/// A bare [AspectRatio] inside a [Center] could shrink to
+/// the texture's intrinsic size instead.
+class VideoFitWidthBox extends StatelessWidget {
+  const VideoFitWidthBox({
+    super.key,
+    required this.aspectRatio,
+    required this.child,
+  });
+
+  final double aspectRatio;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final double aspect = aspectRatio.isFinite && aspectRatio > 0
+        ? aspectRatio
+        : 1;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (!constraints.maxWidth.isFinite) {
+          return AspectRatio(aspectRatio: aspect, child: child);
+        }
+        double width = constraints.maxWidth;
+        double height = width / aspect;
+        if (constraints.maxHeight.isFinite && height > constraints.maxHeight) {
+          height = constraints.maxHeight;
+          width = height * aspect;
+        }
+        return SizedBox(width: width, height: height, child: child);
+      },
+    );
+  }
+}
+
 class PostVideoWidget extends StatelessWidget {
   const PostVideoWidget({super.key, required this.post});
 
@@ -668,7 +731,7 @@ class PostVideoWidget extends StatelessWidget {
       // Expand to the aspect box: the bare image kept its
       // intrinsic thumbnail size, a small still centered in
       // a black void while the detail loaded (2026-12-09).
-      return AspectRatio(
+      return VideoFitWidthBox(
         aspectRatio: post.safeAspectRatio,
         child: PostImageWidget(
           post: post,
@@ -689,13 +752,34 @@ class PostVideoWidget extends StatelessWidget {
       builder: (context, snapshot) {
         bool initialized = snapshot.data ?? player.isInitialized;
         if (!initialized) return placeholder();
-        return AspectRatio(
-          aspectRatio: post.safeAspectRatio,
-          child: Video(
-            controller: player.controller,
-            fill: Colors.transparent,
-            controls: null,
-          ),
+        // §551: re-box when the player reports its real
+        // size, so vertical/square videos adapt to the
+        // width even when post metadata says otherwise.
+        return StreamBuilder(
+          stream: player.stream.videoParams,
+          builder: (context, params) {
+            final videoParams = params.data ?? player.state.videoParams;
+            return VideoFitWidthBox(
+              aspectRatio: videoDisplayAspectRatio(
+                fallback: post.safeAspectRatio,
+                width: player.state.width,
+                height: player.state.height,
+                displayWidth: videoParams.dw,
+                displayHeight: videoParams.dh,
+                aspect: videoParams.aspect,
+              ),
+              child: Video(
+                controller: player.controller,
+                fill: Colors.transparent,
+                controls: null,
+                // §525: videos keep sounding in the
+                // background when leaving the app, like
+                // songs (media_kit pauses video surfaces
+                // on background by default).
+                pauseUponEnteringBackgroundMode: false,
+              ),
+            );
+          },
         );
       },
     );
@@ -742,6 +826,11 @@ class PostVideoThumbnail extends StatelessWidget {
             controller: player.controller,
             fill: Colors.transparent,
             controls: null,
+            // §525: videos keep sounding in the
+            // background when leaving the app, like
+            // songs (media_kit pauses video surfaces
+            // on background by default).
+            pauseUponEnteringBackgroundMode: false,
           ),
         );
       },

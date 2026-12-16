@@ -221,7 +221,7 @@ class PoolActions extends StatelessWidget {
               final List<int> ids = await _fullPostIds(context);
               List<Post> posts = const [];
               try {
-                posts = await client.posts.byIds(ids: ids);
+                posts = await creatorComicPostsByIds(client, ids);
               } on Object {
                 posts = const [];
               }

@@ -151,6 +151,29 @@ void main() {
         ),
         isFalse,
       );
+      // §530: the ExHentai website session rides only to
+      // exhentai.org itself — never to E-Hentai or to the
+      // ehgt/hath media CDNs (those get Referer + UA only).
+      final CustomHostSource exhentai = source(CustomHostSourceId.exHentai);
+      expect(
+        customHostCookieAllowed(
+          exhentai,
+          Uri.parse('https://exhentai.org/g/1/0123456789/'),
+        ),
+        isTrue,
+      );
+      for (final String url in [
+        'https://e-hentai.org/g/1/0123456789/',
+        'https://ehgt.org/t1.jpg',
+        'https://xyz.hath.network/full1.jpg',
+        'https://api.e-hentai.org/api.php',
+      ]) {
+        expect(
+          customHostCookieAllowed(exhentai, Uri.parse(url)),
+          isFalse,
+          reason: url,
+        );
+      }
     });
   });
 

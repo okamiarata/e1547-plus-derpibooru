@@ -26,8 +26,19 @@ List<String> htmlImageUrls(String html, {String? baseUrl}) {
   final DocumentFragment fragment = parseFragment(html);
   final List<String> out = [];
   for (final Element img in fragment.querySelectorAll('img')) {
+    // §539: lazy/srcset shapes (FANBOX and friends) carry
+    // the real image outside plain src.
+    final List<String> srcsetParts = [
+      for (final String part in (img.attributes['srcset'] ?? '').split(','))
+        if (part.trim().isNotEmpty) part.trim().split(RegExp(r'\s+')).first,
+    ];
+    final String? srcsetFirst = srcsetParts.isEmpty ? null : srcsetParts.last;
     final String? resolved = _resolve(
-      img.attributes['src'] ?? img.attributes['data-src'],
+      img.attributes['src'] ??
+          img.attributes['data-src'] ??
+          img.attributes['data-original'] ??
+          img.attributes['data-lazy-src'] ??
+          srcsetFirst,
       baseUrl,
     );
     if (resolved == null || resolved.startsWith('data:')) continue;
@@ -131,6 +142,22 @@ class _HtmlMarkdown {
       case 'hr':
         _paragraph('---');
       case 'table':
+        // §543: a layout table (newsletter HTML: nested
+        // tables, story images/headings inside cells) is
+        // not a data table. Joining its rows into one
+        // paragraph buried every image inline in a giant
+        // line, so the PDF export kept only the cover
+        // (Furry Refuge). Recurse so each image/heading/
+        // paragraph travels in its place; plain data
+        // tables keep the Markdown row shape below.
+        if (node.querySelector(
+              'table, img, h1, h2, h3, h4, h5, h6, p, ul, ol, '
+              'blockquote, figure',
+            ) !=
+            null) {
+          writeChildren(node);
+          return;
+        }
         final List<List<String>> rows = [
           for (final Element tr in node.querySelectorAll('tr'))
             [
@@ -193,6 +220,14 @@ class _HtmlMarkdown {
     'ul',
     'ol',
     'table',
+    // §543: layout-table structure recurses cell by cell
+    // instead of collapsing a row into one paragraph.
+    'thead',
+    'tbody',
+    'tfoot',
+    'tr',
+    'td',
+    'th',
     'pre',
     'h1',
     'h2',
@@ -242,6 +277,17 @@ class _HtmlMarkdown {
         case 'img':
           out.write(_image(current));
         case 'a':
+          // §543: a link wrapping only an image (every
+          // newsletter story image) exports as the image
+          // itself, never the nested [![alt](src)](href)
+          // shape no exporter recognized as an image.
+          final List<Element> linkedImages = current.querySelectorAll('img');
+          if (linkedImages.isNotEmpty && current.text.trim().isEmpty) {
+            for (final Element img in linkedImages) {
+              out.write(_image(img));
+            }
+            return;
+          }
           final String text = _inlineChildren(current).trim();
           final String? href = _resolve(current.attributes['href'], baseUrl);
           if (href != null && text.isNotEmpty && text != href) {

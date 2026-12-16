@@ -3853,6 +3853,10 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
 
   Future<void> _openReader() async {
     final FeedItem item = widget.item;
+    // §541: PDF/YouTube/video feed items open in the
+    // embedded viewer, not the reader WebView.
+    if (await openFeedItemEmbeddedViewer(context, item)) return;
+    if (!mounted) return;
     // A Tailspace comic update shows one new page but links
     // the whole comic: let the user choose that exact page
     // post or the comic pool instead of silently opening the
@@ -4541,6 +4545,39 @@ class _FeedItemActionsState extends State<FeedItemActions>
                 // the feed tags plus the user's own mark
                 // tags, and the mark notes.
                 FeedItem exportItem = widget.item;
+                // §539: a FANBOX card carries only excerpt +
+                // cover; exporting it as-is was incomplete
+                // (no post images, avatar as extra). Bring
+                // the full post.info body/images first; a
+                // restricted post keeps its public excerpt
+                // and supporters-only note, never invented.
+                final String? fanboxPostId = fanboxPostIdFromLink(
+                  widget.item.link,
+                );
+                if (fanboxPostId != null &&
+                    widget.shareBody == null &&
+                    widget.shareContentLoader == null) {
+                  try {
+                    final FeedItem full = await fetchFanboxPost(
+                      fanboxPostId,
+                      headers: await fanboxSessionHeaders(context),
+                    );
+                    if (full.hasContent &&
+                        full.content!.length >
+                            (exportItem.content?.length ?? 0)) {
+                      exportItem = full.copyWith(
+                        feedTitle: widget.item.feedTitle,
+                        feedUrl: widget.item.feedUrl,
+                        tags: full.tags.isNotEmpty
+                            ? full.tags
+                            : widget.item.tags,
+                      );
+                    }
+                  } on Object catch (_) {
+                    // Fall back to the card item.
+                  }
+                  if (!context.mounted) return;
+                }
                 bool htmlBody(String? value) =>
                     value != null &&
                     value.trim().isNotEmpty &&
@@ -4618,8 +4655,8 @@ class _FeedItemActionsState extends State<FeedItemActions>
                 await Share.chooseDocument(
                   context,
                   export: action == 'export',
-                  title: widget.item.title,
-                  subtitle: widget.item.feedTitle,
+                  title: exportItem.title,
+                  subtitle: exportItem.feedTitle,
                   url: shareUrl,
                   body: (shareBody ?? '').trim().isEmpty ? null : shareBody,
                   tags: shareTags,
@@ -5768,31 +5805,74 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     });
   }
 
+  /// One fixed recommendation card plus its inline options
+  /// when selected — shared by the topic lists and the
+  /// §544/§545 itch.io/Newgrounds groups.
+  List<Widget> _recommendedCardWidgets(FeedRecommendation recommendation) => [
+    _RecommendationCard(
+      icon: _feedCategoryIcon(recommendation.category),
+      title: recommendation.name,
+      description: recommendation.description,
+      note: recommendation.note,
+      selected: _selectedSource == 'recommended:${recommendation.url}',
+      onTap: _busy
+          ? null
+          : () => _selectSource(
+              'recommended:${recommendation.url}',
+              category: recommendation.category,
+              nsfw: recommendation.nsfw,
+            ),
+    ),
+    if (_selectedSource == 'recommended:${recommendation.url}')
+      _sourceOptions(onAdd: () => _addRecommended(recommendation)),
+  ];
+
+  /// One resolver card plus its inline input when selected.
+  List<Widget> _resolverCardWidgets(FeedResolverRecommendation resolver) => [
+    _RecommendationCard(
+      icon: _resolverIcon(resolver.kind),
+      title: resolver.name,
+      description: resolver.description,
+      note: resolver.note,
+      selected: _selectedResolver == resolver,
+      onTap: _busy
+          ? null
+          : () => _selectSource(
+              'resolver:${resolver.kind.name}',
+              category: resolver.category,
+              resolver: resolver,
+            ),
+    ),
+    if (_selectedResolver == resolver)
+      _sourceOptions(
+        field: TextField(
+          controller: _resolverController,
+          decoration: InputDecoration(
+            labelText: resolver.inputLabel,
+            hintText: resolver.inputHint,
+            border: const OutlineInputBorder(),
+          ),
+          autofocus: true,
+          onSubmitted: (_) => _addResolved(),
+        ),
+        onAdd: _addResolved,
+      ),
+  ];
+
   /// Fixed recommendation cards for one topic, alphabetical.
+  /// §544/§545: grouped itch.io/Newgrounds cards never also
+  /// appear loose here.
   List<Widget> _recommendedCards(FeedTopic topic) {
     final List<FeedRecommendation> cards =
-        recommendedFeeds.where((r) => r.topic == topic).toList()..sort(
-          (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-        );
+        recommendedFeeds
+            .where((r) => r.topic == topic && !isGroupedFeedRecommendation(r))
+            .toList()
+          ..sort(
+            (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+          );
     return [
-      for (final FeedRecommendation recommendation in cards) ...[
-        _RecommendationCard(
-          icon: _feedCategoryIcon(recommendation.category),
-          title: recommendation.name,
-          description: recommendation.description,
-          note: recommendation.note,
-          selected: _selectedSource == 'recommended:${recommendation.url}',
-          onTap: _busy
-              ? null
-              : () => _selectSource(
-                  'recommended:${recommendation.url}',
-                  category: recommendation.category,
-                  nsfw: recommendation.nsfw,
-                ),
-        ),
-        if (_selectedSource == 'recommended:${recommendation.url}')
-          _sourceOptions(onAdd: () => _addRecommended(recommendation)),
-      ],
+      for (final FeedRecommendation recommendation in cards)
+        ..._recommendedCardWidgets(recommendation),
     ];
   }
 
@@ -6025,6 +6105,29 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
           ..._recommendedCards(FeedTopic.furry),
           _FeedTopicHeader(FeedTopic.brony),
           ..._recommendedCards(FeedTopic.brony),
+          // §544: every itch.io feed together in one
+          // collapsible group, like SoFurry — the fixed
+          // browse/devlog feeds and the user/tag/project/
+          // devlog resolvers, none loose elsewhere.
+          _FeedTopicHeader(FeedTopic.commissionsShop),
+          _FeedSourceGroup(
+            title: context.tr('itch.io Feeds'),
+            icon: Icons.sports_esports_outlined,
+            initiallyExpanded:
+                (_selectedResolver != null &&
+                    isItchFeedResolver(_selectedResolver!)) ||
+                recommendedFeeds
+                    .where(isItchFeedRecommendation)
+                    .any((r) => _selectedSource == 'recommended:${r.url}'),
+            children: [
+              for (final FeedRecommendation recommendation
+                  in recommendedFeeds.where(isItchFeedRecommendation))
+                ..._recommendedCardWidgets(recommendation),
+              for (final FeedResolverRecommendation resolver
+                  in feedResolverRecommendations.where(isItchFeedResolver))
+                ..._resolverCardWidgets(resolver),
+            ],
+          ),
           if (!hideNsfw) ...[
             _FeedTopicHeader(FeedTopic.characters),
             _RecommendationCard(
@@ -6528,6 +6631,21 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
                 ),
             ],
           ),
+          // §545: every Newgrounds feed together in one
+          // collapsible group, like SoFurry — none loose in
+          // the General list below.
+          _FeedSourceGroup(
+            title: context.tr('Newgrounds Feeds'),
+            icon: Icons.sports_esports_outlined,
+            initiallyExpanded: recommendedFeeds
+                .where(isNewgroundsFeedRecommendation)
+                .any((r) => _selectedSource == 'recommended:${r.url}'),
+            children: [
+              for (final FeedRecommendation recommendation
+                  in recommendedFeeds.where(isNewgroundsFeedRecommendation))
+                ..._recommendedCardWidgets(recommendation),
+            ],
+          ),
           ..._recommendedCards(FeedTopic.general),
           const SizedBox(height: 16),
           Text(context.tr('More sources'), style: theme.textTheme.titleSmall),
@@ -6536,37 +6654,13 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
             context.tr('Tap one, enter a name, and the app finds its feed.'),
           ),
           const SizedBox(height: 8),
+          // §544: itch.io resolvers live in their group
+          // above, never loose here too.
           for (final FeedResolverRecommendation resolver
-              in feedResolverRecommendations) ...[
-            _RecommendationCard(
-              icon: _resolverIcon(resolver.kind),
-              title: resolver.name,
-              description: resolver.description,
-              note: resolver.note,
-              selected: _selectedResolver == resolver,
-              onTap: _busy
-                  ? null
-                  : () => _selectSource(
-                      'resolver:${resolver.kind.name}',
-                      category: resolver.category,
-                      resolver: resolver,
-                    ),
-            ),
-            if (_selectedResolver == resolver)
-              _sourceOptions(
-                field: TextField(
-                  controller: _resolverController,
-                  decoration: InputDecoration(
-                    labelText: resolver.inputLabel,
-                    hintText: resolver.inputHint,
-                    border: const OutlineInputBorder(),
-                  ),
-                  autofocus: true,
-                  onSubmitted: (_) => _addResolved(),
-                ),
-                onAdd: _addResolved,
-              ),
-          ],
+              in feedResolverRecommendations.where(
+                (resolver) => !isItchFeedResolver(resolver),
+              ))
+            ..._resolverCardWidgets(resolver),
           _RecommendationCard(
             icon: Icons.rss_feed,
             title: context.tr('Add a custom feed'),

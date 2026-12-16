@@ -78,6 +78,53 @@ void main() {
       );
     });
 
+    test('§528 E-Hentai thumbs/full pages get site referer + UA', () {
+      for (final String url in [
+        'https://ehgt.org/t1.jpg',
+        'https://abc.ehgt.org/t1.jpg',
+        'https://hath.network/full1.jpg',
+        'https://xyz.hath.network/full1.jpg',
+      ]) {
+        final Map<String, String>? headers = mediaHttpHeaders(url);
+        expect(headers?['Referer'], 'https://e-hentai.org/', reason: url);
+        expect(headers?['User-Agent'], contains('Mozilla/5.0'), reason: url);
+      }
+    });
+
+    test('§530 ExHentai pool media keeps exhentai referer', () {
+      registerMediaReferer(
+        'https://ehgt.org/ex530.jpg',
+        'https://exhentai.org/g/530/0123456789/',
+      );
+      registerMediaReferer(
+        'https://xyz.hath.network/ex530-full.jpg',
+        'https://exhentai.org/g/530/0123456789/',
+      );
+      for (final String url in [
+        'https://ehgt.org/ex530.jpg',
+        'https://xyz.hath.network/ex530-full.jpg',
+      ]) {
+        final Map<String, String>? headers = mediaHttpHeaders(url);
+        expect(
+          headers?['Referer'],
+          'https://exhentai.org/g/530/0123456789/',
+          reason: url,
+        );
+        expect(headers?['User-Agent'], contains('Mozilla/5.0'), reason: url);
+        // Referer only: no session cookie ever rides to the CDN.
+        expect(headers, isNot(contains('Cookie')), reason: url);
+      }
+      // A non-EH/EX referer cannot be registered for EH media.
+      registerMediaReferer(
+        'https://ehgt.org/ex530-other.jpg',
+        'https://example.com/',
+      );
+      expect(
+        mediaHttpHeaders('https://ehgt.org/ex530-other.jpg')?['Referer'],
+        'https://e-hentai.org/',
+      );
+    });
+
     test('other hosts get no invented headers', () {
       expect(mediaHttpHeaders('https://example.com/a.jpg'), isNull);
       expect(mediaHttpHeaders('https://www.furaffinity.net/view/123/'), isNull);

@@ -1442,7 +1442,10 @@ bool multimediaGalleryPostVisible(
   required bool hideNsfw,
   required String host,
 }) =>
-    (music ? post.type == PostType.audio : post.type == PostType.video) &&
+    // §553: contentType so GIF/ugoira count as Video.
+    (music
+        ? post.contentType == GalleryContentType.music
+        : post.contentType == GalleryContentType.video) &&
     !postIsProhibited(host: host, post: post) &&
     (!hideNsfw || post.rating == Rating.s);
 
@@ -1759,12 +1762,20 @@ class _MultimediaGallerySourcePageState
           page: page,
         );
       case MultimediaGalleryMode.follows:
-        return _source.fetchIdentityFollows(identity: _identity, page: page);
+        return _source.fetchIdentityFollows(
+          identity: _identity,
+          page: page,
+          tagsSuffix: multimediaGalleryTypeQuery(_identity.host, music: _music),
+        );
       case MultimediaGalleryMode.subscriptions:
         final NewSubmissionsLoad load = await _source.fetchPage(
           page,
           onlyIdentityId: _identity.id,
           includeIdentity: (identity) => identity.id == _identity.id,
+          // §552/§553: subscriptions asked with this
+          // section's type query, not filtered locally.
+          multimediaMedia: true,
+          multimediaMusicOnly: _music,
         );
         if (load.errors.isNotEmpty && load.posts.isEmpty) {
           throw StateError(load.errors.values.first);
@@ -1774,6 +1785,8 @@ class _MultimediaGallerySourcePageState
         final NewSubmissionsLoad load = await _source.fetchFavouritesPage(
           page,
           includeIdentity: (identity) => identity.id == _identity.id,
+          multimediaMedia: true,
+          multimediaMusicOnly: _music,
         );
         if (load.errors.isNotEmpty && load.posts.isEmpty) {
           throw StateError(load.errors.values.first);

@@ -49,6 +49,7 @@ class CreatorDetailData {
     required this.onEdit,
     this.onDelete,
     this.shareUrl,
+    this.exportNotesSection,
     this.notesBuilder,
     this.fromArtistBuilder,
     this.relationshipBuilder,
@@ -78,6 +79,11 @@ class CreatorDetailData {
   final VoidCallback onEdit;
   final VoidCallback? onDelete;
   final String? shareUrl;
+
+  /// §531: resolves the complete added-notes section for
+  /// Share/Export (Creator owns the notes; the post layer
+  /// only appends the resolved Markdown).
+  final Future<String?> Function()? exportNotesSection;
   final WidgetBuilder? notesBuilder;
   final WidgetBuilder? fromArtistBuilder;
   final WidgetBuilder? relationshipBuilder;

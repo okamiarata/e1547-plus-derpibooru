@@ -32,6 +32,34 @@ String? youTubeEmbedUrl(String link) {
   return 'https://www.youtube.com/embed/$id';
 }
 
+/// §541: a feed item that IS a PDF / YouTube / direct
+/// video opens in the embedded viewer, never the reader
+/// WebView loading the PDF/watch page. Returns true when
+/// it opened a viewer.
+Future<bool> openFeedItemEmbeddedViewer(
+  BuildContext context,
+  FeedItem item,
+) async {
+  for (final String? candidate in [item.link, item.mediaUrl]) {
+    final String url = (candidate ?? '').trim();
+    if (url.isEmpty) continue;
+    if (isPdfUrl(url)) {
+      await openPdfViewer(context, url: url, title: item.title);
+      return true;
+    }
+    if (isYouTubeUrl(url) || isDirectVideoUrl(url)) {
+      await openMediaViewer(
+        context,
+        videoUrl: url,
+        posterUrl: item.imageUrl,
+        title: item.title,
+      );
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Sanitizes feed HTML for the in-app reader: scripts and
 /// embedded stylesheets go (the reader supplies its own CSS),
 /// event-handler attributes and `javascript:` links go too.
@@ -580,6 +608,11 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
   }
 
   Future<void> _loadInitial(ThemeData theme) async {
+    // §541: PDF/YouTube items never load in the WebView.
+    if (await openFeedItemEmbeddedViewer(context, widget.item)) {
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
     final FeedItem item = await _resolveItem();
     if (!mounted || _controller == null) return;
     setState(() => _item = item);

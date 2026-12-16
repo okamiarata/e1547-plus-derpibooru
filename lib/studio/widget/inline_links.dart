@@ -332,32 +332,73 @@ Future<Client?> exactSourceClientOverride(
   BuildContext context,
   String host,
 ) async {
+  final Client? exact = await exactSourceClient(context, host);
+  if (!context.mounted) return null;
+  if (exact == null ||
+      exact.identity.id == context.read<Client?>()?.identity.id) {
+    return null;
+  }
+  return exact;
+}
+
+/// §526: the client for the saved identity on [host] itself
+/// (the active client when it already is that source), so a
+/// Fluffle/FuzzySearch/journal post link is fetched through
+/// its exact source account — session, API key and media
+/// sid included — instead of a guest fetch that fails on
+/// FurAffinity/Weasyl or returns an Inkbunny/e621 post whose
+/// image never loads. Null when no identity for [host] is
+/// saved.
+Future<Client?> exactSourceClient(BuildContext context, String host) async {
   try {
-    final IdentityClient identities = context.read<IdentityClient>();
-    final List<Identity> all = await identities.all();
+    final String wanted = host.toLowerCase().replaceFirst(
+      RegExp(r'^www\.'),
+      '',
+    );
+    final Client? active = context.read<Client?>();
+    if (active != null) {
+      final String h =
+          Uri.tryParse(active.identity.host)?.host ?? active.identity.host;
+      if (h.toLowerCase().replaceFirst(RegExp(r'^www\.'), '') == wanted) {
+        return active;
+      }
+    }
+    final List<Identity> all = await context.read<IdentityClient>().all();
     Identity? match;
     for (final Identity e in all) {
       final String h = Uri.tryParse(e.host)?.host ?? e.host;
-      final String bare = h.startsWith('www.') ? h.substring(4) : h;
-      if (bare != host) continue;
+      final String bare = h.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
+      if (bare != wanted) continue;
       if (match == null || (e.username != null && match.username == null)) {
         match = e;
       }
     }
-    if (!context.mounted) return null;
-    if (match != null && match.id != context.read<Client?>()?.identity.id) {
-      return context.read<ClientFactory>().create(
-        ClientConfig(
-          identity: match,
-          traits: context.read<TraitsClient>().notifier,
-          storage: context.read<AppStorage>(),
-        ),
-      );
-    }
+    if (!context.mounted || match == null) return null;
+    return context.read<ClientFactory>().create(
+      ClientConfig(
+        identity: match,
+        traits: context.read<TraitsClient>().notifier,
+        storage: context.read<AppStorage>(),
+      ),
+    );
   } on Object {
-    // No saved identity: caller decides honestly.
+    return null;
   }
-  return null;
+}
+
+/// §526: a post link on a source the app knows always opens
+/// in the Gallery viewer of its exact source; when it cannot
+/// be loaded the honest error is shown — never the embedded
+/// browser/article reader (FurAffinity/Weasyl Fluffle
+/// results, phone 2026-12-16).
+String inlinePublicationFailureMessage(
+  String url,
+  PublicationLinkResolution resolution,
+) {
+  if (resolution is PublicationLinkFailed) return resolution.message;
+  final String host = Uri.tryParse(url)?.host ?? '';
+  return 'That post could not be loaded${host.isEmpty ? '' : ' from $host'}. '
+      'Check the account for that source in Gallery and try again.';
 }
 
 /// Opens a hyperlink inside the app whenever FluffyHoofs knows
@@ -465,7 +506,30 @@ Future<void> openInlineLink(
     return;
   }
 
-  if (parseCharacterPublicationLink(trimmed) != null) {
+  final CharacterPublicationLink? publication = parseCharacterPublicationLink(
+    trimmed,
+  );
+  if (publication != null) {
+    // §526: fetch through the saved account of the exact
+    // source first (all sources, not only FA/Weasyl): the
+    // guest resolution failed on session-gated posts and
+    // fell back to the embedded browser, and guest
+    // Inkbunny/e621 posts opened with an image that never
+    // loaded. The public resolver stays as fallback for
+    // sources with no saved identity or no by-id fetch.
+    final Client? exact = await exactSourceClient(context, publication.host);
+    if (!context.mounted) return;
+    if (exact != null) {
+      try {
+        final post = await exact.posts.get(id: publication.id);
+        if (!context.mounted) return;
+        pushResolvedPostDetail(context, post, clientOverride: exact);
+        return;
+      } on Object {
+        if (!context.mounted) return;
+        // Fall through to the public resolution below.
+      }
+    }
     final PublicationLinkResolver resolver =
         linkResolver ?? PublicationLinkResolver();
     final PublicationLinkResolution resolution = await resolvePostLinkForTile(
@@ -475,10 +539,8 @@ Future<void> openInlineLink(
     );
     if (!context.mounted) return;
     if (resolution is PublicationLinkResolved) {
-      final Client? override = await exactSourceClientOverride(
-        context,
-        resolution.host,
-      );
+      final Client? override =
+          exact ?? await exactSourceClientOverride(context, resolution.host);
       if (!context.mounted) return;
       pushResolvedPostDetail(
         context,
@@ -487,28 +549,14 @@ Future<void> openInlineLink(
       );
       return;
     }
-    if (parseBoothLink(trimmed)?.kind == 'item') {
-      // BOOTH item (e.g. linked from a FANBOX post): Gallery
-      // detail or an honest error; the browser is reached
-      // from Browse in the detail if the user likes it.
-      final String message = resolution is PublicationLinkFailed
-          ? resolution.message
-          : 'That BOOTH item could not be loaded.';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
-      return;
-    }
-    if (parseDeviantArtLink(trimmed)?.kind == 'deviation') {
-      final String message = resolution is PublicationLinkFailed
-          ? resolution.message
-          : 'That DeviantArt post could not be loaded.';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
-      return;
-    }
-    await _openLinkedArticle(context, trimmed);
+    // Gallery detail or an honest error for every known
+    // source; the browser is reached from Browse in the
+    // detail if the user likes it, never as silent fallback.
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(inlinePublicationFailureMessage(trimmed, resolution)),
+      ),
+    );
     return;
   }
 

@@ -4,6 +4,7 @@
 /// shared itch.dart for the source contract.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -13,25 +14,122 @@ import 'package:e1547/user/user.dart';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' show parse;
 
-Future<String> itchHtmlGet(
-  Dio dio,
-  String url, {
-  CancelToken? cancelToken,
-}) async {
-  try {
-    final Response<dynamic> response = await dio.get<dynamic>(
-      url,
-      options: Options(responseType: ResponseType.plain),
-      cancelToken: cancelToken,
-    );
-    return response.data?.toString() ?? '';
-  } on DioException catch (e) {
-    if (e.type == DioExceptionType.cancel) rethrow;
-    throw ItchException(
-      'itch.io did not answer (${e.response?.statusCode ?? e.type.name}). '
-      'Check your connection and try again.',
+/// §529 itch.io answered 429 and Home sat on grey tiles:
+/// every surface (browse, detail, collections covers,
+/// forum, feed) fired its own request, in parallel, and
+/// retries multiplied the burst. All itch HTML/API traffic
+/// now goes through one serialized queue with a minimum
+/// interval, identical in-flight GETs are deduped, GET
+/// answers are cached briefly, and a 429 starts a cooldown
+/// (Retry-After when served) during which new requests
+/// fail fast with an honest wait-and-retry message instead
+/// of hammering the limit. Cached pages still open during
+/// the cooldown. POSTs are never cached or deduped, only
+/// serialized. Cache keys carry only a hash of the session
+/// / API key, never the value.
+const Duration _itchMinInterval = Duration(milliseconds: 350);
+const Duration _itchCacheTtl = Duration(minutes: 5);
+final Map<String, ({DateTime at, Object? value})> _itchCache = {};
+final Map<String, Future<Object?>> _itchInFlight = {};
+Future<void> _itchQueue = Future<void>.value();
+DateTime? _itchLastStart;
+DateTime? _itchCooldownUntil;
+
+/// Test hook: forget cache, queue timing and cooldown.
+void debugResetItchRequestGate() {
+  _itchCache.clear();
+  _itchInFlight.clear();
+  _itchQueue = Future<void>.value();
+  _itchLastStart = null;
+  _itchCooldownUntil = null;
+}
+
+String _itchRateLimitMessage() {
+  final DateTime? until = _itchCooldownUntil;
+  final int seconds = until == null
+      ? 0
+      : (until.difference(DateTime.now()).inMilliseconds / 1000).ceil();
+  return 'itch.io is rate-limiting requests (429). '
+      '${seconds > 0 ? 'Wait about ${seconds}s, then ' : ''}'
+      'tap Retry. Pages already loaded still open from cache.';
+}
+
+ItchException _itch429(DioException e) {
+  final String? retryAfter = e.response?.headers.value('retry-after');
+  final int? seconds = int.tryParse(retryAfter?.trim() ?? '');
+  final Duration wait = Duration(seconds: (seconds ?? 30).clamp(5, 600));
+  _itchCooldownUntil = DateTime.now().add(wait);
+  return ItchException(_itchRateLimitMessage());
+}
+
+Future<T> _itchRequest<T>(String? cacheKey, Future<T> Function() run) {
+  if (cacheKey != null) {
+    final ({DateTime at, Object? value})? hit = _itchCache[cacheKey];
+    if (hit != null && DateTime.now().difference(hit.at) < _itchCacheTtl) {
+      return Future<T>.value(hit.value as T);
+    }
+    final Future<Object?>? pending = _itchInFlight[cacheKey];
+    if (pending != null) return pending.then((value) => value as T);
+  }
+  final Future<T> future = _itchQueue.then((_) async {
+    if (cacheKey != null) {
+      final ({DateTime at, Object? value})? hit = _itchCache[cacheKey];
+      if (hit != null && DateTime.now().difference(hit.at) < _itchCacheTtl) {
+        return hit.value as T;
+      }
+    }
+    final DateTime? cooldown = _itchCooldownUntil;
+    if (cooldown != null && DateTime.now().isBefore(cooldown)) {
+      throw ItchException(_itchRateLimitMessage());
+    }
+    final DateTime? last = _itchLastStart;
+    if (last != null) {
+      final Duration gap = DateTime.now().difference(last);
+      if (gap < _itchMinInterval) {
+        await Future<void>.delayed(_itchMinInterval - gap);
+      }
+    }
+    _itchLastStart = DateTime.now();
+    return run();
+  });
+  _itchQueue = future.then<void>((_) {}, onError: (Object _) {});
+  if (cacheKey != null) {
+    _itchInFlight[cacheKey] = future;
+    unawaited(
+      future.then<void>(
+        (value) {
+          _itchCache[cacheKey] = (at: DateTime.now(), value: value);
+          _itchInFlight.remove(cacheKey);
+        },
+        onError: (Object _) {
+          _itchInFlight.remove(cacheKey);
+        },
+      ),
     );
   }
+  return future;
+}
+
+Future<String> itchHtmlGet(Dio dio, String url, {CancelToken? cancelToken}) {
+  final String session =
+      '${dio.options.headers['cookie'] ?? dio.options.headers['Cookie'] ?? ''}';
+  return _itchRequest<String>('html|$url|${session.hashCode}', () async {
+    try {
+      final Response<dynamic> response = await dio.get<dynamic>(
+        url,
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      return response.data?.toString() ?? '';
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      if (e.response?.statusCode == 429) throw _itch429(e);
+      throw ItchException(
+        'itch.io did not answer (${e.response?.statusCode ?? e.type.name}). '
+        'Check your connection and try again.',
+      );
+    }
+  });
 }
 
 String _tagSlug(String value) => value
@@ -397,34 +495,41 @@ Future<Object?> itchApi(
   Map<String, Object?> query = const {},
   bool post = false,
   CancelToken? cancelToken,
-}) async {
-  try {
-    final Response<Object?> response = await dio.request<Object?>(
-      '$itchApiBaseUrl$path',
-      queryParameters: query.isEmpty ? null : query,
-      options: Options(
-        method: post ? 'POST' : 'GET',
-        headers: {'Authorization': 'Bearer $apiKey'},
-      ),
-      cancelToken: cancelToken,
-    );
-    final Object? data = response.data;
-    if (data is Map && data['errors'] is List) {
-      final List<dynamic> errors = data['errors'] as List<dynamic>;
+}) {
+  final String? cacheKey = post
+      ? null
+      : 'api|$path|${query.entries.map((e) => '${e.key}=${e.value}').join('&')}'
+            '|${apiKey.hashCode}';
+  return _itchRequest<Object?>(cacheKey, () async {
+    try {
+      final Response<Object?> response = await dio.request<Object?>(
+        '$itchApiBaseUrl$path',
+        queryParameters: query.isEmpty ? null : query,
+        options: Options(
+          method: post ? 'POST' : 'GET',
+          headers: {'Authorization': 'Bearer $apiKey'},
+        ),
+        cancelToken: cancelToken,
+      );
+      final Object? data = response.data;
+      if (data is Map && data['errors'] is List) {
+        final List<dynamic> errors = data['errors'] as List<dynamic>;
+        throw ItchException(
+          'itch.io API: ${errors.join('; ')}. Check your API '
+          'key in Edit account.',
+        );
+      }
+      return data;
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      if (e.response?.statusCode == 429) throw _itch429(e);
       throw ItchException(
-        'itch.io API: ${errors.join('; ')}. Check your API '
-        'key in Edit account.',
+        'itch.io API did not answer '
+        '(${e.response?.statusCode ?? e.type.name}). Check '
+        'your API key and connection.',
       );
     }
-    return data;
-  } on DioException catch (e) {
-    if (e.type == DioExceptionType.cancel) rethrow;
-    throw ItchException(
-      'itch.io API did not answer '
-      '(${e.response?.statusCode ?? e.type.name}). Check '
-      'your API key and connection.',
-    );
-  }
+  });
 }
 
 class ItchCollection {
