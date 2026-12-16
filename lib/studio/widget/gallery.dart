@@ -43,7 +43,7 @@ Future<void> _insertImportedCharacter(
   await chooseImportFolder(
     context,
     section: 'characters',
-    label: 'Characters',
+    label: context.tr('Characters'),
     itemId: '$id',
   );
   if (!context.mounted) return;
@@ -69,50 +69,46 @@ Future<void> showAddCharacterMenu(
   final String? choice = await showDialog<String>(
     context: context,
     builder: (context) => SimpleDialog(
-      title: const Text('Add character'),
+      title: Text(context.tr('Add character')),
       children: [
         SimpleDialogOption(
           onPressed: () => Navigator.of(context).pop('write'),
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.edit),
-            title: Text('Create character'),
+            title: Text(context.tr('Create character')),
           ),
         ),
         SimpleDialogOption(
           onPressed: () => Navigator.of(context).pop('import'),
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.download),
-            title: Text('Import from Characters sources'),
-            subtitle: Text('F-List, D&D Beyond or Kiln profile link'),
+            title: Text(context.tr('Import from Characters sources')),
+            subtitle: Text(context.tr('F-List, D&D Beyond or Kiln profile link')),
           ),
         ),
         SimpleDialogOption(
           onPressed: () => Navigator.of(context).pop('flist-search'),
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.search),
-            title: Text('Search F-List'),
-            subtitle: Text('Find a character, then import its profile'),
+            title: Text(context.tr('Search F-List')),
+            subtitle: Text(context.tr('Find a character, then import its profile')),
           ),
         ),
         SimpleDialogOption(
           onPressed: () => Navigator.of(context).pop('flist-saved'),
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.favorite),
-            title: Text('Import from F-List Favourites / Bookmarks'),
-            subtitle: Text(
-              'Choose a bookmarked character or a local '
-              'bookmark, then import its full profile',
+            title: Text(context.tr('Import from F-List Favourites / Bookmarks')),
+            subtitle: Text(context.tr('Choose a bookmarked character or a local bookmark, then import its full profile'),
             ),
           ),
         ),
         SimpleDialogOption(
           onPressed: () => Navigator.of(context).pop('book'),
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.book),
-            title: Text('Import EPUB / PDF'),
-            subtitle: Text(
-              'EPUB imports its content; PDF stays attached '
-              'and opens externally',
+            title: Text(context.tr('Import EPUB / PDF')),
+            subtitle: Text(context.tr('EPUB imports its content; PDF stays attached and opens externally'),
             ),
           ),
         ),
@@ -251,22 +247,22 @@ class _CharactersPageState extends State<CharactersPage> {
       appBar: TransparentAppBar(
         child: DefaultAppBar(
           title: Text(widget.section?.title ?? 'Characters'),
-          actions: const [
-            SectionFoldersButton(section: 'characters', label: 'Characters'),
+          actions: [
+            SectionFoldersButton(section: 'characters', label: context.tr('Characters')),
             CharactersSourcesButton(),
           ],
         ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       floatingActionButton: FloatingActionButton(
         onPressed: _showAddMenu,
-        tooltip: 'Add character',
+        tooltip: context.tr('Add character'),
         child: const Icon(Icons.add),
       ),
       body: Column(
         children: [
-          SectionFoldersStrip(section: 'characters', label: 'Characters'),
+          SectionFoldersStrip(section: 'characters', label: context.tr('Characters')),
           Expanded(
             child: LimitedWidthLayout.builder(
               builder: (context) {
@@ -280,10 +276,10 @@ class _CharactersPageState extends State<CharactersPage> {
                         children: [
                           TextField(
                             controller: _searchController,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               prefixIcon: Icon(Icons.search),
                               hintText:
-                                  'Search name, nickname, species or tags',
+                                  context.tr('Search name, nickname, species or tags'),
                               border: OutlineInputBorder(),
                             ),
                             onChanged: (value) =>
@@ -294,7 +290,7 @@ class _CharactersPageState extends State<CharactersPage> {
                             segments: [
                               (
                                 value: null,
-                                label: 'All',
+                                label: context.tr('All'),
                                 icon: Icons.select_all,
                               ),
                               for (final CharacterType type
@@ -318,7 +314,7 @@ class _CharactersPageState extends State<CharactersPage> {
                             child: Row(
                               children: [
                                 ChoiceChip(
-                                  label: const Text('All'),
+                                  label: Text(context.tr('All')),
                                   selected: _sourceFilter == null,
                                   onSelected: (_) =>
                                       setState(() => _sourceFilter = null),
@@ -353,9 +349,9 @@ class _CharactersPageState extends State<CharactersPage> {
                               );
                             }
                             if (snapshot.hasError) {
-                              return const IconMessage(
+                              return IconMessage(
                                 icon: Icon(Icons.warning_amber),
-                                title: Text('Failed to load characters'),
+                                title: Text(context.tr('Failed to load characters')),
                               );
                             }
                             final List<StudioCharacter> characters = _filtered(
@@ -395,7 +391,7 @@ class _CharactersPageState extends State<CharactersPage> {
                                         FilledButton.icon(
                                           onPressed: _showAddMenu,
                                           icon: const Icon(Icons.add),
-                                          label: const Text('Add character'),
+                                          label: Text(context.tr('Add character')),
                                         ),
                                       ],
                                     ],
@@ -467,7 +463,7 @@ class _CharactersPageState extends State<CharactersPage> {
           ? null
           : SectionFolderItemMenuButton(
               section: 'characters',
-              label: 'Characters',
+              label: context.tr('Characters'),
               itemId: '${character.id}',
               compact: true,
             ),

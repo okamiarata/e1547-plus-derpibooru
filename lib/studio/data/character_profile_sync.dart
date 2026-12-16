@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/l10n.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';

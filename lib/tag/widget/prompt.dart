@@ -268,11 +268,12 @@ class _SearchTagDisplayState extends State<SearchTagDisplay> {
     }
     if (isFListHost(context.read<Client>().host) ||
         _isFListProfileTag(widget.tag)) {
-      return const Padding(
+      return Padding(
         padding: EdgeInsets.all(16),
         child: Text(
-          'F-List kink/tag — no wiki entry. '
-          'Use Search in Gallery to find it on a source.',
+          context.tr(
+            'F-List kink/tag — no wiki entry. Use Search in Gallery to find it on a source.',
+          ),
         ),
       );
     }
@@ -285,8 +286,8 @@ class _SearchTagDisplayState extends State<SearchTagDisplay> {
           if (snapshot.hasData) {
             return DText(snapshot.data!.body);
           } else if (snapshot.hasError) {
-            return const IconMessage(
-              title: Text('No wiki entry for this tag'),
+            return IconMessage(
+              title: Text(context.tr('No wiki entry for this tag')),
               icon: Icon(Icons.warning_amber_outlined),
               direction: Axis.horizontal,
             );
@@ -297,7 +298,7 @@ class _SearchTagDisplayState extends State<SearchTagDisplay> {
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: Text(
-                    'no wiki entry',
+                    context.tr('no wiki entry'),
                     style: TextStyle(
                       color: dimTextColor(context, 0.5),
                       fontStyle: FontStyle.italic,
@@ -363,7 +364,7 @@ class TagGallerySearchAction extends StatelessWidget {
     return ActionButton(
       color: Colors.white,
       icon: const Icon(Icons.image_search),
-      label: const Text('Search in Gallery'),
+      label: Text(context.tr('Search in Gallery')),
       onTap: () => showTagGallerySourceSheet(context, tag: tag),
     );
   }
@@ -571,10 +572,10 @@ class _TagGallerySearchPageState extends State<TagGallerySearchPage> {
           );
         }
         return Scaffold(
-          appBar: AppBar(title: const Text('Search in Gallery')),
+          appBar: AppBar(title: Text(context.tr('Search in Gallery'))),
           body: Center(
             child: snapshot.hasError
-                ? const Text('Could not open that source. Try again.')
+                ? Text(context.tr('Could not open that source. Try again.'))
                 : const HexagonalLoadingIndicator(),
           ),
         );

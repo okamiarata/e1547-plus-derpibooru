@@ -78,19 +78,19 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
           actions: [
             IconButton(
               icon: const Icon(Icons.playlist_add),
-              tooltip: 'Import list',
+              tooltip: context.tr('Import list'),
               onPressed: _importList,
             ),
             IconButton(
               icon: const Icon(Icons.add),
-              tooltip: 'Add a page',
+              tooltip: context.tr('Add a page'),
               onPressed: () => _showEditDialog(null),
             ),
           ],
         ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => ValueListenableBuilder<int>(
           valueListenable: UsefulPagesRepository.version,
@@ -101,9 +101,9 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                 return const Center(child: HexagonalLoadingIndicator());
               }
               if (snapshot.hasError) {
-                return const IconMessage(
+                return IconMessage(
                   icon: Icon(Icons.warning_amber),
-                  title: Text('Failed to load the useful pages'),
+                  title: Text(context.tr('Failed to load the useful pages')),
                 );
               }
               final bool hideNsfw = context
@@ -173,7 +173,7 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     CategorySegmentedButton<UsefulSectionKind>(
-                      segments: const [
+                      segments: [
                         (
                           value: UsefulSectionKind.sites,
                           label: 'Useful Sites',
@@ -181,7 +181,7 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                         ),
                         (
                           value: UsefulSectionKind.pages,
-                          label: 'Useful Pages',
+                          label: context.tr('Useful Pages'),
                           icon: Icons.bookmark,
                         ),
                       ],
@@ -196,8 +196,12 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                     const SizedBox(height: 8),
                     if (section == UsefulSectionKind.pages) ...[
                       CategorySegmentedButton<UsefulAudience?>(
-                        segments: const [
-                          (value: null, label: 'All', icon: Icons.select_all),
+                        segments: [
+                          (
+                            value: null,
+                            label: context.tr('All'),
+                            icon: Icons.select_all,
+                          ),
                           (
                             value: UsefulAudience.furry,
                             label: 'Furry',
@@ -221,10 +225,10 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                     ],
                     TextField(
                       controller: _search,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         prefixIcon: Icon(Icons.search),
                         labelText: 'Search useful sites',
-                        hintText: 'Title, category, tag…',
+                        hintText: context.tr('Title, category, tag…'),
                         border: OutlineInputBorder(),
                       ),
                       onChanged: (_) => setState(() {}),
@@ -233,7 +237,11 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                     if (present.isNotEmpty) ...[
                       CategorySegmentedButton<String?>(
                         segments: [
-                          (value: null, label: 'All', icon: Icons.select_all),
+                          (
+                            value: null,
+                            label: context.tr('All'),
+                            icon: Icons.select_all,
+                          ),
                           for (final String category in present)
                             (
                               value: category,
@@ -248,7 +256,7 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                     ],
                     Expanded(
                       child: visible.isEmpty
-                          ? const Center(child: Text('Nothing matches'))
+                          ? Center(child: Text(context.tr('Nothing matches')))
                           : GridView.builder(
                               padding: EdgeInsets.zero,
                               gridDelegate:
@@ -282,23 +290,23 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
           children: [
             const Icon(Icons.bookmark_add, size: 48),
             const SizedBox(height: 16),
-            const Text(
-              'No useful pages yet',
+            Text(
+              context.tr('No useful pages yet'),
               style: TextStyle(fontSize: 20),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Save the pages you keep coming back to — a wiki, a '
-              'reference, a community site — with a title and a '
-              'category, and open them from here.',
+            Text(
+              context.tr(
+                'Save the pages you keep coming back to — a wiki, a reference, a community site — with a title and a category, and open them from here.',
+              ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: () => _showEditDialog(null),
               icon: const Icon(Icons.add),
-              label: const Text('Add a page'),
+              label: Text(context.tr('Add a page')),
             ),
           ],
         ),
@@ -339,7 +347,7 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                         ),
                       ),
                       PopupMenuButton<String>(
-                        tooltip: 'Page actions',
+                        tooltip: context.tr('Page actions'),
                         onSelected: (String action) async {
                           switch (action) {
                             case 'edit':
@@ -350,14 +358,20 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                               );
                             case 'share':
                             case 'export':
-                              await Share.content(
+                              // §495: the card's favicon and
+                              // where the page sits travel
+                              // with the document.
+                              await Share.chooseDocument(
                                 context,
                                 export: action == 'export',
                                 title: page.title,
+                                subtitle: page.exportSubtitle,
                                 url: page.url,
                                 body: page.description.isEmpty
                                     ? null
                                     : page.description,
+                                tags: page.tags,
+                                imageUrls: page.exportImages,
                               );
                             case 'delete':
                               await _deletePage(page);
@@ -374,10 +388,16 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                                   : 'Mark NSFW',
                             ),
                           ),
-                          Share.popupMenuItem(),
-                          Share.exportPopupMenuItem(),
-                          PopupMenuItem(value: 'edit', child: Text('Edit')),
-                          PopupMenuItem(value: 'delete', child: Text('Delete')),
+                          Share.popupMenuItem(context: context),
+                          Share.exportPopupMenuItem(context: context),
+                          PopupMenuItem(
+                            value: 'edit',
+                            child: Text(context.tr('Edit')),
+                          ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text(context.tr('Delete')),
+                          ),
                         ],
                       ),
                     ],
@@ -429,7 +449,7 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
   Future<void> _importList() async {
     await showTask6ImportDialog(
       context,
-      title: 'Import useful sites / pages',
+      title: context.tr('Import useful sites / pages'),
       hint:
           'Paste a JSON list (title/name, url, section: sites, '
           'pages or resources, category/section_name, audience: '
@@ -623,9 +643,9 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _descriptionController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Description',
-                hintText: 'What this page is',
+                hintText: context.tr('What this page is'),
                 border: OutlineInputBorder(),
               ),
               maxLines: 3,
@@ -655,9 +675,9 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _customCategoryController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Your own category (optional)',
-                hintText: 'Overrides the category above',
+                hintText: context.tr('Overrides the category above'),
                 border: OutlineInputBorder(),
               ),
             ),
@@ -668,14 +688,14 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
                 labelText: 'Section',
                 border: OutlineInputBorder(),
               ),
-              items: const [
+              items: [
                 DropdownMenuItem(
                   value: UsefulSectionKind.sites,
                   child: Text('Useful Sites'),
                 ),
                 DropdownMenuItem(
                   value: UsefulSectionKind.pages,
-                  child: Text('Useful Pages'),
+                  child: Text(context.tr('Useful Pages')),
                 ),
               ],
               onChanged: (value) {
@@ -685,9 +705,9 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _sectionNameController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Category / section name',
-                hintText: 'Exactly as marked in your list',
+                hintText: context.tr('Exactly as marked in your list'),
                 border: OutlineInputBorder(),
               ),
             ),
@@ -713,9 +733,9 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _tagsController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Tags',
-                hintText: 'comma, separated',
+                hintText: context.tr('comma, separated'),
                 border: OutlineInputBorder(),
               ),
             ),
@@ -742,9 +762,9 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
         ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
-        FilledButton(onPressed: _save, child: const Text('Save')),
+        FilledButton(onPressed: _save, child: Text(context.tr('Save'))),
       ],
     );
   }

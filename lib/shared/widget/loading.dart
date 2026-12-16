@@ -83,7 +83,7 @@ class SignInErrorButton extends StatelessWidget {
           onRetry?.call();
         },
         icon: const Icon(Icons.login),
-        label: const Text('Sign in'),
+        label: Text(context.tr('Sign in')),
       ),
     );
   }
@@ -151,7 +151,7 @@ class LoadingPage extends StatelessWidget {
         case LoadingPageState.error:
           return IconMessage(
             icon: const Icon(Icons.warning_amber_outlined),
-            title: onError ?? const Text('Failed to load'),
+            title: onError ?? Text(context.tr('Failed to load')),
             action: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -166,7 +166,7 @@ class LoadingPage extends StatelessWidget {
         case LoadingPageState.empty:
           return IconMessage(
             icon: const Icon(Icons.clear),
-            title: onEmpty ?? const Text('Nothing to see here'),
+            title: onEmpty ?? Text(context.tr('Nothing to see here')),
           );
         case LoadingPageState.done:
           return child(context);

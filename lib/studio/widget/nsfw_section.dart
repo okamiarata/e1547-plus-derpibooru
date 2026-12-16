@@ -70,7 +70,7 @@ class _NsfwSectionPageState extends State<NsfwSectionPage> {
           title: Text(mode == 'Feeds' ? 'NSFW Feeds' : 'NSFW · $mode'),
         ),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: ValueListenableBuilder<bool>(
         valueListenable: nsfwHiddenSwitch,
         builder: (context, hidden, _) {
@@ -85,10 +85,10 @@ class _NsfwSectionPageState extends State<NsfwSectionPage> {
                   .where((key) => nsfwElementBelongsToMode(key, mode))
                   .toList();
               if (elements.isEmpty) {
-                return const Center(
+                return Center(
                   child: IconMessage(
                     icon: Icon(Icons.visibility_off_outlined),
-                    title: Text('Nothing marked NSFW yet'),
+                    title: Text(context.tr('Nothing marked NSFW yet')),
                   ),
                 );
               }
@@ -99,10 +99,10 @@ class _NsfwSectionPageState extends State<NsfwSectionPage> {
                       child: ListTile(
                         leading: const Icon(Icons.visibility_off_outlined),
                         title: Text(_title(key)),
-                        subtitle: const Text('Marked NSFW locally'),
+                        subtitle: Text(context.tr('Marked NSFW locally')),
                         trailing: IconButton(
                           icon: const Icon(Icons.delete_outline),
-                          tooltip: 'Unmark NSFW',
+                          tooltip: context.tr('Unmark NSFW'),
                           onPressed: () => _unmark(context, key),
                         ),
                       ),

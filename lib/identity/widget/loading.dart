@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/data/itch.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
@@ -292,6 +293,39 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
               throw StateError(e.message);
             }
             headers[inkbunnyApiKeyHeader] = apikey.trim();
+          }
+        }
+      } else if (isItchHost(host)) {
+        // §477 own API key, optional: guest keeps public
+        // reads; empty/omitted keeps stored key + website
+        // session; Guest clears both (logout). A new key
+        // is validated against api.itch.io/profile and
+        // the username corrected from it.
+        headers.remove(HttpHeaders.authorizationHeader);
+        if (username == null) {
+          headers.remove(HttpHeaders.cookieHeader);
+          headers.remove(itchApiKeyHeader);
+        } else {
+          username = username.trim().replaceFirst('@', '');
+          if (apikey != null &&
+              apikey.trim().isNotEmpty &&
+              apikey != OmittedPasswordTextInputFormatter.passwordOmitted) {
+            try {
+              final profile = await itchApiProfile(
+                Dio(
+                  BaseOptions(
+                    connectTimeout: const Duration(seconds: 30),
+                    sendTimeout: const Duration(seconds: 30),
+                    receiveTimeout: const Duration(seconds: 30),
+                  ),
+                ),
+                apiKey: apikey.trim(),
+              );
+              username = profile.username;
+            } on ItchException catch (e) {
+              throw StateError(e.message);
+            }
+            headers[itchApiKeyHeader] = apikey.trim();
           }
         }
       } else if (isWeasylHost(host)) {

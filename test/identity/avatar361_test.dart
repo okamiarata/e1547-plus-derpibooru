@@ -1,8 +1,12 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -170,5 +174,61 @@ void main() {
       find.byKey(const ValueKey('hexagon-avatar-placeholder')),
       findsNWidgets(2),
     );
+  });
+
+  testWidgets('§483 silhouette reads on white hexagon in both themes', (
+    tester,
+  ) async {
+    // The hexagon is white in every theme, so the silhouette
+    // must stay dark in every theme (dark theme used to paint
+    // it near-white and it vanished).
+    expect(EaredAvatarPlaceholder.hexagonColor, Colors.white);
+    expect(
+      EaredAvatarPlaceholder.silhouetteColor.computeLuminance(),
+      lessThan(0.12),
+    );
+    for (final ThemeData theme in [ThemeData.light(), ThemeData.dark()]) {
+      for (final IdentityAvatarEars ears in IdentityAvatarEars.values) {
+        final GlobalKey boundaryKey = GlobalKey();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: Center(
+                child: RepaintBoundary(
+                  key: boundaryKey,
+                  child: EaredAvatarPlaceholder(radius: 40, ears: ears),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        final ByteData? bytes = await tester.runAsync<ByteData?>(() async {
+          final RenderRepaintBoundary boundary =
+              boundaryKey.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final ui.Image image = await boundary.toImage();
+          return image.toByteData();
+        });
+        expect(bytes, isNotNull);
+        int channel(int x, int y, int c) =>
+            bytes!.getUint8((y * 80 + x) * 4 + c);
+        // Head centre: dark silhouette, not white-on-white.
+        expect(channel(40, 37, 0), lessThan(120), reason: '$ears head R');
+        expect(channel(40, 37, 1), lessThan(120), reason: '$ears head G');
+        expect(channel(40, 37, 2), lessThan(140), reason: '$ears head B');
+        // Near the top vertex: the hexagon itself stays white.
+        expect(channel(40, 5, 0), greaterThan(240), reason: '$ears hex R');
+        expect(channel(40, 5, 1), greaterThan(240), reason: '$ears hex G');
+        expect(channel(40, 5, 2), greaterThan(240), reason: '$ears hex B');
+      }
+    }
+    // EmptyAvatar (every Avatar fallback) is the same shared
+    // placeholder, so the sweep lands everywhere at once.
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: EmptyAvatar())),
+    );
+    expect(find.byType(EaredAvatarPlaceholder), findsOneWidget);
   });
 }

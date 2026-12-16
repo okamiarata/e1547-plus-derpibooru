@@ -73,8 +73,8 @@ class DrawerTagCounterBody extends StatelessWidget {
               iconColor: Theme.of(context).iconTheme.color,
             ),
             child: ExpandablePanel(
-              header: const ListTile(
-                title: Text('Tags'),
+              header: ListTile(
+                title: Text(context.tr('Tags')),
                 leading: Icon(Icons.tag),
               ),
               collapsed: const SizedBox.shrink(),
@@ -86,7 +86,7 @@ class DrawerTagCounterBody extends StatelessWidget {
                     builder: (context) => CrossFade(
                       showChild: children!.isNotEmpty,
                       secondChild: Text(
-                        'no tags',
+                        context.tr('no tags'),
                         style: TextStyle(
                           fontStyle: FontStyle.italic,
                           color: dimTextColor(context),
@@ -113,7 +113,7 @@ class DrawerTagCounterBody extends StatelessWidget {
                           ),
                         ],
                       ),
-                      child: const Dimmed(
+                      child: Dimmed(
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -121,7 +121,7 @@ class DrawerTagCounterBody extends StatelessWidget {
                             Padding(
                               padding: EdgeInsets.all(8),
                               child: Text(
-                                'failed to load tags',
+                                context.tr('failed to load tags'),
                                 style: TextStyle(fontStyle: FontStyle.italic),
                               ),
                             ),

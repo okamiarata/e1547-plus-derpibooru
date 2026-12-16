@@ -106,7 +106,7 @@ class _PostFlagScreenState extends State<PostFlagScreen> {
                     isLoading: isLoading,
                   ),
                   ReportFormHeader(
-                    title: const Text('Flag'),
+                    title: Text(context.tr('Flag')),
                     icon: IconButton(
                       onPressed: () => showTagSearchPrompt(
                         context: context,

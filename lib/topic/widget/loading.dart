@@ -32,9 +32,9 @@ class TopicLoadingPage extends StatelessWidget {
           topic: const TopicGhost(),
           orderByOldest: orderByOldest,
         ),
-        onError: const Text('Failed to load topic'),
+        onError: Text(context.tr('Failed to load topic')),
         onRetry: query.invalidate,
-        onEmpty: const Text('Topic not found'),
+        onEmpty: Text(context.tr('Topic not found')),
         child: (context) =>
             TopicRepliesPage(topic: state.data!, orderByOldest: orderByOldest),
       ),

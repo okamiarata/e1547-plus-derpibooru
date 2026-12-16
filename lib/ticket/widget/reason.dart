@@ -153,7 +153,7 @@ class _ReasonReportScreenState extends State<ReasonReportScreen> {
                       ],
                     ),
                   ),
-                  const ReportFormHeader(title: Text('Report')),
+                  ReportFormHeader(title: Text(context.tr('Report'))),
                   ReportFormReason(
                     controller: reasonController,
                     isLoading: isLoading,

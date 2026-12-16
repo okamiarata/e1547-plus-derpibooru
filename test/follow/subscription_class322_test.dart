@@ -53,6 +53,27 @@ void main() {
       expect(subscriptionValueForClass(SubscriptionClass.tags, 'wolf'), 'wolf');
       expect(subscriptionArtistName('user:1311076570'), '1311076570');
     });
+
+    test('§452 combined artist+tags classifies and names', () {
+      expect(
+        subscriptionClassOf('artist:okami animated'),
+        SubscriptionClass.artists,
+      );
+      expect(
+        subscriptionClassOf('animated user:okami'),
+        SubscriptionClass.artists,
+      );
+      expect(subscriptionClassOf('my little pony'), SubscriptionClass.tags);
+      expect(subscriptionArtistName('artist:okami animated'), 'okami');
+      expect(subscriptionArtistName('animated user:okami'), 'okami');
+      expect(subscriptionArtistExtraTags('artist:okami animated'), 'animated');
+      expect(subscriptionArtistExtraTags('animated user:okami'), 'animated');
+      expect(subscriptionArtistExtraTags('user:okami'), '');
+      expect(
+        subscriptionValueForClass(SubscriptionClass.artists, 'okami animated'),
+        'user:okami animated',
+      );
+    });
   });
 
   group('§321 artist follow support + display name', () {
@@ -66,7 +87,7 @@ void main() {
       expect(clientFor('bsky.app').supportsArtistFollow, isTrue);
       expect(clientFor('deviantart.com').supportsArtistFollow, isTrue);
       expect(clientFor('furaffinity.net').supportsArtistFollow, isTrue); // §329
-      expect(clientFor('sofurry.com').supportsArtistFollow, isFalse);
+      expect(clientFor('sofurry.com').supportsArtistFollow, isTrue); // §338
       expect(clientFor('e621.net').supportsArtistFollow, isFalse);
     });
 

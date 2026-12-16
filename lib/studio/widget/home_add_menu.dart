@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/l10n.dart';
 import 'package:flutter/material.dart';
 
 /// §413: one Home "+" menu design for Fiction, Creator and
@@ -230,7 +231,7 @@ class HomeSectionHeader extends StatelessWidget {
           child: Text(title, style: Theme.of(context).textTheme.titleMedium),
         ),
         if (onSeeAll != null)
-          TextButton(onPressed: onSeeAll, child: const Text('See all')),
+          TextButton(onPressed: onSeeAll, child: Text(context.tr('See all'))),
       ],
     );
   }

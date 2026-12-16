@@ -32,9 +32,9 @@ Future<void> openTagWikiPage(
   );
   if (!context.mounted) return;
   if (article == null) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('No wiki page for this tag')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.tr('No wiki page for this tag'))),
+    );
     return;
   }
   await Navigator.of(context).push(
@@ -307,6 +307,24 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
                     coverImageUrl: _resolvedCover ?? article.coverImageUrl,
                   ),
                 ),
+                // §495: Share/Export in the "+" carry the
+                // complete article (every block and image,
+                // its tag, the sanitized original link),
+                // not only title + wiki name + cover.
+                shareBody: journalBlocksExportBody(article.blocks),
+                shareImageUrls: journalBlocksExportImages(
+                  article.blocks,
+                  extra: [
+                    article.headerImageBlock?.imageValue,
+                    _resolvedCover,
+                    article.coverImageUrl,
+                  ],
+                ),
+                shareTags: [
+                  if (article.tag != null && article.tag!.trim().isNotEmpty)
+                    article.tag!.trim(),
+                ],
+                shareUrl: shareableOriginalUrl(article.articleUrl),
               ),
             if (widget.articleUrl.isNotEmpty)
               BrowseCopyLinkActions(url: widget.articleUrl),
@@ -326,7 +344,7 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
       // page too, next to the back button — the menu is
       // reachable from every section instead of the back arrow
       // replacing it.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: _body(context, article),
     );
   }
@@ -346,7 +364,7 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
             FilledButton.icon(
               onPressed: _load,
               icon: const Icon(Icons.refresh),
-              label: const Text('Retry'),
+              label: Text(context.tr('Retry')),
             ),
           ],
         ),
@@ -366,13 +384,14 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_offline)
-              const Card(
+              Card(
                 child: ListTile(
                   leading: Icon(Icons.download),
-                  title: Text('Offline copy'),
+                  title: Text(context.tr('Offline copy')),
                   subtitle: Text(
-                    'The live article could not be loaded — '
-                    'showing the downloaded copy.',
+                    context.tr(
+                      'The live article could not be loaded — showing the downloaded copy.',
+                    ),
                   ),
                 ),
               ),
@@ -387,7 +406,7 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
                       imageUrl: headerImage,
                       caption: headerBlock?.imageCaption ?? article.title,
                       referer: headerBlock?.imageReferer ?? article.articleUrl,
-                      title: 'Image',
+                      title: context.tr('Image'),
                     ),
                     child: CachedNetworkImage(
                       imageUrl: headerImage,
@@ -430,21 +449,11 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
             ),
             if (_postSections != null)
               _WikiPostSections(article: article, future: _postSections!),
-            if (article.sourceKind == 'urban-dictionary' &&
-                !_urbanExhausted) ...[
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: _loadingMore ? null : () => _loadMoreUrban(article),
-                icon: _loadingMore
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.expand_more),
-                label: const Text('Load more definitions'),
+            if (article.sourceKind == 'urban-dictionary' && !_urbanExhausted)
+              AutoLoadMoreFooter(
+                onLoadMore: () => _loadMoreUrban(article),
+                loading: _loadingMore,
               ),
-            ],
           ],
         ),
       ),
@@ -505,7 +514,7 @@ class _WikiPostSections extends StatelessWidget {
             if (data.examples.isNotEmpty) ...[
               const SizedBox(height: 20),
               Text(
-                'Example posts',
+                context.tr('Example posts'),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
@@ -517,7 +526,7 @@ class _WikiPostSections extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      'Recent posts',
+                      context.tr('Recent posts'),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
@@ -536,7 +545,7 @@ class _WikiPostSections extends StatelessWidget {
                         ),
                       ),
                       icon: const Icon(Icons.grid_view),
-                      label: const Text('View all'),
+                      label: Text(context.tr('View all')),
                     ),
                 ],
               ),

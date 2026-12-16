@@ -6,8 +6,66 @@
 /// Product JSON-LD, screenshots and the description. The
 /// official API only manages your own projects, so reads are
 /// the public HTML, like BOOTH. Buying/downloading stays
-/// manual on itch.io; no sign-in, likes or follows in the app.
+/// manual on itch.io. §477 sign-in: the user's own API key
+/// (official api.itch.io, unscoped from account settings)
+/// syncs profile + collections; the website session syncs
+/// the personal feed/follows. Favorites are the collection
+/// titled Favorites/Favourites (created on first heart).
 const String itchBaseUrl = 'https://itch.io';
+const String itchApiBaseUrl = 'https://api.itch.io';
+const String itchLoginUrl = 'https://itch.io/login';
+const String itchFeedUrl = 'https://itch.io/my-feed';
+
+/// Identity-headers key holding the user's own itch.io API
+/// key. Never sent as a literal header: explicit API calls
+/// turn it into `Authorization: Bearer …` for api.itch.io
+/// only.
+const String itchApiKeyHeader = 'x-fluffyhoof-itch-api-key';
+
+String? itchApiKey(Map<String, String>? headers) {
+  final String? key = headers?[itchApiKeyHeader]?.trim();
+  return key == null || key.isEmpty ? null : key;
+}
+
+/// Whether a website session cookie is stored. Any cookie
+/// alone is not proof at capture time (see
+/// [itchCaptureSessionReady]); this only reports storage.
+bool hasItchSession(Map<String, String>? headers) {
+  final String? cookie = headers?['cookie'] ?? headers?['Cookie'];
+  return cookie != null && cookie.trim().isNotEmpty;
+}
+
+/// Capture readiness (§477): signed-in itch.io pages link
+/// the personal feed / library / dashboard and no longer
+/// show the login form; a guest cookie alone never lights
+/// the check. Expected username, when known, must appear
+/// as a profile/creator link.
+bool itchCaptureSessionReady({
+  required Map<String, String> cookies,
+  required String pageHtml,
+  String? pageUrl,
+  String? expectedUsername,
+}) {
+  if (cookies.values.every((value) => value.trim().isEmpty)) {
+    return false;
+  }
+  final String html = pageHtml.toLowerCase();
+  if (html.contains('action="/login"') ||
+      html.contains("action='/login'") ||
+      (pageUrl?.contains('/login') ?? false)) {
+    return false;
+  }
+  final bool signedIn =
+      html.contains('/my-feed') ||
+      html.contains('/my-collections') ||
+      html.contains('/dashboard') ||
+      html.contains('/logout');
+  if (!signedIn) return false;
+  final String? expected = expectedUsername?.trim().toLowerCase();
+  if (expected == null || expected.isEmpty) return true;
+  return html.contains('/profile/$expected') ||
+      html.contains('$expected.itch.io');
+}
 
 class ItchException implements Exception {
   const ItchException(this.message);
@@ -119,7 +177,16 @@ int registerItchGameRef(String url) {
 
 String? itchGameRefUrl(int id) => _itchGameRefs[id];
 
-enum ItchQueryKind { browse, search, creator, tag, category }
+enum ItchQueryKind {
+  browse,
+  search,
+  creator,
+  tag,
+  category,
+  collection,
+  favorites,
+  feed,
+}
 
 class ItchSearchQuery {
   const ItchSearchQuery({
@@ -127,11 +194,13 @@ class ItchSearchQuery {
     this.terms = '',
     this.creator,
     this.path = '/games',
+    this.collectionId,
   });
   final ItchQueryKind kind;
   final String terms;
   final String? creator;
   final String path;
+  final int? collectionId;
 }
 
 const Map<String, String> _itchCategories = {
@@ -191,7 +260,23 @@ ItchSearchQuery itchSearchQuery(String tags) {
             kind = ItchQueryKind.category;
             continue;
           }
-        case 'rating' || 'order' || 'sort' || 'fav' || 'id':
+        case 'fav':
+          return const ItchSearchQuery(kind: ItchQueryKind.favorites);
+        case 'itch':
+          if (value.toLowerCase() == 'feed') {
+            return const ItchSearchQuery(kind: ItchQueryKind.feed);
+          }
+          continue;
+        case 'collection' || 'pool':
+          final int? id = int.tryParse(value);
+          if (id != null && id > 0) {
+            return ItchSearchQuery(
+              kind: ItchQueryKind.collection,
+              collectionId: id,
+            );
+          }
+          continue;
+        case 'rating' || 'order' || 'sort' || 'id':
           continue;
       }
     }
@@ -215,6 +300,9 @@ String itchListingUrl(ItchSearchQuery query, {required int page}) {
     ItchQueryKind.creator => itchCreatorUrl(query.creator ?? ''),
     ItchQueryKind.search =>
       '$itchBaseUrl/search?q=${Uri.encodeQueryComponent(query.terms)}',
+    ItchQueryKind.feed => itchFeedUrl,
+    ItchQueryKind.collection => '$itchBaseUrl/c/${query.collectionId ?? 0}',
+    ItchQueryKind.favorites => '$itchBaseUrl/my-collections',
     _ => '$itchBaseUrl${query.path}',
   };
   if (page <= 1) return base;

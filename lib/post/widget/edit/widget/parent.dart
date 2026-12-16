@@ -61,14 +61,17 @@ class _ParentEditDisplayState extends State<ParentEditDisplay> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Parent ID (optional)', style: TextStyle(fontSize: 16)),
+          Text(
+            context.tr('Parent ID (optional)'),
+            style: TextStyle(fontSize: 16),
+          ),
           const SizedBox(height: 8),
           TextFormField(
             controller: widget.controller,
             focusNode: _focusNode,
             decoration: InputDecoration(
               border: const OutlineInputBorder(),
-              hintText: 'Parent post ID',
+              hintText: context.tr('Parent post ID'),
               errorText: _errorText,
             ),
             keyboardType: TextInputType.number,

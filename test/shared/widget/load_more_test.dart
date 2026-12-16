@@ -100,4 +100,67 @@ void main() {
     expect(find.text('first'), findsOneWidget);
     expect(find.text('No more lines'), findsOneWidget);
   });
+
+  group('§451 AutoLoadMoreFooter', () {
+    testWidgets('short page loads automatically, no button', (tester) async {
+      int loads = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListView(
+              children: [
+                const ListTile(title: Text('one')),
+                AutoLoadMoreFooter(onLoadMore: () => loads++),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(loads, 1);
+      expect(find.text('Load more'), findsNothing);
+    });
+
+    testWidgets('far footer waits for scroll, then loads', (tester) async {
+      int loads = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListView.builder(
+              itemCount: 101,
+              itemBuilder: (context, index) => index == 100
+                  ? AutoLoadMoreFooter(onLoadMore: () => loads++)
+                  : SizedBox(height: 80, child: Text('item $index')),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(loads, 0);
+      await tester.fling(find.byType(ListView), const Offset(0, -4000), 4000);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.byType(AutoLoadMoreFooter), 400);
+      await tester.pump();
+      expect(loads, 1);
+    });
+
+    testWidgets('error stops auto-load and offers Retry', (tester) async {
+      int loads = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListView(
+              children: [
+                AutoLoadMoreFooter(onLoadMore: () => loads++, error: 'boom'),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(loads, 0);
+      await tester.tap(find.text('Retry'));
+      expect(loads, 1);
+    });
+  });
 }

@@ -127,11 +127,15 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                   appBar: const TransparentAppBar(child: DefaultAppBar()),
                   body: child,
                 ),
-                onEmpty: const Text('No posts'),
-                onError: const Text('Failed to load posts'),
+                onEmpty: Text(context.tr('No posts')),
+                onError: Text(context.tr('Failed to load posts')),
                 itemBuilder: (context, item, index) =>
                     postNeedsDetailFetch(context.read<Client>(), item)
-                    ? PostLoadingPage(item.id)
+                    ? PostLoadingPage(
+                        item.id,
+                        onTapImage: () =>
+                            _pushFullscreen(context, item, pageController),
+                      )
                     : SubScrollController(
                         builder: (context, scrollController) =>
                             PrimaryScrollController(
@@ -258,7 +262,10 @@ class _PostListDetailGalleryState extends State<PostListDetailGallery> {
         itemBuilder: (context, index) {
           final Post post = widget.posts[index];
           if (postNeedsDetailFetch(context.read<Client?>(), post)) {
-            return PostLoadingPage(post.id);
+            return PostLoadingPage(
+              post.id,
+              onTapImage: () => _pushFullscreen(context, index),
+            );
           }
           return SubScrollController(
             builder: (context, scrollController) => PrimaryScrollController(
@@ -331,7 +338,7 @@ class _PostListFullscreenGalleryState extends State<PostListFullscreenGallery> {
             itemBuilder: (context, index) {
               final Post post = widget.posts[index];
               return postNeedsDetailFetch(context.read<Client?>(), post)
-                  ? PostLoadingPage(post.id)
+                  ? PostFullscreenLoadingPage(post.id)
                   : PostFullscreen(post: post);
             },
           ),
@@ -348,11 +355,15 @@ void pushPostListDetailGallery(
   BuildContext context, {
   required List<Post> posts,
   required int initialIndex,
+  Client? clientOverride,
 }) {
   if (posts.isEmpty) return;
   final int? cacheSize = context.read<ImageCacheSize?>()?.size;
   final PostFilter? filter = context.read<PostFilter?>();
-  final Client? client = context.read<Client?>();
+  // §467/§465: a list from another source (Multimedia Bluesky
+  // while FurAffinity is active in Gallery) keeps its own
+  // client for like/bookmark/detail fetch while swiping.
+  final Client? client = clientOverride ?? context.read<Client?>();
   final List<Post> snapshot = List<Post>.unmodifiable(posts);
   Navigator.of(context).push(
     DismissRoute<void>(

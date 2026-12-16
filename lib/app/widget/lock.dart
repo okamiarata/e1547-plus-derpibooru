@@ -192,7 +192,7 @@ class _AppLockState extends State<AppLock> {
       return Scaffold(
         body: SafeArea(
           child: PinEntry(
-            title: 'Enter your PIN',
+            title: context.tr('Enter your PIN'),
             message: message,
             extraKey: widget.fingerprint
                 ? PinKey(
@@ -293,7 +293,7 @@ class FingerprintLock extends StatelessWidget {
                         side: BorderSide(color: AppStyle.of(context).outline),
                         textStyle: label,
                       ),
-                      child: const Text('Use screen lock'),
+                      child: Text(context.tr('Use screen lock')),
                     )
                   : FilledButton.icon(
                       onPressed: onUnlock,
@@ -303,7 +303,7 @@ class FingerprintLock extends StatelessWidget {
                         textStyle: label,
                       ),
                       icon: const Icon(Icons.fingerprint),
-                      label: const Text('Unlock'),
+                      label: Text(context.tr('Unlock')),
                     ),
             ),
         ],

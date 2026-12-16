@@ -29,11 +29,11 @@ class UserDrawerHeader extends StatelessWidget {
                             child: Icon(Icons.person, size: 32),
                           ),
                           const SizedBox(height: 8),
-                          const Text('Anonymous'),
+                          Text(context.tr('Anonymous')),
                           TextButton.icon(
                             onPressed: () => showAddSourceSheet(context),
                             icon: const Icon(Icons.add),
-                            label: const Text('Add account / source'),
+                            label: Text(context.tr('Add account / source')),
                           ),
                         ],
                       )
@@ -65,23 +65,31 @@ class UserRailAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final identity = context.watch<IdentityClient>().identity;
-    return Tooltip(
-      message: identity.usernameOrAnon,
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: () => MenuNavigatorScope.maybeOf(context)?.push(
-          MaterialPageRoute(
-            builder: (context) => identity.username != null
-                ? UserLoadingPage.name(identity.username!)
-                : const IdentitiesPage(),
+    final Identity active = context.watch<IdentityClient>().identity;
+    // §465: rail photo follows the Multimedia source
+    // account while its page is open.
+    return ValueListenableBuilder<Identity?>(
+      valueListenable: multimediaCurrentIdentity,
+      builder: (context, multimedia, _) {
+        final Identity identity = multimedia ?? active;
+        return Tooltip(
+          message: identity.usernameOrAnon,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: () => MenuNavigatorScope.maybeOf(context)?.push(
+              MaterialPageRoute(
+                builder: (context) => identity.username != null
+                    ? UserLoadingPage.name(identity.username!)
+                    : const IdentitiesPage(),
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: IdentityAvatar(identity, radius: 16),
+            ),
           ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: IdentityAvatar(identity, radius: 16),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -133,7 +141,7 @@ class DrawerModeSwitcher extends StatelessWidget {
             children: [
               // Task 5: current mode name above the icons, accent.
               Text(
-                mode.label,
+                context.tr(mode.label),
                 style: TextStyle(
                   color: colorScheme.primary,
                   fontWeight: FontWeight.w600,

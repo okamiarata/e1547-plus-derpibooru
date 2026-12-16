@@ -76,7 +76,10 @@ class _DTextState extends State<DText> {
               size: 20,
             ),
           ),
-          Text('DText parsing has failed', style: TextStyle(color: errorColor)),
+          Text(
+            context.tr('DText parsing has failed'),
+            style: TextStyle(color: errorColor),
+          ),
         ],
       );
     }

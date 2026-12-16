@@ -28,11 +28,11 @@ class FollowsTimelinePage extends StatelessWidget {
           create: (_) => PostFilter(client),
           keys: (_) => [client],
           child: AdaptiveScaffold(
-            appBar: const DefaultAppBar(
-              title: Text('Timeline'),
+            appBar: DefaultAppBar(
+              title: Text(context.tr('Timeline')),
               actions: [ContextDrawerButton()],
             ),
-            drawer: const RouterDrawer(),
+            drawer: routerDrawerFor(context),
             body: LimitedWidthLayout(
               child: ListenableBuilder(
                 listenable: context.watch<Settings>().tileSize,
@@ -57,11 +57,11 @@ class FollowsTimelinePage extends StatelessWidget {
           create: (_) => PostFilter(client),
           keys: (_) => [client],
           child: AdaptiveScaffold(
-            appBar: const DefaultAppBar(
-              title: Text('Timeline'),
+            appBar: DefaultAppBar(
+              title: Text(context.tr('Timeline')),
               actions: [ContextDrawerButton()],
             ),
-            drawer: const RouterDrawer(),
+            drawer: routerDrawerFor(context),
             body: LimitedWidthLayout(
               child: ListenableBuilder(
                 listenable: context.watch<Settings>().tileSize,
@@ -84,9 +84,9 @@ class FollowsTimelinePage extends StatelessWidget {
           builder: (context, tagsState) {
             final tags = tagsState.data;
             if (tags == null) {
-              return const Scaffold(
+              return Scaffold(
                 appBar: DefaultAppBar(
-                  title: Text('Timeline'),
+                  title: Text(context.tr('Timeline')),
                   actions: [ContextDrawerButton()],
                 ),
                 body: Center(child: HexagonalLoadingIndicator()),
@@ -97,13 +97,13 @@ class FollowsTimelinePage extends StatelessWidget {
               ...tags[FollowType.notify] ?? const <String>[],
             ];
             return AdaptiveScaffold(
-              appBar: const DefaultAppBar(
-                title: Text('Timeline'),
+              appBar: DefaultAppBar(
+                title: Text(context.tr('Timeline')),
                 actions: [ContextDrawerButton()],
               ),
-              drawer: const RouterDrawer(),
-              endDrawer: const ContextDrawer(
-                title: Text('Timeline'),
+              drawer: routerDrawerFor(context),
+              endDrawer: ContextDrawer(
+                title: Text(context.tr('Timeline')),
                 children: [FollowEditingTile(), Divider(), DrawerDenySwitch()],
               ),
               body: LimitedWidthLayout(
@@ -134,13 +134,13 @@ class FollowTimelinePostList extends StatelessWidget {
     if (tags.isEmpty) {
       // No subscriptions on this source yet: say so instead of
       // an unexplained empty Timeline (§224).
-      return const Center(
+      return Center(
         child: Padding(
           padding: EdgeInsets.all(32),
           child: Text(
-            'No subscriptions on this source yet. Subscribe to '
-            'a tag or an artist and their new posts will show '
-            'up here.',
+            context.tr(
+              'No subscriptions on this source yet. Subscribe to a tag or an artist and their new posts will show up here.',
+            ),
             textAlign: TextAlign.center,
           ),
         ),
@@ -470,7 +470,10 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
   /// what is already shown.
   Future<void> _loadMore() async {
     if (_loadingMore || !_hasMore) return;
-    setState(() => _loadingMore = true);
+    setState(() {
+      _loadingMore = true;
+      _errors = const {};
+    });
     final NewSubmissionsLoad load;
     try {
       load = widget._anyFavourites
@@ -524,7 +527,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
     final Widget page = RouterDrawerEntry<NewSubmissionsPage>(
       child: AdaptiveScaffold(
         appBar: DefaultAppBar(title: Text(widget.title)),
-        drawer: const RouterDrawer(),
+        drawer: routerDrawerFor(context),
         body: _body(context),
       ),
     );
@@ -650,7 +653,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                       child: FilledButton.tonalIcon(
                         onPressed: _openManage,
                         icon: const Icon(Icons.manage_accounts),
-                        label: const Text('Manage Subscriptions'),
+                        label: Text(context.tr('Manage Subscriptions')),
                       ),
                     ),
                   ),
@@ -804,27 +807,17 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                   ),
                 if (_hasMore)
                   SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: FilledButton(
-                        onPressed: _loadingMore ? null : _loadMore,
-                        child: _loadingMore
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Text('Load more'),
-                      ),
+                    child: AutoLoadMoreFooter(
+                      onLoadMore: _loadMore,
+                      loading: _loadingMore,
+                      error: _errors.isEmpty ? null : _errors.values.first,
                     ),
                   )
                 else if (multimediaVisible.isNotEmpty)
-                  const SliverToBoxAdapter(
+                  SliverToBoxAdapter(
                     child: Padding(
                       padding: EdgeInsets.all(16),
-                      child: Center(child: Text('No more posts')),
+                      child: Center(child: Text(context.tr('No more posts'))),
                     ),
                   ),
               ],
@@ -995,7 +988,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
               subtitle: Text(friendlySourceError(error.value)),
               trailing: IconButton(
                 icon: const Icon(Icons.refresh),
-                tooltip: 'Retry',
+                tooltip: context.tr('Retry'),
                 onPressed: _refresh,
               ),
             ),
@@ -1005,7 +998,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
                 child: FilledButton.icon(
                   onPressed: () => _signInAgain(error.key),
                   icon: const Icon(Icons.login),
-                  label: const Text('Sign in'),
+                  label: Text(context.tr('Sign in')),
                 ),
               ),
           ],
@@ -1019,8 +1012,8 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
     if (!mounted) return;
     if (identity == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No saved account found for this source.'),
+        SnackBar(
+          content: Text(context.tr('No saved account found for this source.')),
         ),
       );
       return;
@@ -1072,7 +1065,7 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
               FilledButton.icon(
                 onPressed: _openManage,
                 icon: const Icon(Icons.add),
-                label: const Text('Manage Subscriptions'),
+                label: Text(context.tr('Manage Subscriptions')),
               ),
           ],
         ),
@@ -1133,9 +1126,9 @@ class _NewSubmissionTile extends StatelessWidget {
       case 'playlist':
         final bool added = await showAddToPlaylist(context, item: playlistItem);
         if (added && context.mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('Added to Playlist')));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.tr('Added to Playlist'))),
+          );
         }
       case 'watchLater':
         final PlaylistRepository repository = PlaylistRepository(
@@ -1155,9 +1148,9 @@ class _NewSubmissionTile extends StatelessWidget {
           await repository.addItem(playlistItem);
         }
         if (context.mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('Added to Watch Later')));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.tr('Added to Watch Later'))),
+          );
         }
     }
   }
@@ -1186,29 +1179,29 @@ class _NewSubmissionTile extends StatelessWidget {
               ),
               if (multimediaActions)
                 PopupMenuButton<String>(
-                  tooltip: 'Multimedia actions',
-                  icon: const Icon(Icons.more_vert, size: 20),
+                  tooltip: context.tr('Multimedia actions'),
+                  icon: Icon(Icons.more_vert, size: 20),
                   onSelected: (action) => _action(context, action),
-                  itemBuilder: (context) => const [
+                  itemBuilder: (context) => [
                     PopupMenuItem(
                       value: 'play',
                       child: ListTile(
                         leading: Icon(Icons.play_arrow),
-                        title: Text('Play'),
+                        title: Text(context.tr('Play')),
                       ),
                     ),
                     PopupMenuItem(
                       value: 'playlist',
                       child: ListTile(
                         leading: Icon(Icons.queue_music),
-                        title: Text('Add to Playlist'),
+                        title: Text(context.tr('Add to Playlist')),
                       ),
                     ),
                     PopupMenuItem(
                       value: 'watchLater',
                       child: ListTile(
                         leading: Icon(Icons.watch_later_outlined),
-                        title: Text('Watch Later'),
+                        title: Text(context.tr('Watch Later')),
                       ),
                     ),
                   ],
@@ -1752,32 +1745,32 @@ class _FeedsTimelineTile extends StatelessWidget {
               ),
               if (multimediaActions)
                 PopupMenuButton<String>(
-                  tooltip: 'Multimedia actions',
-                  icon: const Icon(Icons.more_vert, size: 20),
+                  tooltip: context.tr('Multimedia actions'),
+                  icon: Icon(Icons.more_vert, size: 20),
                   onSelected: (action) => _NewSubmissionTile(
                     item: item,
                     multimediaActions: true,
                   )._action(context, action),
-                  itemBuilder: (context) => const [
+                  itemBuilder: (context) => [
                     PopupMenuItem(
                       value: 'play',
                       child: ListTile(
                         leading: Icon(Icons.play_arrow),
-                        title: Text('Play'),
+                        title: Text(context.tr('Play')),
                       ),
                     ),
                     PopupMenuItem(
                       value: 'playlist',
                       child: ListTile(
                         leading: Icon(Icons.queue_music),
-                        title: Text('Add to Playlist'),
+                        title: Text(context.tr('Add to Playlist')),
                       ),
                     ),
                     PopupMenuItem(
                       value: 'watchLater',
                       child: ListTile(
                         leading: Icon(Icons.watch_later_outlined),
-                        title: Text('Watch Later'),
+                        title: Text(context.tr('Watch Later')),
                       ),
                     ),
                   ],
@@ -1926,9 +1919,9 @@ class _TagSubscriptionsManagePageState
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
+      appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text('Manage Subscriptions'),
+          title: Text(context.tr('Manage Subscriptions')),
           actions: [ContextDrawerButton()],
         ),
       ),
@@ -1936,26 +1929,27 @@ class _TagSubscriptionsManagePageState
       // page too, next to the back button — the menu is
       // reachable from every section instead of the back arrow
       // replacing it (see FeedReaderPage).
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) {
           if (_loading && _data == null) {
             return const Center(child: HexagonalLoadingIndicator());
           }
           if (_error != null && _data == null) {
-            return const IconMessage(
+            return IconMessage(
               icon: Icon(Icons.warning_amber),
-              title: Text('Failed to load the subscriptions'),
+              title: Text(context.tr('Failed to load the subscriptions')),
             );
           }
           final _ManageData data = _data!;
           if (data.identities.isEmpty) {
-            return const Center(
+            return Center(
               child: Padding(
                 padding: EdgeInsets.all(32),
                 child: Text(
-                  'No gallery sources yet — add a source first, '
-                  'then subscribe to its tags here.',
+                  context.tr(
+                    'No gallery sources yet — add a source first, then subscribe to its tags here.',
+                  ),
                   textAlign: TextAlign.center,
                 ),
               ),
@@ -2073,7 +2067,9 @@ class _SourceSection extends StatelessWidget {
                   ContentMarks.instance
                       .poolSubscriptions(host: identity.host)
                       .isEmpty))
-            const ListTile(title: Text('No subscriptions on this source yet')),
+            ListTile(
+              title: Text(context.tr('No subscriptions on this source yet')),
+            ),
           if (cls == SubscriptionClass.pools)
             for (final PoolSubscriptionRecord record
                 in ContentMarks.instance.poolSubscriptions(host: identity.host))
@@ -2090,7 +2086,7 @@ class _SourceSection extends StatelessWidget {
                 ),
                 trailing: IconButton(
                   icon: const Icon(Icons.delete),
-                  tooltip: 'Remove pool subscription',
+                  tooltip: context.tr('Remove pool subscription'),
                   onPressed: () async {
                     await ContentMarks.instance.removePoolSubscription(
                       host: record.host,
@@ -2116,21 +2112,26 @@ class _SourceSection extends StatelessWidget {
                     : null,
               ),
               subtitle: Text(
-                subscription.addToFeed
-                    ? 'Also in the main feed'
-                    : 'New Submissions only',
+                [
+                  if (cls == SubscriptionClass.artists &&
+                      subscriptionArtistExtraTags(subscription.tag).isNotEmpty)
+                    '+ ${subscriptionArtistExtraTags(subscription.tag)}',
+                  subscription.addToFeed
+                      ? 'Also in the main feed'
+                      : 'New Submissions only',
+                ].join(' · '),
               ),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text('Add to feed'),
+                  Text(context.tr('Add to feed')),
                   Switch(
                     value: subscription.addToFeed,
                     onChanged: (value) => onToggle(subscription, value),
                   ),
                   IconButton(
                     icon: const Icon(Icons.delete),
-                    tooltip: 'Remove subscription',
+                    tooltip: context.tr('Remove subscription'),
                     onPressed: () => onRemove(subscription),
                   ),
                 ],
@@ -2143,9 +2144,10 @@ class _SourceSection extends StatelessWidget {
   }
 }
 
-/// The add-tag row at the bottom of one source's section: a
-/// single tag (no spaces — the fetch drops spaced tags, like
-/// the Timeline) subscribed as an `update` follow.
+/// The add-tag row at the bottom of one source's section,
+/// subscribed as an `update` follow. §452: spaces are a
+/// combined query (`artist:okami animated`, or a spaced tag
+/// name) and fetch as one search; only Pools stay single.
 class _AddTagRow extends StatefulWidget {
   const _AddTagRow({
     required this.subscriptions,
@@ -2182,8 +2184,8 @@ class _AddTagRowState extends State<_AddTagRow> {
       setState(() => _error = 'Enter a tag.');
       return;
     }
-    if (tag.contains(' ')) {
-      setState(() => _error = 'Use a single tag, no spaces.');
+    if (widget.cls == SubscriptionClass.pools && tag.contains(' ')) {
+      setState(() => _error = 'Use a single pool, no spaces.');
       return;
     }
     if (widget.subscriptions.any(
@@ -2227,7 +2229,8 @@ class _AddTagRowState extends State<_AddTagRow> {
                     hintText: switch (widget.cls) {
                       SubscriptionClass.tags => 'wolf',
                       SubscriptionClass.pools => '12345',
-                      SubscriptionClass.artists => 'artist name or id',
+                      SubscriptionClass.artists =>
+                        'artist, or artist + tags (okami animated)',
                     },
                     border: const OutlineInputBorder(),
                   ),
@@ -2240,7 +2243,7 @@ class _AddTagRowState extends State<_AddTagRow> {
                 padding: const EdgeInsets.only(top: 4),
                 child: FilledButton(
                   onPressed: _busy ? null : _add,
-                  child: const Text('Subscribe'),
+                  child: Text(context.tr('Subscribe')),
                 ),
               ),
             ],
@@ -2717,8 +2720,8 @@ class _NewComicsPageState extends State<NewComicsPage> {
     final int poolsCount = _records.length + poolsRelated.length;
     return RouterDrawerEntry<NewComicsPage>(
       child: AdaptiveScaffold(
-        appBar: const DefaultAppBar(title: Text('New Comics')),
-        drawer: const RouterDrawer(),
+        appBar: DefaultAppBar(title: Text(context.tr('New Comics'))),
+        drawer: routerDrawerFor(context),
         body: _loading
             ? const Center(child: HexagonalLoadingIndicator())
             : Column(
@@ -2734,7 +2737,7 @@ class _NewComicsPageState extends State<NewComicsPage> {
                         ),
                       ),
                       icon: const Icon(Icons.manage_accounts),
-                      label: const Text('Manage Subscriptions'),
+                      label: Text(context.tr('Manage Subscriptions')),
                     ),
                   ),
                   Padding(
@@ -3190,8 +3193,8 @@ class _FollowedComicUpdatesPageState extends State<FollowedComicUpdatesPage> {
         create: (_) => PostFilter(client),
         keys: (_) => [client],
         child: AdaptiveScaffold(
-          appBar: const DefaultAppBar(title: Text('Comic Updates')),
-          drawer: const RouterDrawer(),
+          appBar: DefaultAppBar(title: Text(context.tr('Comic Updates'))),
+          drawer: routerDrawerFor(context),
           // §349 the grid reads TileLayout.of(context); without
           // this ancestor selecting Parents (non-empty grid)
           // crashed to a grey screen while empty Pools painted.
@@ -3270,14 +3273,15 @@ class _FollowedComicUpdatesPageState extends State<FollowedComicUpdatesPage> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Text(
-                                        'Could not load comic updates: '
-                                        '${state.paging.error}',
+                                        context.tr(
+                                          'Could not load comic updates: ${state.paging.error}',
+                                        ),
                                         textAlign: TextAlign.center,
                                       ),
                                       const SizedBox(height: 12),
                                       FilledButton(
                                         onPressed: query.invalidate,
-                                        child: const Text('Retry'),
+                                        child: Text(context.tr('Retry')),
                                       ),
                                     ],
                                   ),

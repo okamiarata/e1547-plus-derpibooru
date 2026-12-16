@@ -38,8 +38,8 @@ class SliverReplyList extends StatelessWidget {
         builderDelegate: defaultPagedChildBuilderDelegate(
           onRetry: query.getNextPage,
           itemBuilder: (context, item, index) => ReplyTile(reply: item),
-          onEmpty: const Text('No replies'),
-          onError: const Text('Failed to load replies'),
+          onEmpty: Text(context.tr('No replies')),
+          onError: Text(context.tr('Failed to load replies')),
         ),
       ),
     ),

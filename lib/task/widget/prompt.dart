@@ -74,7 +74,7 @@ class _GlobalActionsBar extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Text(
-                'Tasks',
+                context.tr('Tasks'),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
@@ -82,13 +82,13 @@ class _GlobalActionsBar extends StatelessWidget {
             if (hasActive)
               ActionButton(
                 icon: const Icon(Icons.block),
-                label: const Text('Cancel all'),
+                label: Text(context.tr('Cancel all')),
                 onTap: controller.cancelAll,
               ),
             if (hasDone)
               ActionButton(
                 icon: const Icon(Icons.delete_sweep),
-                label: const Text('Clear done'),
+                label: Text(context.tr('Clear done')),
                 onTap: controller.clearDone,
               ),
           ],
@@ -118,7 +118,7 @@ class _SelectionBar extends StatelessWidget {
         child: Row(
           children: [
             IconButton(
-              tooltip: 'clear selection',
+              tooltip: context.tr('clear selection'),
               icon: const Icon(Icons.close),
               onPressed: layoutData.clear,
             ),
@@ -128,7 +128,7 @@ class _SelectionBar extends StatelessWidget {
             ),
             const Spacer(),
             IconButton(
-              tooltip: 'select all',
+              tooltip: context.tr('select all'),
               icon: const Icon(Icons.select_all),
               onPressed: layoutData.selectAll,
             ),

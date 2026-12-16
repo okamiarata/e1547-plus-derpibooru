@@ -636,6 +636,11 @@ extension M2ThemeData on ThemeData {
     // and derive the foreground from the accent's luminance:
     // onPrimary is white even for light accents.
     chipTheme: theme.chipTheme.copyWith(
+      // §449: symmetric chip padding everywhere; the
+      // stock labelPadding made top-row buttons look
+      // off-center with irregular insets.
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      labelPadding: EdgeInsets.zero,
       selectedColor: theme.colorScheme.primary,
       checkmarkColor: _onAccent(theme.colorScheme.primary),
       secondaryLabelStyle:

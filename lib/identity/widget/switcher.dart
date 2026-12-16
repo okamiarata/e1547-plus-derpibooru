@@ -352,8 +352,10 @@ class GlobalContentSwitches extends StatelessWidget {
             valueListenable: settings.customHostsEnabled,
             builder: (context, enabled, _) => SwitchListTile(
               secondary: const Icon(Icons.language),
-              title: const Text('Enable custom hosts'),
-              subtitle: const Text('Allow adding compatible sites by host'),
+              title: Text(context.tr('Enable custom hosts')),
+              subtitle: Text(
+                context.tr('Allow adding compatible sites by host'),
+              ),
               value: enabled,
               onChanged: (value) => settings.customHostsEnabled.value = value,
             ),
@@ -416,7 +418,7 @@ Future<void> showAddSourceSheet(BuildContext context) {
     isScrollControlled: true,
     showDragHandle: true,
     builder: (sheetContext) => SourceMenuSheet(
-      title: 'Add source',
+      title: context.tr('Add source'),
       children: [
         // Same categories as Accounts (Okami 2026-12-12), each
         // source labelled with its default classification:
@@ -467,7 +469,11 @@ Future<void> showAddSourceSheet(BuildContext context) {
           // §252 (Okami 2026-12-13): recommended links of
           // compatible Custom Hosts may appear here.
           const SourceMenuSection('Compatible Custom Hosts'),
-          for (final CustomHostSource source in customHostGallerySources)
+          // §482: Sheezy.Art is a preset above, not a
+          // compatible Custom Host link.
+          for (final CustomHostSource source in customHostGallerySources.where(
+            (source) => source.id != CustomHostSourceId.sheezy,
+          ))
             SourceMenuTile(
               leading: SiteFavicon(url: source.baseUrl, size: 32),
               title: source.name,
@@ -484,8 +490,8 @@ Future<void> showAddSourceSheet(BuildContext context) {
             ),
           SourceMenuTile(
             leading: const Icon(Icons.language),
-            title: 'Custom host',
-            subtitle: 'Add a compatible site by its host URL',
+            title: context.tr('Custom host'),
+            subtitle: context.tr('Add a compatible site by its host URL'),
             onTap: () {
               Navigator.of(sheetContext).pop();
               MenuNavigatorScope.maybeOf(context)?.push(
@@ -544,23 +550,23 @@ class IdentitySwitcherSheet extends StatelessWidget {
             builder: (context, snapshot) {
               final List<Identity>? identities = snapshot.data;
               return SourceMenuSheet(
-                title: 'Sources',
+                title: context.tr('Sources'),
                 children: [
                   const GlobalContentSwitches(),
                   const Divider(),
                   if (identities == null)
                     const Center(child: HexagonalLoadingIndicator())
                   else if (snapshot.hasError)
-                    const IconMessage(
+                    IconMessage(
                       icon: Icon(Icons.warning_amber),
-                      title: Text('Failed to load identities'),
+                      title: Text(context.tr('Failed to load identities')),
                     )
                   else
                     ..._groupedTiles(context, settings, pins, identities),
                   const Divider(),
                   SourceMenuTile(
                     leading: const Icon(Icons.add),
-                    title: 'Add source',
+                    title: context.tr('Add source'),
                     onTap: () {
                       Navigator.of(context).pop();
                       showAddSourceSheet(parentContext);
@@ -568,7 +574,7 @@ class IdentitySwitcherSheet extends StatelessWidget {
                   ),
                   SourceMenuTile(
                     leading: const Icon(Icons.manage_accounts),
-                    title: 'Manage accounts',
+                    title: context.tr('Manage accounts'),
                     onTap: () {
                       Navigator.of(context).pop();
                       MenuNavigatorScope.maybeOf(parentContext)?.push(
@@ -640,7 +646,12 @@ class IdentitySwitcherSheet extends StatelessWidget {
     Set<String> pins,
     Identity identity,
   ) {
-    final bool selected = context.watch<IdentityClient>().identity == identity;
+    // §465: in a Multimedia source, that account is the
+    // marked one, not the active Gallery account.
+    final bool selected =
+        (multimediaCurrentIdentity.value ??
+            context.watch<IdentityClient>().identity) ==
+        identity;
     final bool pinned = pins.contains(identity.id.toString());
     return SourceMenuTile(
       leading: IdentityStatusBadgeForIdentity(
@@ -868,7 +879,7 @@ class _RedditSubredditSheetState extends State<_RedditSubredditSheet> {
         const Divider(),
         ListTile(
           leading: const Icon(Icons.add),
-          title: const Text('Add subreddit'),
+          title: Text(context.tr('Add subreddit')),
           onTap: _busy ? null : _add,
         ),
       ],
@@ -913,7 +924,7 @@ class _AddSubredditDialogState extends State<_AddSubredditDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add subreddit'),
+      title: Text(context.tr('Add subreddit')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -932,7 +943,7 @@ class _AddSubredditDialogState extends State<_AddSubredditDialog> {
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             title: const Text('NSFW'),
-            subtitle: const Text('Mark this subreddit as adult content.'),
+            subtitle: Text(context.tr('Mark this subreddit as adult content.')),
             value: _nsfw,
             onChanged: (value) => setState(() => _nsfw = value ?? false),
           ),
@@ -946,9 +957,9 @@ class _AddSubredditDialogState extends State<_AddSubredditDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
-        FilledButton(onPressed: _submit, child: const Text('Add')),
+        FilledButton(onPressed: _submit, child: Text(context.tr('Add'))),
       ],
     );
   }
@@ -1051,7 +1062,7 @@ class IdentitySessionWarning extends StatelessWidget {
         ),
         TextButton(
           onPressed: () => openIdentitySignIn(context, identity),
-          child: const Text('Sign in'),
+          child: Text(context.tr('Sign in')),
         ),
       ],
     );

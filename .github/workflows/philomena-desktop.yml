@@ -3,13 +3,16 @@ name: Build Philomena desktop apps
 # Windows and Linux builds for the Philomena (Derpibooru) fork.
 # The adapter is pure Dart — no new dependencies, no native code —
 # so the desktop builds reuse upstream's fastlane lanes unchanged:
-# Windows gets an InnoSetup EXE installer (fastforge), Linux gets
+# Windows gets an InnoSetup EXE installer (fastforge) plus a
+# portable ZIP of the release bundle (§493, no install), Linux gets
 # a DEB and a tarball of the release bundle, plus an AppImage, an
 # RPM (linux/packaging/e1547.spec) and a Flatpak bundle
 # (linux/packaging/net.e1547.yaml, prebuilt bundle module).
 # All build in release mode: unlike the Android profile APK, desktop
-# release builds need no signing secrets at all, so there is no
-# profile workaround here.
+# release builds need no signing secrets to compile, but an
+# unsigned bundle can be blocked by Smart App Control with
+# Bad Image 0xc0e90002 (§492); tool/windows_package.ps1 verifies
+# the x64 bundle and signs it when certificate secrets exist.
 # Runtime notes: like the tarball, the AppImage needs system GTK3
 # and libmpv2 for video; the RPM declares them as Requires; the
 # Flatpak builds mpv (libmpv only) from source against the GNOME
@@ -51,18 +54,45 @@ jobs:
       - name: install InnoSetup
         run: bundle exec fastlane windows bootstrap
 
+      - name: build Windows bundle
+        run: flutter build windows --release
+
+      - name: verify and sign Windows bundle
+        shell: pwsh
+        env:
+          WINDOWS_CODE_SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_BASE64 }}
+          WINDOWS_CODE_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_PASSWORD }}
+        run: ./tool/windows_package.ps1 -Mode Bundle
+
       - name: build EXE
         run: bundle exec fastlane windows build
 
+      - name: verify and sign Windows installer
+        shell: pwsh
+        env:
+          WINDOWS_CODE_SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_BASE64 }}
+          WINDOWS_CODE_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_PASSWORD }}
+        run: ./tool/windows_package.ps1 -Mode Installer
+
       - name: package release
         shell: bash
-        run: mv "$(find dist -name '*.exe' | head -1)" e1547-philomena-windows-setup.exe
+        run: mv "$(find dist -name '*.exe' | head -1)" FluffyHoofs-windows-setup.exe
 
       - name: upload EXE to artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: e1547-philomena-windows-exe
-          path: e1547-philomena-windows-setup.exe
+          name: FluffyHoofs-windows-exe
+          path: FluffyHoofs-windows-setup.exe
+
+      - name: package portable ZIP
+        shell: pwsh
+        run: ./tool/windows_package.ps1 -Mode Portable
+
+      - name: upload portable ZIP to artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: FluffyHoofs-windows-portable
+          path: FluffyHoofs-windows-portable.zip
 
   linux-build:
     runs-on: ubuntu-latest

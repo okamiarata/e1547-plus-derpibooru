@@ -45,7 +45,7 @@ class UserLoadingPage extends StatelessWidget {
               : 'Failed to load user. Try again.',
         ),
         onRetry: query.invalidate,
-        onEmpty: const Text('User not found'),
+        onEmpty: Text(context.tr('User not found')),
         child: (context) => UserPage(user: state.data!),
       ),
     );

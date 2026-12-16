@@ -2,6 +2,7 @@ import 'package:e1547/shared/data/anthroart.dart';
 import 'package:e1547/shared/data/bluesky.dart';
 import 'package:e1547/shared/data/booth.dart';
 import 'package:e1547/shared/data/custom_hosts.dart';
+import 'package:e1547/shared/data/danbooru.dart';
 import 'package:e1547/shared/data/deviantart.dart';
 import 'package:e1547/shared/data/ehentai.dart';
 import 'package:e1547/shared/data/furaffinity.dart';
@@ -12,6 +13,7 @@ import 'package:e1547/shared/data/itaku.dart';
 import 'package:e1547/shared/data/itch.dart';
 import 'package:e1547/shared/data/json_gallery.dart';
 import 'package:e1547/shared/data/komga.dart';
+import 'package:e1547/shared/data/philomena.dart';
 import 'package:e1547/shared/data/pixiv.dart';
 import 'package:e1547/shared/data/reddit.dart';
 import 'package:e1547/shared/data/rule34.dart';
@@ -136,6 +138,15 @@ FollowedSection followedSectionForHost(String host) {
       tags: 'itaku:by-following',
     );
   }
+  if (isItchHost(host)) {
+    // §477: personal games feed from followed creators,
+    // read with the website session (no API endpoint).
+    return const FollowedSection(
+      FollowedSectionKind.listing,
+      sourceName: 'itch.io',
+      tags: 'itch:feed',
+    );
+  }
   if (isTailspaceHost(host)) {
     // §336 HAR: personal feed grid (browse-feed) is Post
     // Updates; Tailspace stays a Custom Host, no preset.
@@ -184,8 +195,7 @@ bool sourceHasProfileSection(String host, {Map<String, String>? headers}) {
       !isFursuitDbHost(host) &&
       !isFurPicHost(host) &&
       !isRule34Host(host) &&
-      !isRedditHost(host) &&
-      !isItchHost(host);
+      !isRedditHost(host);
 }
 
 bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
@@ -201,8 +211,7 @@ bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
       !isFursuitDbHost(host) &&
       !isFurPicHost(host) &&
       !isRule34Host(host) &&
-      !isRedditHost(host) &&
-      !isItchHost(host);
+      !isRedditHost(host);
 }
 
 /// §430: whether a Gallery source can hold audio/video at
@@ -227,7 +236,9 @@ bool sourceHasAudioVideoContent(String host, {Map<String, String>? headers}) {
       isFurPicHost(host)) {
     return false;
   }
-  if (isCustomHostGalleryHost(host)) {
+  // §482: Sheezy.Art preset carries <audio> and <video>
+  // artwork types, unlike the Custom Host galleries.
+  if (isCustomHostGalleryHost(host) && !isSheezyHost(host)) {
     return false;
   }
   return true;
@@ -250,8 +261,42 @@ bool sourceHasAudioVideoContent(String host, {Map<String, String>? headers}) {
       isFurAffinityHost(host) ||
       isSoFurryHost(host) ||
       isInkbunnyHost(host) ||
-      isWeasylHost(host);
+      isWeasylHost(host) ||
+      isSheezyHost(host);
   return (music: music, video: true);
+}
+
+/// §456/§457: server-side type query for one Gallery
+/// source inside Multimedia Music/Video New/Hot. Asking
+/// for the unfiltered newest page and filtering locally
+/// showed Inkbunny/SoFurry Music empty (music is rare in
+/// the newest page, Okami 2026-12-15); each source that
+/// can filter by type on the server is asked for that
+/// type directly, reusing the Gallery chip tokens.
+/// Empty = no known server filter; the local filter +
+/// auto-load paging still applies.
+String multimediaGalleryTypeQuery(String host, {required bool music}) {
+  if (music) {
+    if (isSheezyHost(host)) return 'category:audio';
+    if (isSoFurryHost(host)) return 'category:music';
+    if (isFurAffinityHost(host) || isInkbunnyHost(host)) {
+      return 'type:music';
+    }
+    return '';
+  }
+  if (isSheezyHost(host)) return 'category:video';
+  if (isSoFurryHost(host)) return 'category:video';
+  if (isPhilomenaHost(host)) return 'animated:true';
+  if (isDanbooruUploadHost(host)) return 'filetype:webm';
+  if (isFurAffinityHost(host) ||
+      isInkbunnyHost(host) ||
+      isDeviantArtHost(host) ||
+      isPixivHost(host) ||
+      isPixivR18Host(host) ||
+      isWildDreamHost(host)) {
+    return 'type:video';
+  }
+  return '';
 }
 
 /// §430: the exact labels under a Gallery account in
@@ -289,3 +334,18 @@ bool sourceHasPostUpdatesSection(String host) {
   if (spec != null) return spec.hasPostUpdates;
   return followedSectionForHost(host).visible;
 }
+
+/// §463: which account buttons one Gallery source shows
+/// inside Multimedia Music/Video. A capability the source
+/// does not have is omitted entirely — never a greyed-out
+/// Follows/Favourites button and never an explanatory
+/// banner above the grid (Okami, 2026-12-15, e621 Video).
+/// Local Bookmarks are not a source capability and stay
+/// available either way.
+({bool follows, bool favourites}) multimediaGallerySourceCapabilities(
+  String host, {
+  Map<String, String>? headers,
+}) => (
+  follows: followedSectionForHost(host).visible,
+  favourites: sourceHasFavouritesSection(host, headers: headers),
+);

@@ -28,11 +28,11 @@ class RandomImagePage extends StatelessWidget {
   Widget build(BuildContext context) {
     return RouterDrawerEntry<RandomImagePage>(
       child: AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Text('Random Fursuit'),
+        appBar: DefaultAppBar(
+          title: Text(context.tr('Random Fursuit')),
           actions: [ContextDrawerButton()],
         ),
-        drawer: const RouterDrawer(),
+        drawer: routerDrawerFor(context),
         body: RandomImageBody(service: service),
       ),
     );
@@ -121,7 +121,7 @@ class _RandomImageBodyState extends State<RandomImageBody> {
         context,
         imageUrl: image.url,
         caption: '$furryIstCredit — $furryIstThankUrl',
-        title: 'Random Fursuit',
+        title: context.tr('Random Fursuit'),
       );
     }
   }
@@ -149,7 +149,7 @@ class _RandomImageBodyState extends State<RandomImageBody> {
               FilledButton.icon(
                 onPressed: _loading ? null : _load,
                 icon: const Icon(Icons.refresh),
-                label: const Text('Another photo'),
+                label: Text(context.tr('Another photo')),
               ),
               const SizedBox(height: 8),
               // The credit and its link stay visible in every
@@ -189,7 +189,7 @@ class _RandomImageBodyState extends State<RandomImageBody> {
         icon: const Icon(Icons.warning_amber),
         action: FilledButton(
           onPressed: _loading ? null : _load,
-          child: const Text('Try again'),
+          child: Text(context.tr('Try again')),
         ),
       );
     }
@@ -217,7 +217,7 @@ class _RandomImageBodyState extends State<RandomImageBody> {
           icon: const Icon(Icons.image_not_supported),
           action: FilledButton(
             onPressed: _loading ? null : _load,
-            child: const Text('Try again'),
+            child: Text(context.tr('Try again')),
           ),
         ),
       ),

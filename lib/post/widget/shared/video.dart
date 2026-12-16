@@ -312,7 +312,7 @@ class _VideoBarState extends State<VideoBar> {
                 SizedBox(
                   width: timeWidth,
                   child: Text(
-                    'LIVE',
+                    context.tr('LIVE'),
                     style: timeStyle.copyWith(
                       color: Theme.of(context).colorScheme.primary,
                       fontWeight: FontWeight.bold,

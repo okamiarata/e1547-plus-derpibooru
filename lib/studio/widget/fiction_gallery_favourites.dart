@@ -50,26 +50,26 @@ class _FictionGalleryFavouritesPageState
   Widget build(BuildContext context) {
     final bool bookmarks = _favTab == 1;
     return Scaffold(
-      appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Gallery Favourites & Bookmarks')),
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(title: Text(context.tr('Gallery Favourites & Bookmarks'))),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
             child: SegmentedButton<int>(
-              segments: const [
+              segments: [
                 ButtonSegment(
                   value: 0,
                   icon: Icon(Icons.favorite),
-                  label: Text('Favourites'),
+                  label: Text(context.tr('Favourites')),
                 ),
                 ButtonSegment(
                   value: 1,
                   icon: Icon(Icons.bookmark),
-                  label: Text('Bookmarks'),
+                  label: Text(context.tr('Bookmarks')),
                 ),
               ],
               selected: {_favTab},
@@ -78,18 +78,18 @@ class _FictionGalleryFavouritesPageState
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: SegmentedButton<FictionGalleryTab>(
-              segments: const [
+              segments: [
                 ButtonSegment(
                   value: FictionGalleryTab.characters,
                   icon: Icon(Icons.pets),
-                  label: Text('Characters'),
+                  label: Text(context.tr('Characters')),
                 ),
                 ButtonSegment(
                   value: FictionGalleryTab.writing,
                   icon: Icon(Icons.menu_book),
-                  label: Text('Writing'),
+                  label: Text(context.tr('Writing')),
                 ),
               ],
               selected: {_tab},

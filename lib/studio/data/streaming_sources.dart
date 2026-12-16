@@ -532,6 +532,23 @@ class StreamingEntry {
   /// §429: podcast episodes file under Podcasts, not
   /// Streaming, when played/saved from a podcast source.
   final PlaylistSourceKind playlistSourceKind;
+
+  /// §495: the body for Share/Export. The entry itself
+  /// carries no description or tags, so the document states
+  /// what the browse page knows — the source it came from
+  /// and its kind — instead of a bare title. The source's
+  /// base URL and username never travel (they can carry a
+  /// credential); only its host does.
+  String exportBody({required StreamingSource source}) {
+    final String host = Uri.tryParse(source.baseUrl)?.host ?? '';
+    return [
+      '- Source: ${source.name}',
+      '- Service: ${streamingPreset(source.kind).name}',
+      '- Category: ${source.category.label}',
+      '- Type: ${mediaKind == PlaylistMediaKind.video ? 'Video' : 'Audio'}',
+      if (host.isNotEmpty) '- Host: $host',
+    ].join('\n');
+  }
 }
 
 class StreamingSourcesRepository {
@@ -585,6 +602,26 @@ class StreamingSourcesRepository {
         .customSelect('SELECT last_insert_rowid() AS id')
         .getSingle();
     return row.read<int>('id');
+  }
+
+  /// §475: edit from the sources administrator (the
+  /// secret is never shown or touched there).
+  Future<void> update(StreamingSource source) async {
+    if (source.id == null) return;
+    await _ensureCategoryColumn();
+    await database.customStatement(
+      'UPDATE multimedia_streaming_sources_table SET name = ?, '
+      'base_url = ?, username = ?, nsfw = ?, updated_at = ? '
+      'WHERE id = ?',
+      [
+        source.name,
+        source.baseUrl,
+        source.username,
+        source.nsfw ? 1 : 0,
+        DateTime.now().toUtc().toIso8601String(),
+        source.id,
+      ],
+    );
   }
 
   Future<void> delete(int id) => database.customStatement(

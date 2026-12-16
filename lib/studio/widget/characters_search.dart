@@ -60,16 +60,16 @@ class _CharactersSearchPageState extends State<CharactersSearchPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
+      appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text('Search'),
+          title: Text(context.tr('Search')),
           actions: [CharactersSourcesButton()],
         ),
       ),
       // The drawer is what opens the menu (and the mode switcher
       // lives in it): without it the hamburger button never shows
       // on this first route and the menu is unreachable.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => Column(
           children: [
@@ -81,9 +81,9 @@ class _CharactersSearchPageState extends State<CharactersSearchPage> {
                 children: [
                   TextField(
                     controller: _searchController,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       prefixIcon: Icon(Icons.search),
-                      hintText: 'Search name, species or tags',
+                      hintText: context.tr('Search name, species or tags'),
                       border: OutlineInputBorder(),
                     ),
                     onChanged: (value) => setState(() => _query = value),
@@ -91,7 +91,7 @@ class _CharactersSearchPageState extends State<CharactersSearchPage> {
                   const SizedBox(height: 8),
                   CategorySegmentedButton<CharacterType?>(
                     segments: [
-                      (value: null, label: 'All', icon: Icons.select_all),
+                      (value: null, label: context.tr('All'), icon: Icons.select_all),
                       for (final CharacterType type in CharacterType.values)
                         (
                           value: type,
@@ -119,15 +119,15 @@ class _CharactersSearchPageState extends State<CharactersSearchPage> {
                           );
                         }
                         if (snapshot.hasError) {
-                          return const IconMessage(
+                          return IconMessage(
                             icon: Icon(Icons.warning_amber),
-                            title: Text('Failed to load characters'),
+                            title: Text(context.tr('Failed to load characters')),
                           );
                         }
                         final List<StudioCharacter> characters =
                             snapshot.data ?? [];
                         if (_query.trim().isEmpty && _typeFilter == null) {
-                          return const Center(
+                          return Center(
                             child: Padding(
                               padding: EdgeInsets.all(32),
                               child: Column(
@@ -135,16 +135,12 @@ class _CharactersSearchPageState extends State<CharactersSearchPage> {
                                 children: [
                                   Icon(Icons.search, size: 48),
                                   SizedBox(height: 16),
-                                  Text(
-                                    'Search your characters',
+                                  Text(context.tr('Search your characters'),
                                     style: TextStyle(fontSize: 20),
                                     textAlign: TextAlign.center,
                                   ),
                                   SizedBox(height: 8),
-                                  Text(
-                                    'By name, species, tags or type — '
-                                    'local only, nothing is sent to any '
-                                    'source.',
+                                  Text(context.tr('By name, species, tags or type — local only, nothing is sent to any source.'),
                                     textAlign: TextAlign.center,
                                   ),
                                 ],
@@ -156,7 +152,7 @@ class _CharactersSearchPageState extends State<CharactersSearchPage> {
                           characters,
                         );
                         if (filtered.isEmpty) {
-                          return const Center(
+                          return Center(
                             child: Padding(
                               padding: EdgeInsets.all(32),
                               child: Column(
@@ -164,14 +160,12 @@ class _CharactersSearchPageState extends State<CharactersSearchPage> {
                                 children: [
                                   Icon(Icons.search_off, size: 48),
                                   SizedBox(height: 16),
-                                  Text(
-                                    'No characters match',
+                                  Text(context.tr('No characters match'),
                                     style: TextStyle(fontSize: 20),
                                     textAlign: TextAlign.center,
                                   ),
                                   SizedBox(height: 8),
-                                  Text(
-                                    'Try a different search or filter.',
+                                  Text(context.tr('Try a different search or filter.'),
                                     textAlign: TextAlign.center,
                                   ),
                                 ],

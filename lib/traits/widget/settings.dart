@@ -30,11 +30,12 @@ class LocalMarksSections extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
-            const Padding(
+            Padding(
               padding: EdgeInsets.symmetric(horizontal: 16),
               child: Text(
-                'Local to FluffyHoofs only — never saved to '
-                'your account.',
+                context.tr(
+                  'Local to FluffyHoofs only — never saved to your account.',
+                ),
               ),
             ),
             for (final String entry in marks.markedTags(ai: ai))
@@ -85,12 +86,12 @@ class LocalMarksSections extends StatelessWidget {
                 children: [
                   TextButton.icon(
                     icon: const Icon(Icons.add),
-                    label: const Text('Add tag'),
+                    label: Text(context.tr('Add tag')),
                     onPressed: () => _add(context, ai: ai, artist: false),
                   ),
                   TextButton.icon(
                     icon: const Icon(Icons.person_add_alt),
-                    label: const Text('Add artist'),
+                    label: Text(context.tr('Add artist')),
                     onPressed: () => _add(context, ai: ai, artist: true),
                   ),
                 ],
@@ -125,11 +126,11 @@ class LocalMarksSections extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Mark'),
+            child: Text(context.tr('Mark')),
           ),
         ],
       ),
@@ -181,7 +182,7 @@ class DenyListPage extends StatelessWidget {
               List<String> denylist = traits.denylist.toList();
               return AdaptiveScaffold(
                 appBar: DefaultAppBar(
-                  title: const Text('Blacklist'),
+                  title: Text(context.tr('Blacklist')),
                   actions: [
                     IconButton(
                       icon: const Icon(Icons.edit),
@@ -196,7 +197,7 @@ class DenyListPage extends StatelessWidget {
                 floatingActionButton: PromptFab(
                   builder: (context) => buildEditTextField(
                     context,
-                    title: 'Add tag',
+                    title: context.tr('Add tag'),
                     submit: (value) async {
                       value = value.trim();
                       if (value.isEmpty) return;
@@ -226,11 +227,11 @@ class DenyListPage extends StatelessWidget {
                     ),
                     children: [
                       if (denylist.isEmpty)
-                        const Padding(
+                        Padding(
                           padding: EdgeInsets.all(24),
                           child: IconMessage(
                             icon: Icon(Icons.check),
-                            title: Text('Your blacklist is empty'),
+                            title: Text(context.tr('Your blacklist is empty')),
                           ),
                         ),
                       for (int index = 0; index < denylist.length; index++)
@@ -243,7 +244,7 @@ class DenyListPage extends StatelessWidget {
                               buildEditTextField(
                                 context,
                                 value: tag,
-                                title: 'Edit tag',
+                                title: context.tr('Edit tag'),
                                 submit: (value) async {
                                   value = value.trim();
                                   try {

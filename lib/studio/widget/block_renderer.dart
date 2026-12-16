@@ -116,10 +116,10 @@ class _ResolvedPostGridTileState extends State<ResolvedPostGridTile> {
             margin: EdgeInsets.zero,
             child: InkWell(
               onTap: _retry,
-              child: const _TileMessage(
+              child: _TileMessage(
                 icon: Icons.link_off,
-                title: 'Could not load post',
-                subtitle: 'Tap to retry',
+                title: context.tr('Could not load post'),
+                subtitle: context.tr('Tap to retry'),
               ),
             ),
           ),
@@ -133,10 +133,10 @@ class _ResolvedPostGridTileState extends State<ResolvedPostGridTile> {
             child: snapshot.hasError
                 ? InkWell(
                     onTap: _retry,
-                    child: const _TileMessage(
+                    child: _TileMessage(
                       icon: Icons.link_off,
-                      title: 'Could not load post',
-                      subtitle: 'Tap to retry',
+                      title: context.tr('Could not load post'),
+                      subtitle: context.tr('Tap to retry'),
                     ),
                   )
                 : const Center(child: HexagonalLoadingIndicator()),
@@ -527,7 +527,7 @@ class _BlockDisplay extends StatelessWidget {
           child: ListTile(
             leading: const Icon(Icons.attach_file),
             title: Text(block.fileTitle),
-            subtitle: const Text('Attached file — opens externally'),
+            subtitle: Text(context.tr('Attached file — opens externally')),
             trailing: const Icon(Icons.open_in_new),
             onTap: () => openStoredBook(context, block.fileStoredName),
           ),
@@ -743,7 +743,7 @@ class _BlockImageLarge extends StatelessWidget {
                   imageUrl: value,
                   caption: caption,
                   referer: block.imageReferer,
-                  title: 'Image',
+                  title: context.tr('Image'),
                 ),
               ),
               if (caption != null)
@@ -837,13 +837,13 @@ class _ResolvedLargePostTileState extends State<_ResolvedLargePostTile> {
           ),
           PublicationLinkFailed() => _PostBlockMessageCard(
             icon: Icons.link_off,
-            title: 'Post',
-            subtitle: 'Could not load post — tap to retry',
+            title: context.tr('Post'),
+            subtitle: context.tr('Could not load post — tap to retry'),
             onTap: _retry,
           ),
           PublicationLinkUnsupported() => _PostBlockMessageCard(
             icon: Icons.photo,
-            title: 'Post',
+            title: context.tr('Post'),
             subtitle: host.isEmpty ? null : host,
             onTap: () => openInlineLink(context, widget.url),
           ),
@@ -851,11 +851,11 @@ class _ResolvedLargePostTileState extends State<_ResolvedLargePostTile> {
             snapshot.hasError
                 ? _PostBlockMessageCard(
                     icon: Icons.link_off,
-                    title: 'Post',
-                    subtitle: 'Could not load post — tap to retry',
+                    title: context.tr('Post'),
+                    subtitle: context.tr('Could not load post — tap to retry'),
                     onTap: _retry,
                   )
-                : const Card(
+                : Card(
                     child: Padding(
                       padding: EdgeInsets.all(16),
                       child: Row(
@@ -866,7 +866,7 @@ class _ResolvedLargePostTileState extends State<_ResolvedLargePostTile> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                           SizedBox(width: 12),
-                          Text('Loading post…'),
+                          Text(context.tr('Loading post…')),
                         ],
                       ),
                     ),
@@ -931,7 +931,7 @@ class _LargeLocalFileImageState extends State<_LargeLocalFileImage> {
                   context,
                   file: file,
                   caption: caption,
-                  title: 'Image',
+                  title: context.tr('Image'),
                 ),
               ),
               if (caption != null)
@@ -1086,7 +1086,7 @@ class _BlockImageTile extends StatelessWidget {
             imageUrl: value,
             caption: block.imageCaption,
             referer: block.imageReferer,
-            title: 'Image',
+            title: context.tr('Image'),
           ),
           child: Card(
             clipBehavior: Clip.antiAlias,
@@ -1170,7 +1170,7 @@ class _LocalFileImageTileState extends State<_LocalFileImageTile> {
                   context,
                   file: file,
                   caption: caption,
-                  title: 'Image',
+                  title: context.tr('Image'),
                 ),
           child: Card(
             clipBehavior: Clip.antiAlias,
@@ -1332,20 +1332,20 @@ class _PostBlockTileState extends State<_PostBlockTile> {
               aspectRatio: _postAspect(post),
               child: PostImageTile(
                 post: post,
-                bottomBar: _TileCaption(title: 'Post', subtitle: host),
+                bottomBar: _TileCaption(title: context.tr('Post'), subtitle: host),
                 onTap: () => pushResolvedPostDetail(context, post),
               ),
             ),
           ),
           PublicationLinkFailed() => _PostBlockMessageCard(
             icon: Icons.link_off,
-            title: 'Post',
-            subtitle: 'Could not load post — tap to retry',
+            title: context.tr('Post'),
+            subtitle: context.tr('Could not load post — tap to retry'),
             onTap: _retry,
           ),
           PublicationLinkUnsupported() => _PostBlockMessageCard(
             icon: Icons.photo,
-            title: 'Post',
+            title: context.tr('Post'),
             subtitle: host.isEmpty ? null : host,
             onTap: () => openInlineLink(context, widget.url),
           ),
@@ -1353,11 +1353,11 @@ class _PostBlockTileState extends State<_PostBlockTile> {
             snapshot.hasError
                 ? _PostBlockMessageCard(
                     icon: Icons.link_off,
-                    title: 'Post',
-                    subtitle: 'Could not load post — tap to retry',
+                    title: context.tr('Post'),
+                    subtitle: context.tr('Could not load post — tap to retry'),
                     onTap: _retry,
                   )
-                : const Card(
+                : Card(
                     child: Padding(
                       padding: EdgeInsets.all(16),
                       child: Row(
@@ -1368,7 +1368,7 @@ class _PostBlockTileState extends State<_PostBlockTile> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                           SizedBox(width: 12),
-                          Text('Loading post…'),
+                          Text(context.tr('Loading post…')),
                         ],
                       ),
                     ),
@@ -1843,10 +1843,10 @@ class _FolderBlockTile extends StatelessWidget {
       builder: (context, snapshot) {
         final SectionFolder? folder = snapshot.data;
         if (folder != null && nsfwHiddenSwitch.value && folder.nsfw) {
-          return const Card(
+          return Card(
             child: ListTile(
               leading: Icon(Icons.folder_outlined),
-              title: Text('NSFW folder hidden'),
+              title: Text(context.tr('NSFW folder hidden')),
             ),
           );
         }
@@ -1895,10 +1895,10 @@ class _ComicBlockTile extends StatelessWidget {
             .where((candidate) => candidate.id == comicId)
             .firstOrNull;
         if (comic != null && nsfwHiddenSwitch.value && comic.nsfw) {
-          return const Card(
+          return Card(
             child: ListTile(
               leading: Icon(Icons.auto_stories),
-              title: Text('NSFW comic hidden'),
+              title: Text(context.tr('NSFW comic hidden')),
             ),
           );
         }
@@ -1909,9 +1909,8 @@ class _ComicBlockTile extends StatelessWidget {
           fallbackIcon: Icons.auto_stories,
           title: comic?.title ?? 'Comic',
           subtitle:
-              'Comic · '
-              '${(comic?.scope ?? scope) == 'fiction' ? 'Fiction' : 'Creator'}'
-              ' · ${comic?.pageCount ?? 0} pages',
+              '${context.tr('Comic')} · ${context.tr((comic?.scope ?? scope) == 'fiction' ? 'Fiction' : 'Creator')}'
+              ' · ${comic?.pageCount ?? 0} ${context.tr('pages')}',
           folderBadge: true,
           onTap: comic == null
               ? null
@@ -2015,8 +2014,8 @@ class _CreatorItemBlockTile extends StatelessWidget {
         final StudioTemplate? template = await repository.getTemplate(id);
         if (template == null) {
           return (
-            title: 'Custom Template',
-            subtitle: 'Custom Template',
+            title: context.tr('Custom Template'),
+            subtitle: context.tr('Custom Template'),
             cover: null,
             onTap: null,
           );
@@ -2038,8 +2037,8 @@ class _CreatorItemBlockTile extends StatelessWidget {
         final StudioWork? work = await repository.getWork(id);
         if (work == null) {
           return (
-            title: 'Request / Project',
-            subtitle: 'Request / Project',
+            title: context.tr('Request / Project'),
+            subtitle: context.tr('Request / Project'),
             cover: null,
             onTap: null,
           );
@@ -2058,8 +2057,8 @@ class _CreatorItemBlockTile extends StatelessWidget {
         );
         if (manual == null) {
           return (
-            title: 'Published work',
-            subtitle: 'Published work',
+            title: context.tr('Published work'),
+            subtitle: context.tr('Published work'),
             cover: null,
             onTap: null,
           );

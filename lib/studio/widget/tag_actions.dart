@@ -55,9 +55,7 @@ Future<void> showAddTagToCharacterDialog(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Link this tag to a character, so the character is '
-              'findable by it in this source.',
+            Text(context.tr('Link this tag to a character, so the character is findable by it in this source.'),
             ),
             const SizedBox(height: 8),
             Flexible(
@@ -66,8 +64,8 @@ Future<void> showAddTagToCharacterDialog(
                 children: [
                   ListTile(
                     leading: const Icon(Icons.add),
-                    title: const Text('Create new character'),
-                    subtitle: const Text('With this tag already linked.'),
+                    title: Text(context.tr('Create new character')),
+                    subtitle: Text(context.tr('With this tag already linked.')),
                     onTap: () => Navigator.of(
                       context,
                     ).pop((characterId: null, createNew: true)),
@@ -93,7 +91,7 @@ Future<void> showAddTagToCharacterDialog(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     ),
@@ -130,7 +128,7 @@ Future<void> showAddTagToCharacterDialog(
     if (character == null) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('That character no longer exists.')),
+        SnackBar(content: Text(context.tr('That character no longer exists.'))),
       );
       return;
     }
@@ -178,14 +176,13 @@ Future<void> showAddTagToContactDialog(
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Add to contact'),
-        content: const Text(
-          'No contacts yet — add one in the Contact List first.',
+        title: Text(context.tr('Add to contact')),
+        content: Text(context.tr('No contacts yet — add one in the Contact List first.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Close'),
+            child: Text(context.tr('Close')),
           ),
         ],
       ),
@@ -218,7 +215,7 @@ Future<void> showAddTagToContactDialog(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     ),
@@ -233,18 +230,15 @@ Future<void> showAddTagToContactDialog(
         children: [
           ListTile(
             leading: const Icon(Icons.brush),
-            title: const Text('Their artist tag'),
-            subtitle: const Text(
-              'This tag is how this person signs their art in this source.',
+            title: Text(context.tr('Their artist tag')),
+            subtitle: Text(context.tr('This tag is how this person signs their art in this source.'),
             ),
             onTap: () => Navigator.of(context).pop('artist'),
           ),
           ListTile(
             leading: const Icon(Icons.pets),
-            title: const Text('Their character tag'),
-            subtitle: const Text(
-              'Their fursonas, ponysonas or OCs are registered under '
-              'this tag in this source.',
+            title: Text(context.tr('Their character tag')),
+            subtitle: Text(context.tr('Their fursonas, ponysonas or OCs are registered under this tag in this source.'),
             ),
             onTap: () => Navigator.of(context).pop('character'),
           ),
@@ -253,7 +247,7 @@ Future<void> showAddTagToContactDialog(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     ),
@@ -335,7 +329,7 @@ Future<void> showSendCreatorToContacts(
     final bool? edit = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Already in Contacts'),
+        title: Text(context.tr('Already in Contacts')),
         content: Text(
           '"${existing!.name}" already carries this creator '
           'profile. Edit that contact instead of creating a '
@@ -344,11 +338,11 @@ Future<void> showSendCreatorToContacts(
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Edit contact'),
+            child: Text(context.tr('Edit contact')),
           ),
         ],
       ),

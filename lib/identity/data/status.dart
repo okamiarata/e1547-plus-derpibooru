@@ -168,12 +168,17 @@ IdentityStatus identityStatus(Identity identity) {
         ? IdentityStatus.ok
         : IdentityStatus.warning;
   }
+  if (isItchHost(identity.host)) {
+    if (identity.username == null) return IdentityStatus.ok;
+    return itchApiKey(identity.headers) != null
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
+  }
   if (isYerfHost(identity.host) ||
       isAnthroArtHost(identity.host) ||
       isFursuitDbHost(identity.host) ||
       isFurPicHost(identity.host) ||
-      isBoothHost(identity.host) ||
-      isItchHost(identity.host)) {
+      isBoothHost(identity.host)) {
     // Yerf, anthro.art and db.fursuit.me are guest-only too:
     // there is no sign-in, so a guest identity is fully set
     // up.
@@ -263,8 +268,7 @@ bool identityIsGuestOnlySource(Identity identity) =>
     isAnthroArtHost(identity.host) ||
     isFursuitDbHost(identity.host) ||
     isFurPicHost(identity.host) ||
-    isBoothHost(identity.host) ||
-    isItchHost(identity.host);
+    isBoothHost(identity.host);
 
 bool identityLoginRequired(Identity identity) =>
     isFurAffinityHost(identity.host) ||

@@ -1,3 +1,5 @@
+import 'package:e1547/shared/data/html_markdown.dart';
+import 'package:e1547/shared/data/share.dart';
 import 'package:e1547/studio/data/custom_category.dart';
 import 'package:flutter/foundation.dart';
 
@@ -273,6 +275,60 @@ class FeedItem {
   /// Whether the reader has anything to render from the feed
   /// itself (otherwise it loads the article URL in the WebView).
   bool get hasContent => content != null && content!.trim().isNotEmpty;
+
+  /// §495: the complete body for Share/Export — the full
+  /// HTML [content] as Markdown when the item carries one
+  /// (never only the summary), the summary otherwise, plus
+  /// the details the card/reader show (author, date, media
+  /// file). An excerpt says so instead of posing as the
+  /// whole article; the original link travels separately.
+  String get exportBody {
+    final String main = hasContent
+        ? htmlToMarkdown(content!, baseUrl: link)
+        : htmlToMarkdown(summary ?? '', baseUrl: link);
+    final List<String> details = [
+      if (authorName != null && authorName!.trim().isNotEmpty)
+        '- Author: ${authorName!.trim()}'
+            '${authorUrl != null && authorUrl!.startsWith('http') ? ' — ${Share.sanitizeUrl(authorUrl!)}' : ''}',
+      if (published != null)
+        '- Published: ${published!.toIso8601String().split('T').first}',
+      '- Feed: $feedTitle',
+      if (mediaUrl != null && mediaUrl!.startsWith('http'))
+        '- Media: ${Share.sanitizeUrl(mediaUrl!)}',
+      if (isExcerpt)
+        '- Note: excerpt from the feed; the full article is '
+            'at the original link.',
+    ];
+    return [
+      if (main.isNotEmpty) main,
+      if (details.isNotEmpty) '## Details\n${details.join('\n')}',
+    ].join('\n\n');
+  }
+
+  /// §495: every image of the item for Share/Export — the
+  /// featured image, the author avatar and every image in
+  /// the full body, resolved and deduplicated (the old
+  /// export carried only the featured image).
+  List<String> get exportImages {
+    final List<String> out = [];
+    void add(String? url) {
+      final String value = (url ?? '').trim();
+      if (value.isEmpty || value.startsWith('data:')) return;
+      final String clean = value.startsWith('http')
+          ? Share.sanitizeUrl(value)
+          : value;
+      if (!out.contains(clean)) out.add(clean);
+    }
+
+    add(imageUrl);
+    add(authorAvatarUrl);
+    if (hasContent) {
+      for (final String image in htmlImageUrls(content!, baseUrl: link)) {
+        add(image);
+      }
+    }
+    return out;
+  }
 
   FeedItem copyWith({
     String? title,

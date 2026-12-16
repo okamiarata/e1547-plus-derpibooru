@@ -61,7 +61,7 @@ Future<void> loadingNotification<T>({
         ),
       ),
       action: SnackBarAction(
-        label: 'CANCEL',
+        label: context.tr('CANCEL'),
         onPressed: () => status = LoadingNotificationStatus.cancelled,
       ),
       duration: const Duration(days: 1),

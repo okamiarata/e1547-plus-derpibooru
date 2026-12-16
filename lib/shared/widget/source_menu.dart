@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/l10n.dart';
 import 'package:flutter/material.dart';
 
 /// The one shared source-menu presentation (Okami 2026-12-08):
@@ -35,7 +36,7 @@ class SourceMenuSheet extends StatelessWidget {
                 ),
                 IconButton(
                   icon: const Icon(Icons.close),
-                  tooltip: 'Close',
+                  tooltip: context.tr('Close'),
                   onPressed: () => Navigator.of(context).maybePop(),
                 ),
               ],

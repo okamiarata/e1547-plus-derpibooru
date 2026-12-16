@@ -74,20 +74,20 @@ class _YerfArtistsPageState extends State<YerfArtistsPage> {
   Widget build(BuildContext context) {
     return RouterDrawerEntry<YerfArtistsPage>(
       child: AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Text('Artists'),
+        appBar: DefaultAppBar(
+          title: Text(context.tr('Artists')),
           actions: [ContextDrawerButton()],
         ),
-        drawer: const RouterDrawer(),
+        drawer: routerDrawerFor(context),
         body: Column(
           children: [
             Padding(
               padding: defaultActionListPadding,
               child: TextField(
                 controller: _searchController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   prefixIcon: Icon(Icons.search),
-                  hintText: 'Search artists',
+                  hintText: context.tr('Search artists'),
                   border: OutlineInputBorder(),
                 ),
                 onChanged: (value) => setState(() => _query = value),
@@ -109,14 +109,14 @@ class _YerfArtistsPageState extends State<YerfArtistsPage> {
                       icon: const Icon(Icons.warning_amber),
                       action: FilledButton(
                         onPressed: _reload,
-                        child: const Text('Try again'),
+                        child: Text(context.tr('Try again')),
                       ),
                     );
                   }
                   final List<YerfArtist> artists = snapshot.data ?? const [];
                   if (artists.isEmpty) {
-                    return const IconMessage(
-                      title: Text('No artists listed'),
+                    return IconMessage(
+                      title: Text(context.tr('No artists listed')),
                       icon: Icon(Icons.people),
                     );
                   }

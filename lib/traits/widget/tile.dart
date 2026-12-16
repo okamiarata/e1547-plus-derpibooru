@@ -39,12 +39,12 @@ class DenylistTile extends StatelessWidget {
                     itemBuilder: (context) => [
                       PopupMenuTile(
                         value: onEdit,
-                        title: 'Edit',
+                        title: context.tr('Edit'),
                         icon: Icons.edit,
                       ),
                       PopupMenuTile(
                         value: onDelete,
-                        title: 'Delete',
+                        title: context.tr('Delete'),
                         icon: Icons.delete,
                       ),
                     ],

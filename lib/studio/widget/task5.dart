@@ -58,7 +58,7 @@ Widget _page(
   appBar: TransparentAppBar(
     child: DefaultAppBar(title: Text(title), actions: actions),
   ),
-  drawer: const RouterDrawer(),
+  drawer: routerDrawerFor(context),
   floatingActionButton: add == null
       ? null
       : FloatingActionButton(
@@ -124,13 +124,13 @@ Future<Map<String, String>?> _form(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, {
             for (final e in controllers.entries) e.key: e.value.text.trim(),
           }),
-          child: const Text('Save'),
+          child: Text(context.tr('Save')),
         ),
       ],
     ),
@@ -201,7 +201,7 @@ class _CurrencyFieldState extends State<CurrencyField> {
                 value: currency.$1,
                 child: Text('${currency.$1} — ${currency.$2}'),
               ),
-            const DropdownMenuItem(value: 'OTHER', child: Text('Other')),
+            DropdownMenuItem(value: 'OTHER', child: Text(context.tr('Other'))),
           ],
           onChanged: (value) {
             if (value == null) return;
@@ -300,12 +300,12 @@ class _ShopListsPageState extends State<ShopListsPage> {
             children: [
               ListTile(
                 leading: const Icon(Icons.inventory_2_outlined),
-                title: const Text('Materials list'),
+                title: Text(context.tr('Materials list')),
                 onTap: () => Navigator.of(context).pop('creator'),
               ),
               ListTile(
                 leading: const Icon(Icons.subscriptions_outlined),
-                title: const Text('Services list'),
+                title: Text(context.tr('Services list')),
                 onTap: () => Navigator.of(context).pop('services'),
               ),
             ],
@@ -334,17 +334,17 @@ class _ShopListsPageState extends State<ShopListsPage> {
             children: [
               ListTile(
                 leading: const Icon(Icons.inventory_2_outlined),
-                title: const Text('Add from Materials'),
+                title: Text(context.tr('Add from Materials')),
                 onTap: () => Navigator.of(context).pop('materials'),
               ),
               ListTile(
                 leading: const Icon(Icons.subscriptions_outlined),
-                title: const Text('Add from Services'),
+                title: Text(context.tr('Add from Services')),
                 onTap: () => Navigator.of(context).pop('services'),
               ),
               ListTile(
                 leading: const Icon(Icons.edit_outlined),
-                title: const Text('Manual item'),
+                title: Text(context.tr('Manual item')),
                 onTap: () => Navigator.of(context).pop('manual'),
               ),
             ],
@@ -425,7 +425,7 @@ class _ShopListsPageState extends State<ShopListsPage> {
       context: context,
       builder: (context) => _WishlistCartPickerDialog(
         items: candidates,
-        title: 'Add from Services',
+        title: context.tr('Add from Services'),
         emptyText: 'No services left to add.',
       ),
     );
@@ -529,7 +529,7 @@ class _ShopListsPageState extends State<ShopListsPage> {
                       ),
                       IconButton(
                         icon: const Icon(Icons.delete_outline),
-                        tooltip: 'Delete list',
+                        tooltip: context.tr('Delete list'),
                         onPressed: list.id == null
                             ? null
                             : () => _repo(context).deleteShopList(list.id!),
@@ -552,7 +552,7 @@ class _ShopListsPageState extends State<ShopListsPage> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             FilterChip(
-                              label: const Text('Bought'),
+                              label: Text(context.tr('Bought')),
                               selected: item.bought,
                               onSelected: (value) => list.scope == 'wishlist'
                                   ? _repo(
@@ -565,7 +565,7 @@ class _ShopListsPageState extends State<ShopListsPage> {
                             if (list.scope != 'wishlist') ...[
                               const SizedBox(width: 6),
                               FilterChip(
-                                label: const Text('Paid'),
+                                label: Text(context.tr('Paid')),
                                 selected: item.paid,
                                 onSelected: (value) => _repo(
                                   context,
@@ -590,9 +590,11 @@ class _ShopListsPageState extends State<ShopListsPage> {
                             : () => openInlineLink(context, item.link),
                       ),
                     if (list.closed)
-                      const ListTile(
+                      ListTile(
                         leading: Icon(Icons.lock_outline),
-                        title: Text('List closed — open it to add more items'),
+                        title: Text(
+                          context.tr('List closed — open it to add more items'),
+                        ),
                       )
                     else
                       ListTile(
@@ -632,11 +634,11 @@ class _MaterialPickerDialogState extends State<_MaterialPickerDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add from Materials'),
+      title: Text(context.tr('Add from Materials')),
       content: SizedBox(
         width: 420,
         child: widget.items.isEmpty
-            ? const Text('No materials left to add.')
+            ? Text(context.tr('No materials left to add.'))
             : ListView(
                 shrinkWrap: true,
                 children: [
@@ -667,7 +669,7 @@ class _MaterialPickerDialogState extends State<_MaterialPickerDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: _picked.isEmpty
@@ -676,7 +678,7 @@ class _MaterialPickerDialogState extends State<_MaterialPickerDialog> {
                   for (final StudioMaterial m in widget.items)
                     if (_picked.contains(m.id)) m,
                 ]),
-          child: const Text('Add to Shop list'),
+          child: Text(context.tr('Add to Shop list')),
         ),
       ],
     );
@@ -743,7 +745,7 @@ class _WishlistCartPickerDialogState extends State<_WishlistCartPickerDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: _picked.isEmpty
@@ -752,7 +754,7 @@ class _WishlistCartPickerDialogState extends State<_WishlistCartPickerDialog> {
                   for (final StudioService s in widget.items)
                     if (_picked.contains(s.id)) s,
                 ]),
-          child: const Text('Add to Shop list'),
+          child: Text(context.tr('Add to Shop list')),
         ),
       ],
     );
@@ -878,12 +880,12 @@ class _PurchaseHistoryPageState extends State<PurchaseHistoryPage> {
                     children: [
                       IconButton(
                         icon: const Icon(Icons.note_add_outlined),
-                        tooltip: 'Add note',
+                        tooltip: context.tr('Add note'),
                         onPressed: () => _editNote(e),
                       ),
                       IconButton(
                         icon: const Icon(Icons.delete_outline),
-                        tooltip: 'Delete from history',
+                        tooltip: context.tr('Delete from history'),
                         onPressed: e.id == null
                             ? null
                             : () => _repo(context).deletePurchaseHistory(e.id!),
@@ -1195,7 +1197,7 @@ Future<ProductTypeChoice?> showProductTypeChooser(
   final ServiceType? serviceType = await showDialog<ServiceType>(
     context: context,
     builder: (context) => SimpleDialog(
-      title: const Text('Service type'),
+      title: Text(context.tr('Service type')),
       children: [
         for (final ServiceType type in ServiceType.forFormat(serviceFormat))
           SimpleDialogOption(
@@ -1250,7 +1252,7 @@ class _OtherServiceTypeDialogState extends State<_OtherServiceTypeDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Other service type'),
+    title: Text(context.tr('Other service type')),
     content: TextField(
       controller: _controller,
       autofocus: true,
@@ -1262,11 +1264,11 @@ class _OtherServiceTypeDialogState extends State<_OtherServiceTypeDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
+        child: Text(context.tr('Cancel')),
       ),
       FilledButton(
         onPressed: () => Navigator.pop(context, _controller.text.trim()),
-        child: const Text('Save'),
+        child: Text(context.tr('Save')),
       ),
     ],
   );
@@ -1341,14 +1343,15 @@ class _ImportProductLinkSectionState extends State<ImportProductLinkSection> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
-          'Import product from link',
+        Text(
+          context.tr('Import product from link'),
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 4),
-        const Text(
-          'Paste the product link and its name, price and '
-          'image fill the form below.',
+        Text(
+          context.tr(
+            'Paste the product link and its name, price and image fill the form below.',
+          ),
         ),
         const SizedBox(height: 8),
         Row(
@@ -1375,7 +1378,7 @@ class _ImportProductLinkSectionState extends State<ImportProductLinkSection> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.link),
-              label: const Text('Import'),
+              label: Text(context.tr('Import')),
             ),
           ],
         ),
@@ -1388,15 +1391,15 @@ class _ImportProductLinkSectionState extends State<ImportProductLinkSection> {
         ],
         if (_imported) ...[
           const SizedBox(height: 8),
-          const Text('Imported — check the form below and Save.'),
+          Text(context.tr('Imported — check the form below and Save.')),
         ],
         const SizedBox(height: 16),
-        const Row(
+        Row(
           children: [
             Expanded(child: Divider()),
             Padding(
               padding: EdgeInsets.symmetric(horizontal: 12),
-              child: Text('or'),
+              child: Text(context.tr('or')),
             ),
             Expanded(child: Divider()),
           ],
@@ -1459,7 +1462,7 @@ class ServiceImageTile extends StatelessWidget {
               right: 0,
               child: IconButton(
                 icon: const Icon(Icons.close),
-                tooltip: 'Remove',
+                tooltip: context.tr('Remove'),
                 onPressed: onRemove,
               ),
             ),
@@ -1497,28 +1500,30 @@ class ServiceImagesField extends StatelessWidget {
       final String? choice = await showDialog<String>(
         context: context,
         builder: (context) => SimpleDialog(
-          title: const Text('Add example'),
+          title: Text(context.tr('Add example')),
           children: [
             SimpleDialogOption(
               onPressed: () => Navigator.pop(context, 'image'),
-              child: const ListTile(
+              child: ListTile(
                 leading: Icon(Icons.image_outlined),
-                title: Text('Image (file or link)'),
+                title: Text(context.tr('Image (file or link)')),
               ),
             ),
             SimpleDialogOption(
               onPressed: () => Navigator.pop(context, 'post'),
-              child: const ListTile(
+              child: ListTile(
                 leading: Icon(Icons.photo_library_outlined),
-                title: Text('Post link'),
-                subtitle: Text('Including Commissions / Shop Gallery sources'),
+                title: Text(context.tr('Post link')),
+                subtitle: Text(
+                  context.tr('Including Commissions / Shop Gallery sources'),
+                ),
               ),
             ),
             SimpleDialogOption(
               onPressed: () => Navigator.pop(context, 'link'),
-              child: const ListTile(
+              child: ListTile(
                 leading: Icon(Icons.link),
-                title: Text('Link'),
+                title: Text(context.tr('Link')),
               ),
             ),
           ],
@@ -1637,7 +1642,7 @@ class _ExampleLinkDialogState extends State<_ExampleLinkDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () {
@@ -1652,7 +1657,7 @@ class _ExampleLinkDialogState extends State<_ExampleLinkDialog> {
             }
             Navigator.pop(context, value);
           },
-          child: const Text('Add'),
+          child: Text(context.tr('Add')),
         ),
       ],
     );
@@ -2012,26 +2017,26 @@ class _ServiceEditDialogState extends State<_ServiceEditDialog> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('NSFW'),
-              subtitle: const Text('Hide while NSFW is off'),
+              subtitle: Text(context.tr('Hide while NSFW is off')),
               value: _nsfw,
               onChanged: (value) => setState(() => _nsfw = value),
             ),
             if (_hasGiftOption) ...[
-              const Text(
-                'For who?',
+              Text(
+                context.tr('For who?'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
-              const SizedBox(height: 8),
+              SizedBox(height: 8),
               SegmentedButton<bool>(
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: false,
-                    label: Text('For Me'),
+                    label: Text(context.tr('For Me')),
                     icon: Icon(Icons.person_outline),
                   ),
                   ButtonSegment(
                     value: true,
-                    label: Text('Gift'),
+                    label: Text(context.tr('Gift')),
                     icon: Icon(Icons.card_giftcard_outlined),
                   ),
                 ],
@@ -2049,28 +2054,28 @@ class _ServiceEditDialogState extends State<_ServiceEditDialog> {
                         ? 'Choose a contact'
                         : _giftContactName,
                   ),
-                  subtitle: const Text('Who is this gift for?'),
+                  subtitle: Text(context.tr('Who is this gift for?')),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _pickGiftContact,
                 ),
               ],
               const SizedBox(height: 12),
             ],
-            const Text(
-              'Payment type',
+            Text(
+              context.tr('Payment type'),
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
-            const SizedBox(height: 8),
+            SizedBox(height: 8),
             SegmentedButton<bool>(
-              segments: const [
+              segments: [
                 ButtonSegment(
                   value: true,
-                  label: Text('Full payment'),
+                  label: Text(context.tr('Full payment')),
                   icon: Icon(Icons.payments_outlined),
                 ),
                 ButtonSegment(
                   value: false,
-                  label: Text('By period'),
+                  label: Text(context.tr('By period')),
                   icon: Icon(Icons.autorenew),
                 ),
               ],
@@ -2116,13 +2121,13 @@ class _ServiceEditDialogState extends State<_ServiceEditDialog> {
             ],
             _field(_link, 'Link', keyboardType: TextInputType.url),
             ServiceImagesField(
-              label: 'Images',
+              label: context.tr('Images'),
               images: _images,
               onChanged: (images) => setState(() => _images = images),
             ),
             if (_isService)
               ServiceImagesField(
-                label: 'Examples',
+                label: context.tr('Examples'),
                 examples: true,
                 images: _examples,
                 onChanged: (examples) => setState(() => _examples = examples),
@@ -2134,9 +2139,9 @@ class _ServiceEditDialogState extends State<_ServiceEditDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
-        FilledButton(onPressed: _save, child: const Text('Save')),
+        FilledButton(onPressed: _save, child: Text(context.tr('Save'))),
       ],
     );
   }
@@ -2175,7 +2180,7 @@ class _GiftContactPickerDialogState extends State<_GiftContactPickerDialog> {
         )
         .toList();
     return AlertDialog(
-      title: const Text('Gift for'),
+      title: Text(context.tr('Gift for')),
       content: SizedBox(
         width: double.maxFinite,
         child: Column(
@@ -2193,9 +2198,13 @@ class _GiftContactPickerDialogState extends State<_GiftContactPickerDialog> {
             const SizedBox(height: 8),
             Flexible(
               child: shown.isEmpty
-                  ? const Padding(
+                  ? Padding(
                       padding: EdgeInsets.all(16),
-                      child: Text('No contacts match. Create a new one below.'),
+                      child: Text(
+                        context.tr(
+                          'No contacts match. Create a new one below.',
+                        ),
+                      ),
                     )
                   : ListView.builder(
                       shrinkWrap: true,
@@ -2218,12 +2227,12 @@ class _GiftContactPickerDialogState extends State<_GiftContactPickerDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton.tonalIcon(
           onPressed: () => Navigator.of(context).pop<Object>('new'),
           icon: const Icon(Icons.person_add_outlined),
-          label: const Text('Create new contact'),
+          label: Text(context.tr('Create new contact')),
         ),
       ],
     );
@@ -2248,7 +2257,7 @@ Future<void> showWishlistItemEdit(
   final StudioService? edited = await showDialog<StudioService>(
     context: context,
     builder: (context) => _ServiceEditDialog(
-      title: 'Edit',
+      title: context.tr('Edit'),
       service: service,
       scope: ServiceScope.wishlist,
       productType: productType,
@@ -2337,7 +2346,7 @@ class _ServicesPageState extends State<ServicesPage> {
     final Object? picked = await showDialog<Object>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('Add to Shop list'),
+        title: Text(context.tr('Add to Shop list')),
         children: [
           for (final ShopList list in lists)
             SimpleDialogOption(
@@ -2348,7 +2357,7 @@ class _ServicesPageState extends State<ServicesPage> {
             ),
           SimpleDialogOption(
             onPressed: () => Navigator.pop(context, 'new'),
-            child: const Text('New Shop list…'),
+            child: Text(context.tr('New Shop list…')),
           ),
         ],
       ),
@@ -2373,7 +2382,7 @@ class _ServicesPageState extends State<ServicesPage> {
     if (!mounted) return;
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(const SnackBar(content: Text('Added to Shop list')));
+    ).showSnackBar(SnackBar(content: Text(context.tr('Added to Shop list'))));
   }
 
   /// §202: record this purchase and open the history to
@@ -2415,7 +2424,10 @@ class _ServicesPageState extends State<ServicesPage> {
           // §200: Wishlist folders, the shared section pattern
           // (visible strip, Select items, New folder).
           if (_wishlist)
-            const SectionFoldersStrip(section: 'wishlist', label: 'Wishlist'),
+            SectionFoldersStrip(
+              section: 'wishlist',
+              label: context.tr('Wishlist'),
+            ),
           // §201/§202: Shop list cart (Wishlist and
           // Services Creator) + purchase history with
           // ranking and notes.
@@ -2426,7 +2438,7 @@ class _ServicesPageState extends State<ServicesPage> {
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.shopping_cart_outlined),
-                    title: const Text('Shop list'),
+                    title: Text(context.tr('Shop list')),
                     subtitle: Text(
                       _wishlist
                           ? 'Mark Wishlist elements into a cart; '
@@ -2447,12 +2459,13 @@ class _ServicesPageState extends State<ServicesPage> {
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.receipt_long_outlined),
-                    title: const Text('Purchase history'),
-                    subtitle: const Text(
-                      'Rank bought products, services and '
-                      'subscriptions, and add a note',
+                    title: Text(context.tr('Purchase history')),
+                    subtitle: Text(
+                      context.tr(
+                        'Rank bought products, services and subscriptions, and add a note',
+                      ),
                     ),
-                    trailing: const Icon(Icons.chevron_right),
+                    trailing: Icon(Icons.chevron_right),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (_) => PurchaseHistoryPage(
@@ -2469,39 +2482,47 @@ class _ServicesPageState extends State<ServicesPage> {
             padding: defaultActionListPadding,
             child: CategorySegmentedButton<String>(
               segments: _wishlist
-                  ? const [
-                      (value: 'all', label: 'All', icon: Icons.select_all),
+                  ? [
+                      (
+                        value: 'all',
+                        label: context.tr('All'),
+                        icon: Icons.select_all,
+                      ),
                       (
                         value: 'bought',
-                        label: 'Bought',
+                        label: context.tr('Bought'),
                         icon: Icons.shopping_bag_outlined,
                       ),
                       (
                         value: 'not-bought',
-                        label: 'Not bought',
+                        label: context.tr('Not bought'),
                         icon: Icons.shopping_bag,
                       ),
                       (
                         value: 'subscriptions',
-                        label: 'Subscriptions',
+                        label: context.tr('Subscriptions'),
                         icon: Icons.autorenew,
                       ),
                     ]
-                  : const [
-                      (value: 'all', label: 'All', icon: Icons.select_all),
+                  : [
+                      (
+                        value: 'all',
+                        label: context.tr('All'),
+                        icon: Icons.select_all,
+                      ),
                       (
                         value: 'active',
-                        label: 'Active',
+                        label: context.tr('Active'),
                         icon: Icons.check_circle_outline,
                       ),
                       (
                         value: 'cancelled',
-                        label: 'Cancelled',
+                        label: context.tr('Cancelled'),
                         icon: Icons.cancel_outlined,
                       ),
                       (
                         value: 'subscriptions',
-                        label: 'Subscriptions',
+                        label: context.tr('Subscriptions'),
                         icon: Icons.autorenew,
                       ),
                     ],
@@ -2621,7 +2642,7 @@ class _ServicesPageState extends State<ServicesPage> {
                                   s.installmentsPaid < s.installmentsTotal)
                                 IconButton(
                                   icon: const Icon(Icons.payments_outlined),
-                                  tooltip: 'Mark installment paid',
+                                  tooltip: context.tr('Mark installment paid'),
                                   onPressed: () => _repo(context).saveService(
                                     s.copyWith(
                                       installmentsPaid: s.installmentsPaid + 1,
@@ -2670,7 +2691,7 @@ class _ServicesPageState extends State<ServicesPage> {
                                   icon: const Icon(
                                     Icons.add_shopping_cart_outlined,
                                   ),
-                                  tooltip: 'Add to Shop list',
+                                  tooltip: context.tr('Add to Shop list'),
                                   onPressed: () => _addToShopList(s),
                                 ),
                               if (!_wishlist ||
@@ -2678,18 +2699,18 @@ class _ServicesPageState extends State<ServicesPage> {
                                   (s.isSubscriptionType && s.active))
                                 IconButton(
                                   icon: const Icon(Icons.star_border),
-                                  tooltip: 'Rate purchase',
+                                  tooltip: context.tr('Rate purchase'),
                                   onPressed: () => _ratePurchase(s),
                                 ),
                               IconButton(
                                 icon: const Icon(Icons.edit_outlined),
-                                tooltip: 'Edit',
+                                tooltip: context.tr('Edit'),
                                 onPressed: () => _edit(s),
                               ),
                               if (_wishlist && s.id != null)
                                 SectionFolderItemMenuButton(
                                   section: 'wishlist',
-                                  label: 'Wishlist',
+                                  label: context.tr('Wishlist'),
                                   itemId: '${s.id}',
                                   onOpen: (context) async {
                                     if (s.link.isEmpty) {
@@ -2701,7 +2722,7 @@ class _ServicesPageState extends State<ServicesPage> {
                                 ),
                               IconButton(
                                 icon: const Icon(Icons.delete_outline),
-                                tooltip: 'Delete',
+                                tooltip: context.tr('Delete'),
                                 onPressed: () =>
                                     _repo(context).deleteService(s.id!),
                               ),
@@ -2721,7 +2742,10 @@ class _ServicesPageState extends State<ServicesPage> {
       addTip: _wishlist ? 'Add to Wishlist' : 'Add service',
       actions: [
         if (_wishlist)
-          const SectionFoldersButton(section: 'wishlist', label: 'Wishlist'),
+          SectionFoldersButton(
+            section: 'wishlist',
+            label: context.tr('Wishlist'),
+          ),
       ],
     );
   }
@@ -2902,6 +2926,40 @@ class DownloadDetailPage extends StatelessWidget {
         return;
       }
     }
+    // §495: a downloaded audio/video post whose file sits
+    // in the chosen SAF folder (content://, no local path)
+    // still plays: the recorded direct file URL, or the
+    // content URI itself, never just its cover image.
+    const Set<String> audioExts = {
+      'mp3',
+      'ogg',
+      'oga',
+      'opus',
+      'wav',
+      'flac',
+      'm4a',
+      'aac',
+    };
+    const Set<String> videoExts = {'mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi'};
+    if (audioExts.contains(ext) || videoExts.contains(ext)) {
+      final String direct = d.metadata['direct_url'] as String? ?? '';
+      final String playable = direct.isNotEmpty
+          ? direct
+          : (d.filePath.startsWith('content://')
+                ? d.filePath
+                : (d.url.isNotEmpty ? d.url : d.imageUrl));
+      if (playable.isNotEmpty) {
+        final bool video = videoExts.contains(ext);
+        await openMediaViewer(
+          context,
+          audioUrl: video ? null : playable,
+          videoUrl: video ? playable : null,
+          posterUrl: d.imageUrl.isEmpty ? null : d.imageUrl,
+          title: d.title,
+        );
+        return;
+      }
+    }
     final String sample = d.metadata['sample_url'] as String? ?? '';
     final String image = sample.isNotEmpty ? sample : d.imageUrl;
     if (ext == 'pdf' && d.url.isNotEmpty) {
@@ -2995,7 +3053,10 @@ class DownloadDetailPage extends StatelessWidget {
           ],
           if (tags is Map && tags.isNotEmpty) ...[
             const SizedBox(height: 16),
-            Text('Tags', style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              context.tr('Tags'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             for (final MapEntry<dynamic, dynamic> group in tags.entries) ...[
               const SizedBox(height: 8),
               Text(
@@ -3054,7 +3115,7 @@ class DownloadDetailPage extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: () => openInlineLink(context, link),
               icon: const Icon(Icons.open_in_new),
-              label: const Text('Original post'),
+              label: Text(context.tr('Original post')),
             ),
           ],
           if (sources is List)
@@ -3075,6 +3136,91 @@ class DownloadDetailPage extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// §495: Downloads thumbnails come from the local file
+/// first (the downloaded image itself, or the embedded
+/// cover/frame of downloaded audio/video), so they show
+/// offline; the recorded remote image is only a fallback.
+class DownloadThumbnail extends StatelessWidget {
+  const DownloadThumbnail({super.key, required this.download});
+
+  final StudioDownload download;
+
+  @override
+  Widget build(BuildContext context) {
+    final StudioDownload d = download;
+    final String path = d.filePath;
+    final File? local =
+        path.isNotEmpty &&
+            !path.startsWith('content://') &&
+            File(path).existsSync()
+        ? File(path)
+        : null;
+    final String ext = (d.metadata['ext'] as String? ?? path.split('.').last)
+        .toLowerCase();
+    const Set<String> imageExts = {'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'};
+    const Set<String> mediaExts = {
+      'mp3',
+      'ogg',
+      'oga',
+      'opus',
+      'wav',
+      'flac',
+      'm4a',
+      'aac',
+      'mp4',
+      'webm',
+      'mov',
+      'm4v',
+      'mkv',
+      'avi',
+    };
+    Widget fallback() => d.imageUrl.isEmpty
+        ? Icon(switch (d.category) {
+            DownloadCategory.comics => Icons.auto_stories,
+            DownloadCategory.musicVideo =>
+              d.metadata['media_kind'] == 'video'
+                  ? Icons.play_circle_outline
+                  : Icons.library_music,
+            _ => Icons.download,
+          }, size: 48)
+        : CachedNetworkImage(
+            imageUrl: d.imageUrl,
+            fit: BoxFit.cover,
+            errorWidget: (_, _, _) =>
+                const Icon(Icons.broken_image_outlined, size: 48),
+          );
+    if (local != null && imageExts.contains(ext)) {
+      return Image.file(
+        local,
+        fit: BoxFit.cover,
+        cacheWidth: 480,
+        errorBuilder: (_, _, _) => fallback(),
+      );
+    }
+    if (local != null && mediaExts.contains(ext)) {
+      return FutureBuilder<String?>(
+        future: saveEmbeddedMediaCover(
+          local.path,
+          video:
+              d.metadata['media_kind'] == 'video' ||
+              const {'mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi'}.contains(ext),
+        ),
+        builder: (context, snapshot) {
+          final String? cover = snapshot.data;
+          if (cover == null || cover.isEmpty) return fallback();
+          return Image.file(
+            File(cover),
+            fit: BoxFit.cover,
+            cacheWidth: 480,
+            errorBuilder: (_, _, _) => fallback(),
+          );
+        },
+      );
+    }
+    return fallback();
   }
 }
 
@@ -3324,7 +3470,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                   _open(d);
                 },
                 icon: const Icon(Icons.open_in_new),
-                label: const Text('Open'),
+                label: Text(context.tr('Open')),
               ),
             ],
           ),
@@ -3345,7 +3491,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
             padding: defaultActionListPadding,
             child: CategorySegmentedButton<DownloadCategory?>(
               segments: [
-                (value: null, label: 'All', icon: Icons.select_all),
+                (value: null, label: context.tr('All'), icon: Icons.select_all),
                 for (final c in DownloadCategory.values)
                   (
                     value: c,
@@ -3394,8 +3540,11 @@ class _DownloadsPageState extends State<DownloadsPage> {
                   itemCount: items.length,
                   itemBuilder: (context, i) {
                     final d = items[i];
-                    final image = d.imageUrl;
                     final bool highlighted = d.id == widget.highlightId;
+                    // §495: Downloads tiles look like posts:
+                    // image fills the tile, translucent strip
+                    // with title/category at the bottom,
+                    // actions over the image.
                     return Card(
                       clipBehavior: Clip.antiAlias,
                       shape: highlighted
@@ -3406,64 +3555,130 @@ class _DownloadsPageState extends State<DownloadsPage> {
                               ),
                             )
                           : null,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                      child: Stack(
+                        fit: StackFit.expand,
                         children: [
-                          Expanded(
-                            child: InkWell(
-                              onTap: () => _open(d),
-                              onLongPress: () => _details(d),
-                              child: image.isEmpty
-                                  ? Icon(switch (d.category) {
-                                      DownloadCategory.comics =>
-                                        Icons.auto_stories,
-                                      DownloadCategory.musicVideo =>
-                                        d.metadata['media_kind'] == 'video'
-                                            ? Icons.play_circle_outline
-                                            : Icons.library_music,
-                                      _ => Icons.download,
-                                    }, size: 48)
-                                  : CachedNetworkImage(
-                                      imageUrl: image,
-                                      fit: BoxFit.cover,
-                                      errorWidget: (_, _, _) => const Icon(
-                                        Icons.broken_image_outlined,
-                                        size: 48,
-                                      ),
-                                    ),
+                          InkWell(
+                            onTap: () => _open(d),
+                            onLongPress: () => _details(d),
+                            child: DownloadThumbnail(download: d),
+                          ),
+                          Positioned(
+                            top: 0,
+                            right: 0,
+                            child: Material(
+                              type: MaterialType.transparency,
+                              child: PopupMenuButton<String>(
+                                icon: const Icon(Icons.add),
+                                tooltip: context.tr('Download options'),
+                                onSelected: (value) async {
+                                  switch (value) {
+                                    case 'open':
+                                      await _open(d);
+                                    case 'info':
+                                      _details(d);
+                                    case 'share':
+                                    case 'export':
+                                      await Share.chooseDocument(
+                                        context,
+                                        export: value == 'export',
+                                        title: d.title,
+                                        subtitle: [
+                                          d.category.label,
+                                          if (d.source.isNotEmpty) d.source,
+                                        ].join(' • '),
+                                        body: [
+                                          if ((d.metadata['description']
+                                                      as String? ??
+                                                  '')
+                                              .isNotEmpty)
+                                            d.metadata['description'] as String,
+                                          for (final e in d.metadata.entries)
+                                            if (!DownloadDetailPage._hiddenKeys
+                                                    .contains(e.key) &&
+                                                e.value != null &&
+                                                '${e.value}'.isNotEmpty)
+                                              '- ${e.key}: ${e.value}',
+                                        ].join('\n\n'),
+                                        imageUrls: [
+                                          if (d.imageUrl.isNotEmpty) d.imageUrl,
+                                        ],
+                                        url: d.url.isEmpty ? null : d.url,
+                                        filePath: d.filePath.isEmpty
+                                            ? null
+                                            : d.filePath,
+                                      );
+                                    case 'copy':
+                                      await Share.clipboard(
+                                        context,
+                                        d.url.isEmpty ? d.filePath : d.url,
+                                      );
+                                    case 'delete':
+                                      await _repo(
+                                        context,
+                                      ).deleteDownload(d.id!);
+                                  }
+                                },
+                                itemBuilder: (context) => [
+                                  PopupMenuItem(
+                                    value: 'open',
+                                    child: Text(context.tr('Open')),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'info',
+                                    child: Text(context.tr('Download info')),
+                                  ),
+                                  Share.popupMenuItem(context: context),
+                                  Share.exportPopupMenuItem(context: context),
+                                  PopupMenuItem(
+                                    value: 'copy',
+                                    child: Text(context.tr('Copy link')),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'delete',
+                                    child: Text(context.tr('Delete download')),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                          ListTile(
-                            title: Text(
-                              d.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: Text(
-                              [
-                                d.category.label,
-                                if (d.source.isNotEmpty) d.source,
-                                if (d.metadata['status'] == 'queued')
-                                  'downloading…',
-                              ].join(' • '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  icon: const Icon(Icons.info_outline),
-                                  tooltip: 'Download info',
-                                  onPressed: () => _details(d),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: ColoredBox(
+                              color: Colors.black54,
+                              child: Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      d.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    Text(
+                                      [
+                                        d.category.label,
+                                        if (d.source.isNotEmpty) d.source,
+                                        if (d.metadata['status'] == 'queued')
+                                          'downloading…',
+                                      ].join(' • '),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                IconButton(
-                                  icon: const Icon(Icons.delete_outline),
-                                  tooltip: 'Delete download',
-                                  onPressed: () =>
-                                      _repo(context).deleteDownload(d.id!),
-                                ),
-                              ],
+                              ),
                             ),
                           ),
                         ],
@@ -3501,7 +3716,7 @@ Future<void> showAddToWishlistServices(
           final selected = <ServiceScope>{ServiceScope.wishlist};
           return StatefulBuilder(
             builder: (context, setState) => AlertDialog(
-              title: const Text('Add to Wishlist/Services'),
+              title: Text(context.tr('Add to Wishlist/Services')),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -3512,7 +3727,7 @@ Future<void> showAddToWishlistServices(
                           ? selected.add(ServiceScope.wishlist)
                           : selected.remove(ServiceScope.wishlist),
                     ),
-                    title: const Text('Wishlist'),
+                    title: Text(context.tr('Wishlist')),
                     secondary: const WishlistIcon(),
                   ),
                   CheckboxListTile(
@@ -3522,7 +3737,7 @@ Future<void> showAddToWishlistServices(
                           ? selected.add(ServiceScope.service)
                           : selected.remove(ServiceScope.service),
                     ),
-                    title: const Text('Services'),
+                    title: Text(context.tr('Services')),
                     secondary: const Icon(Icons.subscriptions_outlined),
                   ),
                 ],
@@ -3530,11 +3745,11 @@ Future<void> showAddToWishlistServices(
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(context, <ServiceScope>{}),
-                  child: const Text('Cancel'),
+                  child: Text(context.tr('Cancel')),
                 ),
                 FilledButton(
                   onPressed: () => Navigator.pop(context, selected),
-                  child: const Text('Add'),
+                  child: Text(context.tr('Add')),
                 ),
               ],
             ),

@@ -2434,9 +2434,7 @@ void main() {
         page: 2,
         query: {'tags': 'user:31981350'},
       );
-      expect(second.map((post) => post.id), [
-        for (int i = 12; i >= 1; i--) i,
-      ]);
+      expect(second.map((post) => post.id), [for (int i = 12; i >= 1; i--) i]);
       final List<Post> third = await client.page(
         page: 3,
         query: {'tags': 'user:31981350'},

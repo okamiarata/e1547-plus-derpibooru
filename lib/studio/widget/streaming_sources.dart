@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
+import 'package:e1547/traits/traits.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
 
@@ -30,15 +34,66 @@ class MultimediaSourcesButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §458: like Gallery's source switcher (Okami): the
+    // active source's favicon with its status dot and a
+    // chevron, label on wide layouts — never a generic
+    // outlined icon. When the active Gallery source cannot
+    // answer this section, the section icon stands in,
+    // like Feeds' Journals/Stories buttons.
+    Identity? identity;
+    try {
+      identity = context.watch<IdentityClient?>()?.identity;
+    } on Object catch (_) {
+      identity = null;
+    }
+    final ({bool music, bool video})? caps = identity == null
+        ? null
+        : sourceAudioVideoCapabilities(
+            identity.host,
+            headers: identity.headers,
+          );
+    final bool identityFits =
+        caps != null &&
+        (category == null ||
+            (category == MultimediaSourceCategory.music
+                ? caps.music
+                : category == MultimediaSourceCategory.video
+                ? caps.video
+                : false));
+    final bool showLabel =
+        Theme.of(context).isDesktop || MediaQuery.sizeOf(context).width >= 600;
     return DropdownZoneButton(
-      tooltip: 'Sources',
+      tooltip: context.tr('Sources'),
       onTap: () => showMultimediaSourcesSheet(context, category: category),
-      child: const Row(
+      child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.source_outlined, size: 26),
-          SizedBox(width: 2),
-          Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
+          if (identityFits)
+            IdentityStatusBadgeForIdentity(
+              identity: identity!,
+              child: SiteFavicon(url: identity.host, size: 26),
+            )
+          else
+            Icon(switch (category) {
+              MultimediaSourceCategory.music => Icons.music_note,
+              MultimediaSourceCategory.video => Icons.video_library_outlined,
+              MultimediaSourceCategory.radio => Icons.radio,
+              MultimediaSourceCategory.podcast => Icons.podcasts,
+              _ => Icons.source,
+            }, size: 26),
+          if (showLabel && identityFits) ...[
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 240),
+              child: Text(
+                identitySwitcherLabel(identity!),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+          const SizedBox(width: 2),
+          const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
         ],
       ),
     );
@@ -108,6 +163,17 @@ class _PickPersonal extends _SourcesPick {
   final MultimediaSourceCategory category;
 }
 
+/// §463: while the Add-from-gallery-accounts switch list
+/// is open, the activated Gallery accounts are not also
+/// listed above it — the same avatar twice, and activating
+/// a switch grew the top list and displaced the switch
+/// rows under the finger (Okami, 2026-12-15). Collapsing
+/// Add Sources brings the activated list back.
+bool multimediaShowActivatedGallery({
+  required bool adding,
+  required bool galleryExpanded,
+}) => !(adding && galleryExpanded);
+
 class _MultimediaSourcesSheet extends StatefulWidget {
   const _MultimediaSourcesSheet({this.category});
 
@@ -119,7 +185,6 @@ class _MultimediaSourcesSheet extends StatefulWidget {
 }
 
 class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
-  bool _managing = false;
   bool _adding = false;
   bool _galleryExpanded = false;
   late final AppDatabase _sqlite = context.read<AppStorage>().sqlite;
@@ -141,8 +206,27 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
     });
   }
 
+  // §464: the NSFW filter applies live — toggling the
+  // switch while this sheet (or the page under it) is open
+  // refilters at once instead of waiting for a reopen.
+  void _nsfwChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    nsfwHiddenSwitch.addListener(_nsfwChanged);
+  }
+
+  @override
+  void dispose() {
+    nsfwHiddenSwitch.removeListener(_nsfwChanged);
+    super.dispose();
+  }
+
   Future<void> _addSource() async {
-    final bool added = await showAddStreamingSourceDialog(
+    final bool added = await showAddMultimediaSourceSheet(
       context,
       _repository,
       category: widget.category,
@@ -205,11 +289,13 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
               );
         }
 
+        // §462: anonymous/API-key Gallery identities count
+        // too — e621/e926 may carry no username, and their
+        // avatar showed in Manage accounts while the Add
+        // list and its switch never offered them (Okami).
         final List<Identity> allGallery = [
           for (final Identity identity in snapshot.data?.$2 ?? const [])
-            if ((identity.username ?? '').isNotEmpty &&
-                _galleryMatchesSection(identity))
-              identity,
+            if (_galleryMatchesSection(identity)) identity,
         ];
         final List<Identity> gallery = [
           for (final Identity identity in allGallery)
@@ -235,7 +321,7 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
                 child: Center(child: HexagonalLoadingIndicator()),
               )
             else ...[
-              if (sources.isEmpty && gallery.isEmpty)
+              if (!_adding && sources.isEmpty && gallery.isEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                   child: Text(
@@ -250,13 +336,12 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
                 SourceMenuTile(
                   leading: const Icon(Icons.folder_outlined, size: 32),
                   title: 'Personal',
-                  subtitle:
-                      'Added by hand, file, link or imported from Gallery',
-                  onTap: _managing
-                      ? null
-                      : () => Navigator.of(
-                          context,
-                        ).pop(_PickPersonal(widget.category!)),
+                  subtitle: context.tr(
+                    'Added by hand, file, link or imported from Gallery',
+                  ),
+                  onTap: () => Navigator.of(
+                    context,
+                  ).pop(_PickPersonal(widget.category!)),
                 ),
               // §429: source categories with the same
               // headings as Gallery sources; every row
@@ -295,112 +380,104 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
                           ),
                         ],
                       ),
-                      trailing: _managing && source.id != null
-                          ? IconButton(
-                              icon: const Icon(Icons.delete_outline),
-                              tooltip: 'Remove source',
-                              onPressed: () async {
-                                await _repository.delete(source.id!);
-                                if (mounted) _reload();
-                              },
-                            )
-                          : null,
-                      onTap: _managing
-                          ? null
-                          : () => Navigator.of(
-                              context,
-                            ).pop(_PickStreaming(source)),
+                      onTap: () =>
+                          Navigator.of(context).pop(_PickStreaming(source)),
                     ),
                 ],
               // Gallery accounts keep their Gallery
               // categories (Furry/Brony/…); in Multimedia
-              // they are music/video sources.
-              for (final MapEntry(key: category, value: hosts)
-                  in groupIdentitiesByCategory(gallery).entries) ...[
-                SourceMenuSection('Gallery • ${category.label}'),
-                for (final Identity identity in [
-                  for (final group in hosts.values) ...group,
-                ])
-                  SourceMenuTile(
-                    leading: IdentityStatusBadgeForIdentity(
-                      identity: identity,
-                      child: IdentityAvatar(identity, radius: 16),
-                    ),
-                    title: identity.usernameOrAnon,
-                    subtitleWidget: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            SiteFavicon(url: identity.host, size: 16),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                linkToDisplay(identity.host),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (identitySourceKind(identity)
-                                case final kind?) ...[
+              // they are music/video sources. §463: hidden
+              // while the switch list below is open, so an
+              // activated account never shows its avatar
+              // twice or displaces the switches.
+              if (multimediaShowActivatedGallery(
+                adding: _adding,
+                galleryExpanded: _galleryExpanded,
+              ))
+                for (final MapEntry(key: category, value: hosts)
+                    in groupIdentitiesByCategory(gallery).entries) ...[
+                  SourceMenuSection('Gallery • ${category.label}'),
+                  for (final Identity identity in [
+                    for (final group in hosts.values) ...group,
+                  ])
+                    SourceMenuTile(
+                      leading: IdentityStatusBadgeForIdentity(
+                        identity: identity,
+                        child: IdentityAvatar(identity, radius: 16),
+                      ),
+                      title: identity.usernameOrAnon,
+                      subtitleWidget: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SiteFavicon(url: identity.host, size: 16),
                               const SizedBox(width: 6),
-                              DevSourceLabel(kind: kind),
-                            ],
-                          ],
-                        ),
-                        // §430: Music and Video are separate
-                        // labels, never one combined label.
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (final String label in [
-                              ...sourceMultimediaLabels(
-                                identity.host,
-                                headers: identity.headers,
+                              Flexible(
+                                child: Text(
+                                  linkToDisplay(identity.host),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                              sourceDefaultClassLabel(identity.host),
-                            ]) ...[
-                              Text(
-                                label,
-                                style: Theme.of(context).textTheme.labelSmall
-                                    ?.copyWith(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.primary,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                              ),
-                              const SizedBox(width: 6),
+                              if (identitySourceKind(identity)
+                                  case final kind?) ...[
+                                const SizedBox(width: 6),
+                                DevSourceLabel(kind: kind),
+                              ],
                             ],
-                          ],
-                        ),
-                      ],
-                    ),
-                    onTap: _managing
-                        ? null
-                        : () => Navigator.of(context).pop(
-                            _PickGallery(
-                              identity,
-                              widget.category ??
-                                  (active.contains(
-                                        MultimediaGalleryActivations.key(
-                                          identity.id,
-                                          MultimediaSourceCategory.music,
-                                        ),
-                                      )
-                                      ? MultimediaSourceCategory.music
-                                      : MultimediaSourceCategory.video),
-                            ),
                           ),
-                  ),
-              ],
+                          // §430: Music and Video are separate
+                          // labels, never one combined label.
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final String label in [
+                                ...sourceMultimediaLabels(
+                                  identity.host,
+                                  headers: identity.headers,
+                                ),
+                                sourceDefaultClassLabel(identity.host),
+                              ]) ...[
+                                Text(
+                                  label,
+                                  style: Theme.of(context).textTheme.labelSmall
+                                      ?.copyWith(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.primary,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                      onTap: () => Navigator.of(context).pop(
+                        _PickGallery(
+                          identity,
+                          widget.category ??
+                              (active.contains(
+                                    MultimediaGalleryActivations.key(
+                                      identity.id,
+                                      MultimediaSourceCategory.music,
+                                    ),
+                                  )
+                                  ? MultimediaSourceCategory.music
+                                  : MultimediaSourceCategory.video),
+                        ),
+                      ),
+                    ),
+                ],
             ],
             const Divider(),
             SourceMenuTile(
               leading: const Icon(Icons.add, size: 32),
-              title: 'Add Sources',
+              title: context.tr('Add Sources'),
               subtitle: widget.category == null
                   ? 'Music, radio, podcast, video or streaming'
                   : 'Add a ${widget.category!.sourceLabel.toLowerCase()}',
@@ -412,8 +489,8 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
             if (_adding) ...[
               SourceMenuTile(
                 leading: const Icon(Icons.add_circle_outline, size: 32),
-                title: 'Add source',
-                subtitle: 'Preset, server, channel or page',
+                title: context.tr('Add source'),
+                subtitle: context.tr('Preset, server, channel or page'),
                 onTap: _addSource,
               ),
               if (widget.category == null ||
@@ -421,8 +498,10 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
                   widget.category == MultimediaSourceCategory.video) ...[
                 SourceMenuTile(
                   leading: const Icon(Icons.photo_library_outlined, size: 32),
-                  title: 'Add from gallery accounts',
-                  subtitle: 'Activate Gallery sources for Multimedia',
+                  title: context.tr('Add from gallery accounts'),
+                  subtitle: context.tr(
+                    'Activate Gallery sources for Multimedia',
+                  ),
                   trailing: Icon(
                     _galleryExpanded
                         ? Icons.keyboard_arrow_up
@@ -485,16 +564,41 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
                     ),
               ],
             ],
+            // §475: Manage sources is an administrator page
+            // like Gallery's Manage accounts, not a delete
+            // toggle inside the sheet.
             SourceMenuTile(
-              leading: Icon(
-                _managing ? Icons.check : Icons.tune_outlined,
-                size: 32,
-              ),
-              title: _managing ? 'Done' : 'Manage sources',
-              subtitle: _managing
-                  ? 'Finish removing sources'
-                  : 'Remove added streaming sources',
-              onTap: () => setState(() => _managing = !_managing),
+              leading: const Icon(Icons.tune_outlined, size: 32),
+              title: context.tr('Manage sources'),
+              subtitle: context.tr('Edit, remove and activate sources'),
+              onTap: () {
+                final NavigatorState navigator = Navigator.of(context);
+                navigator.pop();
+                navigator.push(
+                  MaterialPageRoute(
+                    builder: (context) => const MultimediaSourcesAdminPage(),
+                  ),
+                );
+              },
+            ),
+            // §463: below the whole list, last tile.
+            // §460: Manage Gallery Accounts from Multimedia too
+            // (Okami: it did not open there). Capture the
+            // navigator before popping the sheet, then push
+            // the accounts page on it.
+            SourceMenuTile(
+              leading: const Icon(Icons.manage_accounts, size: 32),
+              title: context.tr('Manage Gallery Accounts'),
+              subtitle: context.tr('Gallery accounts and sessions'),
+              onTap: () {
+                final NavigatorState navigator = Navigator.of(context);
+                navigator.pop();
+                navigator.push(
+                  MaterialPageRoute(
+                    builder: (context) => const IdentitiesPage(),
+                  ),
+                );
+              },
             ),
           ],
         );
@@ -503,19 +607,398 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
   }
 }
 
+/// §475: Manage sources as an administrator page, like
+/// Gallery's Manage accounts: every Multimedia source by
+/// category with favicon, host and type label, a ⋮ menu to
+/// edit/remove, Add source, and the Gallery accounts with
+/// their Music/Video activation switches.
+class MultimediaSourcesAdminPage extends StatefulWidget {
+  const MultimediaSourcesAdminPage({super.key});
+
+  @override
+  State<MultimediaSourcesAdminPage> createState() =>
+      _MultimediaSourcesAdminPageState();
+}
+
+class _MultimediaSourcesAdminPageState
+    extends State<MultimediaSourcesAdminPage> {
+  late final AppDatabase _sqlite = context.read<AppStorage>().sqlite;
+  late final StreamingSourcesRepository _repository =
+      StreamingSourcesRepository(database: _sqlite);
+  late Future<(List<StreamingSource>, List<Identity>, Set<String>)> _future =
+      _load();
+
+  Future<(List<StreamingSource>, List<Identity>, Set<String>)> _load() async {
+    final List<StreamingSource> sources = await _repository.all();
+    final List<Identity> identities = await IdentityRepository(_sqlite).all();
+    final Set<String> active = await MultimediaGalleryActivations().all();
+    return (sources, identities, active);
+  }
+
+  void _reload() => setState(() {
+    _future = _load();
+  });
+
+  Future<void> _edit(StreamingSource source) async {
+    final TextEditingController name = TextEditingController(text: source.name);
+    final TextEditingController base = TextEditingController(
+      text: source.baseUrl,
+    );
+    final TextEditingController user = TextEditingController(
+      text: source.username,
+    );
+    bool nsfw = source.nsfw;
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(context.tr('Edit source')),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: name,
+                  decoration: const InputDecoration(
+                    labelText: 'Name',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: base,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'URL',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: user,
+                  decoration: const InputDecoration(
+                    labelText: 'Username (optional)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(context.tr('NSFW source')),
+                  value: nsfw,
+                  onChanged: (value) => setDialogState(() => nsfw = value),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(context.tr('Cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text(context.tr('Save')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _repository.update(
+      StreamingSource(
+        id: source.id,
+        name: name.text.trim().isEmpty ? source.name : name.text.trim(),
+        kind: source.kind,
+        baseUrl: base.text.trim(),
+        username: user.text.trim(),
+        secret: source.secret,
+        authKind: source.authKind,
+        nsfw: nsfw,
+        categoryOverride: source.categoryOverride,
+      ),
+    );
+    if (mounted) _reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(context.tr('Manage sources'))),
+      drawer: routerDrawerFor(context),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () async {
+          if (await showAddMultimediaSourceSheet(context, _repository) &&
+              mounted) {
+            _reload();
+          }
+        },
+        icon: const Icon(Icons.add),
+        label: Text(context.tr('Add source')),
+      ),
+      body: FutureBuilder<(List<StreamingSource>, List<Identity>, Set<String>)>(
+        future: _future,
+        builder: (context, snapshot) {
+          if (!snapshot.hasData) {
+            return const Center(child: HexagonalLoadingIndicator());
+          }
+          final (sources, identities, active) = snapshot.data!;
+          final List<Identity> gallery = [
+            for (final Identity identity in identities)
+              if (sourceAudioVideoCapabilities(
+                    identity.host,
+                    headers: identity.headers,
+                  ) !=
+                  null)
+                identity,
+          ];
+          return ListView(
+            padding: const EdgeInsets.only(bottom: 96),
+            children: [
+              for (final MultimediaSourceCategory category
+                  in MultimediaSourceCategory.values)
+                if (sources.any((s) => s.category == category)) ...[
+                  SourceMenuSection(category.label),
+                  for (final StreamingSource source in sources.where(
+                    (s) => s.category == category,
+                  ))
+                    ListTile(
+                      leading: SiteFavicon(url: source.baseUrl, size: 32),
+                      title: Text(source.name),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            [
+                              linkToDisplay(source.baseUrl),
+                              if (source.username.isNotEmpty) source.username,
+                              if (source.nsfw) 'NSFW',
+                            ].where((part) => part.isNotEmpty).join(' • '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            category.sourceLabel,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: Theme.of(context).colorScheme.primary,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                          ),
+                        ],
+                      ),
+                      onTap: () => _edit(source),
+                      trailing: PopupMenuButton<VoidCallback>(
+                        icon: const Icon(Icons.more_vert),
+                        onSelected: (value) => value(),
+                        itemBuilder: (context) => [
+                          PopupMenuItem(
+                            value: () => _edit(source),
+                            child: ListTile(
+                              leading: Icon(Icons.edit_outlined),
+                              title: Text(context.tr('Edit')),
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: () async {
+                              if (source.id != null) {
+                                await _repository.delete(source.id!);
+                                if (mounted) _reload();
+                              }
+                            },
+                            child: ListTile(
+                              leading: Icon(Icons.delete_outline),
+                              title: Text(context.tr('Remove source')),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              if (sources.isEmpty)
+                Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(context.tr('No sources yet. Add one below.')),
+                ),
+              if (gallery.isNotEmpty) ...[
+                const SourceMenuSection('Gallery accounts'),
+                for (final Identity identity in gallery)
+                  Builder(
+                    builder: (context) {
+                      final capabilities = sourceAudioVideoCapabilities(
+                        identity.host,
+                        headers: identity.headers,
+                      )!;
+                      return ListTile(
+                        leading: IdentityAvatar(identity, radius: 16),
+                        title: Text(identity.usernameOrAnon),
+                        subtitle: Text(
+                          '${linkToDisplay(identity.host)} • '
+                          '${sourceMultimediaLabels(identity.host, headers: identity.headers).join(' • ')}',
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final MultimediaSourceCategory category in [
+                              if (capabilities.music)
+                                MultimediaSourceCategory.music,
+                              if (capabilities.video)
+                                MultimediaSourceCategory.video,
+                            ]) ...[
+                              Text(category.label),
+                              Switch(
+                                value: active.contains(
+                                  MultimediaGalleryActivations.key(
+                                    identity.id,
+                                    category,
+                                  ),
+                                ),
+                                onChanged: (value) async {
+                                  await MultimediaGalleryActivations()
+                                      .setActive(identity.id, category, value);
+                                  if (mounted) _reload();
+                                },
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+              ],
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.manage_accounts, size: 32),
+                title: Text(context.tr('Manage Gallery Accounts')),
+                subtitle: Text(context.tr('Gallery accounts and sessions')),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => const IdentitiesPage(),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
 /// §427: Add-source dialog shared by the sources sheet.
+/// §476: Add source in Multimedia with the Gallery design:
+/// a source window grouped by category (favicon, name,
+/// note and type label), Custom Host / Dev Tools at the
+/// bottom below a divider, like Gallery's Add source.
+/// Picking one continues to its form.
+Future<bool> showAddMultimediaSourceSheet(
+  BuildContext context,
+  StreamingSourcesRepository repository, {
+  MultimediaSourceCategory? category,
+}) async {
+  final bool hideNsfw = nsfwHiddenSwitch.value;
+  bool visible(StreamingPreset preset) =>
+      (category == null || preset.category == category) &&
+      (!preset.nsfw || !hideNsfw);
+  final List<StreamingPreset> presets = [
+    for (final StreamingPreset preset in streamingPresets)
+      if (visible(preset) &&
+          preset.kind != StreamingSourceKind.custom &&
+          preset.kind != StreamingSourceKind.dev)
+        preset,
+  ];
+  final List<StreamingPreset> custom = [
+    for (final StreamingPreset preset in streamingPresets)
+      if (preset.kind == StreamingSourceKind.custom ||
+          preset.kind == StreamingSourceKind.dev)
+        preset,
+  ];
+  final StreamingPreset? picked = await showModalBottomSheet<StreamingPreset>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (sheetContext) => SourceMenuSheet(
+      title: context.tr('Add source'),
+      children: [
+        for (final MultimediaSourceCategory section
+            in MultimediaSourceCategory.values)
+          if (presets.any((preset) => preset.category == section)) ...[
+            SourceMenuSection(section.label),
+            for (final StreamingPreset preset in presets.where(
+              (preset) => preset.category == section,
+            ))
+              SourceMenuTile(
+                leading: SiteFavicon(
+                  url: preset.defaultUrl.isNotEmpty
+                      ? preset.defaultUrl
+                      : 'https://${preset.name.toLowerCase().replaceAll(' ', '')}.com',
+                  size: 32,
+                ),
+                title: preset.name,
+                subtitleWidget: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      preset.note,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      section.sourceLabel,
+                      style: Theme.of(sheetContext).textTheme.labelSmall
+                          ?.copyWith(
+                            color: Theme.of(sheetContext).colorScheme.primary,
+                            fontWeight: FontWeight.bold,
+                          ),
+                    ),
+                  ],
+                ),
+                onTap: () => Navigator.of(sheetContext).pop(preset),
+              ),
+          ],
+        const Divider(),
+        const SourceMenuSection('Custom / Dev Tools'),
+        for (final StreamingPreset preset in custom)
+          SourceMenuTile(
+            leading: Icon(
+              preset.kind == StreamingSourceKind.custom
+                  ? Icons.language
+                  : Icons.code,
+              size: 32,
+            ),
+            title: preset.name,
+            subtitle: preset.note,
+            onTap: () => Navigator.of(sheetContext).pop(preset),
+          ),
+      ],
+    ),
+  );
+  if (picked == null || !context.mounted) return false;
+  return showAddStreamingSourceDialog(
+    context,
+    repository,
+    category: category,
+    initialPreset: picked,
+  );
+}
+
 Future<bool> showAddStreamingSourceDialog(
   BuildContext context,
   StreamingSourcesRepository repository, {
   MultimediaSourceCategory? category,
+  StreamingPreset? initialPreset,
 }) async {
   // §431: adding from a section only offers that
   // section's source types; Home offers every type.
   final List<StreamingPreset> presets = [
     for (final StreamingPreset item in streamingPresets)
-      if (category == null || item.category == category) item,
+      if (category == null ||
+          item.category == category ||
+          item == initialPreset)
+        item,
   ];
-  StreamingPreset preset = presets.first;
+  StreamingPreset preset = initialPreset ?? presets.first;
   String auth = preset.authOptions.first;
   bool nsfw = preset.nsfw;
   final TextEditingController name = TextEditingController();
@@ -526,7 +1009,7 @@ Future<bool> showAddStreamingSourceDialog(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setDialogState) => AlertDialog(
-        title: const Text('Add streaming source'),
+        title: Text(context.tr('Add streaming source')),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -624,14 +1107,15 @@ Future<bool> showAddStreamingSourceDialog(
               ],
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('NSFW source'),
-                subtitle: const Text('Hidden while NSFW is off'),
+                title: Text(context.tr('NSFW source')),
+                subtitle: Text(context.tr('Hidden while NSFW is off')),
                 value: nsfw,
                 onChanged: (value) => setDialogState(() => nsfw = value),
               ),
-              const Text(
-                'Official API/embed/page only. Login, paywall and '
-                'DRM stay with the service; nothing is bypassed.',
+              Text(
+                context.tr(
+                  'Official API/embed/page only. Login, paywall and DRM stay with the service; nothing is bypassed.',
+                ),
               ),
             ],
           ),
@@ -639,11 +1123,11 @@ Future<bool> showAddStreamingSourceDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Add source'),
+            child: Text(context.tr('Add source')),
           ),
         ],
       ),
@@ -682,6 +1166,23 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     path: widget.path,
   );
 
+  // §464: NSFW filter applies live here too.
+  void _nsfwChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    nsfwHiddenSwitch.addListener(_nsfwChanged);
+  }
+
+  @override
+  void dispose() {
+    nsfwHiddenSwitch.removeListener(_nsfwChanged);
+    super.dispose();
+  }
+
   Future<void> _play(StreamingEntry entry) async {
     if (entry.isFolder) {
       await Navigator.of(context).push(
@@ -719,10 +1220,11 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   Future<void> _save(StreamingEntry entry, {required bool watchLater}) async {
     if (entry.secretUrl) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'This URL carries your credential, so it plays here '
-            'but is never saved or exported.',
+            context.tr(
+              'This URL carries your credential, so it plays here but is never saved or exported.',
+            ),
           ),
         ),
       );
@@ -764,7 +1266,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     final bool hideNsfw = nsfwHiddenSwitch.value;
     return Scaffold(
       appBar: AppBar(title: Text(widget.source.name)),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: FutureBuilder<List<StreamingEntry>>(
         future: _future,
         builder: (context, snapshot) {
@@ -788,7 +1290,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
               if (!hideNsfw || !entry.nsfw) entry,
           ];
           if (entries.isEmpty) {
-            return const Center(child: Text('Nothing here yet.'));
+            return Center(child: Text(context.tr('Nothing here yet.')));
           }
           return GridView.builder(
             padding: const EdgeInsets.all(12),
@@ -825,16 +1327,40 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                             if (!entry.isFolder)
                               PopupMenuButton<String>(
                                 onSelected: (action) => switch (action) {
-                                  'share' => Share.content(
+                                  // §495: body/subtitle/tags from
+                                  // the source too; a secret URL
+                                  // and its thumbnail still never
+                                  // travel.
+                                  'share' => Share.chooseDocument(
                                     context,
                                     title: entry.title,
+                                    subtitle: widget.source.name,
+                                    body: entry.exportBody(
+                                      source: widget.source,
+                                    ),
+                                    tags: [entry.playlistSourceKind.name],
                                     url: entry.secretUrl ? null : entry.url,
+                                    imageUrls:
+                                        entry.secretUrl ||
+                                            entry.thumbnailUrl.isEmpty
+                                        ? const []
+                                        : [entry.thumbnailUrl],
                                   ),
-                                  'export' => Share.content(
+                                  'export' => Share.chooseDocument(
                                     context,
                                     export: true,
                                     title: entry.title,
+                                    subtitle: widget.source.name,
+                                    body: entry.exportBody(
+                                      source: widget.source,
+                                    ),
+                                    tags: [entry.playlistSourceKind.name],
                                     url: entry.secretUrl ? null : entry.url,
+                                    imageUrls:
+                                        entry.secretUrl ||
+                                            entry.thumbnailUrl.isEmpty
+                                        ? const []
+                                        : [entry.thumbnailUrl],
                                   ),
                                   'playlist' => _save(entry, watchLater: false),
                                   'watchLater' => _save(
@@ -843,26 +1369,26 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                   ),
                                   _ => _play(entry),
                                 },
-                                itemBuilder: (context) => const [
+                                itemBuilder: (context) => [
                                   PopupMenuItem(
                                     value: 'play',
-                                    child: Text('Play'),
+                                    child: Text(context.tr('Play')),
                                   ),
                                   PopupMenuItem(
                                     value: 'playlist',
-                                    child: Text('Add to Playlist'),
+                                    child: Text(context.tr('Add to Playlist')),
                                   ),
                                   PopupMenuItem(
                                     value: 'watchLater',
-                                    child: Text('Watch Later'),
+                                    child: Text(context.tr('Watch Later')),
                                   ),
                                   PopupMenuItem(
                                     value: 'share',
-                                    child: Text('Share'),
+                                    child: Text(context.tr('Share')),
                                   ),
                                   PopupMenuItem(
                                     value: 'export',
-                                    child: Text('Export'),
+                                    child: Text(context.tr('Export')),
                                   ),
                                 ],
                               ),
@@ -907,6 +1433,162 @@ enum MultimediaGalleryMode {
   bookmarks,
 }
 
+/// §464: one Multimedia Gallery post against the section
+/// type, the hard prohibition and the NSFW switch (only
+/// safe posts survive NSFW-off).
+bool multimediaGalleryPostVisible(
+  Post post, {
+  required bool music,
+  required bool hideNsfw,
+  required String host,
+}) =>
+    (music ? post.type == PostType.audio : post.type == PostType.video) &&
+    !postIsProhibited(host: host, post: post) &&
+    (!hideNsfw || post.rating == Rating.s);
+
+/// §442/§463: the New/Hot, Follows, Subscriptions and
+/// Favourites/Bookmarks row of one Gallery source inside
+/// Multimedia. Capabilities the source does not have are
+/// omitted entirely — never a greyed-out button and never
+/// an explanatory banner above the grid. Local Bookmarks
+/// stand alone when the source has no Favourites.
+class MultimediaGalleryModeBar extends StatelessWidget {
+  const MultimediaGalleryModeBar({
+    super.key,
+    required this.identity,
+    required this.mode,
+    required this.onModeChanged,
+  });
+
+  final Identity identity;
+  final MultimediaGalleryMode mode;
+  final ValueChanged<MultimediaGalleryMode> onModeChanged;
+
+  Widget _dropdown(
+    BuildContext context, {
+    required String label,
+    required IconData icon,
+    required bool selected,
+    required List<MultimediaGalleryMode> modes,
+    required List<String> labels,
+  }) {
+    return PopupMenuButton<MultimediaGalleryMode>(
+      initialValue: mode,
+      onSelected: onModeChanged,
+      itemBuilder: (context) => [
+        for (int i = 0; i < modes.length; i++)
+          PopupMenuItem(value: modes[i], child: Text(labels[i])),
+      ],
+      child: Chip(
+        labelPadding: EdgeInsets.zero,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        label: Row(
+          // §466: full-width top row, content centered.
+          mainAxisSize: MainAxisSize.max,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 18),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+            const Icon(Icons.arrow_drop_down, size: 18),
+          ],
+        ),
+        backgroundColor: selected
+            ? Theme.of(context).colorScheme.primaryContainer
+            : null,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ({bool follows, bool favourites}) capabilities =
+        multimediaGallerySourceCapabilities(
+          identity.host,
+          headers: identity.headers,
+        );
+    final String newLabel = mode == MultimediaGalleryMode.hot ? 'Hot' : 'New';
+    final String favLabel =
+        !capabilities.favourites || mode == MultimediaGalleryMode.bookmarks
+        ? 'Bookmarks'
+        : 'Favourites';
+    // §466: the top buttons span the full width, each
+    // taking an equal share (Okami, 2026-12-15).
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: _dropdown(
+              context,
+              label: newLabel,
+              icon: Icons.fiber_new,
+              selected:
+                  mode == MultimediaGalleryMode.newPosts ||
+                  mode == MultimediaGalleryMode.hot,
+              modes: const [
+                MultimediaGalleryMode.newPosts,
+                MultimediaGalleryMode.hot,
+              ],
+              labels: const ['New', 'Hot'],
+            ),
+          ),
+          if (capabilities.follows) ...[
+            const SizedBox(width: 8),
+            Expanded(
+              child: CenteredChoiceChip(
+                expand: true,
+                icon: Icons.people_outline,
+                label: context.tr('Follows'),
+                selected: mode == MultimediaGalleryMode.follows,
+                onSelected: (_) => onModeChanged(MultimediaGalleryMode.follows),
+              ),
+            ),
+          ],
+          const SizedBox(width: 8),
+          Expanded(
+            child: CenteredChoiceChip(
+              expand: true,
+              icon: Icons.subscriptions_outlined,
+              label: context.tr('Subscriptions'),
+              selected: mode == MultimediaGalleryMode.subscriptions,
+              onSelected: (_) =>
+                  onModeChanged(MultimediaGalleryMode.subscriptions),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: capabilities.favourites
+                ? _dropdown(
+                    context,
+                    label: favLabel,
+                    icon: Icons.favorite_border,
+                    selected:
+                        mode == MultimediaGalleryMode.favourites ||
+                        mode == MultimediaGalleryMode.bookmarks,
+                    modes: const [
+                      MultimediaGalleryMode.favourites,
+                      MultimediaGalleryMode.bookmarks,
+                    ],
+                    labels: const ['Favourites', 'Bookmarks'],
+                  )
+                : CenteredChoiceChip(
+                    expand: true,
+                    icon: Icons.bookmark_border,
+                    label: context.tr('Bookmarks'),
+                    selected: mode == MultimediaGalleryMode.bookmarks,
+                    onSelected: (_) =>
+                        onModeChanged(MultimediaGalleryMode.bookmarks),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// §442: one activated Gallery account inside Music or
 /// Video. Results are that source's Gallery results,
 /// filtered to this Multimedia section only.
@@ -928,6 +1610,14 @@ class MultimediaGallerySourcePage extends StatefulWidget {
 class _MultimediaGallerySourcePageState
     extends State<MultimediaGallerySourcePage> {
   MultimediaGalleryMode _mode = MultimediaGalleryMode.newPosts;
+
+  // §465: the account this page shows. It starts as the
+  // picked source (Bluesky) even when another account
+  // (FurAffinity) is active in Gallery, and follows later
+  // Gallery account changes that fit this section.
+  late Identity _identity = widget.identity;
+  IdentityClient? _identities;
+  int? _lastActiveIdentityId;
   List<Post> _posts = const [];
   Object? _error;
   bool _loading = true;
@@ -949,11 +1639,82 @@ class _MultimediaGallerySourcePageState
   void initState() {
     super.initState();
     LocalPostBookmarks.instance.load();
+    // §464: toggling NSFW refilters this page live and
+    // reloads so the server query matches; without the
+    // listener the already-loaded explicit grid stayed
+    // (Okami: "Filtro NSFW Multimedia no funciona").
+    nsfwHiddenSwitch.addListener(_nsfwChanged);
+    // §465: menu marks this account, not the Gallery one.
+    multimediaCurrentIdentity.value = _identity;
+    try {
+      _identities = context.read<IdentityClient>();
+      _lastActiveIdentityId = _identities!.identity.id;
+      _identities!.addListener(_activeIdentityChanged);
+    } on Object {
+      _identities = null;
+    }
     _load(reset: true);
+  }
+
+  /// §465: changing the Gallery account changes this
+  /// Multimedia source too (when the new account fits the
+  /// section); opening the page never snaps to the Gallery
+  /// account — only a later change counts.
+  void _activeIdentityChanged() {
+    if (!mounted || _identities == null) return;
+    final Identity active = _identities!.identity;
+    if (active.id == _lastActiveIdentityId) return;
+    _lastActiveIdentityId = active.id;
+    if (active.id == _identity.id) return;
+    final ({bool music, bool video})? capabilities =
+        sourceAudioVideoCapabilities(active.host, headers: active.headers);
+    final bool fits =
+        capabilities != null &&
+        (_music ? capabilities.music : capabilities.video);
+    if (!fits) return;
+    setState(() {
+      _identity = active;
+      _posts = const [];
+    });
+    multimediaCurrentIdentity.value = _identity;
+    unawaited(_load(reset: true));
+  }
+
+  /// §465: detail like/bookmark act on THIS source's
+  /// account (Bluesky), never the ambient Gallery client
+  /// (FurAffinity).
+  Client? _detailClient() {
+    final Client? active = context.read<Client?>();
+    if (active?.identity.id == _identity.id) return active;
+    try {
+      return context.read<ClientFactory>().create(
+        ClientConfig(
+          identity: _identity,
+          traits: context.read<TraitsClient>().notifier,
+          storage: context.read<AppStorage>(),
+        ),
+      );
+    } on Object {
+      return active;
+    }
+  }
+
+  void _nsfwChanged() {
+    if (!mounted) return;
+    // Hide at once, before the reload lands.
+    setState(() {
+      _posts = _filter(_posts);
+    });
+    unawaited(_load(reset: true));
   }
 
   @override
   void dispose() {
+    nsfwHiddenSwitch.removeListener(_nsfwChanged);
+    _identities?.removeListener(_activeIdentityChanged);
+    if (multimediaCurrentIdentity.value?.id == _identity.id) {
+      multimediaCurrentIdentity.value = null;
+    }
     _source.dispose();
     super.dispose();
   }
@@ -962,11 +1723,12 @@ class _MultimediaGallerySourcePageState
     final bool hideNsfw = nsfwHiddenSwitch.value;
     final List<Post> visible = [
       for (final Post post in posts)
-        if ((_music
-                ? post.type == PostType.audio
-                : post.type == PostType.video) &&
-            !postIsProhibited(host: widget.identity.host, post: post) &&
-            (!hideNsfw || post.rating == Rating.s))
+        if (multimediaGalleryPostVisible(
+          post,
+          music: _music,
+          hideNsfw: hideNsfw,
+          host: _identity.host,
+        ))
           post,
     ];
     if (_mode == MultimediaGalleryMode.hot) {
@@ -978,27 +1740,31 @@ class _MultimediaGallerySourcePageState
   Future<List<Post>> _fetch(int page) async {
     switch (_mode) {
       case MultimediaGalleryMode.newPosts:
+        // §456/§457: ask the source for this section's
+        // type server-side; unfiltered newest + local
+        // filter showed Inkbunny/SoFurry Music empty.
         return _source.fetchIdentityTags(
-          identity: widget.identity,
-          tags: '',
+          identity: _identity,
+          tags: multimediaGalleryTypeQuery(_identity.host, music: _music),
           page: page,
         );
       case MultimediaGalleryMode.hot:
+        final String typeQuery = multimediaGalleryTypeQuery(
+          _identity.host,
+          music: _music,
+        );
         return _source.fetchIdentityTags(
-          identity: widget.identity,
-          tags: 'order:score',
+          identity: _identity,
+          tags: typeQuery.isEmpty ? 'order:score' : '$typeQuery order:score',
           page: page,
         );
       case MultimediaGalleryMode.follows:
-        return _source.fetchIdentityFollows(
-          identity: widget.identity,
-          page: page,
-        );
+        return _source.fetchIdentityFollows(identity: _identity, page: page);
       case MultimediaGalleryMode.subscriptions:
         final NewSubmissionsLoad load = await _source.fetchPage(
           page,
-          onlyIdentityId: widget.identity.id,
-          includeIdentity: (identity) => identity.id == widget.identity.id,
+          onlyIdentityId: _identity.id,
+          includeIdentity: (identity) => identity.id == _identity.id,
         );
         if (load.errors.isNotEmpty && load.posts.isEmpty) {
           throw StateError(load.errors.values.first);
@@ -1007,7 +1773,7 @@ class _MultimediaGallerySourcePageState
       case MultimediaGalleryMode.favourites:
         final NewSubmissionsLoad load = await _source.fetchFavouritesPage(
           page,
-          includeIdentity: (identity) => identity.id == widget.identity.id,
+          includeIdentity: (identity) => identity.id == _identity.id,
         );
         if (load.errors.isNotEmpty && load.posts.isEmpty) {
           throw StateError(load.errors.values.first);
@@ -1017,7 +1783,7 @@ class _MultimediaGallerySourcePageState
         LocalPostBookmarks.instance.load();
         return [
           for (final record in LocalPostBookmarks.instance.records(
-            host: widget.identity.host,
+            host: _identity.host,
             nsfwHidden: nsfwHiddenSwitch.value,
           ))
             record.post,
@@ -1034,7 +1800,10 @@ class _MultimediaGallerySourcePageState
         _posts = const [];
       });
     } else {
-      setState(() => _loadingMore = true);
+      setState(() {
+        _loadingMore = true;
+        _error = null;
+      });
     }
     try {
       final int page = reset ? 1 : _page + 1;
@@ -1070,109 +1839,22 @@ class _MultimediaGallerySourcePageState
     _load(reset: true);
   }
 
-  Widget _dropdown({
-    required String label,
-    required IconData icon,
-    required bool selected,
-    required List<MultimediaGalleryMode> modes,
-    required List<String> labels,
-  }) {
-    return PopupMenuButton<MultimediaGalleryMode>(
-      initialValue: _mode,
-      onSelected: _setMode,
-      itemBuilder: (context) => [
-        for (int i = 0; i < modes.length; i++)
-          PopupMenuItem(value: modes[i], child: Text(labels[i])),
-      ],
-      child: Chip(
-        avatar: Icon(icon, size: 18),
-        label: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [Text(label), const Icon(Icons.arrow_drop_down, size: 18)],
-        ),
-        backgroundColor: selected
-            ? Theme.of(context).colorScheme.primaryContainer
-            : null,
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final bool followsVisible = followedSectionForHost(
-      widget.identity.host,
-    ).visible;
-    final String newLabel = _mode == MultimediaGalleryMode.hot ? 'Hot' : 'New';
-    final String favLabel = _mode == MultimediaGalleryMode.bookmarks
-        ? 'Bookmarks'
-        : 'Favourites';
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          '${linkToDisplay(widget.identity.host)} • ${widget.category.label}',
+          '${linkToDisplay(_identity.host)} • ${widget.category.label}',
         ),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: Column(
         children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-            child: Row(
-              children: [
-                _dropdown(
-                  label: newLabel,
-                  icon: Icons.fiber_new,
-                  selected:
-                      _mode == MultimediaGalleryMode.newPosts ||
-                      _mode == MultimediaGalleryMode.hot,
-                  modes: const [
-                    MultimediaGalleryMode.newPosts,
-                    MultimediaGalleryMode.hot,
-                  ],
-                  labels: const ['New', 'Hot'],
-                ),
-                const SizedBox(width: 8),
-                ChoiceChip(
-                  avatar: const Icon(Icons.people_outline, size: 18),
-                  label: const Text('Follows'),
-                  selected: _mode == MultimediaGalleryMode.follows,
-                  onSelected: followsVisible
-                      ? (_) => _setMode(MultimediaGalleryMode.follows)
-                      : null,
-                ),
-                const SizedBox(width: 8),
-                ChoiceChip(
-                  avatar: const Icon(Icons.subscriptions_outlined, size: 18),
-                  label: const Text('Subscriptions'),
-                  selected: _mode == MultimediaGalleryMode.subscriptions,
-                  onSelected: (_) =>
-                      _setMode(MultimediaGalleryMode.subscriptions),
-                ),
-                const SizedBox(width: 8),
-                _dropdown(
-                  label: favLabel,
-                  icon: Icons.favorite_border,
-                  selected:
-                      _mode == MultimediaGalleryMode.favourites ||
-                      _mode == MultimediaGalleryMode.bookmarks,
-                  modes: const [
-                    MultimediaGalleryMode.favourites,
-                    MultimediaGalleryMode.bookmarks,
-                  ],
-                  labels: const ['Favourites', 'Bookmarks'],
-                ),
-              ],
-            ),
+          MultimediaGalleryModeBar(
+            identity: _identity,
+            mode: _mode,
+            onModeChanged: _setMode,
           ),
-          if (!followsVisible)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text(
-                'This Gallery source has no artist follows; '
-                'Subscriptions is its local equivalent.',
-              ),
-            ),
           Expanded(
             child: _loading && _posts.isEmpty
                 ? const Center(child: HexagonalLoadingIndicator())
@@ -1187,10 +1869,18 @@ class _MultimediaGallerySourcePageState
                           const SizedBox(height: 12),
                           FilledButton(
                             onPressed: () => _load(reset: true),
-                            child: const Text('Retry'),
+                            child: Text(context.tr('Retry')),
                           ),
                         ],
                       ),
+                    ),
+                  )
+                : _posts.isEmpty && _hasMore
+                ? Center(
+                    child: AutoLoadMoreFooter(
+                      onLoadMore: () => _load(reset: false),
+                      loading: _loadingMore,
+                      error: _error,
                     ),
                   )
                 : _posts.isEmpty
@@ -1213,14 +1903,12 @@ class _MultimediaGallerySourcePageState
                     itemCount: _posts.length + (_hasMore ? 1 : 0),
                     itemBuilder: (context, index) {
                       if (index == _posts.length) {
+                        // §451: auto-load on scroll, no button.
                         return Center(
-                          child: FilledButton(
-                            onPressed: _loadingMore
-                                ? null
-                                : () => _load(reset: false),
-                            child: Text(
-                              _loadingMore ? 'Loading…' : 'Load more',
-                            ),
+                          child: AutoLoadMoreFooter(
+                            onLoadMore: () => _load(reset: false),
+                            loading: _loadingMore,
+                            error: _error,
                           ),
                         );
                       }
@@ -1240,7 +1928,7 @@ class _MultimediaGallerySourcePageState
                                 fit: BoxFit.cover,
                                 headers: mediaHttpHeaders(
                                   cover,
-                                  referer: widget.identity.host,
+                                  referer: _identity.host,
                                 ),
                                 errorBuilder: (_, _, _) => const ColoredBox(
                                   color: Colors.black26,
@@ -1256,7 +1944,15 @@ class _MultimediaGallerySourcePageState
                         sectionIcon: _music
                             ? Icons.music_note
                             : Icons.play_circle_outline,
-                        onTap: () => pushResolvedPostDetail(context, post),
+                        // §467: swipe to the previous/next post
+                        // of this source list, like Gallery,
+                        // keeping this source's client (§465).
+                        onTap: () => pushPostListDetailGallery(
+                          context,
+                          posts: _posts,
+                          initialIndex: index,
+                          clientOverride: _detailClient(),
+                        ),
                       );
                     },
                   ),

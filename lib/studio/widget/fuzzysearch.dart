@@ -165,10 +165,10 @@ class _FuzzySearchPageState extends State<FuzzySearchPage> {
         .where((result) => !hideNsfw || !result.nsfw)
         .toList();
     return Scaffold(
-      appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Reverse image search')),
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(title: Text(context.tr('Reverse image search'))),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -240,12 +240,12 @@ class _FuzzySearchPageState extends State<FuzzySearchPage> {
               FilledButton.icon(
                 onPressed: _busy ? null : _searchUrl,
                 icon: const Icon(Icons.image_search),
-                label: const Text('Search by URL'),
+                label: Text(context.tr('Search by URL')),
               ),
               OutlinedButton.icon(
                 onPressed: _busy ? null : _searchFile,
                 icon: const Icon(Icons.upload_file_outlined),
-                label: const Text('Search by file'),
+                label: Text(context.tr('Search by file')),
               ),
               TextButton.icon(
                 onPressed: () => launch(

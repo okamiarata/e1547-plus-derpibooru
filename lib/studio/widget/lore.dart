@@ -3,6 +3,268 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 
+/// §495: the original URL that may travel in a Share/Export
+/// document — http(s) only, sanitized by [Share.sanitizeUrl]
+/// (userinfo and secret query parameters stripped). Local
+/// lore (`lore:<id>`), imported books (`pdf:<path>`) and any
+/// other internal scheme have no original link to share, so
+/// they export as text/documents instead of leaking an
+/// internal identifier or file path.
+String? shareableOriginalUrl(String? raw) {
+  final String value = raw?.trim() ?? '';
+  final Uri? uri = Uri.tryParse(value);
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return null;
+  }
+  return Share.sanitizeUrl(value);
+}
+
+/// §495: linked text runs as Markdown — a run with an
+/// http(s) link keeps it (sanitized), an internal link keeps
+/// only its words.
+String _exportSpans(List<JournalTextSpan> spans, String fallback) {
+  if (spans.isEmpty) return fallback;
+  return spans.map((span) {
+    final String? url = shareableOriginalUrl(span.url);
+    if (url == null || span.text.trim().isEmpty) return span.text;
+    return '[${span.text.replaceAll('[', '').replaceAll(']', '')}]($url)';
+  }).join();
+}
+
+/// §495: the complete exportable body of ordered journal
+/// blocks (the Lore/Wiki, wiki-article and fanfic-chapter
+/// content — those models carry no `exportBody` of their
+/// own, unlike [StudioNote]): text with its links, headings,
+/// images with captions, grids, tables (with cell links and
+/// cell elements), link/video/music/post blocks and the
+/// caption or label of linked-element blocks, in block
+/// order. Internal ids (character/reference/lore/folder/
+/// creator-item rows, stored file names) never travel.
+String journalBlocksExportBody(List<JournalBlock> blocks) {
+  final List<String> parts = [];
+
+  void addImage(JournalBlock block) {
+    final String value = block.imageValue.trim();
+    if (value.isEmpty) return;
+    final String caption = (block.imageCaption ?? '').trim();
+    final String source = shareableOriginalUrl(value) ?? value;
+    parts.add('![$caption]($source)');
+    if (caption.isNotEmpty) parts.add('*$caption*');
+  }
+
+  void addBlock(JournalBlock block) {
+    switch (block.type) {
+      case JournalBlockType.text:
+        final String text = _exportSpans(block.textSpans, block.text).trim();
+        if (text.isNotEmpty) parts.add(text);
+      case JournalBlockType.heading:
+        final String text = _exportSpans(block.textSpans, block.text).trim();
+        if (text.isNotEmpty) {
+          parts.add('${'#' * block.headingLevel} $text');
+        }
+      case JournalBlockType.image:
+        addImage(block);
+      case JournalBlockType.grid:
+        for (final JournalBlock element in block.gridElements) {
+          addBlock(element);
+        }
+        final String caption = (block.blockCaption ?? '').trim();
+        if (caption.isNotEmpty) parts.add('*$caption*');
+      case JournalBlockType.table:
+        final List<List<String>> rows = block.tableRows;
+        if (rows.isNotEmpty) {
+          final List<List<List<JournalTextSpan>>> cellSpans =
+              block.tableCellSpans;
+          String cell(int r, int c) {
+            final String raw = c < rows[r].length ? rows[r][c] : '';
+            final List<JournalTextSpan> spans =
+                r < cellSpans.length && c < cellSpans[r].length
+                ? cellSpans[r][c]
+                : const [];
+            return _exportSpans(
+              spans,
+              raw,
+            ).replaceAll('|', r'\|').replaceAll('\n', ' ').trim();
+          }
+
+          final int width = rows
+              .map((row) => row.length)
+              .fold(0, (a, b) => a > b ? a : b);
+          if (width > 0) {
+            parts.add([for (int c = 0; c < width; c++) cell(0, c)].join(' | '));
+            parts.add([for (int c = 0; c < width; c++) '---'].join(' | '));
+            for (int r = 1; r < rows.length; r++) {
+              parts.add(
+                [for (int c = 0; c < width; c++) cell(r, c)].join(' | '),
+              );
+            }
+          }
+          // Elements living inside cells (images, links…)
+          // travel after the table instead of vanishing.
+          for (final List<List<JournalBlock>> row in block.tableCellBlocks) {
+            for (final List<JournalBlock> cellBlocks in row) {
+              for (final JournalBlock element in cellBlocks) {
+                addBlock(element);
+              }
+            }
+          }
+        }
+        final String caption = (block.blockCaption ?? '').trim();
+        if (caption.isNotEmpty) parts.add('*$caption*');
+      case JournalBlockType.link:
+        final String? url = shareableOriginalUrl(block.linkUrl);
+        final String title = (block.linkTitle ?? '').trim();
+        if (url != null) {
+          parts.add('[${title.isEmpty ? url : title}]($url)');
+        } else if (title.isNotEmpty) {
+          parts.add(title);
+        }
+        final String description = (block.linkDescription ?? '').trim();
+        if (description.isNotEmpty) parts.add(description);
+      case JournalBlockType.video:
+      case JournalBlockType.music:
+      case JournalBlockType.post:
+        final String? url = shareableOriginalUrl(
+          block.type == JournalBlockType.post ? block.postUrl : block.videoUrl,
+        );
+        final String label = (block.blockCaption ?? block.musicTitle ?? '')
+            .trim();
+        if (url != null) {
+          parts.add('[${label.isEmpty ? block.type.label : label}]($url)');
+        } else if (label.isNotEmpty) {
+          parts.add(label);
+        }
+      case JournalBlockType.file:
+        // The user's label travels; the stored file name
+        // (an internal path) does not.
+        final String caption = (block.blockCaption ?? '').trim();
+        parts.add(caption.isEmpty ? block.fileTitle : caption);
+      case JournalBlockType.character:
+      case JournalBlockType.reference:
+      case JournalBlockType.context:
+      case JournalBlockType.folder:
+      case JournalBlockType.comic:
+      case JournalBlockType.material:
+      case JournalBlockType.template:
+      case JournalBlockType.work:
+      case JournalBlockType.manual:
+        final String caption = (block.blockCaption ?? '').trim();
+        if (caption.isNotEmpty) parts.add('**$caption**');
+    }
+  }
+
+  for (final JournalBlock block in blocks) {
+    addBlock(block);
+  }
+  return parts.join('\n\n');
+}
+
+/// §495: every image of ordered journal blocks for export —
+/// [extra] covers first, then image/grid/table-cell images
+/// and video/music posters, deduplicated. http(s) sources
+/// are sanitized; local file names stay as references (the
+/// document builders embed them when the file resolves).
+List<String> journalBlocksExportImages(
+  List<JournalBlock> blocks, {
+  Iterable<String?> extra = const [],
+}) {
+  final Set<String> images = {
+    for (final String? image in extra)
+      if (image != null && image.trim().isNotEmpty)
+        shareableOriginalUrl(image) ?? image.trim(),
+  };
+
+  void collect(JournalBlock block) {
+    switch (block.type) {
+      case JournalBlockType.image:
+        final String value = block.imageValue.trim();
+        if (value.isNotEmpty) {
+          images.add(shareableOriginalUrl(value) ?? value);
+        }
+      case JournalBlockType.grid:
+        for (final JournalBlock element in block.gridElements) {
+          collect(element);
+        }
+      case JournalBlockType.table:
+        for (final List<List<JournalBlock>> row in block.tableCellBlocks) {
+          for (final List<JournalBlock> cellBlocks in row) {
+            for (final JournalBlock element in cellBlocks) {
+              collect(element);
+            }
+          }
+        }
+      case JournalBlockType.video:
+      case JournalBlockType.music:
+        final String poster = (block.videoPoster ?? '').trim();
+        if (poster.isNotEmpty) {
+          images.add(shareableOriginalUrl(poster) ?? poster);
+        }
+      default:
+        break;
+    }
+  }
+
+  for (final JournalBlock block in blocks) {
+    collect(block);
+  }
+  return images.toList();
+}
+
+/// §495: the complete exportable body of one lore entry —
+/// its blocks, preceded by the linked characters' names
+/// ("About: …") when [characterName] resolves them. Lore
+/// entries carry no tags of their own; the linked entities
+/// are their metadata, so they travel in the body.
+Future<String> loreEntryExportBody(
+  LoreEntry entry, {
+  Future<String?> Function(int characterId)? characterName,
+}) async {
+  final List<String> names = [];
+  if (characterName != null) {
+    for (final LoreLinkedEntity entity in entry.linkedEntities) {
+      if (entity.type != 'character' || entity.id == null) continue;
+      final String? name = await characterName(entity.id!);
+      if (name != null && name.trim().isNotEmpty) names.add(name.trim());
+    }
+  }
+  final String blocksBody = journalBlocksExportBody(entry.blocks);
+  return [
+    if (names.isNotEmpty) 'About: ${names.join(', ')}',
+    if (blocksBody.isNotEmpty) blocksBody,
+  ].join('\n\n');
+}
+
+/// §495: Share/Export one lore entry through the shared
+/// document chooser (original link when it has one, else
+/// text, or a complete Markdown/PDF/EPUB document). Used by
+/// the entry detail and by the editor, which passes the
+/// current draft as [entry] so Share/Export carry what is
+/// on screen, not the last saved copy.
+Future<void> shareOrExportLoreEntry(
+  BuildContext context,
+  LoreEntry entry, {
+  required bool export,
+  Future<String?> Function(int characterId)? characterName,
+}) async {
+  final String body = await loreEntryExportBody(
+    entry,
+    characterName: characterName,
+  );
+  if (!context.mounted) return;
+  await Share.chooseDocument(
+    context,
+    export: export,
+    title: entry.title,
+    subtitle: entry.source.label,
+    url: shareableOriginalUrl(entry.sourceUrl),
+    body: body.isEmpty ? null : body,
+    imageUrls: journalBlocksExportImages(
+      entry.blocks,
+      extra: [entry.coverImageUrl],
+    ),
+  );
+}
+
 /// Builds an imported lore entry from a Feeds wiki search
 /// result (WikiFur EN/ES, MLP Wiki — the wiki search already in
 /// Feeds mode, reused here, not rebuilt): the article title
@@ -98,24 +360,24 @@ Future<LoreEntry?> showWikiImportOrLink(
     choice = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('Add wiki'),
+        title: Text(context.tr('Add wiki')),
         children: [
           SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop('import'),
-            child: const ListTile(
+            child: ListTile(
               leading: Icon(Icons.download),
-              title: Text('Import new wiki'),
+              title: Text(context.tr('Import new wiki')),
               subtitle: Text(
-                'Search the Feeds / Gallery wikis or paste a link',
+                context.tr('Search the Feeds / Gallery wikis or paste a link'),
               ),
             ),
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop('link'),
-            child: const ListTile(
+            child: ListTile(
               leading: Icon(Icons.link),
-              title: Text('Add wiki link'),
-              subtitle: Text('Title and URL of an external wiki'),
+              title: Text(context.tr('Add wiki link')),
+              subtitle: Text(context.tr('Title and URL of an external wiki')),
             ),
           ),
         ],
@@ -311,10 +573,10 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
         ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _showAddMenu(context),
-        tooltip: 'Add lore entry',
+        tooltip: context.tr('Add lore entry'),
         child: const Icon(Icons.add),
       ),
       body: Column(
@@ -333,9 +595,9 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
                         children: [
                           TextField(
                             controller: _searchController,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               prefixIcon: Icon(Icons.search),
-                              hintText: 'Search title or text',
+                              hintText: context.tr('Search title or text'),
                               border: OutlineInputBorder(),
                             ),
                             onChanged: (value) =>
@@ -346,7 +608,7 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
                             segments: [
                               (
                                 value: null,
-                                label: 'All',
+                                label: context.tr('All'),
                                 icon: Icons.select_all,
                               ),
                               for (final LoreSource source in LoreSource.values)
@@ -382,9 +644,11 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
                               );
                             }
                             if (snapshot.hasError) {
-                              return const IconMessage(
+                              return IconMessage(
                                 icon: Icon(Icons.warning_amber),
-                                title: Text('Failed to load lore entries'),
+                                title: Text(
+                                  context.tr('Failed to load lore entries'),
+                                ),
                               );
                             }
                             final List<LoreEntry> entries = _filtered(
@@ -409,9 +673,10 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
                                         textAlign: TextAlign.center,
                                       ),
                                       const SizedBox(height: 8),
-                                      const Text(
-                                        'Write lore about characters, places '
-                                        'and more — or import it from a wiki.',
+                                      Text(
+                                        context.tr(
+                                          'Write lore about characters, places and more — or import it from a wiki.',
+                                        ),
                                         textAlign: TextAlign.center,
                                       ),
                                       if ((snapshot.data ?? []).isEmpty) ...[
@@ -419,7 +684,9 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
                                         FilledButton.icon(
                                           onPressed: () => _openEditor(),
                                           icon: const Icon(Icons.add),
-                                          label: const Text('Write an entry'),
+                                          label: Text(
+                                            context.tr('Write an entry'),
+                                          ),
                                         ),
                                       ],
                                     ],
@@ -455,34 +722,34 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
     final String? choice = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('Add lore entry'),
+        title: Text(context.tr('Add lore entry')),
         children: [
           SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop('local'),
-            child: const ListTile(
+            child: ListTile(
               leading: Icon(Icons.edit),
-              title: Text('Write an entry'),
+              title: Text(context.tr('Write an entry')),
             ),
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop('import'),
-            child: const ListTile(
+            child: ListTile(
               leading: Icon(Icons.download),
-              title: Text('Import from a wiki'),
+              title: Text(context.tr('Import from a wiki')),
             ),
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop('book'),
-            child: const ListTile(
+            child: ListTile(
               leading: Icon(Icons.menu_book),
-              title: Text('Import EPUB / PDF'),
+              title: Text(context.tr('Import EPUB / PDF')),
             ),
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop('link'),
-            child: const ListTile(
+            child: ListTile(
               leading: Icon(Icons.link),
-              title: Text('Add a link to a wiki'),
+              title: Text(context.tr('Add a link to a wiki')),
             ),
           ),
         ],
@@ -515,19 +782,44 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
       url: entry.sourceUrl ?? 'lore://${entry.id}',
       summary: entry.plainText,
       imageUrl: entry.coverImageUrl,
+      // §495: Share/Export in the "+" carry the complete
+      // entry (all blocks + images), never only the plain
+      // text preview, and never a fake `lore:<id>` /
+      // `pdf:<path>` original link. The loader resolves the
+      // linked characters' names at share time.
+      shareBody: journalBlocksExportBody(entry.blocks),
+      shareImages: journalBlocksExportImages(
+        entry.blocks,
+        extra: [entry.coverImageUrl],
+      ),
+      shareUrl: shareableOriginalUrl(entry.sourceUrl),
+      shareContentLoader: () async => (
+        body: await loreEntryExportBody(
+          entry,
+          characterName: (id) async => (await CharacterRepository(
+            database: context.read<AppStorage>().sqlite,
+          ).get(id))?.name,
+        ),
+        imageUrls: journalBlocksExportImages(
+          entry.blocks,
+          extra: [entry.coverImageUrl],
+        ),
+        tags: const <String>[],
+        url: shareableOriginalUrl(entry.sourceUrl),
+      ),
       footerText: DateFormatting.named(entry.updatedAt),
       markKeyOverride: 'lore:${entry.id}',
       // §389: folder options inside the "+" menu, no ⋮.
       extraMenuItems: entry.id == null
-          ? const []
-          : const [
+          ? []
+          : [
               PopupMenuItem<String>(
                 value: 'folder-move',
                 child: Row(
                   children: [
                     Icon(Icons.drive_file_move_outline),
                     SizedBox(width: 16),
-                    Flexible(child: Text('Move to…')),
+                    Flexible(child: Text(context.tr('Move to…'))),
                   ],
                 ),
               ),
@@ -537,7 +829,7 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
                   children: [
                     Icon(Icons.folder_off_outlined),
                     SizedBox(width: 16),
-                    Flexible(child: Text('Remove from folder')),
+                    Flexible(child: Text(context.tr('Remove from folder'))),
                   ],
                 ),
               ),
@@ -624,17 +916,17 @@ class _LoreEntryDetailPageState extends State<LoreEntryDetailPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete ${entry.title}?'),
-        content: const Text(
-          'This deletes the lore entry. This cannot be undone.',
+        content: Text(
+          context.tr('This deletes the lore entry. This cannot be undone.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -657,12 +949,14 @@ class _LoreEntryDetailPageState extends State<LoreEntryDetailPage> {
           );
         }
         if (entry == null) {
-          return const Scaffold(
+          return Scaffold(
             appBar: TransparentAppBar(
-              child: DefaultAppBar(title: Text('Lore entry')),
+              child: DefaultAppBar(title: Text(context.tr('Lore entry'))),
             ),
-            drawer: RouterDrawer(),
-            body: Center(child: Text('This entry no longer exists.')),
+            drawer: routerDrawerFor(context),
+            body: Center(
+              child: Text(context.tr('This entry no longer exists.')),
+            ),
           );
         }
         return Scaffold(
@@ -670,20 +964,60 @@ class _LoreEntryDetailPageState extends State<LoreEntryDetailPage> {
             child: DefaultAppBar(
               title: Text(entry.title),
               actions: [
-                IconButton(
-                  icon: const Icon(Icons.edit),
-                  tooltip: 'Edit entry',
-                  onPressed: () => _openEditor(entry),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.delete),
-                  tooltip: 'Delete entry',
-                  onPressed: () => _confirmDelete(entry),
+                // §495: everything lives in the "+" (the
+                // Lore/Wiki rule — no ⋮): Share/Export of
+                // the complete entry beside Edit/Delete.
+                PopupMenuButton<String>(
+                  icon: const Icon(Icons.add),
+                  tooltip: context.tr('More options'),
+                  onSelected: (choice) async {
+                    switch (choice) {
+                      case 'share':
+                      case 'export':
+                        await shareOrExportLoreEntry(
+                          context,
+                          entry,
+                          export: choice == 'export',
+                          characterName: (id) async =>
+                              (await CharacterRepository(
+                                database: context.read<AppStorage>().sqlite,
+                              ).get(id))?.name,
+                        );
+                      case 'edit':
+                        await _openEditor(entry);
+                      case 'delete':
+                        await _confirmDelete(entry);
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    Share.popupMenuItem(context: context),
+                    Share.exportPopupMenuItem(context: context),
+                    PopupMenuItem<String>(
+                      value: 'edit',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.edit_outlined),
+                          const SizedBox(width: 16),
+                          Flexible(child: Text(context.tr('Edit entry'))),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem<String>(
+                      value: 'delete',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.delete_outline),
+                          const SizedBox(width: 16),
+                          Flexible(child: Text(context.tr('Delete entry'))),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
-          drawer: const RouterDrawer(),
+          drawer: routerDrawerFor(context),
           body: LimitedWidthLayout.builder(
             builder: (context) => ListView(
               padding: LimitedWidthLayout.of(
@@ -719,7 +1053,10 @@ class _LoreEntryDetailPageState extends State<LoreEntryDetailPage> {
                 ],
                 if (entry.linkedEntities.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  Text('About', style: Theme.of(context).textTheme.titleMedium),
+                  Text(
+                    context.tr('About'),
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                   const SizedBox(height: 8),
                   _LinkedEntitiesRow(entities: entry.linkedEntities),
                 ],
@@ -902,15 +1239,44 @@ class _LoreEntryEditorPageState extends State<LoreEntryEditorPage> {
                 const Text('NSFW'),
               ],
             ),
+            // §495: Share/Export in the "+" carry the
+            // current draft, not the last saved copy.
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.add),
+              tooltip: context.tr('More options'),
+              onSelected: (choice) async {
+                await shareOrExportLoreEntry(
+                  context,
+                  LoreEntry(
+                    id: widget.entry?.id,
+                    title: _titleController.text.trim().isEmpty
+                        ? context.tr('Lore entry')
+                        : _titleController.text.trim(),
+                    blocks: _blocks,
+                    linkedEntities: _entities,
+                    source: widget.entry?.source ?? LoreSource.local,
+                    sourceUrl: widget.entry?.sourceUrl,
+                  ),
+                  export: choice == 'export',
+                  characterName: (id) async => (await CharacterRepository(
+                    database: context.read<AppStorage>().sqlite,
+                  ).get(id))?.name,
+                );
+              },
+              itemBuilder: (context) => [
+                Share.popupMenuItem(context: context),
+                Share.exportPopupMenuItem(context: context),
+              ],
+            ),
             IconButton(
               icon: const Icon(Icons.check),
-              tooltip: 'Save entry',
+              tooltip: context.tr('Save entry'),
               onPressed: _saving ? null : _save,
             ),
           ],
         ),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => ListView(
           padding: LimitedWidthLayout.of(
@@ -947,7 +1313,7 @@ class _LoreEntryEditorPageState extends State<LoreEntryEditorPage> {
             ],
             const SizedBox(height: 16),
             Text(
-              'About (characters)',
+              context.tr('About (characters)'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -967,13 +1333,16 @@ class _LoreEntryEditorPageState extends State<LoreEntryEditorPage> {
                     ),
                 ActionChip(
                   avatar: const Icon(Icons.add, size: 18),
-                  label: const Text('Add character'),
+                  label: Text(context.tr('Add character')),
                   onPressed: _saving ? null : _addCharacter,
                 ),
               ],
             ),
             const SizedBox(height: 16),
-            Text('Content', style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              context.tr('Content'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             BlockEditor(
               initialBlocks: _blocks,
@@ -1058,16 +1427,16 @@ class _LoreCharacterPickerDialogState
           .every((word) => character.name.toLowerCase().contains(word));
     }).toList();
     return AlertDialog(
-      title: const Text('Pick a character'),
+      title: Text(context.tr('Pick a character')),
       content: SizedBox(
         width: double.maxFinite,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 prefixIcon: Icon(Icons.search),
-                hintText: 'Search',
+                hintText: context.tr('Search'),
                 border: OutlineInputBorder(),
               ),
               onChanged: (value) => setState(() => _query = value),
@@ -1075,9 +1444,9 @@ class _LoreCharacterPickerDialogState
             const SizedBox(height: 8),
             Flexible(
               child: filtered.isEmpty
-                  ? const Padding(
+                  ? Padding(
                       padding: EdgeInsets.all(16),
-                      child: Text('No characters yet.'),
+                      child: Text(context.tr('No characters yet.')),
                     )
                   : ListView.builder(
                       shrinkWrap: true,
@@ -1098,7 +1467,7 @@ class _LoreCharacterPickerDialogState
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     );
@@ -1269,7 +1638,7 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Import from a wiki'),
+      title: Text(context.tr('Import from a wiki')),
       content: SizedBox(
         width: double.maxFinite,
         child: Column(
@@ -1298,9 +1667,9 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _searchController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 prefixIcon: Icon(Icons.search),
-                hintText: 'Search the wiki',
+                hintText: context.tr('Search the wiki'),
                 border: OutlineInputBorder(),
               ),
               onSubmitted: (_) => _search(),
@@ -1318,9 +1687,9 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _linkController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 prefixIcon: Icon(Icons.link),
-                hintText: 'Or paste a wiki link',
+                hintText: context.tr('Or paste a wiki link'),
                 border: OutlineInputBorder(),
               ),
               keyboardType: TextInputType.url,
@@ -1330,7 +1699,7 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
             FilledButton.tonalIcon(
               onPressed: _importing ? null : _importFromLink,
               icon: const Icon(Icons.download),
-              label: const Text('Import from link'),
+              label: Text(context.tr('Import from link')),
             ),
             if (_error != null) ...[
               const SizedBox(height: 12),
@@ -1363,7 +1732,7 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     );
@@ -1397,7 +1766,7 @@ class _AddLoreLinkDialogState extends State<_AddLoreLinkDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add a link to a wiki'),
+      title: Text(context.tr('Add a link to a wiki')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1430,7 +1799,7 @@ class _AddLoreLinkDialogState extends State<_AddLoreLinkDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () {
@@ -1454,7 +1823,7 @@ class _AddLoreLinkDialogState extends State<_AddLoreLinkDialog> {
               _nsfw,
             ));
           },
-          child: const Text('Add'),
+          child: Text(context.tr('Add')),
         ),
       ],
     );

@@ -32,7 +32,33 @@ class WikiArticleCard extends StatefulWidget {
     this.markKeyOverride,
     this.extraMenuItems = const [],
     this.onExtraAction,
+    this.shareBody,
+    this.shareImages,
+    this.shareTags,
+    this.shareUrl = unsetShareUrl,
+    this.shareContentLoader,
   });
+
+  /// §495: sentinel for [shareUrl] — no override (share
+  /// [url]) as opposed to an explicit null (no original
+  /// link, e.g. a local lore entry behind this card).
+  static const Object unsetShareUrl = Object();
+
+  /// §495: complete Share/Export content for the "+"
+  /// menu, when the caller already holds it (a lore
+  /// entry's blocks). Without it, a card with a
+  /// [contentSnapshotLoader] resolves the full article at
+  /// share time — the same fetch Download makes — instead
+  /// of sharing only the card excerpt and cover.
+  final String? shareBody;
+  final List<String>? shareImages;
+  final List<String>? shareTags;
+  final Object? shareUrl;
+  final Future<
+    ({String? body, List<String> imageUrls, List<String> tags, String? url})?
+  >
+  Function()?
+  shareContentLoader;
 
   final String title;
   final String wikiName;
@@ -115,6 +141,7 @@ class _WikiArticleCardState extends State<WikiArticleCard> {
       feedUrl: widget.url,
       imageUrl: cover,
       summary: summary.isEmpty ? null : summary,
+      tags: widget.shareTags ?? const [],
     );
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -213,6 +240,55 @@ class _WikiArticleCardState extends State<WikiArticleCard> {
                       downloadCategory: DownloadCategory.wikis,
                       extraMenuItems: widget.extraMenuItems,
                       onExtraAction: widget.onExtraAction,
+                      // §495: complete document in the "+",
+                      // never only excerpt + cover.
+                      shareBody: widget.shareBody,
+                      shareImageUrls: widget.shareImages,
+                      shareTags: widget.shareTags,
+                      shareUrl:
+                          identical(
+                            widget.shareUrl,
+                            WikiArticleCard.unsetShareUrl,
+                          )
+                          ? FeedItemActions.unsetShareUrl
+                          : widget.shareUrl,
+                      shareContentLoader:
+                          widget.shareContentLoader ??
+                          (widget.contentSnapshotLoader == null
+                              ? null
+                              : () async {
+                                  final String? snapshot =
+                                      await widget.contentSnapshotLoader!();
+                                  final WikiArticle? article =
+                                      wikiArticleFromStoredContent(
+                                        snapshot,
+                                        fallbackTitle: widget.title,
+                                        fallbackWikiName: widget.wikiName,
+                                        fallbackArticleUrl: widget.url,
+                                      );
+                                  if (article == null) return null;
+                                  return (
+                                    body: journalBlocksExportBody(
+                                      article.blocks,
+                                    ),
+                                    imageUrls: journalBlocksExportImages(
+                                      article.blocks,
+                                      extra: [
+                                        cover,
+                                        article.headerImageUrl,
+                                        article.coverImageUrl,
+                                      ],
+                                    ),
+                                    tags: [
+                                      if (article.tag != null &&
+                                          article.tag!.trim().isNotEmpty)
+                                        article.tag!.trim(),
+                                    ],
+                                    url: shareableOriginalUrl(
+                                      article.articleUrl,
+                                    ),
+                                  );
+                                }),
                     ),
                   ],
                 ],

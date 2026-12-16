@@ -105,13 +105,13 @@ class _FeedsSearchPageState extends State<FeedsSearchPage>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Search feeds')),
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(title: Text(context.tr('Search feeds'))),
       ),
       // The drawer is what opens the menu (and the mode switcher
       // lives in it): without it the hamburger button never shows
       // on this first route and the menu is unreachable.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => Column(
           children: [
@@ -134,10 +134,10 @@ class _FeedsSearchPageState extends State<FeedsSearchPage>
                   Expanded(
                     child: TextField(
                       controller: _searchController,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         prefixIcon: Icon(Icons.search),
                         hintText:
-                            'Search feed items and wikis, or paste a fanfic URL',
+                            context.tr('Search feed items and wikis, or paste a fanfic URL'),
                         border: OutlineInputBorder(),
                       ),
                       textInputAction: TextInputAction.search,
@@ -357,9 +357,9 @@ class _FeedItemsTabState extends State<_FeedItemsTab> {
   @override
   Widget build(BuildContext context) {
     if (widget.query.isEmpty) {
-      return const _SearchHint(
+      return _SearchHint(
         icon: Icons.rss_feed,
-        title: 'Search your feeds',
+        title: context.tr('Search your feeds'),
         body:
             'Items from your subscribed feeds — type a query above '
             'to filter them by title, text or tags, including the '
@@ -378,7 +378,7 @@ class _FeedItemsTabState extends State<_FeedItemsTab> {
     if (_items.isEmpty) {
       return _SearchHint(
         icon: Icons.search_off,
-        title: 'No matches',
+        title: context.tr('No matches'),
         body: 'Nothing in your feeds matches "$_searchedQuery".',
       );
     }
@@ -580,8 +580,8 @@ class _WikiTabState extends State<_WikiTab> {
         children: [
           SourceMenuTile(
             leading: const Icon(Icons.select_all),
-            title: 'All wikis',
-            subtitle: 'Search every wiki',
+            title: context.tr('All wikis'),
+            subtitle: context.tr('Search every wiki'),
             selected: selected == null,
             onTap: () {
               Navigator.of(sheetContext).pop();
@@ -606,7 +606,7 @@ class _WikiTabState extends State<_WikiTab> {
           const Divider(),
           SourceMenuTile(
             leading: const Icon(Icons.add),
-            title: 'Add wiki',
+            title: context.tr('Add wiki'),
             onTap: () {
               Navigator.of(sheetContext).pop();
               _manageWikis();
@@ -614,8 +614,8 @@ class _WikiTabState extends State<_WikiTab> {
           ),
           SourceMenuTile(
             leading: const Icon(Icons.manage_accounts),
-            title: 'Manage wikis',
-            subtitle: 'Wikis added manually',
+            title: context.tr('Manage wikis'),
+            subtitle: context.tr('Wikis added manually'),
             onTap: () {
               Navigator.of(sheetContext).pop();
               _manageWikis();
@@ -640,9 +640,9 @@ class _WikiTabState extends State<_WikiTab> {
   Widget _resultsView() {
     if (widget.query.isEmpty) {
       if (_savedWikis.isEmpty) {
-        return const _SearchHint(
+        return _SearchHint(
           icon: Icons.menu_book,
-          title: 'Search the wikis',
+          title: context.tr('Search the wikis'),
           body:
               'WikiFur, MLP, Equestripedia, Therian, Bronies, Fanlore, '
               'Wikipedia, the Gallery source wikis (e621 and '
@@ -657,9 +657,9 @@ class _WikiTabState extends State<_WikiTab> {
         ).padding.add(defaultActionListPadding),
         children: [
           _savedSection(),
-          const _SearchHint(
+          _SearchHint(
             icon: Icons.menu_book,
-            title: 'Search the wikis',
+            title: context.tr('Search the wikis'),
             body:
                 'WikiFur, MLP, Equestripedia, Therian, Bronies, Fanlore, '
                 'Wikipedia, the Gallery source wikis (e621 and '
@@ -688,7 +688,7 @@ class _WikiTabState extends State<_WikiTab> {
           if (_savedWikis.isNotEmpty) _savedSection(),
           _SearchHint(
             icon: Icons.search_off,
-            title: 'No matches',
+            title: context.tr('No matches'),
             body: 'No wiki article matches "$_searchedQuery".',
           ),
         ],
@@ -744,7 +744,7 @@ class _WikiTabState extends State<_WikiTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Saved', style: Theme.of(context).textTheme.titleMedium),
+          Text(context.tr('Saved'), style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 4),
           for (final FeedMark mark in _savedWikis) FeedMarkCard(mark: mark),
         ],
@@ -902,7 +902,7 @@ class _ManageWikisDialogState extends State<_ManageWikisDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Your wikis'),
+      title: Text(context.tr('Your wikis')),
       content: SizedBox(
         width: double.maxFinite,
         child: SingleChildScrollView(
@@ -915,9 +915,9 @@ class _ManageWikisDialogState extends State<_ManageWikisDialog> {
                 builder: (context, snapshot) {
                   final List<CustomWiki> wikis = snapshot.data ?? const [];
                   if (wikis.isEmpty) {
-                    return const Padding(
+                    return Padding(
                       padding: EdgeInsets.only(bottom: 8),
-                      child: Text('No wikis added yet.'),
+                      child: Text(context.tr('No wikis added yet.')),
                     );
                   }
                   return Column(
@@ -935,7 +935,7 @@ class _ManageWikisDialogState extends State<_ManageWikisDialog> {
                           ),
                           trailing: IconButton(
                             icon: const Icon(Icons.delete),
-                            tooltip: 'Delete wiki',
+                            tooltip: context.tr('Delete wiki'),
                             onPressed: () => _delete(wiki),
                           ),
                         ),
@@ -944,16 +944,15 @@ class _ManageWikisDialogState extends State<_ManageWikisDialog> {
                   );
                 },
               ),
-              const Text(
-                'Add a wiki',
+              Text(context.tr('Add a wiki'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: _nameController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Name',
-                  hintText: 'My Wiki',
+                  hintText: context.tr('My Wiki'),
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -985,7 +984,7 @@ class _ManageWikisDialogState extends State<_ManageWikisDialog> {
               FilledButton.icon(
                 onPressed: _add,
                 icon: const Icon(Icons.add),
-                label: const Text('Add wiki'),
+                label: Text(context.tr('Add wiki')),
               ),
             ],
           ),
@@ -994,7 +993,7 @@ class _ManageWikisDialogState extends State<_ManageWikisDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(_changed),
-          child: const Text('Done'),
+          child: Text(context.tr('Done')),
         ),
       ],
     );

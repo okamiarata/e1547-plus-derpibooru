@@ -211,17 +211,17 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
       if (section.kind == FollowedSectionKind.pendingHar) {
         return _FollowedPendingPage(
           sourceName: section.sourceName,
-          title: 'Post Updates',
+          title: context.tr('Post Updates'),
         );
       }
       if (isFurAffinityHost(identity.host)) {
         return const FollowsTimelinePage();
       }
       if (isBlueskyHost(identity.host) && identity.username == null) {
-        return const _FollowedPendingPage(
+        return _FollowedPendingPage(
           sourceName: 'Bluesky',
           signInOnly: true,
-          title: 'Post Updates',
+          title: context.tr('Post Updates'),
         );
       }
       return PostsPage(params: PostParams(tags: section.tags ?? ''));
@@ -265,6 +265,9 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
       if (isBoothHost(identity.host)) {
         return const _BoothFollowsPage();
       }
+      if (isItchHost(identity.host)) {
+        return const _ItchFollowsPage();
+      }
       if (isSoFurryHost(identity.host)) {
         return const _SoFurryFollowsPage();
       }
@@ -276,7 +279,7 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
       }
       return _FollowedPendingPage(
         sourceName: followedSectionForHost(identity.host).sourceName,
-        title: 'Follows',
+        title: context.tr('Follows'),
         artistsList: true,
       );
     },
@@ -296,7 +299,7 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
       if (section.kind == FollowedSectionKind.pendingHar) {
         return _FollowedPendingPage(
           sourceName: section.sourceName,
-          title: 'Comic Updates',
+          title: context.tr('Comic Updates'),
         );
       }
       return FollowedComicUpdatesPage(tags: section.tags ?? '');
@@ -363,8 +366,8 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
       DrawerMode.creator => const CreatorSearchPage(),
       DrawerMode.characters => const CharactersSearchPage(),
       DrawerMode.feeds => const FeedsSearchPage(),
-      DrawerMode.multimedia => const PlaylistPage(
-        title: 'Music',
+      DrawerMode.multimedia => PlaylistPage(
+        title: context.tr('Music'),
         initialSection: PlaylistSection.audio,
       ),
     },
@@ -732,13 +735,13 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     path: '/requests',
     name: 'Requests',
     icon: const Icon(Icons.mark_email_unread_outlined),
-    builder: (context) => const WorksPage(
+    builder: (context) => WorksPage(
       kinds: [
         StudioWorkKind.request,
         StudioWorkKind.trade,
         StudioWorkKind.personal,
       ],
-      title: 'Requests',
+      title: context.tr('Requests'),
     ),
     group: _drawerCreatorWorkflowGroup,
     visible: _visibleInCreator,
@@ -757,8 +760,10 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     path: '/projects',
     name: 'Projects',
     icon: const Icon(Icons.assignment_outlined),
-    builder: (context) =>
-        const WorksPage(kinds: [StudioWorkKind.project], title: 'Projects'),
+    builder: (context) => WorksPage(
+      kinds: [StudioWorkKind.project],
+      title: context.tr('Projects'),
+    ),
     group: _drawerCreatorWorkflowGroup,
     visible: _visibleInCreator,
   ),
@@ -1133,8 +1138,8 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     path: '/multimedia/music',
     name: 'Music',
     icon: const Icon(Icons.music_note),
-    builder: (context) => const PlaylistPage(
-      title: 'Music',
+    builder: (context) => PlaylistPage(
+      title: context.tr('Music'),
       initialSection: PlaylistSection.audio,
     ),
     unique: true,
@@ -1221,8 +1226,8 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     path: '/multimedia/favourites',
     name: 'Favourites',
     icon: const Icon(Icons.favorite),
-    builder: (context) => const PlaylistPage(
-      title: 'Favourites',
+    builder: (context) => PlaylistPage(
+      title: context.tr('Favourites'),
       initialSection: PlaylistSection.favourites,
     ),
     unique: true,
@@ -1233,8 +1238,8 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     path: '/multimedia/history',
     name: 'History',
     icon: const Icon(Icons.history),
-    builder: (context) => const PlaylistPage(
-      title: 'History',
+    builder: (context) => PlaylistPage(
+      title: context.tr('History'),
       initialSection: PlaylistSection.history,
     ),
     unique: true,
@@ -1245,8 +1250,8 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     path: '/multimedia/watch-later',
     name: 'Watch Later',
     icon: const Icon(Icons.watch_later),
-    builder: (context) => const PlaylistPage(
-      title: 'Watch Later',
+    builder: (context) => PlaylistPage(
+      title: context.tr('Watch Later'),
       initialSection: PlaylistSection.watchLater,
     ),
     unique: true,
@@ -1296,8 +1301,8 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
   // gone because Multimedia is its own mode now.
   RouterDrawerDestination(
     path: '/playlist',
-    builder: (context) => const PlaylistPage(
-      title: 'Music',
+    builder: (context) => PlaylistPage(
+      title: context.tr('Music'),
       initialSection: PlaylistSection.audio,
     ),
   ),
@@ -1574,7 +1579,7 @@ class _FollowedPendingPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return AdaptiveScaffold(
       appBar: DefaultAppBar(title: Text(title)),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -1671,8 +1676,8 @@ class _JsonGalleryFollowsPageState extends State<_JsonGalleryFollowsPage> {
       context.watch<IdentityClient>().identity.host,
     );
     return AdaptiveScaffold(
-      appBar: const DefaultAppBar(title: Text('Follows')),
-      drawer: const RouterDrawer(),
+      appBar: DefaultAppBar(title: Text(context.tr('Follows'))),
+      drawer: routerDrawerFor(context),
       body: FutureBuilder<List<JsonGalleryArtist>>(
         future: _follows,
         builder: (context, snapshot) {
@@ -1693,7 +1698,7 @@ class _JsonGalleryFollowsPageState extends State<_JsonGalleryFollowsPage> {
               if (!_removed.contains(a.name)) a,
           ];
           if (follows.isEmpty) {
-            return const Center(child: Text('No follows yet'));
+            return Center(child: Text(context.tr('No follows yet')));
           }
           return ListView.builder(
             itemCount: follows.length,
@@ -1716,7 +1721,7 @@ class _JsonGalleryFollowsPageState extends State<_JsonGalleryFollowsPage> {
                         onPressed: _removing.contains(follow.name)
                             ? null
                             : () => _remove(follow),
-                        child: const Text('Remove'),
+                        child: Text(context.tr('Remove')),
                       )
                     : const Icon(Icons.chevron_right),
                 onTap: () => Navigator.of(context).push(
@@ -1773,8 +1778,8 @@ class _BlueskyFollowsPageState extends State<_BlueskyFollowsPage> {
   @override
   Widget build(BuildContext context) {
     return AdaptiveScaffold(
-      appBar: const DefaultAppBar(title: Text('Follows')),
-      drawer: const RouterDrawer(),
+      appBar: DefaultAppBar(title: Text(context.tr('Follows'))),
+      drawer: routerDrawerFor(context),
       body: FutureBuilder<List<({String handle, String name, String? avatar})>>(
         future: _follows,
         builder: (context, snapshot) {
@@ -1786,9 +1791,9 @@ class _BlueskyFollowsPageState extends State<_BlueskyFollowsPage> {
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  'Could not load your Bluesky follows. '
-                  'Check your connection or sign in again '
-                  'in Edit account.',
+                  context.tr(
+                    'Could not load your Bluesky follows. Check your connection or sign in again in Edit account.',
+                  ),
                   textAlign: TextAlign.center,
                 ),
               ),
@@ -1796,7 +1801,7 @@ class _BlueskyFollowsPageState extends State<_BlueskyFollowsPage> {
           }
           final follows = snapshot.data ?? const [];
           if (follows.isEmpty) {
-            return const Center(child: Text('No follows yet'));
+            return Center(child: Text(context.tr('No follows yet')));
           }
           return ListView.builder(
             itemCount: follows.length,
@@ -1903,7 +1908,7 @@ class _FurAffinityFollowsPageState extends State<_FurAffinityFollowsPage> {
           // button for that source.
           action: sessionErrorNeedsSignIn('$e')
               ? SnackBarAction(
-                  label: 'Sign in',
+                  label: context.tr('Sign in'),
                   onPressed: () => openIdentitySignIn(
                     context,
                     context.read<IdentityClient>().identity,
@@ -1920,8 +1925,8 @@ class _FurAffinityFollowsPageState extends State<_FurAffinityFollowsPage> {
   @override
   Widget build(BuildContext context) {
     return AdaptiveScaffold(
-      appBar: const DefaultAppBar(title: Text('Follows')),
-      drawer: const RouterDrawer(),
+      appBar: DefaultAppBar(title: Text(context.tr('Follows'))),
+      drawer: routerDrawerFor(context),
       body: _watches.isEmpty && _loading
           ? const Center(child: HexagonalLoadingIndicator())
           : _watches.isEmpty && _error != null
@@ -1936,14 +1941,14 @@ class _FurAffinityFollowsPageState extends State<_FurAffinityFollowsPage> {
                     const SizedBox(height: 12),
                     FilledButton.tonal(
                       onPressed: _loadMore,
-                      child: const Text('Retry'),
+                      child: Text(context.tr('Retry')),
                     ),
                   ],
                 ),
               ),
             )
           : _watches.isEmpty
-          ? const Center(child: Text('No follows yet'))
+          ? Center(child: Text(context.tr('No follows yet')))
           : ListView.builder(
               itemCount: _watches.length + 1,
               itemBuilder: (context, index) {
@@ -1951,16 +1956,10 @@ class _FurAffinityFollowsPageState extends State<_FurAffinityFollowsPage> {
                   if (_page >= _totalPages) {
                     return const SizedBox(height: 24);
                   }
-                  return Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: FilledButton.tonal(
-                      onPressed: _loading ? null : _loadMore,
-                      child: Text(
-                        _loading
-                            ? 'Loading…'
-                            : 'Load more (page ${_page + 1} of $_totalPages)',
-                      ),
-                    ),
+                  return AutoLoadMoreFooter(
+                    onLoadMore: _loadMore,
+                    loading: _loading,
+                    error: _error,
                   );
                 }
                 final FurAffinityWatch watch = _watches[index];
@@ -1983,7 +1982,7 @@ class _FurAffinityFollowsPageState extends State<_FurAffinityFollowsPage> {
                     onPressed: _removing.contains(watch.username)
                         ? null
                         : () => _remove(watch),
-                    child: const Text('Remove'),
+                    child: Text(context.tr('Remove')),
                   ),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
@@ -2063,8 +2062,8 @@ class _WeasylFollowsPageState extends State<_WeasylFollowsPage> {
   Widget build(BuildContext context) {
     final List<WeasylFollow>? follows = _follows;
     return Scaffold(
-      appBar: AppBar(title: const Text('Follows')),
-      drawer: const RouterDrawer(),
+      appBar: AppBar(title: Text(context.tr('Follows'))),
+      drawer: routerDrawerFor(context),
 
       body: _error != null
           ? Center(
@@ -2080,7 +2079,7 @@ class _WeasylFollowsPageState extends State<_WeasylFollowsPage> {
                         setState(() => _error = null);
                         _load();
                       },
-                      child: const Text('Retry'),
+                      child: Text(context.tr('Retry')),
                     ),
                   ],
                 ),
@@ -2089,7 +2088,7 @@ class _WeasylFollowsPageState extends State<_WeasylFollowsPage> {
           : follows == null
           ? const Center(child: CircularProgressIndicator())
           : follows.isEmpty
-          ? const Center(child: Text('No followed artists yet'))
+          ? Center(child: Text(context.tr('No followed artists yet')))
           : ListView.builder(
               itemCount: follows.length,
               itemBuilder: (context, index) {
@@ -2114,7 +2113,7 @@ class _WeasylFollowsPageState extends State<_WeasylFollowsPage> {
                         )
                       : TextButton(
                           onPressed: () => _remove(follow),
-                          child: const Text('Remove'),
+                          child: Text(context.tr('Remove')),
                         ),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
@@ -2195,8 +2194,8 @@ class _InkbunnyFollowsPageState extends State<_InkbunnyFollowsPage> {
   Widget build(BuildContext context) {
     final List<InkbunnyFollow>? follows = _follows;
     return Scaffold(
-      appBar: AppBar(title: const Text('Follows')),
-      drawer: const RouterDrawer(),
+      appBar: AppBar(title: Text(context.tr('Follows'))),
+      drawer: routerDrawerFor(context),
       body: _error != null
           ? Center(
               child: Padding(
@@ -2211,7 +2210,7 @@ class _InkbunnyFollowsPageState extends State<_InkbunnyFollowsPage> {
                         setState(() => _error = null);
                         _load();
                       },
-                      child: const Text('Retry'),
+                      child: Text(context.tr('Retry')),
                     ),
                   ],
                 ),
@@ -2220,7 +2219,7 @@ class _InkbunnyFollowsPageState extends State<_InkbunnyFollowsPage> {
           : follows == null
           ? const Center(child: CircularProgressIndicator())
           : follows.isEmpty
-          ? const Center(child: Text('No watched artists yet'))
+          ? Center(child: Text(context.tr('No watched artists yet')))
           : ListView.builder(
               itemCount: follows.length,
               itemBuilder: (context, index) {
@@ -2245,7 +2244,7 @@ class _InkbunnyFollowsPageState extends State<_InkbunnyFollowsPage> {
                         )
                       : TextButton(
                           onPressed: () => _remove(follow),
-                          child: const Text('Remove'),
+                          child: Text(context.tr('Remove')),
                         ),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
@@ -2326,8 +2325,8 @@ class _TailspaceFollowsPageState extends State<_TailspaceFollowsPage> {
   Widget build(BuildContext context) {
     final List<TailspaceFollow>? follows = _follows;
     return Scaffold(
-      appBar: AppBar(title: const Text('Follows')),
-      drawer: const RouterDrawer(),
+      appBar: AppBar(title: Text(context.tr('Follows'))),
+      drawer: routerDrawerFor(context),
       body: _error != null
           ? Center(
               child: Padding(
@@ -2342,7 +2341,7 @@ class _TailspaceFollowsPageState extends State<_TailspaceFollowsPage> {
                         setState(() => _error = null);
                         _load();
                       },
-                      child: const Text('Retry'),
+                      child: Text(context.tr('Retry')),
                     ),
                   ],
                 ),
@@ -2351,7 +2350,7 @@ class _TailspaceFollowsPageState extends State<_TailspaceFollowsPage> {
           : follows == null
           ? const Center(child: CircularProgressIndicator())
           : follows.isEmpty
-          ? const Center(child: Text('No followed artists yet'))
+          ? Center(child: Text(context.tr('No followed artists yet')))
           : ListView.builder(
               itemCount: follows.length,
               itemBuilder: (context, index) {
@@ -2376,7 +2375,7 @@ class _TailspaceFollowsPageState extends State<_TailspaceFollowsPage> {
                         )
                       : TextButton(
                           onPressed: () => _remove(follow),
-                          child: const Text('Remove'),
+                          child: Text(context.tr('Remove')),
                         ),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
@@ -2456,8 +2455,8 @@ class _BoothFollowsPageState extends State<_BoothFollowsPage> {
   Widget build(BuildContext context) {
     final List<BoothFollow>? follows = _follows;
     return Scaffold(
-      appBar: AppBar(title: const Text('Follows')),
-      drawer: const RouterDrawer(),
+      appBar: AppBar(title: Text(context.tr('Follows'))),
+      drawer: routerDrawerFor(context),
       body: _error != null
           ? Center(
               child: Padding(
@@ -2472,7 +2471,7 @@ class _BoothFollowsPageState extends State<_BoothFollowsPage> {
                         setState(() => _error = null);
                         _load();
                       },
-                      child: const Text('Retry'),
+                      child: Text(context.tr('Retry')),
                     ),
                   ],
                 ),
@@ -2481,7 +2480,7 @@ class _BoothFollowsPageState extends State<_BoothFollowsPage> {
           : follows == null
           ? const Center(child: CircularProgressIndicator())
           : follows.isEmpty
-          ? const Center(child: Text('No followed artists yet'))
+          ? Center(child: Text(context.tr('No followed artists yet')))
           : ListView.builder(
               itemCount: follows.length,
               itemBuilder: (context, index) {
@@ -2506,11 +2505,97 @@ class _BoothFollowsPageState extends State<_BoothFollowsPage> {
                         )
                       : TextButton(
                           onPressed: () => _remove(follow),
-                          child: const Text('Remove'),
+                          child: Text(context.tr('Remove')),
                         ),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (context) => UserLoadingPage.name(follow.shop),
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+/// §477 itch.io Follows: creators followed on itch.io
+/// itself, read from the signed-in feed; tap opens the
+/// creator. No Remove: follow/unfollow writing is
+/// unmapped until a sanitized HAR verifies it.
+class _ItchFollowsPage extends StatefulWidget {
+  const _ItchFollowsPage();
+
+  @override
+  State<_ItchFollowsPage> createState() => _ItchFollowsPageState();
+}
+
+class _ItchFollowsPageState extends State<_ItchFollowsPage> {
+  List<String>? _follows;
+  String? _error;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_follows == null && _error == null) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final List<String> follows = await context
+          .read<Client>()
+          .users
+          .itchFollows();
+      if (mounted) setState(() => _follows = follows);
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<String>? follows = _follows;
+    return Scaffold(
+      appBar: AppBar(title: Text(context.tr('Follows'))),
+      drawer: routerDrawerFor(context),
+      body: _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () {
+                        setState(() => _error = null);
+                        _load();
+                      },
+                      child: Text(context.tr('Retry')),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : follows == null
+          ? const Center(child: CircularProgressIndicator())
+          : ListView.builder(
+              itemCount: follows.length,
+              itemBuilder: (context, index) {
+                final String name = follows[index];
+                return ListTile(
+                  leading: CircleAvatar(
+                    radius: 24,
+                    child: Text(name.characters.first.toUpperCase()),
+                  ),
+                  title: Text(
+                    name,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => UserLoadingPage.name(name),
                     ),
                   ),
                 );
@@ -2586,8 +2671,8 @@ class _SoFurryFollowsPageState extends State<_SoFurryFollowsPage> {
   Widget build(BuildContext context) {
     final List<SoFurryFollow>? follows = _follows;
     return Scaffold(
-      appBar: AppBar(title: const Text('Follows')),
-      drawer: const RouterDrawer(),
+      appBar: AppBar(title: Text(context.tr('Follows'))),
+      drawer: routerDrawerFor(context),
       body: _error != null
           ? Center(
               child: Padding(
@@ -2602,7 +2687,7 @@ class _SoFurryFollowsPageState extends State<_SoFurryFollowsPage> {
                         setState(() => _error = null);
                         _load();
                       },
-                      child: const Text('Retry'),
+                      child: Text(context.tr('Retry')),
                     ),
                   ],
                 ),
@@ -2611,7 +2696,7 @@ class _SoFurryFollowsPageState extends State<_SoFurryFollowsPage> {
           : follows == null
           ? const Center(child: CircularProgressIndicator())
           : follows.isEmpty
-          ? const Center(child: Text('No followed artists yet'))
+          ? Center(child: Text(context.tr('No followed artists yet')))
           : ListView.builder(
               itemCount: follows.length,
               itemBuilder: (context, index) {
@@ -2648,7 +2733,7 @@ class _SoFurryFollowsPageState extends State<_SoFurryFollowsPage> {
                         )
                       : TextButton(
                           onPressed: () => _remove(follow),
-                          child: const Text('Remove'),
+                          child: Text(context.tr('Remove')),
                         ),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
@@ -2730,8 +2815,8 @@ class _WildDreamFollowsPageState extends State<_WildDreamFollowsPage> {
   Widget build(BuildContext context) {
     final List<WildDreamFollow>? follows = _follows;
     return Scaffold(
-      appBar: AppBar(title: const Text('Follows')),
-      drawer: const RouterDrawer(),
+      appBar: AppBar(title: Text(context.tr('Follows'))),
+      drawer: routerDrawerFor(context),
       body: _error != null
           ? Center(
               child: Padding(
@@ -2746,7 +2831,7 @@ class _WildDreamFollowsPageState extends State<_WildDreamFollowsPage> {
                         setState(() => _error = null);
                         _load();
                       },
-                      child: const Text('Retry'),
+                      child: Text(context.tr('Retry')),
                     ),
                   ],
                 ),
@@ -2755,7 +2840,7 @@ class _WildDreamFollowsPageState extends State<_WildDreamFollowsPage> {
           : follows == null
           ? const Center(child: CircularProgressIndicator())
           : follows.isEmpty
-          ? const Center(child: Text('No followed artists yet'))
+          ? Center(child: Text(context.tr('No followed artists yet')))
           : ListView.builder(
               itemCount: follows.length,
               itemBuilder: (context, index) {
@@ -2783,7 +2868,7 @@ class _WildDreamFollowsPageState extends State<_WildDreamFollowsPage> {
                         )
                       : TextButton(
                           onPressed: () => _remove(follow),
-                          child: const Text('Remove'),
+                          child: Text(context.tr('Remove')),
                         ),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
@@ -2872,8 +2957,8 @@ class _ItakuFollowsPageState extends State<_ItakuFollowsPage> {
   Widget build(BuildContext context) {
     final List<ItakuFollow>? rows = _showBookmarked ? _bookmarked : _following;
     return Scaffold(
-      appBar: AppBar(title: const Text('Follows')),
-      drawer: const RouterDrawer(),
+      appBar: AppBar(title: Text(context.tr('Follows'))),
+      drawer: routerDrawerFor(context),
       body: _error != null
           ? Center(child: Text(_error!, textAlign: TextAlign.center))
           : rows == null
@@ -2900,7 +2985,7 @@ class _ItakuFollowsPageState extends State<_ItakuFollowsPage> {
                 ),
                 Expanded(
                   child: rows.isEmpty
-                      ? const Center(child: Text('No artists here yet'))
+                      ? Center(child: Text(context.tr('No artists here yet')))
                       : ListView.builder(
                           itemCount: rows.length,
                           itemBuilder: (context, index) {
@@ -2933,7 +3018,7 @@ class _ItakuFollowsPageState extends State<_ItakuFollowsPage> {
                                     )
                                   : TextButton(
                                       onPressed: () => _remove(follow),
-                                      child: const Text('Remove'),
+                                      child: Text(context.tr('Remove')),
                                     ),
                               onTap: () => Navigator.of(context).push(
                                 MaterialPageRoute(
@@ -3098,16 +3183,22 @@ class _PixivFollowsPageState extends State<_PixivFollowsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Follows')),
-      drawer: const RouterDrawer(),
+      appBar: AppBar(title: Text(context.tr('Follows'))),
+      drawer: routerDrawerFor(context),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
             child: SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: false, label: Text('My Follows')),
-                ButtonSegment(value: true, label: Text('Suggested Artists')),
+              segments: [
+                ButtonSegment(
+                  value: false,
+                  label: Text(context.tr('My Follows')),
+                ),
+                ButtonSegment(
+                  value: true,
+                  label: Text(context.tr('Suggested Artists')),
+                ),
               ],
               selected: {_showSuggested},
               onSelectionChanged: (selection) {
@@ -3132,14 +3223,14 @@ class _PixivFollowsPageState extends State<_PixivFollowsPage> {
                           const SizedBox(height: 12),
                           FilledButton(
                             onPressed: _loadMore,
-                            child: const Text('Retry'),
+                            child: Text(context.tr('Retry')),
                           ),
                         ],
                       ),
                     ),
                   )
                 : _users.isEmpty
-                ? const Center(child: Text('No followed artists yet'))
+                ? Center(child: Text(context.tr('No followed artists yet')))
                 : ListView.builder(
                     itemCount: _users.length + 1,
                     itemBuilder: (context, index) {
@@ -3153,16 +3244,10 @@ class _PixivFollowsPageState extends State<_PixivFollowsPage> {
                             ),
                           );
                         }
-                        return Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: FilledButton(
-                            onPressed: _loading ? null : _loadMore,
-                            child: Text(
-                              _loading
-                                  ? 'Loading…'
-                                  : 'Load more (${_users.length} of $_total)',
-                            ),
-                          ),
+                        return AutoLoadMoreFooter(
+                          onLoadMore: _loadMore,
+                          loading: _loading,
+                          error: _error,
                         );
                       }
                       final PixivFollow user = _users[index];
@@ -3193,7 +3278,7 @@ class _PixivFollowsPageState extends State<_PixivFollowsPage> {
                               )
                             : TextButton(
                                 onPressed: () => _remove(user),
-                                child: const Text('Remove'),
+                                child: Text(context.tr('Remove')),
                               ),
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
@@ -3227,7 +3312,7 @@ class _PixivFollowsPageState extends State<_PixivFollowsPage> {
                   setState(() => _suggested = null);
                   _loadSuggested();
                 },
-                child: const Text('Retry'),
+                child: Text(context.tr('Retry')),
               ),
             ],
           ),
@@ -3236,7 +3321,7 @@ class _PixivFollowsPageState extends State<_PixivFollowsPage> {
     }
     final List<PixivFollow> users = _suggested ?? const [];
     if (users.isEmpty) {
-      return const Center(child: Text('No suggested artists yet'));
+      return Center(child: Text(context.tr('No suggested artists yet')));
     }
     return ListView.builder(
       itemCount: users.length,

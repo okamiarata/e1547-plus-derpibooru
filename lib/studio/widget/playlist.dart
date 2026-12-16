@@ -78,6 +78,10 @@ Future<String?> saveEmbeddedMediaCover(
 /// §247 (Okami 2026-12-13): what Playlist is playing right
 /// now, so a playback bar can sit at the bottom of the app
 /// and control it while navigating (drawer included).
+/// §470: playback mode of the bar: normal order, repeat
+/// the queue, repeat one, or shuffle the next pick.
+enum PlaylistPlaybackMode { off, repeatAll, repeatOne, shuffle }
+
 class PlaylistPlayback extends ChangeNotifier {
   PlaylistPlayback._();
   static final PlaylistPlayback instance = PlaylistPlayback._();
@@ -104,6 +108,51 @@ class PlaylistPlayback extends ChangeNotifier {
 
   bool get hasNext => queueIndex >= 0 && queueIndex + 1 < queue.length;
   bool get hasPrevious => queueIndex > 0;
+
+  /// §470: current playback mode (bar button cycles it).
+  PlaylistPlaybackMode mode = PlaylistPlaybackMode.off;
+
+  void cycleMode() {
+    mode = PlaylistPlaybackMode
+        .values[(mode.index + 1) % PlaylistPlaybackMode.values.length];
+    notifyListeners();
+  }
+
+  /// §470: queue index to play when the current track ends,
+  /// or null to stop. Repeat-one is handled by restarting
+  /// the player, so it returns null here.
+  int? completionIndex({Random? random}) {
+    if (queue.length < 2 || queueIndex < 0) {
+      return mode == PlaylistPlaybackMode.repeatAll && queue.isNotEmpty
+          ? 0
+          : null;
+    }
+    switch (mode) {
+      case PlaylistPlaybackMode.off:
+        return hasNext ? queueIndex + 1 : null;
+      case PlaylistPlaybackMode.repeatAll:
+        return (queueIndex + 1) % queue.length;
+      case PlaylistPlaybackMode.repeatOne:
+        return null;
+      case PlaylistPlaybackMode.shuffle:
+        final Random rng = random ?? Random();
+        int next = rng.nextInt(queue.length - 1);
+        if (next >= queueIndex) next++;
+        return next;
+    }
+  }
+
+  /// §470: like toggle from the bar updates the playing
+  /// item (and its queue entry) in place.
+  void setItemLiked(bool liked) {
+    final PlaylistItem? current = item;
+    if (current == null) return;
+    item = current.copyWith(liked: liked);
+    if (queueIndex >= 0 && queueIndex < queue.length) {
+      queue = [...queue]..[queueIndex] = item!;
+    }
+    notifyListeners();
+  }
 
   void start(
     PlaylistItem item,
@@ -473,10 +522,56 @@ Future<void> openPlaylistItem(
   );
 }
 
+/// §471: system playback notification (Android media
+/// session + foreground service). Dart sends the playing
+/// item/state; the notification controls come back as
+/// actions and drive the same player/queue as the bar.
+const MethodChannel _mediaNotificationChannel = MethodChannel(
+  'fluffyhoof/media_notification',
+);
+
+String _lastMediaNotificationPayload = '';
+
+void _syncMediaNotification({
+  required PlaylistItem? item,
+  required bool playing,
+  required bool hasQueue,
+  String? nowPlaying,
+}) {
+  if (!Platform.isAndroid) return;
+  final String payload = item == null
+      ? ''
+      : '${nowPlaying ?? item.title}|${item.artist}|$playing|$hasQueue';
+  if (payload == _lastMediaNotificationPayload) return;
+  _lastMediaNotificationPayload = payload;
+  unawaited(() async {
+    try {
+      if (item == null) {
+        await _mediaNotificationChannel.invokeMethod('clear');
+      } else {
+        await _mediaNotificationChannel.invokeMethod('update', {
+          'title': nowPlaying ?? item.title,
+          'artist': nowPlaying != null ? item.title : item.artist,
+          'playing': playing,
+          'hasQueue': hasQueue,
+          'artwork': item.coverPath.isNotEmpty
+              ? item.coverPath
+              : item.thumbnailUrl,
+        });
+      }
+    } on Object {
+      // No notification (permission/plugin): playback
+      // itself is unaffected.
+    }
+  }());
+}
+
 void _playlistStep(BuildContext context, int delta) {
   final PlaylistPlayback playback = PlaylistPlayback.instance;
-  final int next = playback.queueIndex + delta;
-  if (next < 0 || next >= playback.queue.length) return;
+  if (playback.queue.length < 2 || playback.queueIndex < 0) return;
+  // §470: previous/next always work with a queue, wrapping
+  // around the ends.
+  final int next = (playback.queueIndex + delta) % playback.queue.length;
   playPlaylistQueueItem(
     context,
     playback.queue[next],
@@ -531,9 +626,57 @@ class PlaylistPlaybackBar extends StatelessWidget {
       builder: (context, _) {
         final PlaylistItem? item = PlaylistPlayback.instance.item;
         final String? key = PlaylistPlayback.instance.playerKey;
+        // §471: notification controls drive this player.
+        _mediaNotificationChannel.setMethodCallHandler((call) async {
+          if (call.method != 'action' || !context.mounted) return;
+          final PlaylistItem? current = PlaylistPlayback.instance.item;
+          final String? currentKey = PlaylistPlayback.instance.playerKey;
+          switch (call.arguments) {
+            case 'playPause':
+              if (current == null || currentKey == null) return;
+              final VideoPlayer player = context.read<VideoService>().getVideo(
+                currentKey,
+                live: current.isRadio || current.isStreaming,
+              );
+              if (player.state.playing) {
+                await player.pause();
+              } else {
+                await player.play();
+              }
+            case 'next':
+              _playlistStep(context, 1);
+            case 'previous':
+              _playlistStep(context, -1);
+            case 'stop':
+              if (current != null && currentKey != null) {
+                await context
+                    .read<VideoService>()
+                    .getVideo(
+                      currentKey,
+                      live: current.isRadio || current.isStreaming,
+                    )
+                    .pause();
+              }
+              PlaylistPlayback.instance.clear();
+          }
+        });
         if (item == null || key == null) {
+          _syncMediaNotification(item: null, playing: false, hasQueue: false);
+          // §496: nothing playing, no bottom inset.
+          if (playbackBarHeight.value != 0) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (PlaylistPlayback.instance.item == null) {
+                playbackBarHeight.value = 0;
+              }
+            });
+          }
           return const SizedBox.shrink();
         }
+        // §474 corrected: Music uses the same playback
+        // bar as radio, video, podcasts and streaming.
+        // Okami reported the bar only activating for
+        // radio/video as a bug, not as a request to hide
+        // it for songs.
         final VideoPlayer player;
         try {
           player = context.watch<VideoService>().getVideo(
@@ -543,19 +686,23 @@ class PlaylistPlaybackBar extends StatelessWidget {
         } on Object {
           // §386 anti-grey: honest error bar with Stop,
           // never a full grey screen over the menu.
-          return Material(
-            elevation: 8,
-            color: Theme.of(context).colorScheme.surfaceContainerHigh,
-            child: SafeArea(
-              top: false,
-              child: ListTile(
-                leading: const Icon(Icons.error_outline),
-                title: Text(item.title, maxLines: 1),
-                subtitle: const Text('This item could not play.'),
-                trailing: IconButton(
-                  icon: const Icon(Icons.close),
-                  tooltip: 'Stop',
-                  onPressed: PlaylistPlayback.instance.clear,
+          // §496: it still overlays content, so it
+          // reports its height like the normal bar.
+          return PlaybackBarHeightReporter(
+            child: Material(
+              elevation: 8,
+              color: Theme.of(context).colorScheme.surfaceContainerHigh,
+              child: SafeArea(
+                top: false,
+                child: ListTile(
+                  leading: const Icon(Icons.error_outline),
+                  title: Text(item.title, maxLines: 1),
+                  subtitle: Text(context.tr('This item could not play.')),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.close),
+                    tooltip: context.tr('Stop'),
+                    onPressed: PlaylistPlayback.instance.clear,
+                  ),
                 ),
               ),
             ),
@@ -568,180 +715,298 @@ class PlaylistPlaybackBar extends StatelessWidget {
         // fading through a gradient into the grey of
         // the seek row at the bottom.
         final Color grey = Theme.of(context).colorScheme.surfaceContainerHigh;
-        return Material(
-          elevation: 8,
-          color: grey,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: _PlaybackBarBackground(item: item, player: player),
-              ),
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: const [0, 0.45, 1],
-                      colors: [
-                        grey.withValues(alpha: 0.25),
-                        grey.withValues(alpha: 0.75),
-                        grey,
-                      ],
+        // §470: every bar control fits the existing row
+        // height — compact 34dp buttons, bar never grows.
+        Widget barButton({
+          required IconData icon,
+          required String tooltip,
+          required VoidCallback? onPressed,
+          Color? color,
+        }) => IconButton(
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 34, minHeight: 40),
+          iconSize: 20,
+          icon: Icon(icon, color: color),
+          tooltip: tooltip,
+          onPressed: onPressed,
+        );
+        final PlaylistPlayback playback = PlaylistPlayback.instance;
+        final bool hasQueue = playback.queue.length > 1;
+        // §495: content slides underneath the floating
+        // player bar (overlay, translucent) instead of the
+        // bar pushing the page up. §496: the bar reports
+        // its real height so scroll ends and floating
+        // buttons rest just above it (Sources visible).
+        return PlaybackBarHeightReporter(
+          child: Material(
+            elevation: 8,
+            color: Colors.transparent,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: _PlaybackBarBackground(item: item, player: player),
+                ),
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: const [0, 0.45, 1],
+                        colors: [
+                          grey.withValues(alpha: 0.10),
+                          grey.withValues(alpha: 0.45),
+                          grey,
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-              SafeArea(
-                top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
-                        const SizedBox(width: 12),
-                        Icon(
-                          item.isStreaming
-                              ? Icons.live_tv
-                              : item.isPodcast
-                              ? Icons.podcasts_outlined
-                              : item.isRadio
-                              ? Icons.radio
-                              : item.isVideo
-                              ? Icons.play_circle_outline
-                              : Icons.music_note,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          // §435: tapping the song name
-                          // opens the detail of what is
-                          // playing. The bar sits outside
-                          // the Navigator, so navigate
-                          // through the menu scope's
-                          // Navigator context (§418).
-                          child: InkWell(
-                            onTap: () {
-                              final BuildContext navContext =
-                                  MenuNavigatorScope.maybeOf(
-                                    context,
-                                  )?.context ??
-                                  context;
-                              openPlaylistItem(
-                                navContext,
-                                item,
-                                startPlayback: false,
-                              );
-                            },
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  // §436: the live song
-                                  // leads; the station
-                                  // moves to the subtitle.
-                                  PlaylistPlayback.instance.nowPlaying ??
-                                      item.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.titleSmall,
+                SafeArea(
+                  top: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          const SizedBox(width: 12),
+                          Expanded(
+                            // §435: tapping the song name
+                            // opens the detail of what is
+                            // playing. The bar sits outside
+                            // the Navigator, so navigate
+                            // through the menu scope's
+                            // Navigator context (§418).
+                            child: InkWell(
+                              onTap: () {
+                                final BuildContext navContext =
+                                    MenuNavigatorScope.maybeOf(
+                                      context,
+                                    )?.context ??
+                                    context;
+                                openPlaylistItem(
+                                  navContext,
+                                  item,
+                                  startPlayback: false,
+                                );
+                              },
+                              // §469: full-height tap zone for
+                              // the name, not just the text line.
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 10,
                                 ),
-                                if (PlaylistPlayback.instance.error != null)
-                                  Text(
-                                    PlaylistPlayback.instance.error!,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context).textTheme.bodySmall
-                                        ?.copyWith(
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.error,
-                                        ),
-                                  )
-                                else if (PlaylistPlayback.instance.nowPlaying !=
-                                    null)
-                                  Text(
-                                    item.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.bodySmall,
-                                  )
-                                else if (item.artist.isNotEmpty)
-                                  Text(
-                                    item.artist,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.bodySmall,
-                                  ),
-                              ],
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      // §436: the live song
+                                      // leads; the station
+                                      // moves to the subtitle.
+                                      PlaylistPlayback.instance.nowPlaying ??
+                                          item.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.titleSmall,
+                                    ),
+                                    if (PlaylistPlayback.instance.error != null)
+                                      Text(
+                                        PlaylistPlayback.instance.error!,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                              color: Theme.of(
+                                                context,
+                                              ).colorScheme.error,
+                                            ),
+                                      )
+                                    else if (PlaylistPlayback
+                                            .instance
+                                            .nowPlaying !=
+                                        null)
+                                      Text(
+                                        item.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.bodySmall,
+                                      )
+                                    else if (item.artist.isNotEmpty)
+                                      Text(
+                                        item.artist,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.bodySmall,
+                                      ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                        if (PlaylistPlayback.instance.hasPrevious)
-                          IconButton(
-                            icon: const Icon(Icons.skip_previous),
-                            tooltip: 'Previous',
-                            onPressed: () => _playlistStep(context, -1),
-                          ),
-                        StreamBuilder<bool>(
-                          stream: player.stream.playing,
-                          initialData: player.state.playing,
-                          builder: (context, snapshot) {
-                            final bool playing = snapshot.data ?? false;
-                            return IconButton(
-                              icon: Icon(
-                                playing ? Icons.pause : Icons.play_arrow,
-                              ),
-                              tooltip: playing ? 'Pause' : 'Play',
-                              onPressed: () =>
-                                  playing ? player.pause() : player.play(),
-                            );
-                          },
-                        ),
-                        if (PlaylistPlayback.instance.hasNext)
-                          IconButton(
-                            icon: const Icon(Icons.skip_next),
-                            tooltip: 'Next',
-                            onPressed: () => _playlistStep(context, 1),
-                          ),
-                        // §249: queue advances when a track ends.
-                        StreamBuilder<bool>(
-                          stream: player.stream.completed,
-                          builder: (context, snapshot) {
-                            if (snapshot.data == true &&
-                                PlaylistPlayback.instance.hasNext) {
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                if (context.mounted) {
-                                  _playlistStep(context, 1);
+                          // §470: like (Playlist favourite) and
+                          // local bookmark of what is playing,
+                          // in the same row, bar unchanged.
+                          barButton(
+                            icon: item.liked
+                                ? Icons.favorite
+                                : Icons.favorite_border,
+                            tooltip: item.liked
+                                ? 'Remove from favourites'
+                                : 'Add to favourites',
+                            color: item.liked
+                                ? Theme.of(context).colorScheme.primary
+                                : null,
+                            onPressed: () {
+                              final bool liked = !item.liked;
+                              playback.setItemLiked(liked);
+                              if (item.id != null) {
+                                try {
+                                  unawaited(
+                                    PlaylistRepository(
+                                      database: context
+                                          .read<AppStorage>()
+                                          .sqlite,
+                                    ).setLiked(item.id!, liked),
+                                  );
+                                } on Object {
+                                  // Bar state already updated.
                                 }
-                              });
-                            }
-                            return const SizedBox.shrink();
-                          },
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close),
-                          tooltip: 'Stop',
-                          onPressed: () {
-                            player.pause();
-                            PlaylistPlayback.instance.clear();
-                          },
-                        ),
-                      ],
-                    ),
-                    VideoBar(
-                      player: player,
-                      showFullscreen: false,
-                      frameBound: false,
-                    ),
-                  ],
+                              }
+                            },
+                          ),
+                          LocalBookmarkButton(
+                            post: playlistItemPost(item),
+                            host: item.sourceHost.isNotEmpty
+                                ? item.sourceHost
+                                : (Uri.tryParse(item.url)?.host.isNotEmpty ??
+                                      false)
+                                ? Uri.parse(item.url).host
+                                : 'fluffyhoofs',
+                            compact: true,
+                          ),
+                          barButton(
+                            icon: Icons.skip_previous,
+                            tooltip: context.tr('Previous'),
+                            onPressed: hasQueue
+                                ? () => _playlistStep(context, -1)
+                                : null,
+                          ),
+                          StreamBuilder<bool>(
+                            stream: player.stream.playing,
+                            initialData: player.state.playing,
+                            builder: (context, snapshot) {
+                              final bool playing = snapshot.data ?? false;
+                              // §471 keep the system notification
+                              // in step with play/pause + title.
+                              _syncMediaNotification(
+                                item: item,
+                                playing: playing,
+                                hasQueue: hasQueue,
+                                nowPlaying: playback.nowPlaying,
+                              );
+                              return barButton(
+                                icon: playing ? Icons.pause : Icons.play_arrow,
+                                tooltip: playing ? 'Pause' : 'Play',
+                                onPressed: () =>
+                                    playing ? player.pause() : player.play(),
+                              );
+                            },
+                          ),
+                          barButton(
+                            icon: Icons.skip_next,
+                            tooltip: context.tr('Next'),
+                            onPressed: hasQueue
+                                ? () => _playlistStep(context, 1)
+                                : null,
+                          ),
+                          // §470: playback mode cycles normal →
+                          // repeat queue → repeat one → shuffle.
+                          barButton(
+                            icon: switch (playback.mode) {
+                              PlaylistPlaybackMode.off => Icons.repeat,
+                              PlaylistPlaybackMode.repeatAll => Icons.repeat,
+                              PlaylistPlaybackMode.repeatOne =>
+                                Icons.repeat_one,
+                              PlaylistPlaybackMode.shuffle => Icons.shuffle,
+                            },
+                            tooltip: switch (playback.mode) {
+                              PlaylistPlaybackMode.off =>
+                                'Mode: normal (tap for repeat)',
+                              PlaylistPlaybackMode.repeatAll =>
+                                'Mode: repeat queue',
+                              PlaylistPlaybackMode.repeatOne =>
+                                'Mode: repeat one',
+                              PlaylistPlaybackMode.shuffle => 'Mode: shuffle',
+                            },
+                            color: playback.mode == PlaylistPlaybackMode.off
+                                ? null
+                                : Theme.of(context).colorScheme.primary,
+                            onPressed: playback.cycleMode,
+                          ),
+                          // §249/§470: a finished track advances
+                          // by mode (repeat one restarts it).
+                          StreamBuilder<bool>(
+                            stream: player.stream.completed,
+                            builder: (context, snapshot) {
+                              if (snapshot.data == true) {
+                                WidgetsBinding.instance.addPostFrameCallback((
+                                  _,
+                                ) {
+                                  if (!context.mounted) return;
+                                  if (playback.mode ==
+                                      PlaylistPlaybackMode.repeatOne) {
+                                    unawaited(
+                                      player
+                                          .seek(Duration.zero)
+                                          .then((_) => player.play()),
+                                    );
+                                    return;
+                                  }
+                                  final int? next = playback.completionIndex();
+                                  if (next != null &&
+                                      next < playback.queue.length) {
+                                    playPlaylistQueueItem(
+                                      context,
+                                      playback.queue[next],
+                                      queue: playback.queue,
+                                      queueIndex: next,
+                                    );
+                                  }
+                                });
+                              }
+                              return const SizedBox.shrink();
+                            },
+                          ),
+                          barButton(
+                            icon: Icons.close,
+                            tooltip: context.tr('Stop'),
+                            onPressed: () {
+                              player.pause();
+                              PlaylistPlayback.instance.clear();
+                            },
+                          ),
+                        ],
+                      ),
+                      VideoBar(
+                        player: player,
+                        showFullscreen: false,
+                        frameBound: false,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
@@ -873,19 +1138,22 @@ class PlaylistAddMenuSheet extends StatelessWidget {
           if (onManual != null)
             ListTile(
               leading: const Icon(Icons.add_circle_outline),
-              title: const Text('Add manually'),
-              subtitle: const Text(
-                'Audio, video, radio, podcast or streaming by URL or file',
+              title: Text(context.tr('Add manually')),
+              subtitle: Text(
+                context.tr(
+                  'Audio, video, radio, podcast or streaming by URL or file',
+                ),
               ),
               onTap: onManual,
             ),
           if (onManual == null)
             ListTile(
               leading: const Icon(Icons.audio_file_outlined),
-              title: const Text('File'),
-              subtitle: const Text(
-                'Audio or video file from this device, '
-                'with its embedded cover',
+              title: Text(context.tr('File')),
+              subtitle: Text(
+                context.tr(
+                  'Audio or video file from this device, with its embedded cover',
+                ),
               ),
               onTap: onFile,
             ),
@@ -903,16 +1171,20 @@ class PlaylistAddMenuSheet extends StatelessWidget {
           if (!radioOnly)
             ListTile(
               leading: const Icon(Icons.queue_music),
-              title: const Text('Post'),
-              subtitle: const Text('Audio/video post from a Gallery source'),
+              title: Text(context.tr('Post')),
+              subtitle: Text(
+                context.tr('Audio/video post from a Gallery source'),
+              ),
               onTap: onPost,
             ),
           if (!radioOnly && onManual == null)
             ListTile(
               leading: const Icon(Icons.radio),
               title: const Text('Radio'),
-              subtitle: const Text(
-                'Live stream URL with your own station name and logo',
+              subtitle: Text(
+                context.tr(
+                  'Live stream URL with your own station name and logo',
+                ),
               ),
               onTap: onRadio,
             ),
@@ -920,15 +1192,15 @@ class PlaylistAddMenuSheet extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.podcasts_outlined),
               title: const Text('Podcast'),
-              subtitle: const Text('Podcast episode by URL or file'),
+              subtitle: Text(context.tr('Podcast episode by URL or file')),
               onTap: onPodcast,
             ),
           if (!radioOnly && onManual == null)
             ListTile(
               leading: const Icon(Icons.live_tv),
               title: const Text('Streaming'),
-              subtitle: const Text(
-                'Video stream URL with your own name and logo',
+              subtitle: Text(
+                context.tr('Video stream URL with your own name and logo'),
               ),
               onTap: onStreaming,
             ),
@@ -962,7 +1234,7 @@ class PlaylistPlayShuffleButtons extends StatelessWidget {
             child: FilledButton.icon(
               key: const ValueKey('playlist-play-visible'),
               icon: const Icon(Icons.play_arrow),
-              label: const Text('Play'),
+              label: Text(context.tr('Play')),
               onPressed: enabled ? () => onPlay(false) : null,
             ),
           ),
@@ -971,7 +1243,7 @@ class PlaylistPlayShuffleButtons extends StatelessWidget {
             child: OutlinedButton.icon(
               key: const ValueKey('playlist-shuffle-visible'),
               icon: const Icon(Icons.shuffle),
-              label: const Text('Shuffle'),
+              label: Text(context.tr('Shuffle')),
               onPressed: enabled ? () => onPlay(true) : null,
             ),
           ),
@@ -1071,37 +1343,37 @@ Map<PlaylistSection, List<PlaylistItem>> multimediaHomeSections(
 Future<void> showAddMultimediaMenu(BuildContext context) async {
   final String? choice = await showHomeAddMenu(
     context,
-    title: 'Add to Multimedia',
-    entries: const [
+    title: context.tr('Add to Multimedia'),
+    entries: [
       HomeAddEntry(
         value: 'audio',
         icon: Icons.music_note,
-        title: 'Music',
-        subtitle: 'Add a song manually, by file, link or post',
+        title: context.tr('Music'),
+        subtitle: context.tr('Add a song manually, by file, link or post'),
       ),
       HomeAddEntry(
         value: 'video',
         icon: Icons.play_circle_outline,
         title: 'Video',
-        subtitle: 'Add a video manually, by file, link or post',
+        subtitle: context.tr('Add a video manually, by file, link or post'),
       ),
       HomeAddEntry(
         value: 'radio',
         icon: Icons.radio,
         title: 'Radio',
-        subtitle: 'Add a radio station by stream or player URL',
+        subtitle: context.tr('Add a radio station by stream or player URL'),
       ),
       HomeAddEntry(
         value: 'podcast',
         icon: Icons.podcasts_outlined,
         title: 'Podcasts',
-        subtitle: 'Add a podcast episode manually, by file or link',
+        subtitle: context.tr('Add a podcast episode manually, by file or link'),
       ),
       HomeAddEntry(
         value: 'streaming',
         icon: Icons.live_tv,
         title: 'Streaming',
-        subtitle: 'Add a live stream with your own name and logo',
+        subtitle: context.tr('Add a live stream with your own name and logo'),
       ),
     ],
   );
@@ -1147,11 +1419,14 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
   void initState() {
     super.initState();
     PlaylistRepository.version.addListener(_refresh);
+    // §464: NSFW filter applies live in Multimedia.
+    nsfwHiddenSwitch.addListener(_refresh);
   }
 
   @override
   void dispose() {
     PlaylistRepository.version.removeListener(_refresh);
+    nsfwHiddenSwitch.removeListener(_refresh);
     super.dispose();
   }
 
@@ -1224,20 +1499,20 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
   Widget build(BuildContext context) {
     final bool hideNsfw = context.watch<Settings>().hideNsfwPublished.value;
     return Scaffold(
-      appBar: const TransparentAppBar(
+      appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text('Multimedia Home'),
+          title: Text(context.tr('Multimedia Home')),
           // §428: sources button at the top of Multimedia
           // Home too, same bottom sheet as the sections
           // (§427) — it was only inside the sections.
           actions: [MultimediaSourcesButton()],
         ),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       // §413: Multimedia Home gets the same "+" as Fiction/
       // Creator Home, with the unified Home add menu.
       floatingActionButton: HomeAddFab(
-        tooltip: 'Add to Multimedia',
+        tooltip: context.tr('Add to Multimedia'),
         onPressed: () => showAddMultimediaMenu(context),
       ),
       body: FutureBuilder<List<PlaylistItem>>(
@@ -1326,13 +1601,14 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
           return ListView(
             padding: const EdgeInsets.all(12),
             children: [
-              const _CurrentlyPlayingSection(),
+              // §472: no Currently Playing on Multimedia
+              // Home (the bar + Playlist section keep it).
               // §416: quantities use the shared At a glance
               // design (accent icon, count, selectable):
               // Music, Video, Radio, Streaming.
-              const HomeSectionHeader(
+              HomeSectionHeader(
                 icon: Icons.dashboard_outlined,
-                title: 'At a glance',
+                title: context.tr('At a glance'),
               ),
               const SizedBox(height: 8),
               HomeCountGrid(
@@ -1400,12 +1676,12 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
               for (final PlaylistSection section in marks)
                 sectionBlock(section),
               if (!anyLocal)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.all(24),
                   child: Text(
-                    'Nothing in Multimedia yet. Add music, video, '
-                    'radio, podcast or a stream from its section, and the '
-                    'recent items of every section appear here.',
+                    context.tr(
+                      'Nothing in Multimedia yet. Add music, video, radio, podcast or a stream from its section, and the recent items of every section appear here.',
+                    ),
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -1560,6 +1836,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
   void initState() {
     super.initState();
     PlaylistRepository.version.addListener(_refresh);
+    // §464: NSFW filter applies live in Multimedia.
+    nsfwHiddenSwitch.addListener(_refresh);
     if (widget.autoAdd) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _showAddMenu();
@@ -1570,6 +1848,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
   @override
   void dispose() {
     PlaylistRepository.version.removeListener(_refresh);
+    nsfwHiddenSwitch.removeListener(_refresh);
     super.dispose();
   }
 
@@ -1601,11 +1880,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Save'),
+            child: Text(context.tr('Save')),
           ),
         ],
       ),
@@ -1641,27 +1920,27 @@ class _PlaylistPageState extends State<PlaylistPage> {
               children: [
                 ListTile(
                   leading: const Icon(Icons.music_note),
-                  title: const Text('Audio folder'),
+                  title: Text(context.tr('Audio folder')),
                   onTap: () => Navigator.of(context).pop('audio'),
                 ),
                 ListTile(
                   leading: const Icon(Icons.play_circle_outline),
-                  title: const Text('Video folder'),
+                  title: Text(context.tr('Video folder')),
                   onTap: () => Navigator.of(context).pop('video'),
                 ),
                 ListTile(
                   leading: const Icon(Icons.radio),
-                  title: const Text('Radio folder'),
+                  title: Text(context.tr('Radio folder')),
                   onTap: () => Navigator.of(context).pop('radio'),
                 ),
                 ListTile(
                   leading: const Icon(Icons.podcasts_outlined),
-                  title: const Text('Podcast folder'),
+                  title: Text(context.tr('Podcast folder')),
                   onTap: () => Navigator.of(context).pop('podcast'),
                 ),
                 ListTile(
                   leading: const Icon(Icons.live_tv),
-                  title: const Text('Streaming folder'),
+                  title: Text(context.tr('Streaming folder')),
                   onTap: () => Navigator.of(context).pop('streaming'),
                 ),
               ],
@@ -1669,7 +1948,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
           ),
         );
     if (kind == null || !mounted) return;
-    final String? name = await _askText('New playlist folder', 'Folder name');
+    final String? name = await _askText(
+      context.tr('New playlist folder'),
+      'Folder name',
+    );
     if (name == null || name.isEmpty || !mounted) return;
     await _repository.createFolder(name, parentId: widget.folderId, kind: kind);
     if (mounted && widget.folderId == null) {
@@ -2026,7 +2308,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Add post to Playlist'),
+        title: Text(context.tr('Add post to Playlist')),
         content: TextField(
           controller: urlController,
           autofocus: true,
@@ -2040,11 +2322,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Add'),
+            child: Text(context.tr('Add')),
           ),
         ],
       ),
@@ -2123,7 +2405,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Import from link'),
+          title: Text(context.tr('Import from link')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -2154,10 +2436,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
               ),
               const SizedBox(height: 12),
               SegmentedButton<PlaylistMediaKind>(
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: PlaylistMediaKind.audio,
-                    label: Text('Song'),
+                    label: Text(context.tr('Song')),
                     icon: Icon(Icons.music_note),
                   ),
                   ButtonSegment(
@@ -2175,11 +2457,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Add'),
+              child: Text(context.tr('Add')),
             ),
           ],
         ),
@@ -2228,13 +2510,13 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.of(context).pop(false),
-                    child: const Text('Cancel'),
+                    child: Text(context.tr('Cancel')),
                   ),
                   FilledButton(
                     onPressed: selected.isEmpty
                         ? null
                         : () => Navigator.of(context).pop(true),
-                    child: const Text('Import selected'),
+                    child: Text(context.tr('Import selected')),
                   ),
                 ],
               ),
@@ -2270,10 +2552,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
       } on Object {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
+            SnackBar(
               content: Text(
-                'Could not read that playlist feed; '
-                'importing the link itself instead.',
+                context.tr(
+                  'Could not read that playlist feed; importing the link itself instead.',
+                ),
               ),
             ),
           );
@@ -2379,7 +2662,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                     ),
                     TextButton.icon(
                       icon: const Icon(Icons.image_outlined),
-                      label: const Text('Logo file'),
+                      label: Text(context.tr('Logo file')),
                       onPressed: () async {
                         try {
                           final FilePickerResult? result = await FilePicker
@@ -2429,7 +2712,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                     if (logoPath.isNotEmpty)
                       IconButton(
                         icon: const Icon(Icons.close),
-                        tooltip: 'Remove logo file',
+                        tooltip: context.tr('Remove logo file'),
                         onPressed: () => setDialogState(() => logoPath = ''),
                       ),
                   ],
@@ -2449,7 +2732,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () {
@@ -2485,11 +2768,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
       if (!mounted) return;
       if (resolvedRadio == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             duration: Duration(seconds: 6),
             content: Text(
-              'Could not find a playable stream on that page. '
-              'Paste the direct stream URL instead.',
+              context.tr(
+                'Could not find a playable stream on that page. Paste the direct stream URL instead.',
+              ),
             ),
           ),
         );
@@ -2577,24 +2861,24 @@ class _PlaylistPageState extends State<PlaylistPage> {
           children: [
             ListTile(
               leading: const Icon(Icons.play_arrow),
-              title: const Text('Play All'),
+              title: Text(context.tr('Play All')),
               onTap: () => Navigator.of(context).pop('playAll'),
             ),
             ListTile(
               leading: const Icon(Icons.shuffle),
-              title: const Text('Shuffle'),
+              title: Text(context.tr('Shuffle')),
               onTap: () => Navigator.of(context).pop('shuffle'),
             ),
             ListTile(
               leading: const Icon(Icons.drive_file_rename_outline),
-              title: const Text('Rename folder'),
+              title: Text(context.tr('Rename folder')),
               onTap: () => Navigator.of(context).pop('rename'),
             ),
             ListTile(
               leading: const Icon(Icons.delete_outline),
-              title: const Text('Delete folder'),
-              subtitle: const Text(
-                'Deletes its subfolders and items; your files stay',
+              title: Text(context.tr('Delete folder')),
+              subtitle: Text(
+                context.tr('Deletes its subfolders and items; your files stay'),
               ),
               onTap: () => Navigator.of(context).pop('delete'),
             ),
@@ -2607,7 +2891,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       await _playFolder(folder, shuffle: action == 'shuffle');
     } else if (action == 'rename') {
       final String? name = await _askText(
-        'Rename folder',
+        context.tr('Rename folder'),
         'Folder name',
         folder.name,
       );
@@ -2628,7 +2912,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
           children: [
             ListTile(
               leading: const Icon(Icons.play_arrow),
-              title: const Text('Play'),
+              title: Text(context.tr('Play')),
               onTap: () => Navigator.of(context).pop('play'),
             ),
             ListTile(
@@ -2651,33 +2935,33 @@ class _PlaylistPageState extends State<PlaylistPage> {
             ),
             ListTile(
               leading: const Icon(Icons.edit_outlined),
-              title: const Text('Edit info / metadata / tags'),
+              title: Text(context.tr('Edit info / metadata / tags')),
               onTap: () => Navigator.of(context).pop('edit'),
             ),
             ListTile(
               leading: const Icon(Icons.drive_file_move_outline),
-              title: const Text('Move to folder…'),
+              title: Text(context.tr('Move to folder…')),
               onTap: () => Navigator.of(context).pop('move'),
             ),
             if (item.url.isNotEmpty)
               ListTile(
                 leading: const Icon(Icons.open_in_new),
-                title: const Text('Open in Gallery'),
+                title: Text(context.tr('Open in Gallery')),
                 onTap: () => Navigator.of(context).pop('open'),
               ),
             ListTile(
               leading: const Icon(Icons.share_outlined),
-              title: const Text('Share'),
+              title: Text(context.tr('Share')),
               onTap: () => Navigator.of(context).pop('share'),
             ),
             ListTile(
               leading: const Icon(Icons.file_download_outlined),
-              title: const Text('Export'),
+              title: Text(context.tr('Export')),
               onTap: () => Navigator.of(context).pop('export'),
             ),
             ListTile(
               leading: const Icon(Icons.delete_outline),
-              title: const Text('Remove from Playlist'),
+              title: Text(context.tr('Remove from Playlist')),
               onTap: () => Navigator.of(context).pop('delete'),
             ),
           ],
@@ -2696,13 +2980,30 @@ class _PlaylistPageState extends State<PlaylistPage> {
         await _editItem(item);
       case 'share':
       case 'export':
-        await Share.content(
+        await Share.chooseDocument(
           context,
           export: action == 'export',
           title: item.title,
+          subtitle: item.artist.isEmpty ? null : item.artist,
           url: item.url.isEmpty ? null : item.url,
-          body: item.artist.isEmpty ? null : item.artist,
-          filePath: item.filePath.isEmpty ? null : item.filePath,
+          // §495: body + tags too — the item exported as a
+          // bare title before.
+          body: item.exportBody,
+          tags: item.tags,
+          imageUrls: {
+            if (item.thumbnailUrl.isNotEmpty) item.thumbnailUrl,
+            if (item.coverPath.isNotEmpty) item.coverPath,
+          }.toList(),
+          // §495: the real audio/video file exports
+          // as-is; radio/streaming URLs are live
+          // streams, never offered as a file.
+          filePath: item.filePath.isNotEmpty
+              ? item.filePath
+              : (!item.isRadio &&
+                        !item.isStreaming &&
+                        Share.isDirectMediaFileUrl(item.url)
+                    ? item.url
+                    : null),
         );
       case 'open':
         // §404/§406: Creator route — Gallery detail
@@ -2753,8 +3054,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
     if (queue.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Nothing directly playable in this folder'),
+        SnackBar(
+          content: Text(context.tr('Nothing directly playable in this folder')),
         ),
       );
       return;
@@ -2878,7 +3179,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                     if (coverPath.isNotEmpty)
                       IconButton(
                         icon: const Icon(Icons.close),
-                        tooltip: 'Remove cover file',
+                        tooltip: context.tr('Remove cover file'),
                         onPressed: () => setDialogState(() => coverPath = ''),
                       ),
                   ],
@@ -2902,9 +3203,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         if (!context.mounted) return;
                         if (cover == null) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
+                            SnackBar(
                               content: Text(
-                                'No embedded cover found in this file.',
+                                context.tr(
+                                  'No embedded cover found in this file.',
+                                ),
                               ),
                             ),
                           );
@@ -2936,7 +3239,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () {
@@ -2956,7 +3259,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 }
                 Navigator.of(context).pop(true);
               },
-              child: const Text('Save'),
+              child: Text(context.tr('Save')),
             ),
           ],
         ),
@@ -2971,11 +3274,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
       if (!mounted) return;
       if (resolved == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             duration: Duration(seconds: 6),
             content: Text(
-              'Could not find a playable stream on that page. '
-              'Paste the direct stream URL instead.',
+              context.tr(
+                'Could not find a playable stream on that page. Paste the direct stream URL instead.',
+              ),
             ),
           ),
         );
@@ -3041,18 +3345,18 @@ class _PlaylistPageState extends State<PlaylistPage> {
             ),
             IconButton(
               icon: const Icon(Icons.create_new_folder_outlined),
-              tooltip: 'New playlist folder',
+              tooltip: context.tr('New playlist folder'),
               onPressed: _createFolder,
             ),
             IconButton(
               icon: const Icon(Icons.add),
-              tooltip: 'Add to Playlist',
+              tooltip: context.tr('Add to Playlist'),
               onPressed: _showAddMenu,
             ),
           ],
         ),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: Column(
         children: [
           // §248: Currently Playing at the top of Playlist.
@@ -3085,14 +3389,14 @@ class _PlaylistPageState extends State<PlaylistPage> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         ChoiceChip(
-                          label: const Text('Date'),
+                          label: Text(context.tr('Date')),
                           selected: _sort == PlaylistSort.date,
                           onSelected: (_) =>
                               setState(() => _sort = PlaylistSort.date),
                         ),
                         const SizedBox(width: 8),
                         ChoiceChip(
-                          label: const Text('Name'),
+                          label: Text(context.tr('Name')),
                           selected: _sort == PlaylistSort.name,
                           onSelected: (_) =>
                               setState(() => _sort = PlaylistSort.name),
@@ -3111,7 +3415,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                     ),
                     FilterChip(
                       avatar: const Icon(Icons.favorite, size: 18),
-                      label: const Text('Favorites'),
+                      label: Text(context.tr('Favorites')),
                       selected: _favoritesOnly,
                       onSelected: (value) =>
                           setState(() => _favoritesOnly = value),
@@ -3486,14 +3790,13 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         const Divider(height: 1),
                         Expanded(
                           child: folders.isEmpty && items.isEmpty
-                              ? const Center(
+                              ? Center(
                                   child: Padding(
                                     padding: EdgeInsets.all(24),
                                     child: Text(
-                                      'This folder is empty. Add an '
-                                      'audio/video file, a link, a '
-                                      'Gallery post or a radio station '
-                                      'with the "+" menu.',
+                                      context.tr(
+                                        'This folder is empty. Add an audio/video file, a link, a Gallery post or a radio station with the "+" menu.',
+                                      ),
                                       textAlign: TextAlign.center,
                                     ),
                                   ),
@@ -3547,10 +3850,10 @@ class _CurrentlyPlayingSection extends StatelessWidget {
               child: ListTile(
                 leading: const Icon(Icons.error_outline),
                 title: Text(item.title, maxLines: 1),
-                subtitle: const Text('This item could not play.'),
+                subtitle: Text(context.tr('This item could not play.')),
                 trailing: IconButton(
                   icon: const Icon(Icons.close),
-                  tooltip: 'Stop',
+                  tooltip: context.tr('Stop'),
                   onPressed: PlaylistPlayback.instance.clear,
                 ),
               ),
@@ -3581,14 +3884,14 @@ class _CurrentlyPlayingSection extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      'Currently Playing',
+                      context.tr('Currently Playing'),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const Spacer(),
                     if (item.url.isNotEmpty)
                       IconButton(
                         icon: const Icon(Icons.open_in_new),
-                        tooltip: 'Open in Gallery',
+                        tooltip: context.tr('Open in Gallery'),
                         // §404/§406: Creator route — internal
                         // Gallery detail, never the browser.
                         onPressed: () async {
@@ -3651,7 +3954,7 @@ class _CurrentlyPlayingSection extends StatelessWidget {
                       ),
                       IconButton(
                         icon: const Icon(Icons.close),
-                        tooltip: 'Stop',
+                        tooltip: context.tr('Stop'),
                         onPressed: () {
                           player.pause();
                           PlaylistPlayback.instance.clear();
@@ -3748,13 +4051,13 @@ Future<(bool, int?)> _pickFolder(
   final Object? picked = await showDialog<Object>(
     context: context,
     builder: (context) => SimpleDialog(
-      title: const Text('Playlist folder'),
+      title: Text(context.tr('Playlist folder')),
       children: [
         SimpleDialogOption(
           onPressed: () => Navigator.of(context).pop<Object>('root'),
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.queue_music),
-            title: Text('Playlist (no folder)'),
+            title: Text(context.tr('Playlist (no folder)')),
           ),
         ),
         for (final PlaylistFolder folder in folders)
@@ -3767,9 +4070,9 @@ Future<(bool, int?)> _pickFolder(
           ),
         SimpleDialogOption(
           onPressed: () => Navigator.of(context).pop<Object>('new'),
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.create_new_folder_outlined),
-            title: Text('New folder…'),
+            title: Text(context.tr('New folder…')),
           ),
         ),
       ],
@@ -3783,7 +4086,7 @@ Future<(bool, int?)> _pickFolder(
   final String? name = await showDialog<String>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('New playlist folder'),
+      title: Text(context.tr('New playlist folder')),
       content: TextField(
         controller: controller,
         autofocus: true,
@@ -3796,11 +4099,11 @@ Future<(bool, int?)> _pickFolder(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-          child: const Text('Create'),
+          child: Text(context.tr('Create')),
         ),
       ],
     ),

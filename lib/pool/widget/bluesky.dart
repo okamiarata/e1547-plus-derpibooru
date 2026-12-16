@@ -141,11 +141,11 @@ class _BlueskyFeedsPageState extends State<BlueskyFeedsPage> {
                 textInputAction: TextInputAction.search,
                 onSubmitted: (_) => _search(),
                 decoration: InputDecoration(
-                  hintText: 'Search custom feeds, e.g. furry art',
+                  hintText: context.tr('Search custom feeds, e.g. furry art'),
                   prefixIcon: const Icon(Icons.search),
                   suffixIcon: IconButton(
                     icon: const Icon(Icons.arrow_forward),
-                    tooltip: 'Search',
+                    tooltip: context.tr('Search'),
                     onPressed: _search,
                   ),
                 ),
@@ -178,7 +178,7 @@ class _BlueskyFeedsPageState extends State<BlueskyFeedsPage> {
                   icon: const Icon(Icons.error_outline),
                   action: FilledButton(
                     onPressed: _load,
-                    child: const Text('Try again'),
+                    child: Text(context.tr('Try again')),
                   ),
                 )
               : RefreshIndicator(
@@ -187,19 +187,22 @@ class _BlueskyFeedsPageState extends State<BlueskyFeedsPage> {
                     padding: defaultActionListPadding,
                     children: [
                       if (_signedIn && !searching) ...[
-                        const ListTile(
+                        ListTile(
                           title: Text(
-                            'Your saved feeds',
+                            context.tr('Your saved feeds'),
                             style: TextStyle(fontWeight: FontWeight.bold),
                           ),
                         ),
                         if (_saved.isEmpty)
-                          const ListTile(
+                          ListTile(
                             leading: Icon(Icons.rss_feed),
-                            title: Text('No saved custom feeds yet'),
+                            title: Text(
+                              context.tr('No saved custom feeds yet'),
+                            ),
                             subtitle: Text(
-                              'Save a feed on Bluesky and it will '
-                              'appear here. Popular feeds are below.',
+                              context.tr(
+                                'Save a feed on Bluesky and it will appear here. Popular feeds are below.',
+                              ),
                             ),
                           )
                         else
@@ -238,20 +241,13 @@ class _BlueskyFeedsPageState extends State<BlueskyFeedsPage> {
                           title: Text('Failed to load more: $_loadMoreError'),
                           trailing: FilledButton(
                             onPressed: _loadMore,
-                            child: const Text('Retry'),
+                            child: Text(context.tr('Retry')),
                           ),
                         )
                       else if (_cursor != null)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          child: Center(
-                            child: _loadingMore
-                                ? const CircularProgressIndicator()
-                                : FilledButton(
-                                    onPressed: _loadMore,
-                                    child: const Text('Load more'),
-                                  ),
-                          ),
+                        AutoLoadMoreFooter(
+                          onLoadMore: _loadMore,
+                          loading: _loadingMore,
                         ),
                     ],
                   ),

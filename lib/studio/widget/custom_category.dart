@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/l10n.dart';
 import 'dart:io';
 
 import 'package:e1547/app/app.dart';
@@ -331,13 +332,12 @@ class _CreateCustomCategoryDialogState
                   alignment: Alignment.centerRight,
                   child: TextButton(
                     onPressed: () => setState(() => _iconFile = null),
-                    child: const Text('Use available icon instead'),
+                    child: Text(context.tr('Use available icon instead')),
                   ),
                 ),
               ],
               const SizedBox(height: 12),
-              Text(
-                'Available icons',
+              Text(context.tr('Available icons'),
                 style: Theme.of(context).textTheme.titleSmall,
               ),
               const SizedBox(height: 8),
@@ -372,9 +372,9 @@ class _CreateCustomCategoryDialogState
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
-        FilledButton(onPressed: _create, child: const Text('Create')),
+        FilledButton(onPressed: _create, child: Text(context.tr('Create'))),
       ],
     );
   }
@@ -435,14 +435,14 @@ class CreatorCategoryDropdown extends StatelessWidget {
               ],
             ),
           ),
-        const DropdownMenuItem<String>(
+        DropdownMenuItem<String>(
           value: _createCreatorCategoryValue,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(Icons.add, size: 20),
               SizedBox(width: 8),
-              Text('Create new category…'),
+              Text(context.tr('Create new category…')),
             ],
           ),
         ),
@@ -540,14 +540,14 @@ class FeedCategoryDropdown extends StatelessWidget {
               ],
             ),
           ),
-        const DropdownMenuItem<String>(
+        DropdownMenuItem<String>(
           value: _createFeedCategoryValue,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(Icons.add, size: 20),
               SizedBox(width: 8),
-              Text('Create new category…'),
+              Text(context.tr('Create new category…')),
             ],
           ),
         ),

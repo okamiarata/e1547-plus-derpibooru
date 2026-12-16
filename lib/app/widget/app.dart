@@ -92,98 +92,111 @@ class App extends StatelessWidget {
                             const SystemUiOverlayStyle(),
                         child: SubValue<GlobalKey<NavigatorState>>(
                           create: () => GlobalKey<NavigatorState>(),
-                          builder: (context, navigatorKey) => MaterialApp(
-                            title: displayAppName.value,
-                            theme: themeData,
-                            scrollBehavior: AndroidStretchScrollBehaviour(),
-                            locale: Locale(
-                              context
-                                  .watch<Settings>()
-                                  .normalizedInterfaceLanguage,
-                            ),
-                            supportedLocales: const [
-                              Locale('en'),
-                              Locale('es'),
-                            ],
-                            localizationsDelegates: const [
-                              GlobalWidgetsLocalizations.delegate,
-                              GlobalMaterialLocalizations.delegate,
-                              GlobalCupertinoLocalizations.delegate,
-                              RelativeTimeLocalizations.delegate,
-                            ],
-                            navigatorKey: navigatorKey,
-                            navigatorObservers: [
-                              context.watch<AnyRouteObserver>(),
-                              RouteLoggerObserver(),
-                              // §397: menu highlight follows the
-                              // exact current route.
-                              DrawerSelectionObserver(),
-                              // §441: menus above the player.
-                              ModalMenuObserver(),
-                            ],
+                          builder: (context, navigatorKey) => _LastScreenRestore(
+                            settings: appearanceSettings,
                             routes: context
                                 .watch<RouterDrawerController>()
-                                .routes,
-                            builder: (context, child) => HandednessDirectionality(
-                              child: TileCustomizationScope(
-                                child: ThemedSkeletons(
-                                  child: WindowFrame(
-                                    child: WindowShortcuts(
-                                      navigatorKey: navigatorKey,
-                                      child: SecureDisplay(
-                                        child: LockScreen(
-                                          child: LoadingShell(
-                                            child: IdentityClientProvider(
-                                              child: NotificationHandler(
-                                                child: MultiProvider(
-                                                  providers: [
-                                                    TraitsClientProvider(),
-                                                    ClientProvider(),
-                                                    FileCacheProvider(),
-                                                    TasksControllerProvider(),
-                                                  ],
-                                                  child: LoadingCore(
-                                                    child: OnboardingGate(
-                                                      child: AccountConnector(
-                                                        navigatorKey:
-                                                            navigatorKey,
-                                                        child: FollowConnector(
-                                                          child: AppLinkHandler(
-                                                            navigatorKey:
-                                                                navigatorKey,
-                                                            child: NotificationOpener(
+                                .routes
+                                .keys
+                                .toSet(),
+                            builder: (initialRoute) => MaterialApp(
+                              initialRoute: initialRoute,
+                              title: displayAppName.value,
+                              theme: themeData,
+                              scrollBehavior: AndroidStretchScrollBehaviour(),
+                              locale: Locale(
+                                context
+                                    .watch<Settings>()
+                                    .normalizedInterfaceLanguage,
+                              ),
+                              supportedLocales: const [
+                                Locale('en'),
+                                Locale('es'),
+                              ],
+                              localizationsDelegates: const [
+                                GlobalWidgetsLocalizations.delegate,
+                                GlobalMaterialLocalizations.delegate,
+                                GlobalCupertinoLocalizations.delegate,
+                                RelativeTimeLocalizations.delegate,
+                              ],
+                              navigatorKey: navigatorKey,
+                              navigatorObservers: [
+                                context.watch<AnyRouteObserver>(),
+                                RouteLoggerObserver(),
+                                // §397: menu highlight follows the
+                                // exact current route.
+                                DrawerSelectionObserver(
+                                  onDestinationRoute: (route) =>
+                                      appearanceSettings.lastScreenRoute.value =
+                                          route,
+                                ),
+                                // §441: menus above the player.
+                                ModalMenuObserver(),
+                              ],
+                              routes: context
+                                  .watch<RouterDrawerController>()
+                                  .routes,
+                              builder: (context, child) => HandednessDirectionality(
+                                child: TileCustomizationScope(
+                                  child: ThemedSkeletons(
+                                    child: WindowFrame(
+                                      child: WindowShortcuts(
+                                        navigatorKey: navigatorKey,
+                                        child: SecureDisplay(
+                                          child: LockScreen(
+                                            child: LoadingShell(
+                                              child: IdentityClientProvider(
+                                                child: NotificationHandler(
+                                                  child: MultiProvider(
+                                                    providers: [
+                                                      TraitsClientProvider(),
+                                                      ClientProvider(),
+                                                      FileCacheProvider(),
+                                                      TasksControllerProvider(),
+                                                    ],
+                                                    child: LoadingCore(
+                                                      child: OnboardingGate(
+                                                        child: AccountConnector(
+                                                          navigatorKey:
+                                                              navigatorKey,
+                                                          child: FollowConnector(
+                                                            child: AppLinkHandler(
                                                               navigatorKey:
                                                                   navigatorKey,
-                                                              child: FollowNotificationConnector(
-                                                                child: AppBubbleOverlay(
-                                                                  navigatorKey:
-                                                                      navigatorKey,
-                                                                  child: PhilomenaWebViewHost(
-                                                                    // §373: ONE menu beside
-                                                                    // the content. Collapsed
-                                                                    // rail unrolls inline to
-                                                                    // full width, content and
-                                                                    // MediaQuery adapt; never
-                                                                    // a second overlay drawer.
-                                                                    // §393: split view wraps
-                                                                    // the primary panel (menu +
-                                                                    // Navigator); the secondary
-                                                                    // panel gets its own mode
-                                                                    // scope and Navigator.
-                                                                    child: SplitViewLayout(
-                                                                      child: RouterDrawerMenuLayout(
-                                                                        navigatorKey:
-                                                                            navigatorKey,
-                                                                        child: Stack(
-                                                                          children: [
-                                                                            child!,
-                                                                            const Positioned(
-                                                                              left: 0,
-                                                                              right: 0,
-                                                                              bottom: 0,
-                                                                              child: PlaylistPlaybackBar(),
-                                                                            ),
-                                                                          ],
+                                                              child: NotificationOpener(
+                                                                navigatorKey:
+                                                                    navigatorKey,
+                                                                child: FollowNotificationConnector(
+                                                                  child: AppBubbleOverlay(
+                                                                    navigatorKey:
+                                                                        navigatorKey,
+                                                                    child: PhilomenaWebViewHost(
+                                                                      // §373: ONE menu beside
+                                                                      // the content. Collapsed
+                                                                      // rail unrolls inline to
+                                                                      // full width, content and
+                                                                      // MediaQuery adapt; never
+                                                                      // a second overlay drawer.
+                                                                      // §393: split view wraps
+                                                                      // the primary panel (menu +
+                                                                      // Navigator); the secondary
+                                                                      // panel gets its own mode
+                                                                      // scope and Navigator.
+                                                                      child: SplitViewLayout(
+                                                                        child: RouterDrawerMenuLayout(
+                                                                          navigatorKey:
+                                                                              navigatorKey,
+                                                                          child: Stack(
+                                                                            children: [
+                                                                              child!,
+                                                                              const Positioned(
+                                                                                left: 0,
+                                                                                right: 0,
+                                                                                bottom: 0,
+                                                                                child: PlaylistPlaybackBar(),
+                                                                              ),
+                                                                            ],
+                                                                          ),
                                                                         ),
                                                                       ),
                                                                     ),
@@ -220,4 +233,73 @@ class App extends StatelessWidget {
       ),
     );
   }
+}
+
+/// §468: decides the initial route once (last screen after a
+/// clean close, Home after an error close), marks the session
+/// running, and marks it clean when it backgrounds/detaches
+/// normally — unless an uncaught error already marked it.
+class _LastScreenRestore extends StatefulWidget {
+  const _LastScreenRestore({
+    required this.settings,
+    required this.routes,
+    required this.builder,
+  });
+
+  final Settings settings;
+  final Set<String> routes;
+  final Widget Function(String initialRoute) builder;
+
+  @override
+  State<_LastScreenRestore> createState() => _LastScreenRestoreState();
+}
+
+class _LastScreenRestoreState extends State<_LastScreenRestore>
+    with WidgetsBindingObserver {
+  late final String _initialRoute = restoredInitialRoute(
+    endedCleanly: widget.settings.sessionEndedCleanly.value,
+    lastRoute: widget.settings.lastScreenRoute.value,
+    routes: widget.routes,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // This session is running now: only a normal
+    // background/detach marks it clean again.
+    lastScreenErrorClose = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      widget.settings.sessionEndedCleanly.value = false;
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        if (!lastScreenErrorClose) {
+          widget.settings.sessionEndedCleanly.value = true;
+        }
+      case AppLifecycleState.resumed:
+        // Back in foreground: running again, so a crash from
+        // here is an error close, not a clean one.
+        if (!lastScreenErrorClose) {
+          widget.settings.sessionEndedCleanly.value = false;
+        }
+      case AppLifecycleState.inactive:
+        break;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_initialRoute);
 }

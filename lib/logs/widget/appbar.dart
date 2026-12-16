@@ -18,7 +18,7 @@ class LogSelectionAppBar extends StatelessWidget with AppBarBuilderWidget {
           : Text('${data.selections.length} logs'),
       actionBuilder: (context, data) => [
         IconButton(
-          tooltip: 'Copy',
+          tooltip: context.tr('Copy'),
           icon: const Icon(Icons.copy),
           onPressed: () {
             Clipboard.setData(
@@ -27,9 +27,9 @@ class LogSelectionAppBar extends StatelessWidget with AppBarBuilderWidget {
               ),
             );
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
+              SnackBar(
                 duration: Duration(seconds: 1),
-                content: Text('Copied to clipboard'),
+                content: Text(context.tr('Copied to clipboard')),
               ),
             );
             data.onChanged({});
@@ -57,7 +57,7 @@ class LogFileSelectionAppBar extends StatelessWidget with AppBarBuilderWidget {
       actionBuilder: (context, data) => [
         if (onDelete != null)
           IconButton(
-            tooltip: 'Delete',
+            tooltip: context.tr('Delete'),
             icon: const Icon(Icons.delete),
             onPressed: () => showDialog(
               context: context,
@@ -89,18 +89,18 @@ class LogFileDeleteConfirmation extends StatelessWidget {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text('Delete ${files.length} log files?'),
-      content: const Text('This action cannot be undone.'),
+      content: Text(context.tr('This action cannot be undone.')),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         TextButton(
           onPressed: () {
             onConfirm?.call();
             Navigator.of(context).pop();
           },
-          child: const Text('Delete'),
+          child: Text(context.tr('Delete')),
         ),
       ],
     );

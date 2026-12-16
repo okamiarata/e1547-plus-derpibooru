@@ -69,7 +69,7 @@ class HostUnavailablePage extends StatelessWidget {
               const Icon(Icons.cloud_off, size: 60),
               const SizedBox(height: 8),
               Text(
-                'Host unavailable',
+                context.tr('Host unavailable'),
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: 20),
@@ -78,14 +78,15 @@ class HostUnavailablePage extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               if (offerResolve && (Platform.isAndroid || Platform.isIOS)) ...[
-                const Text(
-                  'Please resolve the issue in the following browser window. '
-                  '\n\nCloudflare captcha cookies will be saved. ',
+                Text(
+                  context.tr(
+                    'Please resolve the issue in the following browser window. \n\nCloudflare captcha cookies will be saved. ',
+                  ),
                 ),
                 const SizedBox(height: 16),
                 TextButton(
                   onPressed: () => _resolve(context),
-                  child: const Text('Resolve'),
+                  child: Text(context.tr('Resolve')),
                 ),
               ] else
                 Dimmed(

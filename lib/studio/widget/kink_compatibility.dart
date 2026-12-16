@@ -24,12 +24,12 @@ class _KinkCompatibilityPageState extends State<KinkCompatibilityPage> {
   Widget build(BuildContext context) {
     if (context.watch<Settings>().hideNsfwPublished.value) {
       return Scaffold(
-        appBar: const DefaultAppBar(title: Text('Kink compatibility')),
-        body: const Center(child: Text('NSFW is hidden in Settings.')),
+        appBar: DefaultAppBar(title: Text(context.tr('Kink compatibility'))),
+        body: Center(child: Text(context.tr('NSFW is hidden in Settings.'))),
       );
     }
     return Scaffold(
-      appBar: const DefaultAppBar(title: Text('Kink compatibility')),
+      appBar: DefaultAppBar(title: Text(context.tr('Kink compatibility'))),
       body: FutureBuilder<List<StudioCharacter>>(
         future: widget.repository.all(),
         builder: (context, snapshot) {
@@ -40,8 +40,8 @@ class _KinkCompatibilityPageState extends State<KinkCompatibilityPage> {
             return const Center(child: HexagonalLoadingIndicator());
           }
           if (others.isEmpty) {
-            return const Center(
-              child: Text('No other NSFW characters with kinks saved.'),
+            return Center(
+              child: Text(context.tr('No other NSFW characters with kinks saved.')),
             );
           }
           final KinkCompatibility? result = _other == null

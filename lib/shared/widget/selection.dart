@@ -195,13 +195,13 @@ class SelectionAppBar<T> extends StatelessWidget with AppBarBuilderWidget {
             Text('${layoutData!.selections.length} items'),
         leading: IconButton(
           icon: const Icon(Icons.clear),
-          tooltip: 'Abort',
+          tooltip: context.tr('Abort'),
           onPressed: layoutData!.clear,
         ),
         actions: [
           IconButton(
             icon: const Icon(Icons.select_all),
-            tooltip: 'Select all',
+            tooltip: context.tr('Select all'),
             onPressed: layoutData.selectAll,
           ),
           ...actionBuilder(context, layoutData),

@@ -190,6 +190,16 @@ class VideoPlayer extends Player {
   Future<void> play() {
     _wantPlaying = true;
     _reconnectTimer?.cancel();
+    // §473: one player at a time. Starting music while a
+    // video played (or a video while music played) left
+    // the old player running underneath — the bar/detail
+    // changed but the sound did not. Pause every other
+    // loaded player.
+    for (final VideoPlayer other in VideoService._videos.values) {
+      if (other != this && other.state.playing) {
+        unawaited(other.pause());
+      }
+    }
     return super.play();
   }
 

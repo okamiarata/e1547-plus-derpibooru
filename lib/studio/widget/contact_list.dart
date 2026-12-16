@@ -91,15 +91,15 @@ class _ContactListPageState extends State<ContactListPage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: const Text('Contact List'),
+          title: Text(context.tr('Contact List')),
           actions: [
-            const SectionFoldersButton(
+            SectionFoldersButton(
               section: 'contacts',
-              label: 'Contact List',
+              label: context.tr('Contact List'),
             ),
             IconButton(
               icon: const Icon(Icons.add),
-              tooltip: 'Add a contact',
+              tooltip: context.tr('Add a contact'),
               onPressed: () async {
                 await showContactEditDialog(context, _repository);
               },
@@ -108,10 +108,13 @@ class _ContactListPageState extends State<ContactListPage> {
         ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: Column(
         children: [
-          SectionFoldersStrip(section: 'contacts', label: 'Contact List'),
+          SectionFoldersStrip(
+            section: 'contacts',
+            label: context.tr('Contact List'),
+          ),
           Expanded(
             child: LimitedWidthLayout.builder(
               builder: (context) => Column(
@@ -131,9 +134,11 @@ class _ContactListPageState extends State<ContactListPage> {
                             );
                           }
                           if (snapshot.hasError) {
-                            return const IconMessage(
+                            return IconMessage(
                               icon: Icon(Icons.warning_amber),
-                              title: Text('Failed to load the contacts'),
+                              title: Text(
+                                context.tr('Failed to load the contacts'),
+                              ),
                             );
                           }
                           // The self contact lives in the My Contact
@@ -168,7 +173,7 @@ class _ContactListPageState extends State<ContactListPage> {
                                     segments: [
                                       (
                                         value: null,
-                                        label: 'All',
+                                        label: context.tr('All'),
                                         icon: Icons.select_all,
                                       ),
                                       for (final ContactCategory category
@@ -240,7 +245,7 @@ class _ContactListPageState extends State<ContactListPage> {
               Row(
                 children: [
                   Text(
-                    'My Contact',
+                    context.tr('My Contact'),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const Spacer(),
@@ -252,12 +257,12 @@ class _ContactListPageState extends State<ContactListPage> {
                         return FilledButton.tonalIcon(
                           onPressed: _createSelfContact,
                           icon: const Icon(Icons.add),
-                          label: const Text('Set up my contact'),
+                          label: Text(context.tr('Set up my contact')),
                         );
                       }
                       return IconButton(
                         icon: const Icon(Icons.edit),
-                        tooltip: 'Edit my contact',
+                        tooltip: context.tr('Edit my contact'),
                         onPressed: () async {
                           await showContactEditDialog(
                             context,
@@ -282,10 +287,10 @@ class _ContactListPageState extends State<ContactListPage> {
                     );
                   }
                   if (self == null) {
-                    return const Text(
-                      'Add your own contact — your name, how to '
-                      'reach you, and your picture — so it can be '
-                      'shared like any contact.',
+                    return Text(
+                      context.tr(
+                        'Add your own contact — your name, how to reach you, and your picture — so it can be shared like any contact.',
+                      ),
                     );
                   }
                   return ListTile(
@@ -310,7 +315,7 @@ class _ContactListPageState extends State<ContactListPage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Your characters',
+                context.tr('Your characters'),
                 style: Theme.of(context).textTheme.titleSmall,
               ),
               const SizedBox(height: 8),
@@ -420,7 +425,7 @@ class _ContactListPageState extends State<ContactListPage> {
               ),
               const SizedBox(height: 4),
               Text(
-                'Add character',
+                context.tr('Add character'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
@@ -446,16 +451,16 @@ class _ContactListPageState extends State<ContactListPage> {
           children: [
             const Icon(Icons.contacts, size: 48),
             const SizedBox(height: 16),
-            const Text(
-              'No contacts yet',
+            Text(
+              context.tr('No contacts yet'),
               style: TextStyle(fontSize: 20),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Save the people you keep in touch with — friends, '
-              'partners, clients — by social network, email or '
-              'phone number, and reach them from here.',
+            Text(
+              context.tr(
+                'Save the people you keep in touch with — friends, partners, clients — by social network, email or phone number, and reach them from here.',
+              ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
@@ -464,7 +469,7 @@ class _ContactListPageState extends State<ContactListPage> {
                 await showContactEditDialog(context, _repository);
               },
               icon: const Icon(Icons.add),
-              label: const Text('Add a contact'),
+              label: Text(context.tr('Add a contact')),
             ),
           ],
         ),
@@ -512,7 +517,7 @@ class _ContactListPageState extends State<ContactListPage> {
                         ),
                       ),
                       PopupMenuButton<String>(
-                        tooltip: 'Contact actions',
+                        tooltip: context.tr('Contact actions'),
                         onSelected: (String action) async {
                           switch (action) {
                             case 'folder':
@@ -520,7 +525,7 @@ class _ContactListPageState extends State<ContactListPage> {
                                 await moveSectionItemToFolder(
                                   context,
                                   section: 'contacts',
-                                  label: 'Contact List',
+                                  label: context.tr('Contact List'),
                                   itemId: '${contact.id}',
                                 );
                               }
@@ -543,40 +548,30 @@ class _ContactListPageState extends State<ContactListPage> {
                               );
                             case 'share':
                             case 'export':
-                              await Share.chooseDocument(
+                              // §495: the shared complete-
+                              // contact path, same document
+                              // as the detail page (avatar,
+                              // networks/pages, tags,
+                              // characters, notes, sanitized
+                              // links).
+                              await shareOrExportContact(
                                 context,
+                                contact,
+                                _repository,
                                 export: action == 'export',
-                                title: contact.name,
-                                subtitle: contact.categoryLabel,
-                                url: contact.artistPages.isEmpty
-                                    ? contact.artistTagLink
-                                    : contact.artistPages.first,
-                                body: [
-                                  ...contact.artistPages,
-                                  if (contact.providerPage != null)
-                                    contact.providerPage!,
-                                  if (contact.artistTag != null)
-                                    '@${contact.artistTag}',
-                                  for (final tag in contact.characterTags)
-                                    tag.tag,
-                                ].join('\n'),
-                                imageUrls: [
-                                  if (contact.image != null)
-                                    contact.image!.path,
-                                ],
                               );
                             case 'delete':
                               await _deleteContact(contact);
                           }
                         },
                         itemBuilder: (context) => [
-                          const PopupMenuItem(
+                          PopupMenuItem(
                             value: 'folder',
-                            child: Text('Move to…'),
+                            child: Text(context.tr('Move to…')),
                           ),
-                          const PopupMenuItem(
+                          PopupMenuItem(
                             value: 'unfolder',
-                            child: Text('Remove from folder'),
+                            child: Text(context.tr('Remove from folder')),
                           ),
                           PopupMenuItem(
                             value: 'nsfw',
@@ -588,10 +583,16 @@ class _ContactListPageState extends State<ContactListPage> {
                                   : 'Mark NSFW',
                             ),
                           ),
-                          Share.popupMenuItem(),
-                          Share.exportPopupMenuItem(),
-                          PopupMenuItem(value: 'edit', child: Text('Edit')),
-                          PopupMenuItem(value: 'delete', child: Text('Delete')),
+                          Share.popupMenuItem(context: context),
+                          Share.exportPopupMenuItem(context: context),
+                          PopupMenuItem(
+                            value: 'edit',
+                            child: Text(context.tr('Edit')),
+                          ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text(context.tr('Delete')),
+                          ),
                         ],
                       ),
                     ],

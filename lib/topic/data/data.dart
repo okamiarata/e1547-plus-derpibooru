@@ -1,6 +1,7 @@
 export 'actions.dart';
 export 'client.dart';
 export 'filter.dart';
+export 'itch_forum.dart';
 export 'json.dart';
 export 'params.dart';
 export 'philomena.dart';

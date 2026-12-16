@@ -229,8 +229,10 @@ Future<void> createSourceShortcut(
   await Clipboard.setData(ClipboardData(text: uri.toString()));
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
-    const SnackBar(
-      content: Text('Deep link copied. This platform decides what can pin it.'),
+    SnackBar(
+      content: Text(
+        context.tr('Deep link copied. This platform decides what can pin it.'),
+      ),
     ),
   );
 }

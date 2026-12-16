@@ -51,10 +51,10 @@ class _RemindsPageState extends State<RemindsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Reminds')),
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(title: Text(context.tr('Reminds'))),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => FutureBuilder<List<StudioTask>>(
           future: _future,
@@ -64,13 +64,10 @@ class _RemindsPageState extends State<RemindsPage> {
             }
             final List<StudioTask> reminds = remindsThisWeek(snapshot.data!);
             if (reminds.isEmpty) {
-              return const Center(
+              return Center(
                 child: Padding(
                   padding: EdgeInsets.all(32),
-                  child: Text(
-                    'Nothing to remind this week.\n'
-                    'Tasks, events, missions and quests due in '
-                    'the next 7 days show here, nearest first.',
+                  child: Text(context.tr('Nothing to remind this week.\nTasks, events, missions and quests due in the next 7 days show here, nearest first.'),
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -121,11 +118,8 @@ class _RemindsPageState extends State<RemindsPage> {
                           // the work is Published.
                           if (!task.isEvent && task.linkedWorkId != null) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'This task follows its linked '
-                                  'request/project: it is finished '
-                                  'only when that work is Published',
+                              SnackBar(
+                                content: Text(context.tr('This task follows its linked request/project: it is finished only when that work is Published'),
                                 ),
                               ),
                             );
@@ -135,10 +129,8 @@ class _RemindsPageState extends State<RemindsPage> {
                           // finishing.
                           if ((v ?? false) && !task.canFinish) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Check every activity before '
-                                  'marking this task finished',
+                              SnackBar(
+                                content: Text(context.tr('Check every activity before marking this task finished'),
                                 ),
                               ),
                             );
@@ -222,15 +214,15 @@ class _NotificationsCenterPageState extends State<NotificationsCenterPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
-          title: const Text('Notify me'),
+          title: Text(context.tr('Notify me')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               SegmentedButton<NotifyKind>(
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: NotifyKind.artist,
-                    label: Text('Artist'),
+                    label: Text(context.tr('Artist')),
                     icon: Icon(Icons.person),
                   ),
                   ButtonSegment(
@@ -261,8 +253,7 @@ class _NotificationsCenterPageState extends State<NotificationsCenterPage> {
                 ),
               ),
               const SizedBox(height: 8),
-              const Text(
-                'Tags are managed in Subscriptions only.',
+              Text(context.tr('Tags are managed in Subscriptions only.'),
                 style: TextStyle(fontSize: 12),
               ),
             ],
@@ -270,11 +261,11 @@ class _NotificationsCenterPageState extends State<NotificationsCenterPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Add'),
+              child: Text(context.tr('Add')),
             ),
           ],
         ),
@@ -354,25 +345,25 @@ class _NotificationsCenterPageState extends State<NotificationsCenterPage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: const Text('Notifications'),
+          title: Text(context.tr('Notifications')),
           actions: [
             IconButton(
               icon: const Icon(Icons.done_all),
-              tooltip: 'Mark all read',
+              tooltip: context.tr('Mark all read'),
               onPressed: () => _center(context).markAllRead(),
             ),
             IconButton(
               icon: const Icon(Icons.delete_sweep),
-              tooltip: 'Clear log',
+              tooltip: context.tr('Clear log'),
               onPressed: () => _center(context).clearLog(),
             ),
           ],
         ),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       floatingActionButton: FloatingActionButton(
         onPressed: _addSubscription,
-        tooltip: 'Notify me: artist or feed',
+        tooltip: context.tr('Notify me: artist or feed'),
         child: const Icon(Icons.add_alert),
       ),
       body: LimitedWidthLayout.builder(
@@ -415,18 +406,17 @@ class _NotificationsCenterPageState extends State<NotificationsCenterPage> {
                 OutlinedButton.icon(
                   onPressed: _checkUpdate,
                   icon: const Icon(Icons.system_update),
-                  label: const Text('Check for updates'),
+                  label: Text(context.tr('Check for updates')),
                 ),
                 const SizedBox(height: 16),
-                Text(
-                  'Notify me',
+                Text(context.tr('Notify me'),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 8),
                 ListTile(
                   leading: const Icon(Icons.sell),
-                  title: const Text('Tags'),
-                  subtitle: const Text('Managed in Subscriptions only'),
+                  title: Text(context.tr('Tags')),
+                  subtitle: Text(context.tr('Managed in Subscriptions only')),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () =>
                       Navigator.of(context).pushNamed('/subscriptions'),
@@ -469,7 +459,7 @@ class _NotificationsCenterPageState extends State<NotificationsCenterPage> {
                         ),
                         IconButton(
                           icon: const Icon(Icons.delete),
-                          tooltip: 'Remove',
+                          tooltip: context.tr('Remove'),
                           onPressed: () =>
                               _center(context).deleteSubscription(sub.id!),
                         ),
@@ -477,18 +467,14 @@ class _NotificationsCenterPageState extends State<NotificationsCenterPage> {
                     ),
                   ),
                 if (notifyTasks.isEmpty && subs.isEmpty)
-                  const Text(
-                    'Nothing marked yet. Turn on Notify me in a '
-                    'task/event, or add an artist/feed with +.',
+                  Text(context.tr('Nothing marked yet. Turn on Notify me in a task/event, or add an artist/feed with +.'),
                   ),
                 const SizedBox(height: 16),
                 const Divider(),
-                Text('Log', style: Theme.of(context).textTheme.titleMedium),
+                Text(context.tr('Log'), style: Theme.of(context).textTheme.titleMedium),
                 const SizedBox(height: 8),
                 if (entries.isEmpty)
-                  const Text(
-                    'No notifications yet. App news and update '
-                    'checks are recorded here.',
+                  Text(context.tr('No notifications yet. App news and update checks are recorded here.'),
                   )
                 else
                   for (final NotificationLogEntry entry in entries)

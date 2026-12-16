@@ -24,35 +24,52 @@ List<PopupMenuItem<VoidCallback>> postMenuPostActions(
       : rawShareUrl;
   return [
     if (creator != null) ...[
-      PopupMenuTile(value: creator.onEdit, title: 'Edit', icon: Icons.edit),
+      PopupMenuTile(
+        value: creator.onEdit,
+        title: context.tr('Edit'),
+        icon: Icons.edit,
+      ),
       if (creator.onDelete != null)
         PopupMenuTile(
           value: creator.onDelete!,
-          title: 'Delete',
+          title: context.tr('Delete'),
           icon: Icons.delete,
         ),
     ],
-    if (shareUrl != null) ...[
-      PopupMenuTile(
-        value: () async => Share.text(context, shareUrl),
-        title: 'Share',
-        icon: Icons.share,
+    // §491: Share/Export open the format chooser (link,
+    // Markdown, PDF, EPUB with the complete post) instead
+    // of dropping straight to a .txt with only the link.
+    // Shown even without a share URL (local Creator work).
+    PopupMenuTile(
+      value: () async => shareOrExportPost(
+        context,
+        post,
+        export: false,
+        shareUrl: shareUrl,
+        artistName: creator?.artistName,
+        host: creator == null ? context.read<Client>().identity.host : null,
+        fallbackTitle: creator == null ? null : 'Creator work',
       ),
-      PopupMenuTile(
-        value: () async => Share.content(
-          context,
-          export: true,
-          title: creator == null ? 'Post #${post.id}' : 'Creator work',
-          url: shareUrl,
-        ),
-        title: 'Export',
-        icon: Icons.file_download_outlined,
+      title: context.tr('Share'),
+      icon: Icons.share,
+    ),
+    PopupMenuTile(
+      value: () async => shareOrExportPost(
+        context,
+        post,
+        export: true,
+        shareUrl: shareUrl,
+        artistName: creator?.artistName,
+        host: creator == null ? context.read<Client>().identity.host : null,
+        fallbackTitle: creator == null ? null : 'Creator work',
       ),
-    ],
+      title: context.tr('Export'),
+      icon: Icons.file_download_outlined,
+    ),
     if (creator == null && post.file != null)
       PopupMenuTile(
         value: () => postDownloadingNotification(context, {post}),
-        title: 'Download',
+        title: context.tr('Download'),
         icon: Icons.file_download,
       ),
     // §399: still images can become the background.
@@ -66,13 +83,13 @@ List<PopupMenuItem<VoidCallback>> postMenuPostActions(
             title: 'post-${post.id}',
           ),
         ),
-        title: 'Set as background',
+        title: context.tr('Set as background'),
         icon: Icons.wallpaper_outlined,
       ),
     if (shareUrl != null)
       PopupMenuTile(
         value: () async => launch(shareUrl),
-        title: 'Browse',
+        title: context.tr('Browse'),
         icon: Icons.open_in_browser,
       ),
     if (shareUrl != null)
@@ -89,7 +106,7 @@ List<PopupMenuItem<VoidCallback>> postMenuPostActions(
             );
           }
         },
-        title: 'Copy URL',
+        title: context.tr('Copy URL'),
         icon: Icons.link,
       ),
   ];
@@ -125,7 +142,7 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
   }
   return [
     PopupMenuTile(
-      title: 'Edit',
+      title: context.tr('Edit'),
       icon: Icons.edit,
       value: () => guardWithLogin(
         context: context,
@@ -141,7 +158,7 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
       ),
     ),
     PopupMenuTile(
-      title: 'Comment',
+      title: context.tr('Comment'),
       icon: Icons.comment,
       value: () => guardWithLogin(
         context: context,
@@ -150,7 +167,7 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
       ),
     ),
     PopupMenuTile(
-      title: 'Report',
+      title: context.tr('Report'),
       icon: Icons.report,
       value: () => guardWithLogin(
         context: context,
@@ -161,7 +178,7 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
       ),
     ),
     PopupMenuTile(
-      title: 'Flag',
+      title: context.tr('Flag'),
       icon: Icons.flag,
       value: () => guardWithLogin(
         context: context,

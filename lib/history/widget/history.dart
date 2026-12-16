@@ -15,12 +15,12 @@ class HistoriesPage extends StatelessWidget {
         builder: (context, state, query) => SelectionLayout<History>(
           items: state.data?.pages.expand((p) => p).toList(),
           keyOf: (history) => history.id,
-          child: const AdaptiveScaffold(
+          child: AdaptiveScaffold(
             appBar: HistoryAppBar(),
             floatingActionButton: HistorySearchFab(),
-            drawer: RouterDrawer(),
+            drawer: routerDrawerFor(context),
             endDrawer: ContextDrawer(
-              title: Text('History'),
+              title: Text(context.tr('History')),
               children: [
                 HistoryEnableTile(),
                 HistoryLimitTile(),

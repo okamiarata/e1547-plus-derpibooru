@@ -161,10 +161,8 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
     // only when that work is Published — not by hand.
     if (!task.isEvent && task.linkedWorkId != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'This task follows its linked request/project: it '
-            'is finished only when that work is Published',
+        SnackBar(
+          content: Text(context.tr('This task follows its linked request/project: it is finished only when that work is Published'),
           ),
         ),
       );
@@ -291,7 +289,7 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
           ),
           actions: [
             PopupMenuButton<String>(
-              tooltip: 'More',
+              tooltip: context.tr('More'),
               onSelected: (value) async {
                 switch (value) {
                   case 'import-ics':
@@ -364,82 +362,82 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                 }
               },
               itemBuilder: (context) => [
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'import-ics',
                   child: ListTile(
                     leading: Icon(Icons.file_upload),
-                    title: Text('Import calendar (.ics)'),
+                    title: Text(context.tr('Import calendar (.ics)')),
                   ),
                 ),
                 if (!widget.isMissions)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'import-furryguides',
                     child: ListTile(
                       leading: Icon(Icons.event),
-                      title: Text('Import from FurryGuides'),
+                      title: Text(context.tr('Import from FurryGuides')),
                     ),
                   ),
                 if (!widget.isMissions)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'import-furrycons',
                     child: ListTile(
                       leading: Icon(Icons.event),
-                      title: Text('Import from FurryCons'),
+                      title: Text(context.tr('Import from FurryCons')),
                     ),
                   ),
                 if (!widget.isMissions)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'import-furmeetsla',
                     child: ListTile(
                       leading: Icon(Icons.event),
-                      title: Text('Import from FurMeetsLA'),
+                      title: Text(context.tr('Import from FurMeetsLA')),
                     ),
                   ),
                 if (!widget.isMissions)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'import-wikifur',
                     child: ListTile(
                       leading: Icon(Icons.event),
-                      title: Text('Import from WikiFur'),
+                      title: Text(context.tr('Import from WikiFur')),
                     ),
                   ),
                 if (!widget.isMissions)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'import-mlpcon',
                     child: ListTile(
                       leading: Icon(Icons.event),
-                      title: Text('Import from mlpcon.info'),
+                      title: Text(context.tr('Import from mlpcon.info')),
                     ),
                   ),
                 if (!widget.isMissions)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'import-ponycon',
                     child: ListTile(
                       leading: Icon(Icons.event),
-                      title: Text('Import from ponycon.info'),
+                      title: Text(context.tr('Import from ponycon.info')),
                     ),
                   ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'export-ics',
                   child: ListTile(
                     leading: Icon(Icons.file_download),
-                    title: Text('Export calendar (.ics)'),
+                    title: Text(context.tr('Export calendar (.ics)')),
                   ),
                 ),
                 if (!widget.isMissions)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'character-tasks',
                     child: ListTile(
                       leading: Icon(Icons.pets),
-                      title: Text('Character tasks'),
+                      title: Text(context.tr('Character tasks')),
                     ),
                   ),
                 if (!widget.isMissions)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'download-jobs',
                     child: ListTile(
                       leading: Icon(Icons.download),
-                      title: Text('Download jobs'),
+                      title: Text(context.tr('Download jobs')),
                     ),
                   ),
               ],
@@ -448,7 +446,7 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
         ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openEditor(null, _selectedDay),
         tooltip: widget.isMissions ? 'Add mission / quest' : 'Add task / event',
@@ -498,8 +496,7 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                                 children: [
                                   const Icon(Icons.notifications_active),
                                   const SizedBox(width: 8),
-                                  Text(
-                                    'Reminders due',
+                                  Text(context.tr('Reminders due'),
                                     style: Theme.of(
                                       context,
                                     ).textTheme.titleMedium,
@@ -511,9 +508,7 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                                 ListTile(
                                   leading: const Icon(Icons.alarm),
                                   title: Text(task.title),
-                                  subtitle: Text(
-                                    'Reminder was '
-                                    '${DateFormatting.named(task.reminderAt!)}',
+                                  subtitle: Text(context.tr('Reminder was ${DateFormatting.named(task.reminderAt!)}'),
                                   ),
                                   trailing: Checkbox(
                                     value: task.done,
@@ -536,13 +531,12 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                     ),
                     const SizedBox(height: 8),
                     if (selectedItems.isEmpty && selectedDayEvents.isEmpty)
-                      const Text('Nothing due this day.')
+                      Text(context.tr('Nothing due this day.'))
                     else
                       for (final _DueItem item in selectedItems) _dueTile(item),
                     if (selectedDayEvents.isNotEmpty) ...[
                       const SizedBox(height: 16),
-                      Text(
-                        'Art events',
+                      Text(context.tr('Art events'),
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 8),
@@ -593,7 +587,7 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
       children: [
         IconButton(
           icon: const Icon(Icons.chevron_left),
-          tooltip: 'Previous month',
+          tooltip: context.tr('Previous month'),
           onPressed: _previousMonth,
         ),
         Expanded(
@@ -607,7 +601,7 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
         ),
         IconButton(
           icon: const Icon(Icons.chevron_right),
-          tooltip: 'Next month',
+          tooltip: context.tr('Next month'),
           onPressed: _nextMonth,
         ),
       ],
@@ -846,7 +840,7 @@ class _TaskLinkPickerDialogState extends State<_TaskLinkPickerDialog> {
         )
         .toList();
     return AlertDialog(
-      title: const Text('Link element'),
+      title: Text(context.tr('Link element')),
       content: SizedBox(
         width: double.maxFinite,
         child: Column(
@@ -864,9 +858,9 @@ class _TaskLinkPickerDialogState extends State<_TaskLinkPickerDialog> {
             const SizedBox(height: 8),
             Flexible(
               child: shown.isEmpty
-                  ? const Padding(
+                  ? Padding(
                       padding: EdgeInsets.all(16),
-                      child: Text('No elements match.'),
+                      child: Text(context.tr('No elements match.')),
                     )
                   : ListView.builder(
                       shrinkWrap: true,
@@ -908,7 +902,7 @@ class _TaskLinkPickerDialogState extends State<_TaskLinkPickerDialog> {
                   ),
                 ActionChip(
                   avatar: const Icon(Icons.attach_file, size: 18),
-                  label: const Text('File / image'),
+                  label: Text(context.tr('File / image')),
                   onPressed: () async {
                     final FilePickerResult? result = await FilePicker.platform
                         .pickFiles();
@@ -952,7 +946,7 @@ class _TaskLinkPickerDialogState extends State<_TaskLinkPickerDialog> {
                       StudioTaskLink(kind: _pasteKind, ref: url, title: url),
                     );
                   },
-                  child: const Text('Link'),
+                  child: Text(context.tr('Link')),
                 ),
               ],
             ),
@@ -962,7 +956,7 @@ class _TaskLinkPickerDialogState extends State<_TaskLinkPickerDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     );
@@ -1456,7 +1450,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
     if (!mounted) return;
     if (page == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('That linked element no longer exists.')),
+        SnackBar(content: Text(context.tr('That linked element no longer exists.'))),
       );
       return;
     }
@@ -1659,11 +1653,11 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -1731,7 +1725,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
             const SizedBox(height: 16),
             CoverImageField(
               cover: _cover,
-              label: 'Hover image',
+              label: context.tr('Hover image'),
               enabled: !_saving,
               onChanged: (cover) => setState(() => _cover = cover),
             ),
@@ -1769,8 +1763,8 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                     border: OutlineInputBorder(),
                   ),
                   items: [
-                    const DropdownMenuItem<StudioQuestType?>(
-                      child: Text('No type'),
+                    DropdownMenuItem<StudioQuestType?>(
+                      child: Text(context.tr('No type')),
                     ),
                     for (final StudioQuestType type in StudioQuestType.values)
                       DropdownMenuItem<StudioQuestType?>(
@@ -1798,8 +1792,8 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                     border: OutlineInputBorder(),
                   ),
                   items: [
-                    const DropdownMenuItem<StudioEventType?>(
-                      child: Text('No type'),
+                    DropdownMenuItem<StudioEventType?>(
+                      child: Text(context.tr('No type')),
                     ),
                     for (final StudioEventType type in StudioEventType.values)
                       DropdownMenuItem<StudioEventType?>(
@@ -1847,24 +1841,21 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                 const SizedBox(height: 16),
                 Row(
                   children: [
-                    const Expanded(
-                      child: Text(
-                        'Attendees',
+                    Expanded(
+                      child: Text(context.tr('Attendees'),
                         style: TextStyle(fontWeight: FontWeight.bold),
                       ),
                     ),
                     FilledButton.tonalIcon(
                       onPressed: _saving ? null : _addAttendee,
                       icon: const Icon(Icons.person_add_outlined),
-                      label: const Text('Add attendee'),
+                      label: Text(context.tr('Add attendee')),
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
                 if (_attendees.isEmpty)
-                  const Text(
-                    'No attendees yet — add a contact you already '
-                    'have, or create a new one.',
+                  Text(context.tr('No attendees yet — add a contact you already have, or create a new one.'),
                   )
                 else
                   Wrap(
@@ -1896,8 +1887,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
             ],
             if (_kind == StudioTaskKind.task) ...[
               const SizedBox(height: 16),
-              const Text(
-                'Activities',
+              Text(context.tr('Activities'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 4),
@@ -1933,7 +1923,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                       ? const Icon(Icons.lock_outline)
                       : IconButton(
                           icon: const Icon(Icons.clear),
-                          tooltip: 'Remove activity',
+                          tooltip: context.tr('Remove activity'),
                           onPressed: _saving
                               ? null
                               : () => setState(
@@ -1974,16 +1964,14 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                     FilledButton.tonalIcon(
                       onPressed: _saving ? null : _addActivity,
                       icon: const Icon(Icons.add_task_outlined),
-                      label: const Text('Add activity'),
+                      label: Text(context.tr('Add activity')),
                     ),
                   ],
                 ),
             ],
             SwitchListTile(
-              title: const Text('Notify me'),
-              subtitle: const Text(
-                'System notification at the reminder (or due '
-                'date). Also needs notifications on in Settings.',
+              title: Text(context.tr('Notify me')),
+              subtitle: Text(context.tr('System notification at the reminder (or due date). Also needs notifications on in Settings.'),
               ),
               secondary: const Icon(Icons.notifications),
               value: _notify,
@@ -1991,7 +1979,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
             ),
             ListTile(
               leading: const Icon(Icons.music_note),
-              title: const Text('Custom notification audio'),
+              title: Text(context.tr('Custom notification audio')),
               subtitle: Text(
                 _notificationSoundPath.isEmpty
                     ? 'Uses the notification sound from Settings'
@@ -2001,7 +1989,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                   ? null
                   : IconButton(
                       icon: const Icon(Icons.clear),
-                      tooltip: 'Use Settings sound',
+                      tooltip: context.tr('Use Settings sound'),
                       onPressed: _saving
                           ? null
                           : () => setState(() => _notificationSoundPath = ''),
@@ -2032,14 +2020,14 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                   if (_dueDate != null)
                     IconButton(
                       icon: const Icon(Icons.clear),
-                      tooltip: 'Clear due date',
+                      tooltip: context.tr('Clear due date'),
                       onPressed: _saving
                           ? null
                           : () => setState(() => _dueDate = null),
                     ),
                   FilledButton.tonal(
                     onPressed: _saving ? null : _pickDueDate,
-                    child: const Text('Pick date'),
+                    child: Text(context.tr('Pick date')),
                   ),
                 ],
               ),
@@ -2051,9 +2039,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                     ? 'No reminder'
                     : 'Remind ${DateFormatting.named(_reminderAt!)}',
               ),
-              subtitle: const Text(
-                'Shown in Reminds; with Notify me it also '
-                'sends a notification.',
+              subtitle: Text(context.tr('Shown in Reminds; with Notify me it also sends a notification.'),
               ),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -2061,14 +2047,14 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                   if (_reminderAt != null)
                     IconButton(
                       icon: const Icon(Icons.clear),
-                      tooltip: 'Clear reminder',
+                      tooltip: context.tr('Clear reminder'),
                       onPressed: _saving
                           ? null
                           : () => setState(() => _reminderAt = null),
                     ),
                   FilledButton.tonal(
                     onPressed: _saving ? null : _pickReminder,
-                    child: const Text('Pick time'),
+                    child: Text(context.tr('Pick time')),
                   ),
                 ],
               ),
@@ -2087,7 +2073,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                       border: OutlineInputBorder(),
                     ),
                     items: [
-                      const DropdownMenuItem<int?>(child: Text('No work')),
+                      DropdownMenuItem<int?>(child: Text(context.tr('No work'))),
                       for (final StudioWork work in works)
                         DropdownMenuItem<int?>(
                           value: work.id,
@@ -2107,25 +2093,21 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
             const SizedBox(height: 16),
             Row(
               children: [
-                const Expanded(
-                  child: Text(
-                    'Linked elements',
+                Expanded(
+                  child: Text(context.tr('Linked elements'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
                 FilledButton.tonalIcon(
                   onPressed: _saving ? null : _addLink,
                   icon: const Icon(Icons.add_link),
-                  label: const Text('Link element'),
+                  label: Text(context.tr('Link element')),
                 ),
               ],
             ),
             const SizedBox(height: 8),
             if (_linkedItems.isEmpty)
-              const Text(
-                'No elements linked yet — link a work, character, '
-                'note, material, reference, story, wiki, contact '
-                'or a link.',
+              Text(context.tr('No elements linked yet — link a work, character, note, material, reference, story, wiki, contact or a link.'),
               )
             else
               for (final StudioTaskLink link in _linkedItems)
@@ -2141,7 +2123,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                     onTap: () => _openLink(link),
                     trailing: IconButton(
                       icon: const Icon(Icons.clear),
-                      tooltip: 'Unlink',
+                      tooltip: context.tr('Unlink'),
                       onPressed: _saving
                           ? null
                           : () => setState(
@@ -2159,37 +2141,32 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                 ownerId: '$_savedId',
               )
             else ...[
-              const Text(
-                'Attached files',
+              Text(context.tr('Attached files'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
               FilledButton.tonalIcon(
                 onPressed: _saving ? null : () => _save(pop: false),
                 icon: const Icon(Icons.attach_file),
-                label: const Text('Save & attach file'),
+                label: Text(context.tr('Save & attach file')),
               ),
             ],
             const SizedBox(height: 16),
             OutlinedButton.icon(
               onPressed: _saving ? null : _addToCalendar,
               icon: const Icon(Icons.event_available),
-              label: const Text('Add to calendar (.ics)'),
+              label: Text(context.tr('Add to calendar (.ics)')),
             ),
             if (!isNew) ...[
               const SizedBox(height: 16),
               CheckboxListTile(
-                title: const Text('Finished'),
+                title: Text(context.tr('Finished')),
                 subtitle: _phaseLocked
-                    ? const Text(
-                        'Finished only when the linked '
-                        'request/project is Published',
+                    ? Text(context.tr('Finished only when the linked request/project is Published'),
                       )
                     : _canFinish
                     ? null
-                    : const Text(
-                        'Check every activity first — the task '
-                        'cannot be finished yet',
+                    : Text(context.tr('Check every activity first — the task cannot be finished yet'),
                       ),
                 value: _done && _canFinish,
                 onChanged: _saving || _phaseLocked || !_canFinish
@@ -2283,7 +2260,7 @@ class _AttendeePickerDialogState extends State<_AttendeePickerDialog> {
         .where((c) => query.isEmpty || c.name.toLowerCase().contains(query))
         .toList();
     return AlertDialog(
-      title: const Text('Add attendee'),
+      title: Text(context.tr('Add attendee')),
       content: SizedBox(
         width: double.maxFinite,
         child: Column(
@@ -2301,9 +2278,9 @@ class _AttendeePickerDialogState extends State<_AttendeePickerDialog> {
             const SizedBox(height: 8),
             Flexible(
               child: shown.isEmpty
-                  ? const Padding(
+                  ? Padding(
                       padding: EdgeInsets.all(16),
-                      child: Text('No contacts match. Create a new one below.'),
+                      child: Text(context.tr('No contacts match. Create a new one below.')),
                     )
                   : ListView.builder(
                       shrinkWrap: true,
@@ -2326,12 +2303,12 @@ class _AttendeePickerDialogState extends State<_AttendeePickerDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton.tonalIcon(
           onPressed: () => Navigator.of(context).pop<Object>('new'),
           icon: const Icon(Icons.person_add_outlined),
-          label: const Text('Create new contact'),
+          label: Text(context.tr('Create new contact')),
         ),
       ],
     );
@@ -2387,9 +2364,9 @@ class _ExternalEventsImportDialogState
             ),
             const SizedBox(height: 8),
             TextField(
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 prefixIcon: Icon(Icons.search),
-                hintText: 'Search name or place',
+                hintText: context.tr('Search name or place'),
               ),
               onChanged: (value) => setState(() => _query = value),
             ),
@@ -2426,7 +2403,7 @@ class _ExternalEventsImportDialogState
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: _selected.isEmpty

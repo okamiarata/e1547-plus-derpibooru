@@ -86,9 +86,9 @@ class _WildDreamPoolsPageState extends State<WildDreamPoolsPage> {
           padding: defaultActionListPadding,
           child: TextField(
             controller: _controller,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               prefixIcon: Icon(Icons.search),
-              hintText: 'Search comic folders',
+              hintText: context.tr('Search comic folders'),
               border: OutlineInputBorder(),
             ),
             onChanged: (value) => setState(() => _query = value),
@@ -104,14 +104,15 @@ class _WildDreamPoolsPageState extends State<WildDreamPoolsPage> {
               if (snapshot.hasError) {
                 return IconMessage(
                   title: Text(
-                    'Failed to load WildDream comic folders: '
-                    '${snapshot.error}',
+                    context.tr(
+                      'Failed to load WildDream comic folders: ${snapshot.error}',
+                    ),
                     textAlign: TextAlign.center,
                   ),
                   icon: const Icon(Icons.warning_amber),
                   action: FilledButton(
                     onPressed: _load,
-                    child: const Text('Try again'),
+                    child: Text(context.tr('Try again')),
                   ),
                 );
               }
@@ -125,11 +126,11 @@ class _WildDreamPoolsPageState extends State<WildDreamPoolsPage> {
                     folder,
               ];
               if (folders.isEmpty) {
-                return const IconMessage(
+                return IconMessage(
                   title: Text(
-                    'No WildDream comic folders found yet. '
-                    'Folders from the Comic index and your own '
-                    'gallery appear here.',
+                    context.tr(
+                      'No WildDream comic folders found yet. Folders from the Comic index and your own gallery appear here.',
+                    ),
                     textAlign: TextAlign.center,
                   ),
                   icon: Icon(Icons.auto_stories),

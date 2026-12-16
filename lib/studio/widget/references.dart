@@ -84,6 +84,261 @@ bool isOpenableReferencePath(String path) {
       uri.host.isNotEmpty;
 }
 
+/// §495: one reference as a complete shareable document —
+/// the same shape [Share.chooseDocument] takes, built purely
+/// so it is testable without the page.
+typedef ReferenceDocument = ({
+  String title,
+  String? subtitle,
+  String body,
+  List<String> tags,
+  List<String> imageUrls,
+  String? url,
+  String? filePath,
+});
+
+/// §495: the complete reference document for Share/Export:
+/// title, note, kind/category/medium, its work and its
+/// source (the original link, or the local file). An image
+/// reference (image URL or local image file) and the
+/// assigned thumbnail travel as the document gallery; a
+/// post/link/video page URL is the document's original link,
+/// never fed to the image gallery as if it were an image.
+/// [localFilePath]/[thumbnailFilePath] are the resolved
+/// absolute paths so PDF/EPUB embed local files and the
+/// chooser can offer the file as-is; unresolved, a local
+/// reference keeps its stored file name in the body.
+ReferenceDocument referenceDocument(
+  StudioReference reference, {
+  String? workTitle,
+  String? localFilePath,
+  String? thumbnailFilePath,
+}) {
+  final String category = switch (reference.categoryType) {
+    StudioReferenceCategory.work => 'Work',
+    StudioReferenceCategory.tag => '#${reference.categoryValue}',
+    StudioReferenceCategory.custom => reference.categoryValue,
+    StudioReferenceCategory.creator => 'Creator',
+  };
+  final bool openable = isOpenableReferencePath(reference.path);
+  final List<String> parts = [];
+  if (reference.note.trim().isNotEmpty) parts.add(reference.note.trim());
+  parts.add(
+    [
+      '## Details',
+      '',
+      'Kind: ${reference.kind.label}',
+      if (category.isNotEmpty) 'Category: $category',
+      if (reference.medium != null) 'Medium: ${reference.medium!.label}',
+      if (workTitle != null && workTitle.isNotEmpty) 'Work: $workTitle',
+      if (reference.createdAt.millisecondsSinceEpoch != 0)
+        'Saved: ${reference.createdAt.toLocal().toString().split('.').first}',
+    ].join('\n'),
+  );
+  if (reference.path.trim().isNotEmpty) {
+    parts.add(
+      '## Source\n\n${openable ? Share.sanitizeUrl(reference.path.trim()) : 'Local file: ${reference.path.trim()}'}',
+    );
+  }
+  final List<String> images = {
+    if (reference.kind == StudioReferenceKind.url && openable)
+      Share.sanitizeUrl(reference.path.trim()),
+    if (!openable && localFilePath != null && _isImagePath(reference.path))
+      localFilePath,
+    if (thumbnailFilePath != null && thumbnailFilePath.isNotEmpty)
+      thumbnailFilePath,
+  }.toList();
+  final String subtitle = [
+    reference.kind.label,
+    if (category.isNotEmpty) category,
+    if (reference.medium != null) reference.medium!.label,
+  ].join(' • ');
+  return (
+    title: reference.title,
+    subtitle: subtitle.isEmpty ? null : subtitle,
+    body: parts.join('\n\n'),
+    tags: [
+      if (reference.categoryType == StudioReferenceCategory.tag &&
+          reference.categoryValue.trim().isNotEmpty)
+        reference.categoryValue.trim(),
+    ],
+    imageUrls: images,
+    url: openable ? Share.sanitizeUrl(reference.path.trim()) : null,
+    filePath: openable ? null : localFilePath,
+  );
+}
+
+/// §495: Share/Export one reference through the shared
+/// document chooser, resolving its local file, thumbnail
+/// and linked work first.
+Future<void> shareOrExportReference(
+  BuildContext context,
+  StudioReference reference, {
+  required bool export,
+  StudioRepository? repository,
+}) async {
+  final StudioRepository repo =
+      repository ??
+      StudioRepository(database: context.read<AppStorage>().sqlite);
+  final bool openable = isOpenableReferencePath(reference.path);
+  final String? localFilePath = openable
+      ? null
+      : (await repo.localReferenceFile(reference.path))?.path;
+  final String? thumbnail = reference.thumbnailPath;
+  final String? thumbnailFilePath = thumbnail == null || thumbnail.isEmpty
+      ? null
+      : (await repo.localReferenceFile(thumbnail))?.path;
+  final String? workTitle = reference.workId == null
+      ? null
+      : (await repo.getWork(reference.workId!))?.title;
+  if (!context.mounted) return;
+  final ReferenceDocument document = referenceDocument(
+    reference,
+    workTitle: workTitle,
+    localFilePath: localFilePath,
+    thumbnailFilePath: thumbnailFilePath,
+  );
+  await Share.chooseDocument(
+    context,
+    export: export,
+    title: document.title,
+    subtitle: document.subtitle,
+    body: document.body.isEmpty ? null : document.body,
+    tags: document.tags,
+    imageUrls: document.imageUrls,
+    url: document.url,
+    filePath: document.filePath,
+  );
+}
+
+/// §495: the "+" Share/Export menu of one reference, shared
+/// by the viewer and the library tile caption.
+class ReferenceShareExportMenu extends StatelessWidget {
+  const ReferenceShareExportMenu({super.key, required this.reference});
+
+  final StudioReference reference;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<String>(
+      icon: const Icon(Icons.add),
+      tooltip: context.tr('More options'),
+      onSelected: (choice) => shareOrExportReference(
+        context,
+        reference,
+        export: choice == 'export',
+      ),
+      itemBuilder: (context) => [
+        Share.popupMenuItem(context: context),
+        Share.exportPopupMenuItem(context: context),
+      ],
+    );
+  }
+}
+
+/// §495: the whole reference collection as one shareable
+/// document: every reference with its note, details, source
+/// link/file and images inline, plus every image in the
+/// document gallery and the union of the category tags.
+/// Built from the per-reference documents so a reference
+/// reads the same alone or in the collection.
+ReferenceDocument referencesCollectionDocument(
+  List<ReferenceDocument> documents, {
+  String title = 'References',
+  String? subtitle,
+}) {
+  final List<String> parts = [];
+  for (final ReferenceDocument document in documents) {
+    parts.add(
+      [
+        '## ${document.title}',
+        if (document.subtitle != null && document.subtitle!.isNotEmpty)
+          document.subtitle!,
+        if (document.body.isNotEmpty) document.body,
+        if (document.url != null && document.url!.isNotEmpty)
+          'Original: ${document.url}',
+        if (document.filePath != null && document.filePath!.isNotEmpty)
+          'File: ${document.filePath}',
+        for (final String image in document.imageUrls)
+          '![${document.title}]($image)',
+      ].join('\n\n'),
+    );
+  }
+  return (
+    title: title,
+    subtitle:
+        subtitle ??
+        '${documents.length} '
+            '${documents.length == 1 ? 'reference' : 'references'}',
+    body: parts.join('\n\n---\n\n'),
+    tags: {for (final ReferenceDocument d in documents) ...d.tags}.toList(),
+    imageUrls: {
+      for (final ReferenceDocument d in documents) ...d.imageUrls,
+    }.toList(),
+    url: null,
+    filePath: null,
+  );
+}
+
+/// §495: Share/Export a reference collection (the library,
+/// or the current filtered view) through the shared
+/// document chooser, resolving every local file, thumbnail
+/// and linked work first.
+Future<void> shareOrExportReferencesCollection(
+  BuildContext context,
+  List<StudioReference> references, {
+  required bool export,
+  StudioRepository? repository,
+  String? subtitle,
+}) async {
+  final StudioRepository repo =
+      repository ??
+      StudioRepository(database: context.read<AppStorage>().sqlite);
+  final Map<int, String?> workTitles = {};
+  final List<ReferenceDocument> documents = [];
+  for (final StudioReference reference in references) {
+    final bool openable = isOpenableReferencePath(reference.path);
+    final String? localFilePath = openable
+        ? null
+        : (await repo.localReferenceFile(reference.path))?.path;
+    final String? thumbnail = reference.thumbnailPath;
+    final String? thumbnailFilePath = thumbnail == null || thumbnail.isEmpty
+        ? null
+        : (await repo.localReferenceFile(thumbnail))?.path;
+    String? workTitle;
+    if (reference.workId != null) {
+      if (!workTitles.containsKey(reference.workId)) {
+        workTitles[reference.workId!] = (await repo.getWork(
+          reference.workId!,
+        ))?.title;
+      }
+      workTitle = workTitles[reference.workId];
+    }
+    documents.add(
+      referenceDocument(
+        reference,
+        workTitle: workTitle,
+        localFilePath: localFilePath,
+        thumbnailFilePath: thumbnailFilePath,
+      ),
+    );
+  }
+  if (!context.mounted) return;
+  final ReferenceDocument document = referencesCollectionDocument(
+    documents,
+    subtitle: subtitle,
+  );
+  await Share.chooseDocument(
+    context,
+    export: export,
+    title: document.title,
+    subtitle: document.subtitle,
+    body: document.body.isEmpty ? null : document.body,
+    tags: document.tags,
+    imageUrls: document.imageUrls,
+  );
+}
+
 /// Whether [fileName] names an image file, by extension — the
 /// editor previews those directly and shows a file icon for the
 /// rest (a video reference shows its video icon instead).
@@ -261,22 +516,55 @@ class _ReferencesPageState extends State<ReferencesPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
+      appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text('References'),
+          title: Text(context.tr('References')),
           actions: [
-            SectionFoldersButton(section: 'references', label: 'References'),
+            // §495: Share/Export the collection — the
+            // current filtered view, so a search/filter
+            // exports exactly what is on screen.
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.add),
+              tooltip: context.tr('More options'),
+              onSelected: (choice) async {
+                final List<StudioReference> all = await _referencesFuture;
+                if (!context.mounted) return;
+                final List<StudioReference> shown = _filtered(all);
+                final bool filtered = shown.length != all.length;
+                await shareOrExportReferencesCollection(
+                  context,
+                  shown,
+                  export: choice == 'export',
+                  repository: _repository,
+                  subtitle:
+                      '${shown.length} '
+                      '${shown.length == 1 ? 'reference' : 'references'}'
+                      '${filtered ? ' (filtered view)' : ''}',
+                );
+              },
+              itemBuilder: (context) => [
+                Share.popupMenuItem(context: context),
+                Share.exportPopupMenuItem(context: context),
+              ],
+            ),
+            SectionFoldersButton(
+              section: 'references',
+              label: context.tr('References'),
+            ),
           ],
         ),
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openEditor(),
-        tooltip: 'Add reference',
+        tooltip: context.tr('Add reference'),
         child: const Icon(Icons.add),
       ),
       body: Column(
         children: [
-          SectionFoldersStrip(section: 'references', label: 'References'),
+          SectionFoldersStrip(
+            section: 'references',
+            label: context.tr('References'),
+          ),
           Expanded(
             child: LimitedWidthLayout.builder(
               builder: (context) {
@@ -290,9 +578,11 @@ class _ReferencesPageState extends State<ReferencesPage> {
                         children: [
                           TextField(
                             controller: _searchController,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               prefixIcon: Icon(Icons.search),
-                              hintText: 'Search title, note or category',
+                              hintText: context.tr(
+                                'Search title, note or category',
+                              ),
                               border: OutlineInputBorder(),
                             ),
                             onChanged: (value) =>
@@ -308,7 +598,7 @@ class _ReferencesPageState extends State<ReferencesPage> {
                                 child: Row(
                                   children: [
                                     ChoiceChip(
-                                      label: const Text('All'),
+                                      label: Text(context.tr('All')),
                                       selected: _workFilter == null,
                                       onSelected: (_) =>
                                           setState(() => _workFilter = null),
@@ -359,7 +649,7 @@ class _ReferencesPageState extends State<ReferencesPage> {
                                 child: Row(
                                   children: [
                                     ChoiceChip(
-                                      label: const Text('All categories'),
+                                      label: Text(context.tr('All categories')),
                                       selected: _categoryFilter == null,
                                       onSelected: (_) => setState(
                                         () => _categoryFilter = null,
@@ -392,7 +682,7 @@ class _ReferencesPageState extends State<ReferencesPage> {
                             child: Row(
                               children: [
                                 ChoiceChip(
-                                  label: const Text('All media'),
+                                  label: Text(context.tr('All media')),
                                   selected: _mediumFilter == null,
                                   onSelected: (_) =>
                                       setState(() => _mediumFilter = null),
@@ -427,9 +717,11 @@ class _ReferencesPageState extends State<ReferencesPage> {
                               );
                             }
                             if (snapshot.hasError) {
-                              return const IconMessage(
+                              return IconMessage(
                                 icon: Icon(Icons.warning_amber),
-                                title: Text('Failed to load references'),
+                                title: Text(
+                                  context.tr('Failed to load references'),
+                                ),
                               );
                             }
                             final List<StudioReference> references = _filtered(
@@ -472,7 +764,9 @@ class _ReferencesPageState extends State<ReferencesPage> {
                                         FilledButton.icon(
                                           onPressed: () => _openEditor(),
                                           icon: const Icon(Icons.add),
-                                          label: const Text('Add reference'),
+                                          label: Text(
+                                            context.tr('Add reference'),
+                                          ),
                                         ),
                                       ],
                                     ],
@@ -700,7 +994,7 @@ class _ReferencePickerPageState extends State<ReferencePickerPage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: const Text('Pick references'),
+          title: Text(context.tr('Pick references')),
           actions: [
             TextButton(
               onPressed: _selected.isEmpty || _busy
@@ -728,9 +1022,9 @@ class _ReferencePickerPageState extends State<ReferencePickerPage> {
                 return const Center(child: HexagonalLoadingIndicator());
               }
               if (snapshot.hasError || !snapshot.hasData) {
-                return const IconMessage(
+                return IconMessage(
                   icon: Icon(Icons.warning_amber),
-                  title: Text('Failed to load references'),
+                  title: Text(context.tr('Failed to load references')),
                 );
               }
               final List<StudioReference> all = snapshot.data!.all;
@@ -754,9 +1048,11 @@ class _ReferencePickerPageState extends State<ReferencePickerPage> {
                       children: [
                         TextField(
                           controller: _searchController,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             prefixIcon: Icon(Icons.search),
-                            hintText: 'Search title, note or category',
+                            hintText: context.tr(
+                              'Search title, note or category',
+                            ),
                             border: OutlineInputBorder(),
                           ),
                           onChanged: (value) => setState(() => _query = value),
@@ -851,7 +1147,7 @@ class _ReferencePickerPageState extends State<ReferencePickerPage> {
       child: Row(
         children: [
           ChoiceChip(
-            label: const Text('All categories'),
+            label: Text(context.tr('All categories')),
             selected: _categoryFilter == null,
             onSelected: (_) => setState(() => _categoryFilter = null),
           ),
@@ -874,7 +1170,7 @@ class _ReferencePickerPageState extends State<ReferencePickerPage> {
       child: Row(
         children: [
           ChoiceChip(
-            label: const Text('All media'),
+            label: Text(context.tr('All media')),
             selected: _mediumFilter == null,
             onSelected: (_) => setState(() => _mediumFilter = null),
           ),
@@ -966,7 +1262,7 @@ class _PickerTile extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  'Linked',
+                  context.tr('Linked'),
                   style: TextStyle(
                     color: colors.onPrimaryContainer,
                     fontWeight: FontWeight.bold,
@@ -1340,10 +1636,14 @@ class _ReferenceCaption extends StatelessWidget {
               ),
             ),
             if (trailing != null) trailing!,
+            // §495: Share/Export from the library tile too;
+            // the picker (folder menu hidden) shows neither.
+            if (_ReferenceFolderMenuScope.of(context))
+              ReferenceShareExportMenu(reference: reference),
             if (_ReferenceFolderMenuScope.of(context) && reference.id != null)
               SectionFolderItemMenuButton(
                 section: 'references',
-                label: 'References',
+                label: context.tr('References'),
                 itemId: '${reference.id}',
                 compact: true,
               ),
@@ -1725,7 +2025,7 @@ class _ResolvedLinkTile extends StatelessWidget {
             onLongPress: onEdit,
             trailing: IconButton(
               icon: const Icon(Icons.refresh),
-              tooltip: 'Retry',
+              tooltip: context.tr('Retry'),
               onPressed: onRetry,
             ),
           ),
@@ -1742,7 +2042,7 @@ class _ResolvedLinkTile extends StatelessWidget {
                     onLongPress: onEdit,
                     trailing: IconButton(
                       icon: const Icon(Icons.refresh),
-                      tooltip: 'Retry',
+                      tooltip: context.tr('Retry'),
                       onPressed: onRetry,
                     ),
                   )
@@ -1767,13 +2067,13 @@ class _ResolvedLinkTile extends StatelessWidget {
             const Icon(Icons.link_off, size: 40),
             const SizedBox(height: 8),
             Text(
-              'Could not load post',
+              context.tr('Could not load post'),
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium,
             ),
             const SizedBox(height: 4),
             Text(
-              'Tap to retry',
+              context.tr('Tap to retry'),
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall,
             ),
@@ -1928,15 +2228,16 @@ class ReferenceViewerPage extends StatelessWidget {
         child: DefaultAppBar(
           title: Text(reference.title),
           actions: [
+            ReferenceShareExportMenu(reference: reference),
             if (isOpenableReferencePath(reference.path))
               IconButton(
                 icon: const Icon(Icons.open_in_new),
-                tooltip: 'Open original',
+                tooltip: context.tr('Open original'),
                 onPressed: () => launch(reference.path),
               ),
             IconButton(
               icon: const Icon(Icons.edit),
-              tooltip: 'Edit reference',
+              tooltip: context.tr('Edit reference'),
               onPressed: () => _openEditor(context),
             ),
           ],
@@ -1967,7 +2268,7 @@ class ReferenceViewerPage extends StatelessWidget {
                 children: [
                   ListTile(
                     leading: const Icon(Icons.category),
-                    title: const Text('Category'),
+                    title: Text(context.tr('Category')),
                     subtitle: Text(switch (reference.categoryType) {
                       StudioReferenceCategory.work => 'Work',
                       StudioReferenceCategory.tag =>
@@ -1978,17 +2279,17 @@ class ReferenceViewerPage extends StatelessWidget {
                   ),
                   ListTile(
                     leading: const Icon(Icons.style),
-                    title: const Text('Medium'),
+                    title: Text(context.tr('Medium')),
                     subtitle: Text(reference.medium?.label ?? 'Not set'),
                   ),
                   ListTile(
                     leading: const Icon(Icons.info_outline),
-                    title: const Text('Kind'),
+                    title: Text(context.tr('Kind')),
                     subtitle: Text(reference.kind.label),
                   ),
                   ListTile(
                     leading: const Icon(Icons.link),
-                    title: const Text('Source'),
+                    title: Text(context.tr('Source')),
                     subtitle: Text(
                       isOpenableReferencePath(reference.path)
                           ? Uri.tryParse(reference.path.trim())?.host ?? ''
@@ -2110,7 +2411,7 @@ class ReferenceViewerPage extends StatelessWidget {
         context,
         imageUrl: reference.path,
         caption: reference.title,
-        title: 'Image',
+        title: context.tr('Image'),
       ),
       child: CachedNetworkImage(
         imageUrl: reference.path,
@@ -2175,7 +2476,7 @@ class ReferenceViewerPage extends StatelessWidget {
                   type: pdf ? 'application/pdf' : null,
                 ),
                 icon: const Icon(Icons.open_in_new),
-                label: const Text('Open'),
+                label: Text(context.tr('Open')),
               ),
             ],
           ),
@@ -2187,7 +2488,7 @@ class ReferenceViewerPage extends StatelessWidget {
         context,
         file: file,
         caption: reference.title,
-        title: 'Image',
+        title: context.tr('Image'),
       ),
       child: Image.file(
         file,
@@ -2592,7 +2893,7 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
           await chooseImportFolder(
             context,
             section: 'references',
-            label: 'References',
+            label: context.tr('References'),
             itemId: '$newId',
           );
         }
@@ -2632,18 +2933,19 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete ${reference.title}?'),
-        content: const Text(
-          'This deletes the reference and its local file, if any. '
-          'This cannot be undone.',
+        content: Text(
+          context.tr(
+            'This deletes the reference and its local file, if any. This cannot be undone.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -2737,14 +3039,14 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
             if (!isNew)
               IconButton(
                 icon: const Icon(Icons.delete),
-                tooltip: 'Delete reference',
+                tooltip: context.tr('Delete reference'),
                 onPressed: _saving
                     ? null
                     : () => _confirmDelete(widget.reference!),
               ),
             IconButton(
               icon: const Icon(Icons.check),
-              tooltip: 'Save reference',
+              tooltip: context.tr('Save reference'),
               onPressed: _saving ? null : _save,
             ),
           ],
@@ -2765,7 +3067,10 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
               enabled: !_saving,
             ),
             const SizedBox(height: 16),
-            const Text('Kind', style: TextStyle(fontWeight: FontWeight.bold)),
+            Text(
+              context.tr('Kind'),
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 8),
             SegmentedButton<StudioReferenceKind>(
               segments: [
@@ -2831,11 +3136,11 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
                 ),
                 if (isYouTubeUrl(_pathController.text.trim())) ...[
                   const SizedBox(height: 8),
-                  const Row(
+                  Row(
                     children: [
                       Icon(Icons.play_circle_outline, size: 20),
                       SizedBox(width: 8),
-                      Text('YouTube link'),
+                      Text(context.tr('YouTube link')),
                     ],
                   ),
                 ],
@@ -2854,8 +3159,8 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
               ),
             if (_kind == StudioReferenceKind.file || isVideo) ...[
               const SizedBox(height: 16),
-              const Text(
-                'Thumbnail (audio/video)',
+              Text(
+                context.tr('Thumbnail (audio/video)'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 4),
@@ -2874,7 +3179,7 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
                 children: [
                   FilledButton.tonal(
                     onPressed: _saving ? null : _pickThumbnail,
-                    child: const Text('Pick thumbnail'),
+                    child: Text(context.tr('Pick thumbnail')),
                   ),
                   if (_pendingThumbnail != null ||
                       (!_thumbnailRemoved &&
@@ -2887,7 +3192,7 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
                               _pendingThumbnail = null;
                               _thumbnailRemoved = true;
                             }),
-                      child: const Text('Remove'),
+                      child: Text(context.tr('Remove')),
                     ),
                   ],
                 ],
@@ -2896,9 +3201,9 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
             const SizedBox(height: 16),
             TextField(
               controller: _noteController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Note',
-                hintText: 'What is this reference for?',
+                hintText: context.tr('What is this reference for?'),
                 border: OutlineInputBorder(),
               ),
               maxLines: 3,
@@ -2927,8 +3232,8 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
                   : (StudioMedium? value) => setState(() => _medium = value),
             ),
             const SizedBox(height: 16),
-            const Text(
-              'Category',
+            Text(
+              context.tr('Category'),
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
@@ -2977,7 +3282,9 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
                       border: OutlineInputBorder(),
                     ),
                     items: [
-                      const DropdownMenuItem<int?>(child: Text('No work')),
+                      DropdownMenuItem<int?>(
+                        child: Text(context.tr('No work')),
+                      ),
                       for (final StudioWork work in works)
                         DropdownMenuItem<int?>(
                           value: work.id,
@@ -2992,28 +3299,30 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
               ),
               StudioReferenceCategory.tag => TextField(
                 controller: _categoryValueController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Tag *',
-                  hintText: 'e.g. twilight_sparkle',
+                  hintText: context.tr('e.g. twilight_sparkle'),
                   border: OutlineInputBorder(),
                 ),
                 enabled: !_saving,
               ),
               StudioReferenceCategory.custom => TextField(
                 controller: _categoryValueController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Custom category *',
-                  hintText: 'e.g. Pose ideas',
+                  hintText: context.tr('e.g. Pose ideas'),
                   border: OutlineInputBorder(),
                 ),
                 enabled: !_saving,
               ),
-              StudioReferenceCategory.creator => const ListTile(
+              StudioReferenceCategory.creator => ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(Icons.brush_outlined),
-                title: Text('Linked to this Creator element'),
+                title: Text(context.tr('Linked to this Creator element')),
                 subtitle: Text(
-                  'It will appear in From the artist on that element.',
+                  context.tr(
+                    'It will appear in From the artist on that element.',
+                  ),
                 ),
               ),
             },
@@ -3079,7 +3388,7 @@ class _FilePreviewTile extends StatelessWidget {
                     customBorder: const CircleBorder(),
                     onTap: onDelete,
                     child: Tooltip(
-                      message: 'Remove file',
+                      message: context.tr('Remove file'),
                       child: Padding(
                         padding: const EdgeInsets.all(6),
                         child: Icon(

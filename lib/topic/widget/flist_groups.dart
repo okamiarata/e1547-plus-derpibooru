@@ -118,21 +118,22 @@ class _FListGroupsPageState extends State<FListGroupsPage> {
     final FListGroupThread? thread = _thread;
     final FListGroupListing? listing = _listing;
     return AdaptiveScaffold(
-      appBar: const DefaultAppBar(
-        title: Text('F-List Groups'),
+      appBar: DefaultAppBar(
+        title: Text(context.tr('F-List Groups')),
         actions: [ContextDrawerButton()],
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout(
         child: ListView(
           padding: defaultActionListPadding,
           children: [
             TextField(
               controller: _controller,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Filter groups, or group/forum/thread link',
-                hintText:
-                    'Filter, group name or https://www.f-list.net/group.php?…',
+                hintText: context.tr(
+                  'Filter, group name or https://www.f-list.net/group.php?…',
+                ),
                 border: OutlineInputBorder(),
               ),
               onChanged: (value) => setState(() => _filter = value.trim()),
@@ -144,7 +145,7 @@ class _FListGroupsPageState extends State<FListGroupsPage> {
               child: FilledButton.icon(
                 onPressed: _busy ? null : () => _load(_controller.text),
                 icon: const Icon(Icons.forum_outlined),
-                label: const Text('Open'),
+                label: Text(context.tr('Open')),
               ),
             ),
             if (_busy) const LinearProgressIndicator(),
@@ -226,7 +227,7 @@ class _FListGroupsPageState extends State<FListGroupsPage> {
                           _error = null;
                         }),
                   icon: const Icon(Icons.arrow_back),
-                  label: const Text('All groups'),
+                  label: Text(context.tr('All groups')),
                 ),
               ),
             ],
@@ -291,17 +292,17 @@ class _FListGroupsPageState extends State<FListGroupsPage> {
                       initialInput: thread.url,
                     ),
                     icon: const Icon(Icons.menu_book_outlined),
-                    label: const Text('Read / Import fanfic'),
+                    label: Text(context.tr('Read / Import fanfic')),
                   ),
                   if (thread.groupUrl.isNotEmpty)
                     OutlinedButton(
                       onPressed: () => _load(thread.groupUrl),
-                      child: const Text('Group'),
+                      child: Text(context.tr('Group')),
                     ),
                   if (thread.forumUrl.isNotEmpty)
                     OutlinedButton(
                       onPressed: () => _load(thread.forumUrl),
-                      child: const Text('Forum'),
+                      child: Text(context.tr('Forum')),
                     ),
                 ],
               ),

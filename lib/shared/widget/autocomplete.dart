@@ -93,12 +93,12 @@ class AutocompleteTextField<T> extends StatelessWidget {
           children: [HexagonalLoadingIndicator(size: 24)],
         ),
       ),
-      errorBuilder: (context, error) => const Column(
+      errorBuilder: (context, error) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           IconMessage(
             icon: Icon(Icons.error),
-            title: Text('Failed to load suggestions'),
+            title: Text(context.tr('Failed to load suggestions')),
           ),
         ],
       ),

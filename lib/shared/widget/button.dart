@@ -110,3 +110,64 @@ class DropdownZoneButton extends StatelessWidget {
     return tooltip == null ? button : Tooltip(message: tooltip!, child: button);
   }
 }
+
+/// §449: a top-row choice chip whose icon + label group is
+/// truly centered with symmetric padding. The stock
+/// ChoiceChip avatar slot (24px around a 16-18px glyph)
+/// plus asymmetric labelPadding pushed the content off
+/// center with irregular insets (Okami, 2026-12-15), so
+/// the icon rides inside the label row instead, the
+/// checkmark never shifts the group, and both sides get
+/// the same 12px.
+class CenteredChoiceChip extends StatelessWidget {
+  const CenteredChoiceChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onSelected,
+    this.icon,
+    this.iconSize = 18,
+    this.labelStyle,
+    this.expand = false,
+  });
+
+  final String label;
+  final bool selected;
+  final ValueChanged<bool>? onSelected;
+  final IconData? icon;
+  final double iconSize;
+  final TextStyle? labelStyle;
+
+  /// §466: fill the width given (full-width top rows);
+  /// icon + label stay centered.
+  final bool expand;
+
+  @override
+  Widget build(BuildContext context) {
+    return ChoiceChip(
+      showCheckmark: false,
+      labelPadding: EdgeInsets.zero,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      label: Row(
+        mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: iconSize),
+            const SizedBox(width: 6),
+          ],
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: labelStyle,
+            ),
+          ),
+        ],
+      ),
+      selected: selected,
+      onSelected: onSelected,
+    );
+  }
+}

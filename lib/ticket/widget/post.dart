@@ -152,7 +152,7 @@ class _PostReportScreenState extends State<PostReportScreen> {
                     isLoading: isLoading,
                   ),
                   ReportFormHeader(
-                    title: const Text('Report'),
+                    title: Text(context.tr('Report')),
                     icon: IconButton(
                       onPressed: () => showTagSearchPrompt(
                         context: context,

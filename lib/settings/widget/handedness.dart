@@ -80,7 +80,7 @@ class HandednessSettingsTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      title: const Text('Preferred hand'),
+      title: Text(context.tr('Preferred hand')),
       subtitle: Text(state.title),
       leading: const Icon(Icons.front_hand),
       onTap: () => showDialog(
@@ -101,7 +101,7 @@ class HandednessDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SimpleDialog(
-      title: const Text('Preferred hand'),
+      title: Text(context.tr('Preferred hand')),
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),

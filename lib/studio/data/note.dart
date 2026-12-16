@@ -299,6 +299,83 @@ class StudioNote {
       .map((block) => block.text)
       .join('\n\n');
 
+  /// §489: the complete journal content for export, in
+  /// block order — text, headings, images with captions,
+  /// grids, tables and links — so Markdown/PDF/EPUB carry
+  /// the real journal, not only its text blocks.
+  String get exportBody {
+    final List<String> parts = [];
+    void image(JournalBlock block) {
+      if (block.imageValue.isEmpty) return;
+      final String caption = block.imageCaption ?? '';
+      parts.add('![$caption](${block.imageValue})');
+      if (caption.isNotEmpty) parts.add('*$caption*');
+    }
+
+    for (final JournalBlock block in blocks) {
+      switch (block.type) {
+        case JournalBlockType.text:
+          if (block.text.trim().isNotEmpty) parts.add(block.text.trim());
+        case JournalBlockType.heading:
+          if (block.text.trim().isNotEmpty) {
+            parts.add('${'#' * block.headingLevel} ${block.text.trim()}');
+          }
+        case JournalBlockType.image:
+          image(block);
+        case JournalBlockType.grid:
+          for (final JournalBlock element in block.gridElements) {
+            if (element.type == JournalBlockType.image) image(element);
+          }
+        case JournalBlockType.table:
+          final List<List<String>> rows = block.tableRows;
+          if (rows.isNotEmpty) {
+            parts.add(rows.first.join(' | '));
+            parts.add(rows.first.map((_) => '---').join(' | '));
+            for (final List<String> row in rows.skip(1)) {
+              parts.add(row.join(' | '));
+            }
+          }
+        case JournalBlockType.link:
+          final String? url = block.linkUrl;
+          if (url != null && url.isNotEmpty) {
+            parts.add('[${block.linkTitle ?? url}]($url)');
+            if (block.linkDescription?.isNotEmpty ?? false) {
+              parts.add(block.linkDescription!);
+            }
+          }
+        default:
+          final String label =
+              block.data['title'] as String? ??
+              block.data['name'] as String? ??
+              '';
+          final String value = block.imageValue;
+          if (label.isNotEmpty) parts.add('**$label**');
+          if (value.isNotEmpty && value != label) parts.add(value);
+      }
+    }
+    if (parts.isEmpty && body.trim().isNotEmpty) parts.add(body.trim());
+    for (final NoteLink link in links) {
+      if (link.targetLink?.isNotEmpty ?? false) {
+        parts.add('[${link.targetType}](${link.targetLink})');
+      }
+    }
+    return parts.join('\n\n');
+  }
+
+  /// §489: every image of the journal for export — hero,
+  /// attached images and block/grid images, deduplicated.
+  List<String> get exportImages => {
+    if (heroImage?.isNotEmpty ?? false) heroImage!,
+    for (final NoteImage image in images) image.value,
+    for (final JournalBlock block in blocks) ...[
+      if (block.type == JournalBlockType.image && block.imageValue.isNotEmpty)
+        block.imageValue,
+      if (block.type == JournalBlockType.grid)
+        for (final JournalBlock element in block.gridImages)
+          if (element.imageValue.isNotEmpty) element.imageValue,
+    ],
+  }.toList();
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'title': title,

@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:notified_preferences/notified_preferences.dart';
 
@@ -61,7 +62,7 @@ class ComicViewModeMenuButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<ComicViewMode>(
-      tooltip: 'Reading mode',
+      tooltip: context.tr('Reading mode'),
       icon: const Icon(Icons.auto_stories),
       enabled: enabled,
       initialValue: mode,

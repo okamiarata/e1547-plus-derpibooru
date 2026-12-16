@@ -35,7 +35,7 @@ class DTextEditor extends StatelessWidget {
                 return DText(controller.text);
               } else {
                 return Text(
-                  'your text here',
+                  context.tr('your text here'),
                   style: TextStyle(
                     color: dimTextColor(context),
                     fontStyle: FontStyle.italic,
@@ -102,17 +102,17 @@ class _DTextEditorBarState extends State<DTextEditorBar> {
           IconButton(
             icon: const Icon(Icons.subject),
             onPressed: () => enclose('section,expanded=', endTag: 'section'),
-            tooltip: 'Section',
+            tooltip: context.tr('Section'),
           ),
           IconButton(
             icon: const Icon(Icons.format_quote),
             onPressed: () => enclose('quote'),
-            tooltip: 'Quote',
+            tooltip: context.tr('Quote'),
           ),
           IconButton(
             icon: const Icon(Icons.code),
             onPressed: () => enclose('code'),
-            tooltip: 'Code',
+            tooltip: context.tr('Code'),
           ),
           IconButton(
             icon: const Icon(Icons.warning),
@@ -130,22 +130,22 @@ class _DTextEditorBarState extends State<DTextEditorBar> {
           IconButton(
             icon: const Icon(Icons.format_bold),
             onPressed: () => enclose('b'),
-            tooltip: 'Bold',
+            tooltip: context.tr('Bold'),
           ),
           IconButton(
             icon: const Icon(Icons.format_italic),
             onPressed: () => enclose('i'),
-            tooltip: 'Italic',
+            tooltip: context.tr('Italic'),
           ),
           IconButton(
             icon: const Icon(Icons.format_underlined),
             onPressed: () => enclose('u'),
-            tooltip: 'Underlined',
+            tooltip: context.tr('Underlined'),
           ),
           IconButton(
             icon: const Icon(Icons.format_strikethrough),
             onPressed: () => enclose('s'),
-            tooltip: 'Strikethrough',
+            tooltip: context.tr('Strikethrough'),
           ),
         ],
       );

@@ -268,109 +268,132 @@ class PostDetail extends StatelessWidget {
               context,
             ).floatingActionButtonLocation,
             floatingActionButton: !isSkeleton(context)
-                ? DismissFade(child: PostDetailActions(post: post))
-                : null,
-            body: MediaQuery.removeViewInsets(
-              context: context,
-              removeTop: true,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  DismissFade(
-                    child: Skeleton.keep(
-                      child: ColoredBox(
-                        color: Theme.of(context).scaffoldBackgroundColor,
-                      ),
+                ? DismissFade(
+                    // §496: like/bookmark/+ rest just
+                    // above the playback bar.
+                    child: PlaybackFabPadding(
+                      child: PostDetailActions(post: post),
                     ),
-                  ),
-                  Builder(
-                    builder: (context) {
-                      final size = MediaQuery.sizeOf(context);
-                      if (size.width < 1000) {
-                        return ListView(
-                          primary: true,
-                          padding: EdgeInsets.only(
-                            // Text reader starts below the app bar,
-                            // never under it / the source label.
-                            top:
-                                MediaQuery.of(context).padding.top +
-                                (post.ext == 'txt' ? kToolbarHeight : 0),
-                            bottom: kBottomNavigationBarHeight + 24,
+                  )
+                : null,
+            // §496: the detail body ends just above the
+            // playback bar, so Sources (and everything
+            // after it) can scroll clear above the player
+            // instead of ending covered underneath it.
+            body: PlaybackBottomInsetBuilder(
+              builder: (context, playbackInset) => Padding(
+                padding: EdgeInsets.only(bottom: playbackInset),
+                child: MediaQuery.removeViewInsets(
+                  context: context,
+                  removeTop: true,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      DismissFade(
+                        child: Skeleton.keep(
+                          child: ColoredBox(
+                            color: Theme.of(context).scaffoldBackgroundColor,
                           ),
-                          children: [
-                            SkeletonIgnore(child: image(context, size)),
-                            SkeletonIgnore(
-                              child: DismissFade(child: upperBody(context)),
-                            ),
-                            SkeletonIgnore(
-                              child: DismissFade(child: middleBody(context)),
-                            ),
-                            SkeletonIgnore(
-                              child: DismissFade(child: lowerBody(context)),
-                            ),
-                          ],
-                        );
-                      } else {
-                        double sideBarWidth;
-                        if (size.width > 1400) {
-                          sideBarWidth = 404;
-                        } else {
-                          sideBarWidth = 304;
-                        }
-                        return CustomScrollView(
-                          primary: true,
-                          slivers: [
-                            SliverSkeletonIgnore(
-                              sliver: SliverCrossAxisGroup(
-                                slivers: [
-                                  SliverMainAxisGroup(
+                        ),
+                      ),
+                      Builder(
+                        builder: (context) {
+                          final size = MediaQuery.sizeOf(context);
+                          if (size.width < 1000) {
+                            return ListView(
+                              primary: true,
+                              padding: EdgeInsets.only(
+                                // Text reader starts below the app bar,
+                                // never under it / the source label.
+                                top:
+                                    MediaQuery.of(context).padding.top +
+                                    (post.ext == 'txt' ? kToolbarHeight : 0),
+                                bottom: kBottomNavigationBarHeight + 24,
+                              ),
+                              children: [
+                                SkeletonIgnore(child: image(context, size)),
+                                SkeletonIgnore(
+                                  child: DismissFade(child: upperBody(context)),
+                                ),
+                                // §495: metadata first — pools,
+                                // tags, file and source right after
+                                // the media/artist/description,
+                                // before comments/notes.
+                                SkeletonIgnore(
+                                  child: DismissFade(child: lowerBody(context)),
+                                ),
+                                SkeletonIgnore(
+                                  child: DismissFade(
+                                    child: middleBody(context),
+                                  ),
+                                ),
+                              ],
+                            );
+                          } else {
+                            double sideBarWidth;
+                            if (size.width > 1400) {
+                              sideBarWidth = 404;
+                            } else {
+                              sideBarWidth = 304;
+                            }
+                            return CustomScrollView(
+                              primary: true,
+                              slivers: [
+                                SliverSkeletonIgnore(
+                                  sliver: SliverCrossAxisGroup(
                                     slivers: [
-                                      SliverToBoxAdapter(
-                                        child: Column(
-                                          children: [
-                                            image(context, size),
-                                            DismissFade(
-                                              child: upperBody(context),
+                                      SliverMainAxisGroup(
+                                        slivers: [
+                                          SliverToBoxAdapter(
+                                            child: Column(
+                                              children: [
+                                                image(context, size),
+                                                DismissFade(
+                                                  child: upperBody(context),
+                                                ),
+                                              ],
                                             ),
-                                          ],
-                                        ),
+                                          ),
+                                          DismissSliverFade(
+                                            sliver:
+                                                CreatorDetailScope.of(
+                                                      context,
+                                                    ) !=
+                                                    null
+                                                ? SliverToBoxAdapter(
+                                                    child: middleBody(context),
+                                                  )
+                                                : SliverPostCommentSection(
+                                                    postId: post.id,
+                                                  ),
+                                          ),
+                                        ],
                                       ),
-                                      DismissSliverFade(
-                                        sliver:
-                                            CreatorDetailScope.of(context) !=
-                                                null
-                                            ? SliverToBoxAdapter(
-                                                child: middleBody(context),
-                                              )
-                                            : SliverPostCommentSection(
-                                                postId: post.id,
-                                              ),
+                                      SliverConstrainedCrossAxis(
+                                        maxExtent: sideBarWidth,
+                                        sliver: SliverToBoxAdapter(
+                                          child: DismissFade(
+                                            child: Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                const SizedBox(height: 56),
+                                                lowerBody(context),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                     ],
                                   ),
-                                  SliverConstrainedCrossAxis(
-                                    maxExtent: sideBarWidth,
-                                    sliver: SliverToBoxAdapter(
-                                      child: DismissFade(
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const SizedBox(height: 56),
-                                            lowerBody(context),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        );
-                      }
-                    },
+                                ),
+                              ],
+                            );
+                          }
+                        },
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),

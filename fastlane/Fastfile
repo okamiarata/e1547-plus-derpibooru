@@ -122,11 +122,13 @@ platform :windows do
     )
   end
 
-  desc "Builds an exe installer with fastforge and InnoSetup"
+  desc "Packages the prebuilt (verified/signed) Windows bundle as an exe installer"
     lane :build do
       sh("flutter pub global activate fastforge")
       Dir.chdir("../") do
-        sh("fastforge package --platform=windows --targets=exe --skip-clean")
+        # --skip-build: package the bundle flutter build + §492 signing
+        # already produced, instead of rebuilding unsigned binaries.
+        sh("fastforge package --platform=windows --targets=exe --skip-clean --skip-build")
       end
     end
 end

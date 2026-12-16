@@ -126,7 +126,7 @@ class DatabaseExportTile extends StatelessWidget {
       showDialog(
         context: context,
         barrierDismissible: false,
-        builder: (context) => const AlertDialog(
+        builder: (context) => AlertDialog(
           content: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -140,7 +140,7 @@ class DatabaseExportTile extends StatelessWidget {
               ),
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: 16),
-                child: Text('Exporting database...'),
+                child: Text(context.tr('Exporting database...')),
               ),
             ],
           ),
@@ -164,12 +164,14 @@ class DatabaseExportTile extends StatelessWidget {
       navigator.pop();
       if (outputFile != null) {
         messenger.showSnackBar(
-          const SnackBar(content: Text('Database exported successfully')),
+          SnackBar(content: Text(context.tr('Database exported successfully'))),
         );
       }
     } on Exception catch (e) {
       navigator.pop();
-      messenger.showSnackBar(const SnackBar(content: Text('Export failed')));
+      messenger.showSnackBar(
+        SnackBar(content: Text(context.tr('Export failed'))),
+      );
       _logger.warn('Database export failed', null, e);
     }
   }
@@ -178,9 +180,9 @@ class DatabaseExportTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListTile(
       leading: const Icon(Icons.file_download),
-      title: const Text('Export'),
-      subtitle: const Text(
-        'Save a backup copy of your database',
+      title: Text(context.tr('Export')),
+      subtitle: Text(
+        context.tr('Save a backup copy of your database'),
         overflow: TextOverflow.ellipsis,
       ),
       onTap: () => _exportDatabase(context),
@@ -214,7 +216,7 @@ class DatabaseImportTile extends StatelessWidget {
       showDialog(
         context: context,
         barrierDismissible: false,
-        builder: (context) => const AlertDialog(
+        builder: (context) => AlertDialog(
           content: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -228,7 +230,7 @@ class DatabaseImportTile extends StatelessWidget {
               ),
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: 16),
-                child: Text('Importing database...'),
+                child: Text(context.tr('Importing database...')),
               ),
             ],
           ),
@@ -262,22 +264,23 @@ class DatabaseImportTile extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 600),
         child: AlertDialog(
-          title: const Text('Import Database'),
-          content: const Text(
-            'This will replace your current database. \n'
-            'All data will be lost. This cannot be undone!',
+          title: Text(context.tr('Import Database')),
+          content: Text(
+            context.tr(
+              'This will replace your current database. \nAll data will be lost. This cannot be undone!',
+            ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('CANCEL'),
+              child: Text(context.tr('CANCEL')),
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(true),
               style: TextButton.styleFrom(
                 foregroundColor: Theme.of(context).colorScheme.error,
               ),
-              child: const Text('IMPORT'),
+              child: Text(context.tr('IMPORT')),
             ),
           ],
         ),
@@ -289,12 +292,12 @@ class DatabaseImportTile extends StatelessWidget {
     context: context,
     barrierDismissible: false,
     builder: (context) => AlertDialog(
-      title: const Text('Restart Required'),
-      content: const Text('The app needs to restart to apply changes.'),
+      title: Text(context.tr('Restart Required')),
+      content: Text(context.tr('The app needs to restart to apply changes.')),
       actions: [
         TextButton(
           onPressed: () => AppInit.of(context).reinitialize(),
-          child: const Text('RESTART NOW'),
+          child: Text(context.tr('RESTART NOW')),
         ),
       ],
     ),
@@ -304,9 +307,9 @@ class DatabaseImportTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListTile(
       leading: const Icon(Icons.file_upload),
-      title: const Text('Import'),
-      subtitle: const Text(
-        'Replace current database with imported one',
+      title: Text(context.tr('Import')),
+      subtitle: Text(
+        context.tr('Replace current database with imported one'),
         overflow: TextOverflow.ellipsis,
       ),
       onTap: () => _importDatabase(context),
@@ -601,7 +604,7 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Restore backup'),
+        title: Text(context.tr('Restore backup')),
         content: Text(
           'Restore $what? A local backup of the current state is '
           'saved first. Files and preferences apply immediately; the '
@@ -610,11 +613,11 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('CANCEL'),
+            child: Text(context.tr('CANCEL')),
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('RESTORE'),
+            child: Text(context.tr('RESTORE')),
           ),
         ],
       ),
@@ -667,15 +670,16 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
-        title: const Text('Restart Required'),
-        content: const Text(
-          'Backup restored. The app needs to restart to apply the '
-          'database.',
+        title: Text(context.tr('Restart Required')),
+        content: Text(
+          context.tr(
+            'Backup restored. The app needs to restart to apply the database.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => AppInit.of(context).reinitialize(),
-            child: const Text('RESTART NOW'),
+            child: Text(context.tr('RESTART NOW')),
           ),
         ],
       ),
@@ -1149,21 +1153,14 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Google Drive backup',
+              context.tr('Google Drive backup'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Same encrypted generations as WebDAV, stored in '
-              'Drive\'s hidden appDataFolder. FluffyHoofs only asks '
-              'for the drive.appdata scope, so it cannot see your '
-              'other Drive files. Uploads are always encrypted '
-              'with the backup passphrase below — the same field '
-              'as in WebDAV, not your Google password. Include '
-              'sessions and the storage mode are shared with '
-              'WebDAV too. Your Google password is never typed '
-              'in the app: Android uses the system account '
-              'picker, desktop opens your browser.',
+            Text(
+              context.tr(
+                'Same encrypted generations as WebDAV, stored in Drive\'s hidden appDataFolder. FluffyHoofs only asks for the drive.appdata scope, so it cannot see your other Drive files. Uploads are always encrypted with the backup passphrase below — the same field as in WebDAV, not your Google password. Include sessions and the storage mode are shared with WebDAV too. Your Google password is never typed in the app: Android uses the system account picker, desktop opens your browser.',
+              ),
             ),
             const SizedBox(height: 12),
             _passphraseField(),
@@ -1197,27 +1194,16 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
                 obscureText: true,
               ),
             const SizedBox(height: 8),
-            const ExpansionTile(
+            ExpansionTile(
               tilePadding: EdgeInsets.zero,
-              title: Text('Google Cloud setup'),
+              title: Text(context.tr('Google Cloud setup')),
               children: [
                 Padding(
                   padding: EdgeInsets.only(bottom: 12),
                   child: Text(
-                    'The official FluffyHoofs Android, Web and '
-                    'Desktop OAuth client IDs are embedded in the '
-                    'app, so there is no client ID to paste.\n\n'
-                    'Android: tap Sign in with Google, approve '
-                    'drive.appdata, set a backup passphrase in this card, then '
-                    'Sync to Drive. The Android client is registered '
-                    'for package net.e1547 and this build\'s signing '
-                    'SHA-1.\n\n'
-                    'Desktop (Windows/Linux): the Desktop client ID '
-                    'is embedded too, but Google still requires its '
-                    'client secret at the token endpoint. Paste that '
-                    'secret in the field above, save settings, sign '
-                    'in, approve drive.appdata, set a passphrase, '
-                    'then Sync to Drive.',
+                    context.tr(
+                      'The official FluffyHoofs Android, Web and Desktop OAuth client IDs are embedded in the app, so there is no client ID to paste.\n\nAndroid: tap Sign in with Google, approve drive.appdata, set a backup passphrase in this card, then Sync to Drive. The Android client is registered for package net.e1547 and this build\'s signing SHA-1.\n\nDesktop (Windows/Linux): the Desktop client ID is embedded too, but Google still requires its client secret at the token endpoint. Paste that secret in the field above, save settings, sign in, approve drive.appdata, set a passphrase, then Sync to Drive.',
+                    ),
                   ),
                 ),
               ],
@@ -1229,23 +1215,23 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
               children: [
                 FilledButton(
                   onPressed: _busy ? null : () => _run(_saveGoogleSettings),
-                  child: const Text('Save Google settings'),
+                  child: Text(context.tr('Save Google settings')),
                 ),
                 FilledButton(
                   onPressed: _busy ? null : _googleSignIn,
-                  child: const Text('Sign in with Google'),
+                  child: Text(context.tr('Sign in with Google')),
                 ),
                 FilledButton(
                   onPressed: _busy ? null : _googleSyncNow,
-                  child: const Text('Sync to Drive'),
+                  child: Text(context.tr('Sync to Drive')),
                 ),
                 OutlinedButton(
                   onPressed: _busy ? null : _googleRestoreLatest,
-                  child: const Text('Restore from Drive'),
+                  child: Text(context.tr('Restore from Drive')),
                 ),
                 OutlinedButton(
                   onPressed: _busy ? null : _googleDisconnect,
-                  child: const Text('Disconnect'),
+                  child: Text(context.tr('Disconnect')),
                 ),
               ],
             ),
@@ -1427,23 +1413,14 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Optional, with the same Google account and project as '
-              'Drive — no Google Workspace and no extra cost. Events '
-              'go to a dedicated "FluffyHoofs" calendar (the app only '
-              'asks for the calendar.app.created scope, so it cannot '
-              'see your other calendars); tasks go to a "FluffyHoofs" '
-              'list in Google Tasks, activities as subtasks. Google '
-              'Tasks keeps only the due date, not the hour. '
-              'Completions in Google Tasks are read back on sync; '
-              'deleting here deletes the Google copy on the next '
-              'sync. Google Keep cannot be used: its official API '
-              'is Workspace-only, so a personal account cannot '
-              'authorize it.',
+            Text(
+              context.tr(
+                'Optional, with the same Google account and project as Drive — no Google Workspace and no extra cost. Events go to a dedicated "FluffyHoofs" calendar (the app only asks for the calendar.app.created scope, so it cannot see your other calendars); tasks go to a "FluffyHoofs" list in Google Tasks, activities as subtasks. Google Tasks keeps only the due date, not the hour. Completions in Google Tasks are read back on sync; deleting here deletes the Google copy on the next sync. Google Keep cannot be used: its official API is Workspace-only, so a personal account cannot authorize it.',
+              ),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Sync events to Google Calendar'),
+              title: Text(context.tr('Sync events to Google Calendar')),
               value: _googleCalendarEnabled,
               onChanged: _busy
                   ? null
@@ -1451,30 +1428,23 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Sync tasks to Google Tasks'),
+              title: Text(context.tr('Sync tasks to Google Tasks')),
               value: _googleTasksEnabled,
               onChanged: _busy
                   ? null
                   : (bool v) =>
                         _setGoogleSyncEnabled(calendar: false, value: v),
             ),
-            const ExpansionTile(
+            ExpansionTile(
               tilePadding: EdgeInsets.zero,
-              title: Text('One-time Google Cloud setup'),
+              title: Text(context.tr('One-time Google Cloud setup')),
               children: [
                 Padding(
                   padding: EdgeInsets.only(bottom: 12),
                   child: Text(
-                    'Same project as Drive, no new client IDs: \n'
-                    '1. APIs & Services → Library → enable Google '
-                    'Calendar API and Google Tasks API.\n'
-                    '2. OAuth consent screen → Data access → add '
-                    'scopes https://www.googleapis.com/auth/'
-                    'calendar.app.created and '
-                    'https://www.googleapis.com/auth/tasks '
-                    '(keep drive.appdata).\n'
-                    '3. Turn the switches on here and approve each '
-                    'scope, then Sync Calendar / Tasks.',
+                    context.tr(
+                      'Same project as Drive, no new client IDs: \n1. APIs & Services → Library → enable Google Calendar API and Google Tasks API.\n2. OAuth consent screen → Data access → add scopes https://www.googleapis.com/auth/calendar.app.created and https://www.googleapis.com/auth/tasks (keep drive.appdata).\n3. Turn the switches on here and approve each scope, then Sync Calendar / Tasks.',
+                    ),
                   ),
                 ),
               ],
@@ -1486,7 +1456,7 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
               children: [
                 FilledButton(
                   onPressed: _busy ? null : _googleCalendarTasksSync,
-                  child: const Text('Sync Calendar / Tasks'),
+                  child: Text(context.tr('Sync Calendar / Tasks')),
                 ),
               ],
             ),
@@ -1515,17 +1485,14 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'WebDAV sync',
+                  context.tr('WebDAV sync'),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 8),
-                const Text(
-                  'Encrypted backup generations on your WebDAV/Nextcloud '
-                  'server (folder FluffyHoof/). For Nextcloud use '
-                  'https://your-server/remote.php/dav/files/<user>/ with '
-                  'an app password. The app password is stored in app '
-                  'preferences (no secure storage yet) and only sent to '
-                  'that server. The passphrase is never stored.',
+                Text(
+                  context.tr(
+                    'Encrypted backup generations on your WebDAV/Nextcloud server (folder FluffyHoof/). For Nextcloud use https://your-server/remote.php/dav/files/<user>/ with an app password. The app password is stored in app preferences (no secure storage yet) and only sent to that server. The passphrase is never stored.',
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -1542,8 +1509,9 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(
-                      'Warning: plain HTTP is only accepted for localhost / '
-                      'private LAN, and credentials travel unencrypted.',
+                      context.tr(
+                        'Warning: plain HTTP is only accepted for localhost / private LAN, and credentials travel unencrypted.',
+                      ),
                       style: TextStyle(
                         color: Theme.of(context).colorScheme.error,
                       ),
@@ -1561,11 +1529,11 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
                 _passphraseField(),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Include sessions'),
-                  subtitle: const Text(
-                    'Keep login cookies/API keys in the backup. Only '
-                    'possible encrypted with a passphrase. Off: sources '
-                    'must reconnect after a restore.',
+                  title: Text(context.tr('Include sessions')),
+                  subtitle: Text(
+                    context.tr(
+                      'Keep login cookies/API keys in the backup. Only possible encrypted with a passphrase. Off: sources must reconnect after a restore.',
+                    ),
                   ),
                   value: _includeSessions,
                   onChanged: _busy
@@ -1574,7 +1542,7 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Where the database backup lives',
+                  context.tr('Where the database backup lives'),
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 RadioGroup<WebDavStorageMode>(
@@ -1588,33 +1556,32 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
                       RadioListTile<WebDavStorageMode>(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Manual'),
-                        subtitle: const Text(
-                          'Upload or restore only when you tap. No local backup '
-                          'copy is kept automatically.',
+                        subtitle: Text(
+                          context.tr(
+                            'Upload or restore only when you tap. No local backup copy is kept automatically.',
+                          ),
                         ),
                         value: WebDavStorageMode.manual,
                       ),
                       RadioListTile<WebDavStorageMode>(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Online database (WebDAV only)'),
-                        subtitle: const Text(
-                          'WebDAV holds the only backup copy: after a successful '
-                          'upload, local backup copies are removed from this '
-                          'device. The app still needs a live working copy while '
-                          'it runs (SQLite cannot run directly over WebDAV), so '
-                          'this avoids keeping backups on the device, not the '
-                          'working database itself.',
+                        title: Text(
+                          context.tr('Online database (WebDAV only)'),
+                        ),
+                        subtitle: Text(
+                          context.tr(
+                            'WebDAV holds the only backup copy: after a successful upload, local backup copies are removed from this device. The app still needs a live working copy while it runs (SQLite cannot run directly over WebDAV), so this avoids keeping backups on the device, not the working database itself.',
+                          ),
                         ),
                         value: WebDavStorageMode.online,
                       ),
                       RadioListTile<WebDavStorageMode>(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Online + local backup'),
-                        subtitle: const Text(
-                          'Uploads to WebDAV and also keeps the encrypted '
-                          'generation on this device (newest '
-                          '$webDavRetainedGenerations), restorable offline with '
-                          '"Restore local backup".',
+                        title: Text(context.tr('Online + local backup')),
+                        subtitle: Text(
+                          context.tr(
+                            'Uploads to WebDAV and also keeps the encrypted generation on this device (newest $webDavRetainedGenerations), restorable offline with "Restore local backup".',
+                          ),
                         ),
                         value: WebDavStorageMode.onlineWithLocalBackup,
                       ),
@@ -1628,27 +1595,27 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
                   children: [
                     FilledButton(
                       onPressed: _busy ? null : () => _run(_saveSettings),
-                      child: const Text('Save settings'),
+                      child: Text(context.tr('Save settings')),
                     ),
                     FilledButton(
                       onPressed: _busy ? null : _syncNow,
-                      child: const Text('Sync now (upload)'),
+                      child: Text(context.tr('Sync now (upload)')),
                     ),
                     OutlinedButton(
                       onPressed: _busy ? null : _restoreLatest,
-                      child: const Text('Restore latest'),
+                      child: Text(context.tr('Restore latest')),
                     ),
                     OutlinedButton(
                       onPressed: _busy ? null : _restoreLocalBackup,
-                      child: const Text('Restore local backup'),
+                      child: Text(context.tr('Restore local backup')),
                     ),
                     OutlinedButton(
                       onPressed: _busy ? null : _exportLocal,
-                      child: const Text('Export bundle'),
+                      child: Text(context.tr('Export bundle')),
                     ),
                     OutlinedButton(
                       onPressed: _busy ? null : _importLocal,
-                      child: const Text('Import bundle'),
+                      child: Text(context.tr('Import bundle')),
                     ),
                   ],
                 ),

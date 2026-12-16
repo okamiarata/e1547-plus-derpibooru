@@ -22,11 +22,22 @@ const Set<String> _artistPrefixes = {
 
 const Set<String> _poolPrefixes = {'pool', 'parent', 'comic'};
 
+List<String> _tokens(String tags) =>
+    tags.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+
+String? _prefixOf(String token) {
+  final int colon = token.indexOf(':');
+  return colon > 0 ? token.substring(0, colon).toLowerCase() : null;
+}
+
+/// §452: a combined artist+tags subscription
+/// (`artist:okami animated`, `animated user:okami`) is an
+/// Artists subscription wherever the artist token sits; the
+/// first artist/pool token in the query decides the class.
 SubscriptionClass subscriptionClassOf(String tags) {
-  final String value = tags.trim().toLowerCase();
-  final int colon = value.indexOf(':');
-  if (colon > 0) {
-    final String prefix = value.substring(0, colon);
+  for (final String token in _tokens(tags)) {
+    final String? prefix = _prefixOf(token);
+    if (prefix == null) continue;
     if (_artistPrefixes.contains(prefix)) {
       return SubscriptionClass.artists;
     }
@@ -36,15 +47,32 @@ SubscriptionClass subscriptionClassOf(String tags) {
 }
 
 /// Display name for an artist subscription: the part after
-/// the artist prefix (`user:1311076570` → `1311076570`).
+/// the artist prefix (`user:1311076570` → `1311076570`),
+/// also inside a combined artist+tags query.
 String subscriptionArtistName(String tags) {
-  final String value = tags.trim();
-  final int colon = value.indexOf(':');
-  if (colon > 0 &&
-      _artistPrefixes.contains(value.substring(0, colon).toLowerCase())) {
-    return value.substring(colon + 1).replaceFirst('!', '');
+  for (final String token in _tokens(tags)) {
+    final String? prefix = _prefixOf(token);
+    if (prefix != null && _artistPrefixes.contains(prefix)) {
+      return token.substring(token.indexOf(':') + 1).replaceFirst('!', '');
+    }
   }
-  return value;
+  return tags.trim();
+}
+
+/// The extra tags of a combined artist+tags subscription
+/// (`artist:okami animated` → `animated`); empty for a plain
+/// artist subscription.
+String subscriptionArtistExtraTags(String tags) {
+  final List<String> tokens = _tokens(tags);
+  final int artist = tokens.indexWhere((token) {
+    final String? prefix = _prefixOf(token);
+    return prefix != null && _artistPrefixes.contains(prefix);
+  });
+  if (artist < 0) return '';
+  return [
+    for (int i = 0; i < tokens.length; i++)
+      if (i != artist) tokens[i],
+  ].join(' ');
 }
 
 /// Normalizes a value typed while adding in [cls] so it is
@@ -55,8 +83,13 @@ String subscriptionValueForClass(SubscriptionClass cls, String value) {
     return trimmed;
   }
   return switch (cls) {
-    SubscriptionClass.artists => 'user:$trimmed',
-    SubscriptionClass.pools => 'pool:$trimmed',
+    // §452: typed in Artists as `okami animated`, the first
+    // word is the artist and the rest stay as extra tags.
+    SubscriptionClass.artists => () {
+      final List<String> tokens = _tokens(trimmed);
+      return ['user:${tokens.first}', ...tokens.skip(1)].join(' ');
+    }(),
+    SubscriptionClass.pools => 'pool:${_tokens(trimmed).first}',
     SubscriptionClass.tags => trimmed,
   };
 }

@@ -136,7 +136,7 @@ class SliverPostCommentSection extends StatelessWidget {
         ),
         builder: (context, _) => SliverMainAxisGroup(
           slivers: [
-            const SliverToBoxAdapter(
+            SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: 20),
                 child: Column(
@@ -147,7 +147,7 @@ class SliverPostCommentSection extends StatelessWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              'Comments',
+                              context.tr('Comments'),
                               style: TextStyle(fontSize: 16),
                             ),
                           ),
@@ -214,7 +214,7 @@ class _ThreadCommentsPageState extends State<ThreadCommentsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Comments')),
+      appBar: AppBar(title: Text(context.tr('Comments'))),
       body: FutureBuilder<List<ThreadCommentEntry>>(
         future: _future,
         builder: (context, snapshot) {
@@ -234,7 +234,7 @@ class _ThreadCommentsPageState extends State<ThreadCommentsPage> {
             return const Center(child: CircularProgressIndicator());
           }
           if (entries.isEmpty) {
-            return const Center(child: Text('No comments'));
+            return Center(child: Text(context.tr('No comments')));
           }
           return ListView.builder(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -294,7 +294,7 @@ class ThreadCommentTile extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
-                          'Original post',
+                          context.tr('Original post'),
                           style: TextStyle(
                             fontSize: 12,
                             color: dimTextColor(context),

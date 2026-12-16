@@ -177,19 +177,19 @@ class MediaViewerPage extends StatelessWidget {
             if (sourceUrl != null && sourceUrl!.isNotEmpty)
               IconButton(
                 icon: const Icon(Icons.open_in_new),
-                tooltip: 'Open in Gallery',
+                tooltip: context.tr('Open in Gallery'),
                 onPressed: () => openInlineLink(context, sourceUrl!),
               )
             else if (externalUrl != null && externalUrl.isNotEmpty)
               IconButton(
                 icon: const Icon(Icons.open_in_new),
-                tooltip: 'Open original',
+                tooltip: context.tr('Open original'),
                 onPressed: () => launch(externalUrl),
               ),
           ],
         ),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -215,7 +215,7 @@ class MediaViewerPage extends StatelessWidget {
       }
       if (_isExternalOnlyFile(localFile)) {
         return _ExternalOnlyCard(
-          label: 'External file',
+          label: context.tr('External file'),
           onOpen: () => OpenFilex.open(localFile.path),
         );
       }
@@ -282,7 +282,7 @@ class MediaViewerPage extends StatelessWidget {
     }
     if (isExternalOnlyUrl(image)) {
       return _ExternalOnlyCard(
-        label: 'Web-only content',
+        label: context.tr('Web-only content'),
         onOpen: () => launch(image),
       );
     }
@@ -380,7 +380,7 @@ class _ExternalOnlyCard extends StatelessWidget {
               FilledButton.icon(
                 onPressed: onOpen,
                 icon: const Icon(Icons.open_in_new),
-                label: const Text('Open externally'),
+                label: Text(context.tr('Open externally')),
               ),
             ],
           ),
@@ -417,28 +417,36 @@ class _DirectVideoPlayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final VideoPlayer player = context.watch<VideoService>().getVideo(url);
-    return Center(
+    // §495: fit the available width with the video's own
+    // aspect ratio once known, not a fixed 16/9 box.
+    final int vw = player.state.width ?? 0;
+    final int vh = player.state.height ?? 0;
+    return Align(
+      alignment: Alignment.center,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => player.state.playing ? player.pause() : player.play(),
-        child: AspectRatio(
-          aspectRatio: 16 / 9,
-          child: Stack(
-            alignment: Alignment.center,
-            fit: StackFit.expand,
-            children: [
-              Video(
-                controller: player.controller,
-                fill: Colors.transparent,
-                controls: null,
-              ),
-              VideoButton(player: player),
-              const Positioned(
-                right: 8,
-                bottom: 8,
-                child: VideoServiceVolumeControl(),
-              ),
-            ],
+        child: SizedBox(
+          width: double.infinity,
+          child: AspectRatio(
+            aspectRatio: vw > 0 && vh > 0 ? vw / vh : 16 / 9,
+            child: Stack(
+              alignment: Alignment.center,
+              fit: StackFit.expand,
+              children: [
+                Video(
+                  controller: player.controller,
+                  fill: Colors.transparent,
+                  controls: null,
+                ),
+                VideoButton(player: player),
+                const Positioned(
+                  right: 8,
+                  bottom: 8,
+                  child: VideoServiceVolumeControl(),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -483,14 +491,17 @@ class _EmbedVideoPlayerState extends State<_EmbedVideoPlayer> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          AspectRatio(
-            aspectRatio: 16 / 9,
-            child: WebViewWidget(controller: _controller),
+          SizedBox(
+            width: double.infinity,
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: WebViewWidget(controller: _controller),
+            ),
           ),
           const SizedBox(height: 8),
           TextButton.icon(
             icon: const Icon(Icons.open_in_new),
-            label: const Text('Open on YouTube'),
+            label: Text(context.tr('Open on YouTube')),
             onPressed: () => launch(canonicalExternalVideoUrl(widget.url)),
           ),
         ],
@@ -526,7 +537,7 @@ class _EmbedFallback extends StatelessWidget {
           child: FilledButton.icon(
             onPressed: () => launch(url),
             icon: const Icon(Icons.play_arrow),
-            label: const Text('Open video'),
+            label: Text(context.tr('Open video')),
           ),
         ),
       ],

@@ -261,12 +261,15 @@ class _SplitViewLayoutState extends State<SplitViewLayout> {
                                           settings: routeSettings,
                                           builder: (_) => Scaffold(
                                             appBar: AppBar(
-                                              title: const Text('Split view'),
+                                              title: Text(
+                                                context.tr('Split view'),
+                                              ),
                                             ),
                                             body: Center(
                                               child: Text(
-                                                'Unknown route: '
-                                                '${routeSettings.name}',
+                                                context.tr(
+                                                  'Unknown route: ${routeSettings.name}',
+                                                ),
                                               ),
                                             ),
                                           ),
@@ -322,7 +325,7 @@ class _SplitPanelHeader extends StatelessWidget {
             // §425: icon, label and chevron are one whole
             // dropdown zone; tapping any of them opens it.
             PopupMenuButton<DrawerMode>(
-              tooltip: 'Second panel mode',
+              tooltip: context.tr('Second panel mode'),
               padding: EdgeInsets.zero,
               onSelected: onModeChanged,
               itemBuilder: (context) => [
@@ -352,7 +355,7 @@ class _SplitPanelHeader extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        mode.label,
+                        context.tr(mode.label),
                         style: theme.textTheme.titleSmall?.copyWith(
                           color: theme.colorScheme.primary,
                           fontWeight: FontWeight.w600,
@@ -377,7 +380,7 @@ class _SplitPanelHeader extends StatelessWidget {
               onPressed: onToggleOrientation,
             ),
             IconButton(
-              tooltip: 'Close split view',
+              tooltip: context.tr('Close split view'),
               icon: const Icon(Icons.close),
               onPressed: onClose,
             ),
@@ -491,8 +494,9 @@ class _SecondarySourceScopeState extends State<_SecondarySourceScope> {
           return Scaffold(
             body: Center(
               child: Text(
-                'Failed to open the second panel source: '
-                '${snapshot.error}',
+                context.tr(
+                  'Failed to open the second panel source: ${snapshot.error}',
+                ),
               ),
             ),
           );

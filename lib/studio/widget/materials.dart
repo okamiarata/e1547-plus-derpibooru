@@ -137,19 +137,19 @@ class _MaterialsPageState extends State<MaterialsPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete ${material.name}?'),
-        content: const Text(
-          'This deletes the material from the library. Requests '
-          'that already list it keep their snapshot — only the '
-          'library entry is gone.',
+        content: Text(
+          context.tr(
+            'This deletes the material from the library. Requests that already list it keep their snapshot — only the library entry is gone.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -173,22 +173,22 @@ class _MaterialsPageState extends State<MaterialsPage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: const Text('Materials / Shop Lists'),
+          title: Text(context.tr('Materials / Shop Lists')),
           actions: [
-            const SectionFoldersButton(
+            SectionFoldersButton(
               section: 'materials',
-              label: 'Materials',
+              label: context.tr('Materials'),
             ),
             IconButton(
               icon: const Icon(Icons.shopping_cart_outlined),
-              tooltip: 'Shop Lists',
+              tooltip: context.tr('Shop Lists'),
               onPressed: () => Navigator.of(
                 context,
               ).push(MaterialPageRoute(builder: (_) => const ShopListsPage())),
             ),
             IconButton(
               icon: const Icon(Icons.receipt_long_outlined),
-              tooltip: 'Purchase history',
+              tooltip: context.tr('Purchase history'),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(
                   builder: (_) => const PurchaseHistoryPage(scope: 'materials'),
@@ -197,22 +197,25 @@ class _MaterialsPageState extends State<MaterialsPage> {
             ),
             IconButton(
               icon: const Icon(Icons.category),
-              tooltip: 'Manage categories',
+              tooltip: context.tr('Manage categories'),
               onPressed: _manageCategories,
             ),
           ],
         ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _editMaterial(),
-        tooltip: 'Add material',
+        tooltip: context.tr('Add material'),
         child: const Icon(Icons.add),
       ),
       body: Column(
         children: [
-          SectionFoldersStrip(section: 'materials', label: 'Materials'),
+          SectionFoldersStrip(
+            section: 'materials',
+            label: context.tr('Materials'),
+          ),
           Expanded(
             child: LimitedWidthLayout.builder(
               builder: (context) => Column(
@@ -225,9 +228,11 @@ class _MaterialsPageState extends State<MaterialsPage> {
                       children: [
                         TextField(
                           controller: _searchController,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             prefixIcon: Icon(Icons.search),
-                            hintText: 'Search name, tags, category or provider',
+                            hintText: context.tr(
+                              'Search name, tags, category or provider',
+                            ),
                             border: OutlineInputBorder(),
                           ),
                           onChanged: (value) => setState(() => _query = value),
@@ -247,7 +252,7 @@ class _MaterialsPageState extends State<MaterialsPage> {
                               child: Row(
                                 children: [
                                   ChoiceChip(
-                                    label: const Text('All providers'),
+                                    label: Text(context.tr('All providers')),
                                     selected: _providerFilter == null,
                                     onSelected: (_) =>
                                         setState(() => _providerFilter = null),
@@ -276,12 +281,12 @@ class _MaterialsPageState extends State<MaterialsPage> {
                               segments: [
                                 (
                                   value: null,
-                                  label: 'All categories',
+                                  label: context.tr('All categories'),
                                   icon: Icons.select_all,
                                 ),
                                 (
                                   value: '',
-                                  label: 'Uncategorized',
+                                  label: context.tr('Uncategorized'),
                                   icon: Icons.label_off_outlined,
                                 ),
                                 for (final String category in categories)
@@ -313,9 +318,11 @@ class _MaterialsPageState extends State<MaterialsPage> {
                             );
                           }
                           if (snapshot.hasError) {
-                            return const IconMessage(
+                            return IconMessage(
                               icon: Icon(Icons.warning_amber),
-                              title: Text('Failed to load materials'),
+                              title: Text(
+                                context.tr('Failed to load materials'),
+                              ),
                             );
                           }
                           final List<StudioMaterial> materials = _filtered(
@@ -353,7 +360,7 @@ class _MaterialsPageState extends State<MaterialsPage> {
                                       FilledButton.icon(
                                         onPressed: () => _editMaterial(),
                                         icon: const Icon(Icons.add),
-                                        label: const Text('Add one'),
+                                        label: Text(context.tr('Add one')),
                                       ),
                                     ],
                                   ],
@@ -361,10 +368,13 @@ class _MaterialsPageState extends State<MaterialsPage> {
                               ),
                             );
                           }
-                          return ListView.builder(
+                          // §495: materials in a post-style
+                          // grid, never a list.
+                          return GridView.builder(
                             padding: LimitedWidthLayout.of(
                               context,
                             ).padding.add(defaultActionListPadding),
+                            gridDelegate: customGridDelegate(context),
                             itemCount: materials.length,
                             itemBuilder: (context, index) =>
                                 _materialTile(materials[index]),
@@ -384,161 +394,219 @@ class _MaterialsPageState extends State<MaterialsPage> {
 
   Widget _materialTile(StudioMaterial material) {
     final CharacterImage? image = material.mainImage;
+    // §495: post-style grid tile — image fills the tile,
+    // title/price strip below, menu over the image.
     return Card(
-      child: ListTile(
-        leading: SizedBox(
-          width: 48,
-          height: 48,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: image == null
-                ? ColoredBox(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.surfaceContainerHighest,
-                    child: const Icon(Icons.inventory_2),
-                  )
-                : MaterialImageView(image: image, repository: _repository),
-          ),
-        ),
-        title: Text(material.name),
-        subtitle: Text(
-          [
-            if (material.category.isNotEmpty) material.category,
-            if (material.provider.isNotEmpty) material.provider,
-            if (material.stock <= 0)
-              'Out of stock'
-            else
-              'Stock: ${material.stock}',
-          ].join(' • '),
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _editMaterial(material),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              formatCurrencyAmount(material.price, material.currency.code),
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Material actions',
-              onSelected: (String action) async {
-                switch (action) {
-                  case 'folder':
-                    if (material.id != null) {
-                      await moveSectionItemToFolder(
-                        context,
-                        section: 'materials',
-                        label: 'Materials',
-                        itemId: '${material.id}',
-                      );
-                    }
-                  case 'unfolder':
-                    if (material.id != null) {
-                      await removeSectionItemFromFolder(
-                        section: 'materials',
-                        itemId: '${material.id}',
-                      );
-                    }
-                  case 'history':
-                    // §202: record the purchase, then rank it
-                    // and add a note in the history.
-                    await _repository.recordPurchase(
-                      PurchaseHistoryEntry(
-                        scope: 'materials',
-                        kind: material.category.isEmpty
-                            ? 'Material'
-                            : material.category,
-                        sourceKind: 'material',
-                        sourceId: material.id,
-                        name: material.name,
-                        provider: material.provider,
-                        price: material.price,
-                        currency: material.currency.code,
-                      ),
-                    );
-                    if (mounted) {
-                      await Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              const PurchaseHistoryPage(scope: 'materials'),
-                        ),
-                      );
-                    }
-                  case 'offers':
-                    if (material.id != null)
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              MaterialOffersPage(material: material),
-                        ),
-                      );
-                  case 'edit':
-                    _editMaterial(material);
-                  case 'nsfw':
-                    ContentMarks.instance.toggleElementNsfw(
-                      'material:${material.id}',
-                    );
-                  case 'share':
-                  case 'export':
-                    await Share.chooseDocument(
-                      context,
-                      export: action == 'export',
-                      title: material.name,
-                      url: material.link.isEmpty ? null : material.link,
-                      subtitle: [
-                        if (material.category.isNotEmpty) material.category,
-                        if (material.provider.isNotEmpty) material.provider,
-                      ].join(' · '),
-                      body: [
-                        formatCurrencyAmount(
-                          material.price,
-                          material.currency.code,
-                        ),
-                        'Stock: ${material.stock}',
-                        if (material.contact.isNotEmpty) material.contact,
-                      ].join('\n'),
-                      tags: material.tags,
-                      imageUrls: [
-                        for (final image in material.images) image.path,
-                      ],
-                    );
-                  case 'delete':
-                    _confirmDelete(material);
-                }
-              },
-              itemBuilder: (context) => [
-                const PopupMenuItem(value: 'folder', child: Text('Move to…')),
-                const PopupMenuItem(
-                  value: 'unfolder',
-                  child: Text('Remove from folder'),
-                ),
-                PopupMenuItem(
-                  value: 'nsfw',
-                  child: Text(
-                    ContentMarks.instance.isElementNsfw(
-                          'material:${material.id}',
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  image == null
+                      ? ColoredBox(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.surfaceContainerHighest,
+                          child: const Icon(Icons.inventory_2, size: 40),
                         )
-                        ? 'Unmark NSFW'
-                        : 'Mark NSFW',
+                      : MaterialImageView(
+                          image: image,
+                          repository: _repository,
+                        ),
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: PopupMenuButton<String>(
+                        tooltip: context.tr('Material actions'),
+                        onSelected: (String action) async {
+                          switch (action) {
+                            case 'folder':
+                              if (material.id != null) {
+                                await moveSectionItemToFolder(
+                                  context,
+                                  section: 'materials',
+                                  label: context.tr('Materials'),
+                                  itemId: '${material.id}',
+                                );
+                              }
+                            case 'unfolder':
+                              if (material.id != null) {
+                                await removeSectionItemFromFolder(
+                                  section: 'materials',
+                                  itemId: '${material.id}',
+                                );
+                              }
+                            case 'history':
+                              // §202: record the purchase, then rank it
+                              // and add a note in the history.
+                              await _repository.recordPurchase(
+                                PurchaseHistoryEntry(
+                                  scope: 'materials',
+                                  kind: material.category.isEmpty
+                                      ? 'Material'
+                                      : material.category,
+                                  sourceKind: 'material',
+                                  sourceId: material.id,
+                                  name: material.name,
+                                  provider: material.provider,
+                                  price: material.price,
+                                  currency: material.currency.code,
+                                ),
+                              );
+                              if (mounted) {
+                                await Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const PurchaseHistoryPage(
+                                      scope: 'materials',
+                                    ),
+                                  ),
+                                );
+                              }
+                            case 'offers':
+                              if (material.id != null)
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        MaterialOffersPage(material: material),
+                                  ),
+                                );
+                            case 'edit':
+                              _editMaterial(material);
+                            case 'nsfw':
+                              ContentMarks.instance.toggleElementNsfw(
+                                'material:${material.id}',
+                              );
+                            case 'share':
+                            case 'export':
+                              // §495: local images resolve to their
+                              // real file so PDF/EPUB embed them.
+                              final List<String> materialImages = [
+                                for (final image in material.images)
+                                  if (image.path.isNotEmpty)
+                                    image.isLocal
+                                        ? (await _repository.localMaterialFile(
+                                                image.path,
+                                              ))?.path ??
+                                              image.path
+                                        : image.path,
+                              ];
+                              if (!context.mounted) return;
+                              await Share.chooseDocument(
+                                context,
+                                export: action == 'export',
+                                title: material.name,
+                                url: material.link.isEmpty
+                                    ? null
+                                    : material.link,
+                                subtitle: [
+                                  if (material.category.isNotEmpty)
+                                    material.category,
+                                  if (material.provider.isNotEmpty)
+                                    material.provider,
+                                ].join(' · '),
+                                body: [
+                                  'Price: ${formatCurrencyAmount(material.price, material.currency.code)}',
+                                  'Stock: ${material.stock}',
+                                  if (material.category.isNotEmpty)
+                                    'Category: ${material.category}',
+                                  if (material.provider.isNotEmpty)
+                                    'Provider: ${material.provider}',
+                                  if (material.contact.isNotEmpty)
+                                    'Contact: ${material.contact}',
+                                ].join('\n'),
+                                tags: material.tags,
+                                imageUrls: materialImages,
+                              );
+                            case 'delete':
+                              _confirmDelete(material);
+                          }
+                        },
+                        itemBuilder: (context) => [
+                          PopupMenuItem(
+                            value: 'folder',
+                            child: Text(context.tr('Move to…')),
+                          ),
+                          PopupMenuItem(
+                            value: 'unfolder',
+                            child: Text(context.tr('Remove from folder')),
+                          ),
+                          PopupMenuItem(
+                            value: 'nsfw',
+                            child: Text(
+                              ContentMarks.instance.isElementNsfw(
+                                    'material:${material.id}',
+                                  )
+                                  ? 'Unmark NSFW'
+                                  : 'Mark NSFW',
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'offers',
+                            child: Text(context.tr('Providers / offers')),
+                          ),
+                          PopupMenuItem(
+                            value: 'history',
+                            child: Text(context.tr('Rate purchase')),
+                          ),
+                          Share.popupMenuItem(context: context),
+                          Share.exportPopupMenuItem(context: context),
+                          PopupMenuItem(
+                            value: 'edit',
+                            child: Text(context.tr('Edit')),
+                          ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text(context.tr('Delete')),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-                PopupMenuItem(
-                  value: 'offers',
-                  child: Text('Providers / offers'),
-                ),
-                const PopupMenuItem(
-                  value: 'history',
-                  child: Text('Rate purchase'),
-                ),
-                Share.popupMenuItem(),
-                Share.exportPopupMenuItem(),
-                PopupMenuItem(value: 'edit', child: Text('Edit')),
-                PopupMenuItem(value: 'delete', child: Text('Delete')),
-              ],
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    material.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    [
+                      if (material.category.isNotEmpty) material.category,
+                      if (material.provider.isNotEmpty) material.provider,
+                      if (material.stock <= 0)
+                        'Out of stock'
+                      else
+                        'Stock: ${material.stock}',
+                      formatCurrencyAmount(
+                        material.price,
+                        material.currency.code,
+                      ),
+                    ].join(' • '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: dimTextColor(context),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
-        onTap: () => _editMaterial(material),
       ),
     );
   }
@@ -586,7 +654,11 @@ class MaterialImageView extends StatelessWidget {
           );
           if (!interactive) return view;
           return InkWell(
-            onTap: () => openMediaViewer(context, file: file, title: 'Image'),
+            onTap: () => openMediaViewer(
+              context,
+              file: file,
+              title: context.tr('Image'),
+            ),
             child: view,
           );
         },
@@ -603,8 +675,11 @@ class MaterialImageView extends StatelessWidget {
     );
     if (!interactive) return view;
     return InkWell(
-      onTap: () =>
-          openMediaViewer(context, imageUrl: image.path, title: 'Image'),
+      onTap: () => openMediaViewer(
+        context,
+        imageUrl: image.path,
+        title: context.tr('Image'),
+      ),
       child: view,
     );
   }
@@ -659,7 +734,11 @@ class TemplateImageView extends StatelessWidget {
           );
           if (!interactive) return view;
           return InkWell(
-            onTap: () => openMediaViewer(context, file: file, title: 'Image'),
+            onTap: () => openMediaViewer(
+              context,
+              file: file,
+              title: context.tr('Image'),
+            ),
             child: view,
           );
         },
@@ -676,8 +755,11 @@ class TemplateImageView extends StatelessWidget {
     );
     if (!interactive) return view;
     return InkWell(
-      onTap: () =>
-          openMediaViewer(context, imageUrl: image.path, title: 'Image'),
+      onTap: () => openMediaViewer(
+        context,
+        imageUrl: image.path,
+        title: context.tr('Image'),
+      ),
       child: view,
     );
   }
@@ -791,13 +873,14 @@ class WorkMaterialsPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (materials.isEmpty) {
-      return const Card(
+      return Card(
         child: ListTile(
           leading: Icon(Icons.inventory_2),
-          title: Text('No materials in the library yet'),
+          title: Text(context.tr('No materials in the library yet')),
           subtitle: Text(
-            'Add materials from the Materials page first, then '
-            'pick them here.',
+            context.tr(
+              'Add materials from the Materials page first, then pick them here.',
+            ),
           ),
         ),
       );
@@ -805,15 +888,15 @@ class WorkMaterialsPicker extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Materials (traditional work)',
+        Text(
+          context.tr('Materials (traditional work)'),
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 4),
-        const Text(
-          'The list is for stock control and knowing what the '
-          'commission needs — a material is charged by default, '
-          'untick it to leave its price out.',
+        Text(
+          context.tr(
+            'The list is for stock control and knowing what the commission needs — a material is charged by default, untick it to leave its price out.',
+          ),
         ),
         const SizedBox(height: 8),
         for (final StudioMaterial material in materials)
@@ -854,7 +937,7 @@ class WorkMaterialsPicker extends StatelessWidget {
           ),
           if (picked)
             CheckboxListTile(
-              title: const Text('Include its price in the cost'),
+              title: Text(context.tr('Include its price in the cost')),
               value: entry!.includePrice,
               dense: true,
               onChanged: (bool? value) {
@@ -913,7 +996,7 @@ Future<StudioMaterial?> showMaterialEditDialog(
       await chooseImportFolder(
         context,
         section: 'materials',
-        label: 'Materials',
+        label: context.tr('Materials'),
         itemId: '$id',
       );
     }
@@ -1192,9 +1275,9 @@ class _MaterialDialogState extends State<_MaterialDialog> {
               ImportProductLinkSection(onImported: _applyImported),
               TextField(
                 controller: _nameController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Name *',
-                  hintText: 'e.g. Watercolor paper A4',
+                  hintText: context.tr('e.g. Watercolor paper A4'),
                   border: OutlineInputBorder(),
                 ),
                 onChanged: (_) {
@@ -1209,7 +1292,9 @@ class _MaterialDialogState extends State<_MaterialDialog> {
                   border: OutlineInputBorder(),
                 ),
                 items: [
-                  const DropdownMenuItem<String?>(child: Text('Uncategorized')),
+                  DropdownMenuItem<String?>(
+                    child: Text(context.tr('Uncategorized')),
+                  ),
                   for (final String category in widget.categories)
                     DropdownMenuItem(value: category, child: Text(category)),
                 ],
@@ -1218,15 +1303,15 @@ class _MaterialDialogState extends State<_MaterialDialog> {
               const SizedBox(height: 8),
               TextField(
                 controller: _newCategoryController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Or a new category',
-                  hintText: 'Created when you save',
+                  hintText: context.tr('Created when you save'),
                   border: OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 16),
-              const Text(
-                'Images',
+              Text(
+                context.tr('Images'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
@@ -1274,7 +1359,7 @@ class _MaterialDialogState extends State<_MaterialDialog> {
                   const SizedBox(width: 8),
                   FilledButton.tonal(
                     onPressed: _addUrl,
-                    child: const Text('Add'),
+                    child: Text(context.tr('Add')),
                   ),
                 ],
               ),
@@ -1282,7 +1367,7 @@ class _MaterialDialogState extends State<_MaterialDialog> {
               FilledButton.tonalIcon(
                 onPressed: _busy ? null : _pickFile,
                 icon: const Icon(Icons.file_open),
-                label: const Text('Pick a file'),
+                label: Text(context.tr('Pick a file')),
               ),
               if (_busy) ...[
                 const SizedBox(height: 8),
@@ -1367,12 +1452,14 @@ class _MaterialDialogState extends State<_MaterialDialog> {
                     title: Text(
                       'Provider: ${_providerContactName ?? 'Linked contact'}',
                     ),
-                    subtitle: const Text(
-                      'This material shows on the provider contact.',
+                    subtitle: Text(
+                      context.tr(
+                        'This material shows on the provider contact.',
+                      ),
                     ),
                     trailing: IconButton(
                       icon: const Icon(Icons.close),
-                      tooltip: 'Unlink provider contact',
+                      tooltip: context.tr('Unlink provider contact'),
                       onPressed: () => setState(() {
                         _providerContactId = null;
                         _providerContactName = null;
@@ -1384,9 +1471,9 @@ class _MaterialDialogState extends State<_MaterialDialog> {
               const SizedBox(height: 16),
               TextField(
                 controller: _linkController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Link (optional)',
-                  hintText: 'Shop page URL',
+                  hintText: context.tr('Shop page URL'),
                   border: OutlineInputBorder(),
                 ),
                 keyboardType: TextInputType.url,
@@ -1394,24 +1481,24 @@ class _MaterialDialogState extends State<_MaterialDialog> {
               const SizedBox(height: 16),
               TextField(
                 controller: _contactController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Contact (optional)',
-                  hintText: 'Seller, shop phone, …',
+                  hintText: context.tr('Seller, shop phone, …'),
                   border: OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 16),
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Stock',
+                      context.tr('Stock'),
                       style: TextStyle(fontWeight: FontWeight.bold),
                     ),
                   ),
                   IconButton(
                     icon: const Icon(Icons.remove),
-                    tooltip: 'One less',
+                    tooltip: context.tr('One less'),
                     onPressed: _stock > 0
                         ? () => setState(() => _stock -= 1)
                         : null,
@@ -1419,7 +1506,7 @@ class _MaterialDialogState extends State<_MaterialDialog> {
                   Text(_stock.toString()),
                   IconButton(
                     icon: const Icon(Icons.add),
-                    tooltip: 'One more',
+                    tooltip: context.tr('One more'),
                     onPressed: () => setState(() => _stock += 1),
                   ),
                 ],
@@ -1448,9 +1535,9 @@ class _MaterialDialogState extends State<_MaterialDialog> {
         ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
-        FilledButton(onPressed: _save, child: const Text('Save')),
+        FilledButton(onPressed: _save, child: Text(context.tr('Save'))),
       ],
     );
   }
@@ -1501,7 +1588,7 @@ class _CategoriesDialogState extends State<_CategoriesDialog> {
     final String? renamed = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Rename category'),
+        title: Text(context.tr('Rename category')),
         content: TextField(
           controller: controller,
           decoration: const InputDecoration(
@@ -1513,11 +1600,11 @@ class _CategoriesDialogState extends State<_CategoriesDialog> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Save'),
+            child: Text(context.tr('Save')),
           ),
         ],
       ),
@@ -1532,18 +1619,19 @@ class _CategoriesDialogState extends State<_CategoriesDialog> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete "$name"?'),
-        content: const Text(
-          'Materials in this category keep their category name — '
-          'only the category itself is removed from the list.',
+        content: Text(
+          context.tr(
+            'Materials in this category keep their category name — only the category itself is removed from the list.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -1557,7 +1645,7 @@ class _CategoriesDialogState extends State<_CategoriesDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Material categories'),
+      title: Text(context.tr('Material categories')),
       content: SizedBox(
         width: double.maxFinite,
         child: Column(
@@ -1576,7 +1664,7 @@ class _CategoriesDialogState extends State<_CategoriesDialog> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                FilledButton(onPressed: _add, child: const Text('Add')),
+                FilledButton(onPressed: _add, child: Text(context.tr('Add'))),
               ],
             ),
             const SizedBox(height: 16),
@@ -1585,7 +1673,7 @@ class _CategoriesDialogState extends State<_CategoriesDialog> {
               builder: (context, snapshot) {
                 final List<String> categories = snapshot.data ?? [];
                 if (categories.isEmpty) {
-                  return const Text('No categories yet.');
+                  return Text(context.tr('No categories yet.'));
                 }
                 return Flexible(
                   child: ListView.builder(
@@ -1600,12 +1688,12 @@ class _CategoriesDialogState extends State<_CategoriesDialog> {
                           children: [
                             IconButton(
                               icon: const Icon(Icons.edit),
-                              tooltip: 'Rename',
+                              tooltip: context.tr('Rename'),
                               onPressed: () => _rename(category),
                             ),
                             IconButton(
                               icon: const Icon(Icons.delete),
-                              tooltip: 'Delete',
+                              tooltip: context.tr('Delete'),
                               onPressed: () => _delete(category),
                             ),
                           ],
@@ -1622,7 +1710,7 @@ class _CategoriesDialogState extends State<_CategoriesDialog> {
       actions: [
         FilledButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Done'),
+          child: Text(context.tr('Done')),
         ),
       ],
     );

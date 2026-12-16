@@ -16,7 +16,7 @@ class HistoryAppBar extends StatelessWidget implements PreferredSizeWidget {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('History'),
+            Text(context.tr('History')),
             CrossFade.builder(
               showChild: date != null,
               builder: (context) => Text(

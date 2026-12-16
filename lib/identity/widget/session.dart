@@ -32,10 +32,9 @@ CookieCapturePage philomenaWebSessionCapturePage(
     sessionCookieNames: philomenaSessionCookieNames,
     targetIdentity: identity,
     instructions: Text(
-      'Sign in with your email and password (solve the bot check if '
-      'it appears) and tick "Remember me" so the session lasts. '
-      'When the check button lights up, tap it to save the '
-      'session in the app.',
+      context.tr(
+        'Sign in with your email and password (solve the bot check if it appears) and tick "Remember me" so the session lasts. When the check button lights up, tap it to save the session in the app.',
+      ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -155,7 +154,7 @@ class PhilomenaWebSessionSection extends StatelessWidget {
           children: [
             const SizedBox(height: 24),
             Text(
-              'Website session',
+              context.tr('Website session'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -218,7 +217,7 @@ class PhilomenaWebSessionSection extends StatelessWidget {
                   await disconnect(context, shown);
                   await refresh();
                 },
-                child: const Text('Disconnect website session'),
+                child: Text(context.tr('Disconnect website session')),
               ),
             ],
           ],
@@ -252,10 +251,9 @@ CookieCapturePage furAffinityWebSessionCapturePage(
     sessionCookieNames: furAffinitySessionCookieNames,
     targetIdentity: identity,
     instructions: Text(
-      'Sign in with your username and password (solve the bot check '
-      'if it appears) and tick "Remember me" so the session lasts. '
-      'When the check button lights up, tap it to save the '
-      'session.',
+      context.tr(
+        'Sign in with your username and password (solve the bot check if it appears) and tick "Remember me" so the session lasts. When the check button lights up, tap it to save the session.',
+      ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -367,7 +365,7 @@ class PixivWebSessionSection extends StatelessWidget {
           children: [
             const SizedBox(height: 24),
             Text(
-              'Website session',
+              context.tr('Website session'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -409,10 +407,9 @@ class PixivWebSessionSection extends StatelessWidget {
             if (connected) ...[
               const SizedBox(height: 4),
               Text(
-                'Pixiv: connected · FANBOX: '
-                '${fanboxConnected ? 'connected' : 'use its own link below'}'
+                'Pixiv: ${context.tr('connected')} · FANBOX: ${fanboxConnected ? context.tr('connected') : context.tr('use its own link below')}'
                 ' · BOOTH: '
-                '${boothConnected ? 'connected' : 'use its own link below'}',
+                '${boothConnected ? context.tr('connected') : context.tr('use its own link below')}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -458,7 +455,7 @@ class PixivWebSessionSection extends StatelessWidget {
                     await disconnect(context, shown);
                     await refresh();
                   },
-                  child: const Text('Disconnect website session'),
+                  child: Text(context.tr('Disconnect website session')),
                 ),
             ],
           ],
@@ -486,9 +483,9 @@ CookieCapturePage redditWebSessionCapturePage(
     sessionCookieNames: redditSessionCookieNames,
     targetIdentity: identity,
     instructions: Text(
-      'Sign in with your Reddit account (solve the bot check if '
-      'it appears). When the check button lights up, tap it to '
-      'save the session.',
+      context.tr(
+        'Sign in with your Reddit account (solve the bot check if it appears). When the check button lights up, tap it to save the session.',
+      ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -522,7 +519,7 @@ class RedditWebSessionSection extends StatelessWidget {
           children: [
             const SizedBox(height: 24),
             Text(
-              'Website session',
+              context.tr('Website session'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -588,7 +585,7 @@ class RedditWebSessionSection extends StatelessWidget {
                     await disconnect(context, shown);
                     await refresh();
                   },
-                  child: const Text('Disconnect website session'),
+                  child: Text(context.tr('Disconnect website session')),
                 ),
               ],
             ],
@@ -616,10 +613,9 @@ CookieCapturePage twitterNitterChallengeCapturePage(
     useDefaultUserAgent: true,
     captureUrls: [instance],
     instructions: Text(
-      'This Nitter instance asked for a bot check. Solve it here '
-      'yourself; when results load and the check button lights '
-      'up, tap it and the '
-      'app keeps the cookie for this instance.',
+      context.tr(
+        'This Nitter instance asked for a bot check. Solve it here yourself; when results load and the check button lights up, tap it and the app keeps the cookie for this instance.',
+      ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -911,7 +907,7 @@ class FurAffinityWebSessionSection extends StatelessWidget {
           children: [
             const SizedBox(height: 24),
             Text(
-              'Website session',
+              context.tr('Website session'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -975,7 +971,7 @@ class FurAffinityWebSessionSection extends StatelessWidget {
                   await disconnect(context, shown);
                   await refresh();
                 },
-                child: const Text('Disconnect website session'),
+                child: Text(context.tr('Disconnect website session')),
               ),
             ],
           ],
@@ -1108,8 +1104,9 @@ class FurAffinityWebSessionWarning extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                'No website session — sign in to browse FurAffinity. '
-                'Tap to sign in on $host.',
+                context.tr(
+                  'No website session — sign in to browse FurAffinity. Tap to sign in on $host.',
+                ),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
@@ -1155,8 +1152,9 @@ class PhilomenaWebSessionWarning extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                'No website session — likes won\'t sync. '
-                'Tap to sign in on $host.',
+                context.tr(
+                  'No website session — likes won\'t sync. Tap to sign in on $host.',
+                ),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
@@ -1198,8 +1196,8 @@ CookieCapturePage customHostWebSessionCapturePage(
     targetIdentity: identity,
     navigationShortcuts: ehentai
         ? [
-            (label: 'Sign in', url: ehentaiLoginUrl),
-            (label: 'Home', url: '${source.baseUrl}/'),
+            (label: context.tr('Sign in'), url: ehentaiLoginUrl),
+            (label: context.tr('Home'), url: '${source.baseUrl}/'),
           ]
         : const [],
     instructions: Text(
@@ -1235,7 +1233,7 @@ CookieCapturePage soFurryWebSessionCapturePage(
       soFurrySessionFromHeaders(identity.headers)?.username ??
       identity.username;
   return CookieCapturePage(
-    title: const Text('Sign in on SoFurry'),
+    title: Text(context.tr('Sign in on SoFurry')),
     initialUrl: 'https://sofurry.com/',
     captureAllCookies: true,
     useDefaultUserAgent: true,
@@ -1243,10 +1241,13 @@ CookieCapturePage soFurryWebSessionCapturePage(
     expectedUsername: expected,
     targetIdentity: identity,
     instructions: Text(
-      'Optional complement to PAT/OAuth for Adult content and '
-      'likes. Sign in as ${expected ?? 'your SoFurry account'} '
-      'itself; when the check button lights up, tap it to save. '
-      'Nothing saves itself.',
+      context.tr(
+            'Optional complement to PAT/OAuth for Adult content and likes. Sign in as',
+          ) +
+          ' ${expected ?? context.tr('your SoFurry account')} ' +
+          context.tr(
+            'itself; when the check button lights up, tap it to save. Nothing saves itself.',
+          ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -1279,7 +1280,7 @@ CookieCapturePage fListWebSessionCapturePage(
   Identity identity,
 ) {
   return CookieCapturePage(
-    title: const Text('Sign in on F-List'),
+    title: Text(context.tr('Sign in on F-List')),
     initialUrl: 'https://www.f-list.net/',
     captureAllCookies: true,
     useDefaultUserAgent: true,
@@ -1287,9 +1288,9 @@ CookieCapturePage fListWebSessionCapturePage(
     expectedUsername: identity.username,
     targetIdentity: identity,
     instructions: Text(
-      'Sign in on F-List itself. When the check button '
-      'lights up, tap it to save the session for character '
-      'search. Import by public profile link works without it.',
+      context.tr(
+        'Sign in on F-List itself. When the check button lights up, tap it to save the session for character search. Import by public profile link works without it.',
+      ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -1329,7 +1330,7 @@ class CustomHostWebSessionSection extends StatelessWidget {
           children: [
             const SizedBox(height: 24),
             Text(
-              'Website session',
+              context.tr('Website session'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -1404,7 +1405,7 @@ class CustomHostWebSessionSection extends StatelessWidget {
                     await disconnect(context, shown);
                     await refresh();
                   },
-                  child: const Text('Disconnect website session'),
+                  child: Text(context.tr('Disconnect website session')),
                 ),
               ],
             ],
@@ -1428,27 +1429,20 @@ CookieCapturePage rule34WebSessionCapturePage(
   Identity identity,
 ) {
   return CookieCapturePage(
-    title: const Text('Sign in on Rule34 (r34-react)'),
+    title: Text(context.tr('Sign in on Rule34 (r34-react)')),
     initialUrl: rule34LoginUrl,
     captureAllCookies: true,
     useDefaultUserAgent: true,
-    sessionCookieNames: const {},
+    sessionCookieNames: {},
     targetIdentity: identity,
-    navigationShortcuts: const [
-      (label: 'Account options', url: rule34AccountOptionsUrl),
-      (label: 'Preferences', url: rule34ReactPreferencesUrl),
+    navigationShortcuts: [
+      (label: context.tr('Account options'), url: rule34AccountOptionsUrl),
+      (label: context.tr('Preferences'), url: rule34ReactPreferencesUrl),
     ],
     instructions: Text(
-      'Sign in on rule34.xxx Account options and open API '
-      'Access Credentials: when your user_id and api_key '
-      'show there, the check button lights up and tapping '
-      'it saves them (plus any rule34.xxx session cookies). '
-      'Google sign-in on r34-react Preferences only syncs '
-      'r34-react preferences — it does not provide Rule34 '
-      'credentials. If this page stays blank, use Account '
-      'options / Reload above, or go back and paste '
-      'user_id + api_key manually in Edit account. Nothing '
-      'is saved automatically.',
+      context.tr(
+        'Sign in on rule34.xxx Account options and open API Access Credentials: when your user_id and api_key show there, the check button lights up and tapping it saves them (plus any rule34.xxx session cookies). Google sign-in on r34-react Preferences only syncs r34-react preferences — it does not provide Rule34 credentials. If this page stays blank, use Account options / Reload above, or go back and paste user_id + api_key manually in Edit account. Nothing is saved automatically.',
+      ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -1485,17 +1479,14 @@ class Rule34WebSessionSection extends StatelessWidget {
           children: [
             const SizedBox(height: 24),
             Text(
-              'Website session',
+              context.tr('Website session'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
             Text(
-              'Sign in on rule34.xxx Account options so your '
-              'user_id and api_key show there, then tap the '
-              'lit check to save them (plus any rule34.xxx '
-              'session cookies). Google on r34-react '
-              'Preferences only syncs r34-react preferences. '
-              'Cookies only ever travel to rule34.xxx.',
+              context.tr(
+                'Sign in on rule34.xxx Account options so your user_id and api_key show there, then tap the lit check to save them (plus any rule34.xxx session cookies). Google on r34-react Preferences only syncs r34-react preferences. Cookies only ever travel to rule34.xxx.',
+              ),
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
@@ -1545,7 +1536,7 @@ class Rule34WebSessionSection extends StatelessWidget {
                   await disconnect(context, shown);
                   await refresh();
                 },
-                child: const Text('Disconnect and remove credentials'),
+                child: Text(context.tr('Disconnect and remove credentials')),
               ),
             ],
           ],
@@ -1568,7 +1559,7 @@ CookieCapturePage wildDreamWebSessionCapturePage(
   Identity identity,
 ) {
   return CookieCapturePage(
-    title: const Text('Sign in on WildDream'),
+    title: Text(context.tr('Sign in on WildDream')),
     initialUrl: wildDreamLoginUrl,
     captureAllCookies: true,
     useDefaultUserAgent: true,
@@ -1576,9 +1567,9 @@ CookieCapturePage wildDreamWebSessionCapturePage(
     expectedUsername: identity.username,
     targetIdentity: identity,
     instructions: Text(
-      'Sign in on WildDream itself. When the check button '
-      'lights up, tap it to save the session for favorites. '
-      'Guest browsing keeps working without it.',
+      context.tr(
+        'Sign in on WildDream itself. When the check button lights up, tap it to save the session for favorites. Guest browsing keeps working without it.',
+      ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -1614,7 +1605,7 @@ class WildDreamWebSessionSection extends StatelessWidget {
           children: [
             const SizedBox(height: 24),
             Text(
-              'Website session',
+              context.tr('Website session'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -1680,7 +1671,132 @@ class WildDreamWebSessionSection extends StatelessWidget {
                     await disconnect(context, shown);
                     await refresh();
                   },
-                  child: const Text('Disconnect website session'),
+                  child: Text(context.tr('Disconnect website session')),
+                ),
+              ],
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Itch website-session capture (§287): sign in on
+/// itch.io itself; manual checkmark save, guest complete.
+CookieCapturePage itchWebSessionCapturePage(
+  BuildContext context,
+  Identity identity,
+) {
+  return CookieCapturePage(
+    title: Text(context.tr('Sign in on itch.io')),
+    initialUrl: itchLoginUrl,
+    captureAllCookies: true,
+    useDefaultUserAgent: true,
+    sessionCookieNames: const {},
+    expectedUsername: identity.username,
+    targetIdentity: identity,
+    instructions: Text(
+      context.tr(
+        'Sign in on Itch itself. When the check button lights up, tap it to save the session for account/mature content. Guest browsing keeps working without it; nothing saves itself.',
+      ),
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
+class ItchWebSessionSection extends StatelessWidget {
+  const ItchWebSessionSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  Future<void> disconnect(BuildContext context, Identity shown) async {
+    final IdentityClient client = context.read<IdentityClient>();
+    final Map<String, String> headers = Map.of(shown.headers ?? {});
+    headers.remove(HttpHeaders.cookieHeader);
+    headers.remove(customHostWebStorageSessionHeader);
+    await client.replace(shown.copyWith(headers: headers));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _StoredIdentityBuilder(
+      identity: identity,
+      builder: (context, shown, refresh) {
+        final bool connected = hasItchSession(shown.headers);
+        final bool guest = shown.username == null;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 24),
+            Text(
+              context.tr('Website session'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              guest
+                  ? 'Guest browsing reads public content on '
+                        'Itch. Sign in above first, then '
+                        'connect the website session for '
+                        'follows/feed.'
+                  : 'Itch has no API key in the app: '
+                        'follows/feed need a '
+                        'website session. Sign in on the '
+                        'website and the app saves the '
+                        'session; it only ever travels to '
+                        'itch.io. Collections/favorites sync with your API key above.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  connected || guest ? Icons.check_circle : Icons.warning_amber,
+                  size: 18,
+                  color: connected || guest
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    connected
+                        ? 'Website session connected'
+                        : guest
+                        ? 'Guest — public content only'
+                        : 'No website session connected',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (!guest) ...[
+              OutlinedButton(
+                onPressed: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          itchWebSessionCapturePage(context, shown),
+                    ),
+                  );
+                  await refresh();
+                },
+                child: Text(
+                  connected
+                      ? 'Reconnect website session'
+                      : 'Sign in on the website',
+                ),
+              ),
+              if (connected) ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: () async {
+                    await disconnect(context, shown);
+                    await refresh();
+                  },
+                  child: Text(context.tr('Disconnect website session')),
                 ),
               ],
             ],
@@ -1698,7 +1814,7 @@ CookieCapturePage itakuWebSessionCapturePage(
   Identity identity,
 ) {
   return CookieCapturePage(
-    title: const Text('Sign in on Itaku'),
+    title: Text(context.tr('Sign in on Itaku')),
     initialUrl: itakuLoginUrl,
     captureAllCookies: true,
     useDefaultUserAgent: true,
@@ -1706,10 +1822,9 @@ CookieCapturePage itakuWebSessionCapturePage(
     expectedUsername: identity.username,
     targetIdentity: identity,
     instructions: Text(
-      'Sign in on Itaku itself. When the check button '
-      'lights up, tap it to save the session for '
-      'account/mature content. Guest browsing keeps '
-      'working without it; nothing saves itself.',
+      context.tr(
+        'Sign in on Itaku itself. When the check button lights up, tap it to save the session for account/mature content. Guest browsing keeps working without it; nothing saves itself.',
+      ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -1740,7 +1855,7 @@ class ItakuWebSessionSection extends StatelessWidget {
           children: [
             const SizedBox(height: 24),
             Text(
-              'Website session',
+              context.tr('Website session'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -1806,7 +1921,7 @@ class ItakuWebSessionSection extends StatelessWidget {
                     await disconnect(context, shown);
                     await refresh();
                   },
-                  child: const Text('Disconnect website session'),
+                  child: Text(context.tr('Disconnect website session')),
                 ),
               ],
             ],
@@ -1824,7 +1939,7 @@ CookieCapturePage weasylWebSessionCapturePage(
   Identity identity,
 ) {
   return CookieCapturePage(
-    title: const Text('Sign in on Weasyl'),
+    title: Text(context.tr('Sign in on Weasyl')),
     initialUrl: weasylLoginUrl,
     captureAllCookies: true,
     useDefaultUserAgent: true,
@@ -1832,10 +1947,9 @@ CookieCapturePage weasylWebSessionCapturePage(
     expectedUsername: identity.username,
     targetIdentity: identity,
     instructions: Text(
-      'Sign in on Weasyl itself. When the check button '
-      'lights up, tap it to save the session for '
-      'Follow/Follows. Guest browsing keeps '
-      'working without it; nothing saves itself.',
+      context.tr(
+        'Sign in on Weasyl itself. When the check button lights up, tap it to save the session for Follow/Follows. Guest browsing keeps working without it; nothing saves itself.',
+      ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -1866,7 +1980,7 @@ class WeasylWebSessionSection extends StatelessWidget {
           children: [
             const SizedBox(height: 24),
             Text(
-              'Website session',
+              context.tr('Website session'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -1932,7 +2046,7 @@ class WeasylWebSessionSection extends StatelessWidget {
                     await disconnect(context, shown);
                     await refresh();
                   },
-                  child: const Text('Disconnect website session'),
+                  child: Text(context.tr('Disconnect website session')),
                 ),
               ],
             ],
@@ -1951,7 +2065,7 @@ CookieCapturePage inkbunnyWebSessionCapturePage(
   Identity identity,
 ) {
   return CookieCapturePage(
-    title: const Text('Sign in on Inkbunny'),
+    title: Text(context.tr('Sign in on Inkbunny')),
     initialUrl: inkbunnyLoginUrl,
     captureAllCookies: true,
     useDefaultUserAgent: true,
@@ -1959,10 +2073,9 @@ CookieCapturePage inkbunnyWebSessionCapturePage(
     expectedUsername: identity.username,
     targetIdentity: identity,
     instructions: Text(
-      'Sign in on Inkbunny itself. When the check button '
-      'lights up, tap it to save the session for Follow, '
-      'Follows and favorites. Guest/API-key browsing keeps '
-      'working without it; nothing saves itself.',
+      context.tr(
+        'Sign in on Inkbunny itself. When the check button lights up, tap it to save the session for Follow, Follows and favorites. Guest/API-key browsing keeps working without it; nothing saves itself.',
+      ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -1993,7 +2106,7 @@ class InkbunnyWebSessionSection extends StatelessWidget {
           children: [
             const SizedBox(height: 24),
             Text(
-              'Website session',
+              context.tr('Website session'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -2059,7 +2172,7 @@ class InkbunnyWebSessionSection extends StatelessWidget {
                     await disconnect(context, shown);
                     await refresh();
                   },
-                  child: const Text('Disconnect website session'),
+                  child: Text(context.tr('Disconnect website session')),
                 ),
               ],
             ],
@@ -2099,7 +2212,7 @@ class BlueskySessionSection extends StatelessWidget {
           children: [
             const SizedBox(height: 24),
             Text(
-              'Bluesky session',
+              context.tr('Bluesky session'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -2125,8 +2238,9 @@ class BlueskySessionSection extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'To disconnect, switch the form above to Guest and save. '
-              'Post ratings come from content labels and are approximate.',
+              context.tr(
+                'To disconnect, switch the form above to Guest and save. Post ratings come from content labels and are approximate.',
+              ),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
@@ -2414,7 +2528,7 @@ Future<DeviantArtSession> connectDeviantArt(
   final flow = DeviantArtOAuthFlow.instance.start(scopes: scopes);
   final Uri? callbackUri = await showOAuthWebView(
     context,
-    title: 'Sign in with DeviantArt',
+    title: context.tr('Sign in with DeviantArt'),
     authorizeUri: flow.authorizeUri,
     isCallback: isDeviantArtOAuthCallback,
   );
@@ -2524,7 +2638,7 @@ class _DeviantArtSessionSectionState extends State<DeviantArtSessionSection> {
           children: [
             const SizedBox(height: 24),
             Text(
-              'DeviantArt session',
+              context.tr('DeviantArt session'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -2550,9 +2664,9 @@ class _DeviantArtSessionSectionState extends State<DeviantArtSessionSection> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Sign-in opens DeviantArt inside the app (OAuth; '
-              'your password stays on DeviantArt\'s page). To '
-              'disconnect, switch the form above to Guest and save.',
+              context.tr(
+                'Sign-in opens DeviantArt inside the app (OAuth; your password stays on DeviantArt\'s page). To disconnect, switch the form above to Guest and save.',
+              ),
               style: Theme.of(context).textTheme.bodySmall,
             ),
             if (_error != null) ...[
@@ -2622,7 +2736,7 @@ Future<SoFurrySession> connectSoFurry(
   final flow = SoFurryOAuthFlow.instance.start();
   final Uri? callbackUri = await showOAuthWebView(
     context,
-    title: 'Sign in with SoFurry',
+    title: context.tr('Sign in with SoFurry'),
     authorizeUri: flow.authorizeUri,
     isCallback: isSoFurryOAuthCallback,
   );
@@ -2710,7 +2824,7 @@ class SoFurrySessionSection extends StatelessWidget {
           children: [
             const SizedBox(height: 24),
             Text(
-              'SoFurry session',
+              context.tr('SoFurry session'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -2736,16 +2850,14 @@ class SoFurrySessionSection extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'Choose one mode above: PAT, OAuth or Guest. '
-              'Credentials never mix between modes. OAuth opens '
-              'SoFurry inside the app and may use your own local '
-              'client secret, stored only on this device. To '
-              'disconnect, switch to Guest and save.',
+              context.tr(
+                'Choose one mode above: PAT, OAuth or Guest. Credentials never mix between modes. OAuth opens SoFurry inside the app and may use your own local client secret, stored only on this device. To disconnect, switch to Guest and save.',
+              ),
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 16),
             Text(
-              'Website session (optional)',
+              context.tr('Website session (optional)'),
               style: Theme.of(context).textTheme.titleSmall,
             ),
             const SizedBox(height: 8),
@@ -2791,7 +2903,7 @@ CookieCapturePage tailspaceWebSessionCapturePage(
   Identity identity,
 ) {
   return CookieCapturePage(
-    title: const Text('Sign in on Tailspace'),
+    title: Text(context.tr('Sign in on Tailspace')),
     initialUrl: 'https://tailspace.com/browse-feed',
     captureAllCookies: true,
     useDefaultUserAgent: true,
@@ -2799,9 +2911,9 @@ CookieCapturePage tailspaceWebSessionCapturePage(
     expectedUsername: identity.username,
     targetIdentity: identity,
     instructions: Text(
-      'Sign in on Tailspace itself for your personal feed. '
-      'When the check button lights up, tap it to save. '
-      'Nothing saves or closes itself.',
+      context.tr(
+        'Sign in on Tailspace itself for your personal feed. When the check button lights up, tap it to save. Nothing saves or closes itself.',
+      ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );

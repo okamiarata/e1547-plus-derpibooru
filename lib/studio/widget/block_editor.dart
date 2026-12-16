@@ -182,10 +182,9 @@ class _BlockEditorState extends State<BlockEditor> {
           },
         ),
         if (_blocks.isEmpty)
-          const Padding(
+          Padding(
             padding: EdgeInsets.symmetric(vertical: 16),
-            child: Text(
-              'No blocks yet — add a text, image or link below.',
+            child: Text(context.tr('No blocks yet — add a text, image or link below.'),
               textAlign: TextAlign.center,
             ),
           ),
@@ -194,7 +193,7 @@ class _BlockEditorState extends State<BlockEditor> {
           alignment: Alignment.centerLeft,
           child: PopupMenuButton<JournalBlockType>(
             enabled: widget.enabled,
-            tooltip: 'Add block',
+            tooltip: context.tr('Add block'),
             onSelected: _addBlockOfType,
             itemBuilder: (context) => [
               for (final JournalBlockType type in JournalBlockType.values)
@@ -207,9 +206,9 @@ class _BlockEditorState extends State<BlockEditor> {
                   ),
                 ),
             ],
-            child: const Chip(
+            child: Chip(
               avatar: Icon(Icons.add),
-              label: Text('Add block'),
+              label: Text(context.tr('Add block')),
             ),
           ),
         ),
@@ -410,7 +409,7 @@ class _BlockRow extends StatelessWidget {
             Expanded(child: _editorForBlock(context)),
             IconButton(
               icon: const Icon(Icons.delete),
-              tooltip: 'Delete block',
+              tooltip: context.tr('Delete block'),
               onPressed: enabled ? onDelete : null,
             ),
           ],
@@ -461,7 +460,7 @@ class _BlockRow extends StatelessWidget {
         );
       case JournalBlockType.character:
         return _CoverLinkedBlockEditor(
-          label: 'Character',
+          label: context.tr('Character'),
           icon: Icons.person,
           block: block,
           enabled: enabled,
@@ -479,7 +478,7 @@ class _BlockRow extends StatelessWidget {
         );
       case JournalBlockType.post:
         return _CoverLinkedBlockEditor(
-          label: 'Post',
+          label: context.tr('Post'),
           icon: Icons.photo,
           block: block,
           enabled: enabled,
@@ -503,7 +502,7 @@ class _BlockRow extends StatelessWidget {
         );
       case JournalBlockType.reference:
         return _CoverLinkedBlockEditor(
-          label: 'Reference',
+          label: context.tr('Reference'),
           icon: Icons.bookmark,
           block: block,
           enabled: enabled,
@@ -526,7 +525,7 @@ class _BlockRow extends StatelessWidget {
         );
       case JournalBlockType.folder:
         return _CoverLinkedBlockEditor(
-          label: 'Folder',
+          label: context.tr('Folder'),
           icon: Icons.folder_outlined,
           block: block,
           enabled: enabled,
@@ -592,7 +591,7 @@ class _BlockRow extends StatelessWidget {
         );
       case JournalBlockType.context:
         return _CoverLinkedBlockEditor(
-          label: 'Context — Lore / Wiki',
+          label: context.tr('Context — Lore / Wiki'),
           icon: Icons.menu_book,
           block: block,
           enabled: enabled,
@@ -809,7 +808,7 @@ class _GridBlockEditorState extends State<_GridBlockEditor> {
                     }
                   : null,
               icon: const Icon(Icons.edit),
-              label: const Text('Edit'),
+              label: Text(context.tr('Edit')),
             ),
           ],
         ),
@@ -939,8 +938,7 @@ class _LinkBlockEditorState extends State<_LinkBlockEditor> {
             const Icon(Icons.link),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                'Link',
+              child: Text(context.tr('Link'),
                 style: Theme.of(context).textTheme.titleSmall,
               ),
             ),
@@ -1212,15 +1210,14 @@ class _TableBlockEditor extends StatelessWidget {
             const Icon(Icons.table_chart),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                'Table',
+              child: Text(context.tr('Table'),
                 style: Theme.of(context).textTheme.titleSmall,
               ),
             ),
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text('Header row'),
+                Text(context.tr('Header row')),
                 Switch(
                   value: block.tableHasHeader,
                   onChanged: enabled
@@ -1323,7 +1320,7 @@ class _TableBlockEditor extends StatelessWidget {
                   ? () => _emit([...rows, List.filled(columns, '')])
                   : null,
               icon: const Icon(Icons.add),
-              label: const Text('Add row'),
+              label: Text(context.tr('Add row')),
             ),
             TextButton.icon(
               onPressed: enabled
@@ -1332,7 +1329,7 @@ class _TableBlockEditor extends StatelessWidget {
                     ])
                   : null,
               icon: const Icon(Icons.add),
-              label: const Text('Add column'),
+              label: Text(context.tr('Add column')),
             ),
           ],
         ),
@@ -1440,7 +1437,7 @@ class _TableCellElements extends StatelessWidget {
                 ),
                 IconButton(
                   icon: const Icon(Icons.close, size: 18),
-                  tooltip: 'Remove element',
+                  tooltip: context.tr('Remove element'),
                   visualDensity: VisualDensity.compact,
                   onPressed: enabled ? () => onRemove(i) : null,
                 ),
@@ -1451,7 +1448,7 @@ class _TableCellElements extends StatelessWidget {
           alignment: Alignment.centerLeft,
           child: PopupMenuButton<JournalBlockType>(
             enabled: enabled,
-            tooltip: 'Add element to cell',
+            tooltip: context.tr('Add element to cell'),
             onSelected: onAdd,
             itemBuilder: (context) => [
               for (final JournalBlockType type in _kinds)
@@ -1464,7 +1461,7 @@ class _TableCellElements extends StatelessWidget {
                   ),
                 ),
             ],
-            child: const Padding(
+            child: Padding(
               padding: EdgeInsets.symmetric(vertical: 6),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1472,8 +1469,7 @@ class _TableCellElements extends StatelessWidget {
                   Icon(Icons.add, size: 18),
                   SizedBox(width: 4),
                   Flexible(
-                    child: Text(
-                      'Add element',
+                    child: Text(context.tr('Add element'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -1539,7 +1535,7 @@ class _ImageBlockPreview extends StatelessWidget {
                 context,
                 file: file,
                 caption: block.imageCaption,
-                title: 'Image',
+                title: context.tr('Image'),
               ),
               child: Image.file(
                 file,
@@ -1567,7 +1563,7 @@ class _ImageBlockPreview extends StatelessWidget {
               imageUrl: value,
               caption: block.imageCaption,
               referer: block.imageReferer,
-              title: 'Image',
+              title: context.tr('Image'),
             ),
             child: CachedNetworkImage(
               imageUrl: value,
@@ -1809,12 +1805,12 @@ class _VideoBlockEditorState extends State<_VideoBlockEditor> {
             ),
           ),
         ),
-        const SizedBox(height: 8),
+        SizedBox(height: 8),
         SegmentedButton<String>(
-          segments: const [
+          segments: [
             ButtonSegment(value: 'url', label: Text('URL')),
-            ButtonSegment(value: 'post', label: Text('Post link')),
-            ButtonSegment(value: 'file', label: Text('File')),
+            ButtonSegment(value: 'post', label: Text(context.tr('Post link'))),
+            ButtonSegment(value: 'file', label: Text(context.tr('File'))),
           ],
           selected: {_kind},
           onSelectionChanged: widget.enabled
@@ -1875,7 +1871,7 @@ class _VideoBlockEditorState extends State<_VideoBlockEditor> {
         OutlinedButton.icon(
           onPressed: widget.enabled ? _detectCover : null,
           icon: const Icon(Icons.auto_awesome),
-          label: const Text('Detect cover from source'),
+          label: Text(context.tr('Detect cover from source')),
         ),
         if (_error != null) ...[
           const SizedBox(height: 8),
@@ -2002,11 +1998,11 @@ class _AddVideoDialogState extends State<_AddVideoDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: ready ? () => Navigator.of(context).pop(_block) : null,
-          child: const Text('Add'),
+          child: Text(context.tr('Add')),
         ),
       ],
     );
@@ -2240,7 +2236,7 @@ class _FileBlockEditorState extends State<_FileBlockEditor> {
         ListTile(
           leading: const Icon(Icons.attach_file),
           title: Text(widget.block.fileTitle),
-          subtitle: const Text('Attached file — opens externally'),
+          subtitle: Text(context.tr('Attached file — opens externally')),
           contentPadding: EdgeInsets.zero,
           onTap: () => openStoredBook(context, widget.block.fileStoredName),
         ),
@@ -2383,7 +2379,7 @@ Future<int?> _showCreatorItemPickerDialog(
       return showDialog<int>(
         context: context,
         builder: (context) => _PickerDialog<StudioMaterial>(
-          title: 'Pick a material',
+          title: context.tr('Pick a material'),
           items: items,
           label: (item) => item.name,
           subtitle: (item) => item.category,
@@ -2405,7 +2401,7 @@ Future<int?> _showCreatorItemPickerDialog(
       return showDialog<int>(
         context: context,
         builder: (context) => _PickerDialog<StudioTemplate>(
-          title: 'Pick a custom template',
+          title: context.tr('Pick a custom template'),
           items: items,
           label: (item) => item.name,
           subtitle: (item) => item.type.label,
@@ -2427,7 +2423,7 @@ Future<int?> _showCreatorItemPickerDialog(
       return showDialog<int>(
         context: context,
         builder: (context) => _PickerDialog<StudioWork>(
-          title: 'Pick a request or project',
+          title: context.tr('Pick a request or project'),
           items: items,
           label: (item) => item.title,
           subtitle: (item) => '${item.kind.label} · ${item.status.label}',
@@ -2440,7 +2436,7 @@ Future<int?> _showCreatorItemPickerDialog(
       return showDialog<int>(
         context: context,
         builder: (context) => _PickerDialog<ManualPublishedWork>(
-          title: 'Pick a published work',
+          title: context.tr('Pick a published work'),
           items: items,
           label: (item) => item.title,
           subtitle: (item) => item.kind.label,
@@ -2461,7 +2457,7 @@ Future<int?> _showCharacterPickerDialog(BuildContext context) async {
   return showDialog<int>(
     context: context,
     builder: (context) => _PickerDialog<StudioCharacter>(
-      title: 'Pick a character',
+      title: context.tr('Pick a character'),
       items: characters,
       label: (character) => character.name,
       subtitle: (character) => characterPickerSubtitle(character),
@@ -2480,7 +2476,7 @@ Future<int?> _showReferencePickerDialog(BuildContext context) async {
   return showDialog<int>(
     context: context,
     builder: (context) => _PickerDialog<StudioReference>(
-      title: 'Pick a reference',
+      title: context.tr('Pick a reference'),
       items: references,
       label: (reference) => reference.title,
       subtitle: (reference) => reference.note,
@@ -2500,10 +2496,8 @@ Future<SectionFolder?> _showFolderPickerDialog(BuildContext context) async {
   if (!context.mounted) return null;
   if (folders.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'No folders yet. Create one in References, Materials, '
-          'Characters, Stories or Lore / Wiki.',
+      SnackBar(
+        content: Text(context.tr('No folders yet. Create one in References, Materials, Characters, Stories or Lore / Wiki.'),
         ),
       ),
     );
@@ -2512,7 +2506,7 @@ Future<SectionFolder?> _showFolderPickerDialog(BuildContext context) async {
   return showDialog<SectionFolder>(
     context: context,
     builder: (context) => SimpleDialog(
-      title: const Text('Link folder'),
+      title: Text(context.tr('Link folder')),
       children: [
         for (final SectionFolder folder in folders)
           SimpleDialogOption(
@@ -2538,10 +2532,8 @@ Future<CreatorComic?> _showComicPickerDialog(BuildContext context) async {
   if (!context.mounted) return null;
   if (comics.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'No comics yet. Create one in Creator Comics or '
-          'Fiction Comics first.',
+      SnackBar(
+        content: Text(context.tr('No comics yet. Create one in Creator Comics or Fiction Comics first.'),
         ),
       ),
     );
@@ -2550,7 +2542,7 @@ Future<CreatorComic?> _showComicPickerDialog(BuildContext context) async {
   return showDialog<CreatorComic>(
     context: context,
     builder: (context) => SimpleDialog(
-      title: const Text('Link comic'),
+      title: Text(context.tr('Link comic')),
       children: [
         for (final CreatorComic comic in comics)
           SimpleDialogOption(
@@ -2572,29 +2564,29 @@ Future<int?> _showLorePickerDialog(BuildContext context) async {
   final String? choice = await showDialog<String>(
     context: context,
     builder: (context) => SimpleDialog(
-      title: const Text('Add Context — Lore / Wiki'),
+      title: Text(context.tr('Add Context — Lore / Wiki')),
       children: [
         SimpleDialogOption(
           onPressed: () => Navigator.of(context).pop('import'),
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.download),
-            title: Text('Import new wiki'),
-            subtitle: Text('Search the Feeds / Gallery wikis or paste a link'),
+            title: Text(context.tr('Import new wiki')),
+            subtitle: Text(context.tr('Search the Feeds / Gallery wikis or paste a link')),
           ),
         ),
         SimpleDialogOption(
           onPressed: () => Navigator.of(context).pop('link'),
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.link),
-            title: Text('Add wiki link'),
-            subtitle: Text('Title and URL of an external wiki'),
+            title: Text(context.tr('Add wiki link')),
+            subtitle: Text(context.tr('Title and URL of an external wiki')),
           ),
         ),
         SimpleDialogOption(
           onPressed: () => Navigator.of(context).pop('existing'),
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.menu_book),
-            title: Text('Pick existing entry'),
+            title: Text(context.tr('Pick existing entry')),
           ),
         ),
       ],
@@ -2612,7 +2604,7 @@ Future<int?> _showLorePickerDialog(BuildContext context) async {
   return showDialog<int>(
     context: context,
     builder: (context) => _PickerDialog<LoreEntry>(
-      title: 'Pick a lore entry',
+      title: context.tr('Pick a lore entry'),
       items: entries,
       label: (entry) => entry.title,
       subtitle: (entry) => entry.source.label,
@@ -2678,9 +2670,9 @@ class _PickerDialogState<T> extends State<_PickerDialog<T>> {
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 prefixIcon: Icon(Icons.search),
-                hintText: 'Search',
+                hintText: context.tr('Search'),
                 border: OutlineInputBorder(),
               ),
               onChanged: (value) => setState(() => _query = value),
@@ -2688,9 +2680,9 @@ class _PickerDialogState<T> extends State<_PickerDialog<T>> {
             const SizedBox(height: 8),
             Flexible(
               child: filtered.isEmpty
-                  ? const Padding(
+                  ? Padding(
                       padding: EdgeInsets.all(16),
-                      child: Text('Nothing here yet.'),
+                      child: Text(context.tr('Nothing here yet.')),
                     )
                   : ListView.builder(
                       shrinkWrap: true,
@@ -2713,7 +2705,7 @@ class _PickerDialogState<T> extends State<_PickerDialog<T>> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     );
@@ -2829,15 +2821,15 @@ class _AddImageDialogState extends State<_AddImageDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add image'),
+      title: Text(context.tr('Add image')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'url', label: Text('Image URL')),
-              ButtonSegment(value: 'post', label: Text('Post link')),
-              ButtonSegment(value: 'file', label: Text('File')),
+            segments: [
+              ButtonSegment(value: 'url', label: Text(context.tr('Image URL'))),
+              ButtonSegment(value: 'post', label: Text(context.tr('Post link'))),
+              ButtonSegment(value: 'file', label: Text(context.tr('File'))),
             ],
             selected: {_kind},
             onSelectionChanged: (selection) =>
@@ -2877,7 +2869,7 @@ class _AddImageDialogState extends State<_AddImageDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         if (_kind != 'file')
           FilledButton(
@@ -2901,7 +2893,7 @@ class _AddImageDialogState extends State<_AddImageDialog> {
                 ),
               );
             },
-            child: const Text('Add'),
+            child: Text(context.tr('Add')),
           ),
       ],
     );
@@ -2940,7 +2932,7 @@ class _AddHeadingDialogState extends State<_AddHeadingDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add heading'),
+      title: Text(context.tr('Add heading')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -2975,13 +2967,13 @@ class _AddHeadingDialogState extends State<_AddHeadingDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(
             JournalBlock.heading(_textController.text.trim(), level: _level),
           ),
-          child: const Text('Add'),
+          child: Text(context.tr('Add')),
         ),
       ],
     );
@@ -3013,7 +3005,7 @@ class _AddTableDialogState extends State<_AddTableDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add table'),
+      title: Text(context.tr('Add table')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -3051,7 +3043,7 @@ class _AddTableDialogState extends State<_AddTableDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(
@@ -3059,7 +3051,7 @@ class _AddTableDialogState extends State<_AddTableDialog> {
               List.generate(_rows, (_) => List.filled(_columns, '')),
             ),
           ),
-          child: const Text('Add'),
+          child: Text(context.tr('Add')),
         ),
       ],
     );
@@ -3098,7 +3090,7 @@ class _AddPostDialogState extends State<_AddPostDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add post'),
+      title: Text(context.tr('Add post')),
       content: TextField(
         controller: _controller,
         decoration: InputDecoration(
@@ -3111,7 +3103,7 @@ class _AddPostDialogState extends State<_AddPostDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () {
@@ -3122,7 +3114,7 @@ class _AddPostDialogState extends State<_AddPostDialog> {
             }
             Navigator.of(context).pop(value);
           },
-          child: const Text('Add'),
+          child: Text(context.tr('Add')),
         ),
       ],
     );
@@ -3251,7 +3243,7 @@ class _AddGridDialogState extends State<_AddGridDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add image grid'),
+      title: Text(context.tr('Add image grid')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -3281,7 +3273,7 @@ class _AddGridDialogState extends State<_AddGridDialog> {
                             right: -8,
                             child: IconButton(
                               icon: const Icon(Icons.remove_circle, size: 20),
-                              tooltip: 'Remove image',
+                              tooltip: context.tr('Remove image'),
                               onPressed: () => setState(
                                 () => _images = [
                                   for (int i = 0; i < _images.length; i++)
@@ -3318,13 +3310,13 @@ class _AddGridDialogState extends State<_AddGridDialog> {
                       });
                     },
               icon: const Icon(Icons.library_add),
-              label: const Text('Import from Creator, Comics or Folders'),
+              label: Text(context.tr('Import from Creator, Comics or Folders')),
             ),
-            const SizedBox(height: 16),
+            SizedBox(height: 16),
             SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'url', label: Text('Image URL')),
-                ButtonSegment(value: 'post', label: Text('Post link')),
+              segments: [
+                ButtonSegment(value: 'url', label: Text(context.tr('Image URL'))),
+                ButtonSegment(value: 'post', label: Text(context.tr('Post link'))),
               ],
               selected: {_kind},
               onSelectionChanged: (selection) =>
@@ -3345,7 +3337,7 @@ class _AddGridDialogState extends State<_AddGridDialog> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                FilledButton(onPressed: _addUrl, child: const Text('Add')),
+                FilledButton(onPressed: _addUrl, child: Text(context.tr('Add'))),
               ],
             ),
           ],
@@ -3354,13 +3346,13 @@ class _AddGridDialogState extends State<_AddGridDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: _images.isEmpty
               ? null
               : () => Navigator.of(context).pop(JournalBlock.grid(_images)),
-          child: const Text('Add grid'),
+          child: Text(context.tr('Add grid')),
         ),
       ],
     );
@@ -3635,8 +3627,8 @@ Future<List<JournalBlock>?> showGridImportDialog(BuildContext context) async {
   if (!context.mounted) return null;
   if (candidates.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('No images to import yet in Creator, Comics or Folders.'),
+      SnackBar(
+        content: Text(context.tr('No images to import yet in Creator, Comics or Folders.')),
       ),
     );
     return null;
@@ -3712,16 +3704,16 @@ class _GridImportDialogState extends State<_GridImportDialog> {
       groups.putIfAbsent(widget.candidates[index].group, () => []).add(index);
     }
     return AlertDialog(
-      title: const Text('Import from Creator, Comics or Folders'),
+      title: Text(context.tr('Import from Creator, Comics or Folders')),
       content: SizedBox(
         width: double.maxFinite,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 prefixIcon: Icon(Icons.search),
-                hintText: 'Search',
+                hintText: context.tr('Search'),
                 border: OutlineInputBorder(),
               ),
               onChanged: (value) => setState(() => _query = value),
@@ -3729,9 +3721,9 @@ class _GridImportDialogState extends State<_GridImportDialog> {
             const SizedBox(height: 8),
             Flexible(
               child: visible.isEmpty
-                  ? const Padding(
+                  ? Padding(
                       padding: EdgeInsets.all(16),
-                      child: Text('Nothing matches.'),
+                      child: Text(context.tr('Nothing matches.')),
                     )
                   // Every group — each comic and each folder
                   // included — starts rolled up (§166) and
@@ -3770,7 +3762,7 @@ class _GridImportDialogState extends State<_GridImportDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: _selected.isEmpty
@@ -3824,7 +3816,7 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add link'),
+      title: Text(context.tr('Add link')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -3861,7 +3853,7 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () {
@@ -3880,7 +3872,7 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
               ),
             );
           },
-          child: const Text('Add'),
+          child: Text(context.tr('Add')),
         ),
       ],
     );

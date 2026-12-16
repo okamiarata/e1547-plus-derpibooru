@@ -25,7 +25,6 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     !isYerfHost(host) &&
     !isRedditHost(host) &&
     !isAnthroArtHost(host) &&
-    !isItchHost(host) &&
     !isItakuHost(host) &&
     !isRule34Host(host) &&
     !isFursuitDbHost(host) &&
@@ -260,12 +259,12 @@ class FavoriteButton extends StatelessWidget {
               if (isWildDreamHost(client.identity.host) &&
                   !hasWildDreamSession(client.identity.headers)) {
                 messenger.showSnackBar(
-                  const SnackBar(
+                  SnackBar(
                     duration: Duration(seconds: 3),
                     content: Text(
-                      'Sign in to WildDream (Edit account) and '
-                      'connect the website session to favorite '
-                      'posts. Guest browsing keeps working.',
+                      context.tr(
+                        'Sign in to WildDream (Edit account) and connect the website session to favorite posts. Guest browsing keeps working.',
+                      ),
                     ),
                   ),
                 );
@@ -274,10 +273,12 @@ class FavoriteButton extends StatelessWidget {
               if (isBlueskyHost(client.identity.host) &&
                   blueskySessionFromHeaders(client.identity.headers) == null) {
                 messenger.showSnackBar(
-                  const SnackBar(
+                  SnackBar(
                     duration: Duration(seconds: 3),
                     content: Text(
-                      'Sign in to Bluesky (Edit account) to like posts.',
+                      context.tr(
+                        'Sign in to Bluesky (Edit account) to like posts.',
+                      ),
                     ),
                   ),
                 );
@@ -287,12 +288,12 @@ class FavoriteButton extends StatelessWidget {
                   !hasSoFurryWebsiteSession(client.identity.headers)) {
                 await maybeOpenSoFurryWebsiteSession(context, client.identity);
                 messenger.showSnackBar(
-                  const SnackBar(
+                  SnackBar(
                     duration: Duration(seconds: 4),
                     content: Text(
-                      'SoFurry likes use your website session; '
-                      'sign in on the website and save manually '
-                      'with the checkmark, then like again.',
+                      context.tr(
+                        'SoFurry likes use your website session; sign in on the website and save manually with the checkmark, then like again.',
+                      ),
                     ),
                   ),
                 );
@@ -305,12 +306,12 @@ class FavoriteButton extends StatelessWidget {
                   client.identity,
                 );
                 messenger.showSnackBar(
-                  const SnackBar(
+                  SnackBar(
                     duration: Duration(seconds: 4),
                     content: Text(
-                      'Tailspace favorites use your website '
-                      'session; sign in and save manually with '
-                      'the checkmark, then favorite again.',
+                      context.tr(
+                        'Tailspace favorites use your website session; sign in and save manually with the checkmark, then favorite again.',
+                      ),
                     ),
                   ),
                 );
@@ -379,6 +380,7 @@ class FavoriteButton extends StatelessWidget {
                         DeviantArtException(:final message) => message,
                         BoothException(:final message) => message,
                         WildDreamException(:final message) => message,
+                        ItchException(:final message) => message,
                         EhentaiException(:final message) => message,
                         FormatException(:final message) => message,
                         DioException(:final message) => message ?? '',

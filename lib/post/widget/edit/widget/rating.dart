@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/l10n.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/ticket/ticket.dart';
 import 'package:flutter/material.dart';
@@ -39,7 +40,7 @@ class RatingEditDisplay extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Rating', style: TextStyle(fontSize: 16)),
+          Text(context.tr('Rating'), style: TextStyle(fontSize: 16)),
           const SizedBox(height: 8),
           DropdownButtonFormField<Rating>(
             initialValue: rating,

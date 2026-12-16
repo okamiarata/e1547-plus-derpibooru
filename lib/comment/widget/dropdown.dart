@@ -18,7 +18,7 @@ class CommentListDropdown extends StatelessWidget {
       onSelected: (value) => value(),
       itemBuilder: (context) => [
         PopupMenuTile(
-          title: 'Refresh',
+          title: context.tr('Refresh'),
           icon: Icons.refresh,
           value: () => query.invalidate(),
         ),
@@ -37,7 +37,7 @@ class CommentListDropdown extends StatelessWidget {
         ),
         if (postId != null)
           PopupMenuTile(
-            title: 'Comment',
+            title: context.tr('Comment'),
             icon: Icons.comment,
             value: () => guardWithLogin(
               context: context,

@@ -77,6 +77,7 @@ Dio createDefaultDio(
     );
   }
   headers.remove(weasylApiKeyHeader);
+  headers.remove(itchApiKeyHeader);
   // §354 Dev Tools secrets are per-identity config, never
   // base headers; explicit spec requests add them only
   // for the declared host.
@@ -430,6 +431,27 @@ Dio createDefaultDio(
           final String host = options.uri.host.toLowerCase();
           if (host != 'inkbunny.net' && host != 'www.inkbunny.net') {
             options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          handler.next(options);
+        },
+      ),
+    );
+  }
+  if (isItchHost(identity.host)) {
+    // §477: website session only to itch.io and creator
+    // subdomains; API key Bearer only to api.itch.io.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          options.headers.remove(itchApiKeyHeader);
+          options.headers.remove(customHostWebStorageSessionHeader);
+          final String host = options.uri.host.toLowerCase();
+          final bool web = host == 'itch.io' || host.endsWith('.itch.io');
+          if (!web || host == 'api.itch.io') {
+            options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          if (host != 'api.itch.io') {
+            options.headers.remove(HttpHeaders.authorizationHeader);
           }
           handler.next(options);
         },

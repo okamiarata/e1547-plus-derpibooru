@@ -35,8 +35,11 @@ class _DescriptionEditDisplayState extends State<DescriptionEditDisplay> {
           children: [
             Row(
               children: [
-                const Expanded(
-                  child: Text('Description', style: TextStyle(fontSize: 16)),
+                Expanded(
+                  child: Text(
+                    context.tr('Description'),
+                    style: TextStyle(fontSize: 16),
+                  ),
                 ),
                 IconButton(
                   onPressed: (widget.enabled ?? true)
@@ -81,7 +84,7 @@ class _DescriptionEditDisplayState extends State<DescriptionEditDisplay> {
                 child: widget.controller.text.trim().isNotEmpty
                     ? DText(widget.controller.text)
                     : Text(
-                        'No description',
+                        context.tr('No description'),
                         style: TextStyle(
                           color: dimTextColor(context),
                           fontStyle: FontStyle.italic,
@@ -91,9 +94,9 @@ class _DescriptionEditDisplayState extends State<DescriptionEditDisplay> {
             ] else if (isWideLayout) ...[
               TextFormField(
                 controller: widget.controller,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   border: OutlineInputBorder(),
-                  hintText: 'Enter post description...',
+                  hintText: context.tr('Enter post description...'),
                 ),
                 maxLines: null,
                 enabled: widget.enabled,
@@ -109,7 +112,7 @@ class _DescriptionEditDisplayState extends State<DescriptionEditDisplay> {
                 child: widget.controller.text.trim().isNotEmpty
                     ? DText(widget.controller.text)
                     : Text(
-                        'No description',
+                        context.tr('No description'),
                         style: TextStyle(
                           color: dimTextColor(context),
                           fontStyle: FontStyle.italic,

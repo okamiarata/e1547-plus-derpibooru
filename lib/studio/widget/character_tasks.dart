@@ -29,12 +29,12 @@ class CharacterTasksPage extends StatelessWidget {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
-        appBar: const TransparentAppBar(
-          child: DefaultAppBar(title: Text('Tasks')),
+        appBar: TransparentAppBar(
+          child: DefaultAppBar(title: Text(context.tr('Tasks'))),
         ),
         // Sections keep the menu button: the drawer lives on this
         // page.
-        drawer: const RouterDrawer(),
+        drawer: routerDrawerFor(context),
         body: LimitedWidthLayout.builder(
           builder: (context) => const Column(
             children: [
@@ -141,7 +141,7 @@ class _CreationTasksTabState extends State<_CreationTasksTab> {
                     border: OutlineInputBorder(),
                   ),
                   items: [
-                    const DropdownMenuItem<int?>(child: Text('No character')),
+                    DropdownMenuItem<int?>(child: Text(context.tr('No character'))),
                     for (final StudioCharacter character in characters)
                       DropdownMenuItem<int?>(
                         value: character.id,
@@ -183,12 +183,12 @@ class _CreationTasksTabState extends State<_CreationTasksTab> {
                           setDialogState(() => dueDate = picked);
                         }
                       },
-                      child: const Text('Set date'),
+                      child: Text(context.tr('Set date')),
                     ),
                     if (dueDate != null)
                       TextButton(
                         onPressed: () => setDialogState(() => dueDate = null),
-                        child: const Text('Clear'),
+                        child: Text(context.tr('Clear')),
                       ),
                   ],
                 ),
@@ -198,11 +198,11 @@ class _CreationTasksTabState extends State<_CreationTasksTab> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Save'),
+              child: Text(context.tr('Save')),
             ),
           ],
         ),
@@ -231,15 +231,15 @@ class _CreationTasksTabState extends State<_CreationTasksTab> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete "${task.title}"?'),
-        content: const Text('This cannot be undone.'),
+        content: Text(context.tr('This cannot be undone.')),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -258,9 +258,9 @@ class _CreationTasksTabState extends State<_CreationTasksTab> {
           return const Center(child: HexagonalLoadingIndicator());
         }
         if (snapshot.hasError) {
-          return const IconMessage(
+          return IconMessage(
             icon: Icon(Icons.warning_amber),
-            title: Text('Failed to load tasks'),
+            title: Text(context.tr('Failed to load tasks')),
           );
         }
         final List<CharacterCreationTask> tasks = snapshot.data ?? [];
@@ -280,24 +280,23 @@ class _CreationTasksTabState extends State<_CreationTasksTab> {
                   ).padding.add(defaultActionListPadding),
                   child: Row(
                     children: [
-                      const Expanded(
-                        child: Text(
-                          'Things to do while making your characters.',
+                      Expanded(
+                        child: Text(context.tr('Things to do while making your characters.'),
                         ),
                       ),
                       FilledButton.icon(
                         onPressed: () => _editTask(),
                         icon: const Icon(Icons.add),
-                        label: const Text('Add task'),
+                        label: Text(context.tr('Add task')),
                       ),
                     ],
                   ),
                 ),
                 Expanded(
                   child: tasks.isEmpty
-                      ? const IconMessage(
+                      ? IconMessage(
                           icon: Icon(Icons.check_circle_outline),
-                          title: Text('No creation tasks'),
+                          title: Text(context.tr('No creation tasks')),
                         )
                       : ListView.builder(
                           padding: LimitedWidthLayout.of(
@@ -338,7 +337,7 @@ class _CreationTasksTabState extends State<_CreationTasksTab> {
                                   ].join(' • '),
                                 ),
                                 trailing: PopupMenuButton<String>(
-                                  tooltip: 'Task actions',
+                                  tooltip: context.tr('Task actions'),
                                   onSelected: (action) {
                                     switch (action) {
                                       case 'edit':
@@ -347,14 +346,14 @@ class _CreationTasksTabState extends State<_CreationTasksTab> {
                                         _confirmDelete(task);
                                     }
                                   },
-                                  itemBuilder: (context) => const [
+                                  itemBuilder: (context) => [
                                     PopupMenuItem(
                                       value: 'edit',
-                                      child: Text('Edit'),
+                                      child: Text(context.tr('Edit')),
                                     ),
                                     PopupMenuItem(
                                       value: 'delete',
-                                      child: Text('Delete'),
+                                      child: Text(context.tr('Delete')),
                                     ),
                                   ],
                                 ),
@@ -427,9 +426,9 @@ class _CampaignsTabState extends State<_CampaignsTab> {
               children: [
                 TextField(
                   controller: nameController,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Name *',
-                    hintText: 'The Starfall campaign',
+                    hintText: context.tr('The Starfall campaign'),
                     border: OutlineInputBorder(),
                   ),
                   autofocus: campaign == null,
@@ -472,11 +471,11 @@ class _CampaignsTabState extends State<_CampaignsTab> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Save'),
+              child: Text(context.tr('Save')),
             ),
           ],
         ),
@@ -503,18 +502,16 @@ class _CampaignsTabState extends State<_CampaignsTab> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete "${campaign.name}"?'),
-        content: const Text(
-          'This deletes the campaign and its missions. '
-          'This cannot be undone.',
+        content: Text(context.tr('This deletes the campaign and its missions. This cannot be undone.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -565,11 +562,11 @@ class _CampaignsTabState extends State<_CampaignsTab> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Save'),
+            child: Text(context.tr('Save')),
           ),
         ],
       ),
@@ -597,15 +594,15 @@ class _CampaignsTabState extends State<_CampaignsTab> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete "${mission.title}"?'),
-        content: const Text('This cannot be undone.'),
+        content: Text(context.tr('This cannot be undone.')),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -624,9 +621,9 @@ class _CampaignsTabState extends State<_CampaignsTab> {
           return const Center(child: HexagonalLoadingIndicator());
         }
         if (snapshot.hasError) {
-          return const IconMessage(
+          return IconMessage(
             icon: Icon(Icons.warning_amber),
-            title: Text('Failed to load campaigns'),
+            title: Text(context.tr('Failed to load campaigns')),
           );
         }
         final List<CharacterCampaign> campaigns = snapshot.data ?? [];
@@ -638,25 +635,23 @@ class _CampaignsTabState extends State<_CampaignsTab> {
               ).padding.add(defaultActionListPadding),
               child: Row(
                 children: [
-                  const Expanded(
-                    child: Text(
-                      'A mission log ("bitácora") per campaign — '
-                      'check missions off as they are done.',
+                  Expanded(
+                    child: Text(context.tr('A mission log ("bitácora") per campaign — check missions off as they are done.'),
                     ),
                   ),
                   FilledButton.icon(
                     onPressed: () => _editCampaign(),
                     icon: const Icon(Icons.add),
-                    label: const Text('New campaign'),
+                    label: Text(context.tr('New campaign')),
                   ),
                 ],
               ),
             ),
             Expanded(
               child: campaigns.isEmpty
-                  ? const IconMessage(
+                  ? IconMessage(
                       icon: Icon(Icons.map),
-                      title: Text('No campaigns yet'),
+                      title: Text(context.tr('No campaigns yet')),
                     )
                   : ListView.builder(
                       padding: LimitedWidthLayout.of(
@@ -717,21 +712,21 @@ class _CampaignsTabState extends State<_CampaignsTab> {
                     children: [
                       IconButton(
                         icon: const Icon(Icons.arrow_upward),
-                        tooltip: 'Move up',
+                        tooltip: context.tr('Move up'),
                         onPressed: missions.indexOf(mission) == 0
                             ? null
                             : () => _repository.moveMission(mission, up: true),
                       ),
                       IconButton(
-                        icon: const Icon(Icons.arrow_downward),
-                        tooltip: 'Move down',
+                        icon: Icon(Icons.arrow_downward),
+                        tooltip: context.tr('Move down'),
                         onPressed:
                             missions.indexOf(mission) == missions.length - 1
                             ? null
                             : () => _repository.moveMission(mission, up: false),
                       ),
                       PopupMenuButton<String>(
-                        tooltip: 'Mission actions',
+                        tooltip: context.tr('Mission actions'),
                         onSelected: (action) {
                           switch (action) {
                             case 'edit':
@@ -740,9 +735,9 @@ class _CampaignsTabState extends State<_CampaignsTab> {
                               _confirmDeleteMission(mission);
                           }
                         },
-                        itemBuilder: (context) => const [
-                          PopupMenuItem(value: 'edit', child: Text('Edit')),
-                          PopupMenuItem(value: 'delete', child: Text('Delete')),
+                        itemBuilder: (context) => [
+                          PopupMenuItem(value: 'edit', child: Text(context.tr('Edit'))),
+                          PopupMenuItem(value: 'delete', child: Text(context.tr('Delete'))),
                         ],
                       ),
                     ],
@@ -761,17 +756,17 @@ class _CampaignsTabState extends State<_CampaignsTab> {
                     FilledButton.tonalIcon(
                       onPressed: () => _editMission(campaign),
                       icon: const Icon(Icons.add),
-                      label: const Text('Add mission'),
+                      label: Text(context.tr('Add mission')),
                     ),
                     TextButton.icon(
                       onPressed: () => _editCampaign(campaign),
                       icon: const Icon(Icons.edit),
-                      label: const Text('Edit campaign'),
+                      label: Text(context.tr('Edit campaign')),
                     ),
                     TextButton.icon(
                       onPressed: () => _confirmDeleteCampaign(campaign),
                       icon: const Icon(Icons.delete),
-                      label: const Text('Delete'),
+                      label: Text(context.tr('Delete')),
                     ),
                   ],
                 ),

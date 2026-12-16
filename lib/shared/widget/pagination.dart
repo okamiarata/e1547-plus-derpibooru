@@ -13,7 +13,10 @@ class PagedChildBuilderRetryButton extends StatelessWidget {
     }
     return Padding(
       padding: const EdgeInsets.all(4),
-      child: TextButton(onPressed: onRetry, child: const Text('Try again')),
+      child: TextButton(
+        onPressed: onRetry,
+        child: Text(context.tr('Try again')),
+      ),
     );
   }
 }
@@ -47,7 +50,7 @@ PagedChildBuilderDelegate<T> defaultPagedChildBuilderDelegate<T>({
       context,
       IconMessage(
         icon: const Icon(Icons.clear),
-        title: onEmpty ?? const Text('Nothing to see here'),
+        title: onEmpty ?? Text(context.tr('Nothing to see here')),
       ),
     ),
     firstPageErrorIndicatorBuilder: (context) => hideError
@@ -56,7 +59,7 @@ PagedChildBuilderDelegate<T> defaultPagedChildBuilderDelegate<T>({
             context,
             IconMessage(
               icon: const Icon(Icons.warning_amber_outlined),
-              title: onError ?? const Text('Failed to load'),
+              title: onError ?? Text(context.tr('Failed to load')),
               action: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -75,7 +78,7 @@ PagedChildBuilderDelegate<T> defaultPagedChildBuilderDelegate<T>({
             context,
             LoadMoreFooter(
               state: HexagonState.failed,
-              label: onError ?? const Text('Failed to load'),
+              label: onError ?? Text(context.tr('Failed to load')),
               onRetry: onRetry,
             ),
           ),

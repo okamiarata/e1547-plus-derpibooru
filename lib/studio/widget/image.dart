@@ -57,7 +57,7 @@ class CharacterImageView extends StatelessWidget {
           );
           if (!interactive) return view;
           return InkWell(
-            onTap: () => openMediaViewer(context, file: file, title: 'Image'),
+            onTap: () => openMediaViewer(context, file: file, title: context.tr('Image')),
             child: view,
           );
         },
@@ -81,7 +81,7 @@ class CharacterImageView extends StatelessWidget {
     if (!interactive) return view;
     return InkWell(
       onTap: () =>
-          openMediaViewer(context, imageUrl: image.path, title: 'Image'),
+          openMediaViewer(context, imageUrl: image.path, title: context.tr('Image')),
       child: view,
     );
   }

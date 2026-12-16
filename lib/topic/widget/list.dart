@@ -55,8 +55,8 @@ class SliverTopicList extends StatelessWidget {
                   onCountPressed: () =>
                       pushReplies(topic, orderByOldest: false),
                 ),
-                onEmpty: const Text('No topics'),
-                onError: const Text('Failed to load topics'),
+                onEmpty: Text(context.tr('No topics')),
+                onError: Text(context.tr('Failed to load topics')),
               ),
             ),
       ),

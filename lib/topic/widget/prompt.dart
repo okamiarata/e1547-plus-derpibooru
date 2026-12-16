@@ -1,4 +1,5 @@
 import 'package:e1547/client/client.dart';
+import 'package:e1547/reply/reply.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:e1547/topic/topic.dart';
@@ -22,19 +23,13 @@ Future<void> showTopicPrompt({
       children: [
         ActionButton(
           icon: const Icon(Icons.share),
-          onTap: () async =>
-              Share.text(context, context.read<Client>().withHost(topic.link)),
-          label: const Text('Share'),
+          onTap: () => shareOrExportTopic(context, topic: topic),
+          label: Text(context.tr('Share')),
         ),
         ActionButton(
           icon: const Icon(Icons.file_download_outlined),
-          onTap: () async => Share.content(
-            context,
-            export: true,
-            title: tagToRaw(topic.title),
-            url: context.read<Client>().withHost(topic.link),
-          ),
-          label: const Text('Export'),
+          onTap: () => shareOrExportTopic(context, topic: topic, export: true),
+          label: Text(context.tr('Export')),
         ),
       ],
     ),
@@ -50,6 +45,104 @@ Future<void> showTopicPrompt({
     ],
   ),
 );
+
+/// §495: the complete topic document body — its details
+/// and every post in reading order, not only the reply
+/// count. [truncated] says honestly when the page cap cut
+/// the thread short; [postsLoaded] is false when the posts
+/// could not be fetched at all.
+String topicExportBody(
+  Topic topic,
+  List<Reply> posts, {
+  bool truncated = false,
+  bool postsLoaded = true,
+}) {
+  final List<Reply> ordered = [...posts]..sort((a, b) => a.id.compareTo(b.id));
+  return [
+    [
+      '## Details',
+      '- Created by: ${topic.creator}',
+      '- Replies: ${topic.responseCount}',
+      '- Created: ${topic.createdAt.toIso8601String()}',
+      '- Updated: ${topic.updatedAt.toIso8601String()}',
+      if (topic.sticky) '- Sticky: yes',
+      if (topic.locked) '- Locked: yes',
+    ].join('\n'),
+    if (!postsLoaded)
+      'The posts could not be loaded; the full thread is at the original link.',
+    if (ordered.isNotEmpty) '## Posts (${ordered.length})',
+    for (final Reply post in ordered)
+      '### ${post.creator} — ${post.createdAt.toIso8601String().split('T').first}\n\n${post.body.trim()}',
+    if (truncated)
+      'Only the first ${ordered.length} posts are included; the full thread is at the original link.',
+  ].join('\n\n');
+}
+
+/// §495: image URLs the topic posts embed (DText `!url!`
+/// and plain image links), sanitized and deduplicated.
+List<String> topicExportImages(List<Reply> posts) {
+  final RegExp imageUrl = RegExp(
+    r'https?://[^\s!<>\)\]]+\.(?:jpg|jpeg|png|gif|webp|bmp|avif)(?:\?[^\s!<>\)\]]*)?',
+    caseSensitive: false,
+  );
+  final List<String> out = [];
+  for (final Reply post in posts) {
+    for (final RegExpMatch match in imageUrl.allMatches(post.body)) {
+      final String clean = Share.sanitizeUrl(match.group(0)!);
+      if (!out.contains(clean)) out.add(clean);
+    }
+  }
+  return out;
+}
+
+/// §495: Share/Export a topic with its posts. The [Topic]
+/// model carries no posts, so they load here (oldest first,
+/// page by page, capped so a huge thread cannot hang the
+/// export); a failed load still exports the topic details
+/// and says the posts are missing.
+Future<void> shareOrExportTopic(
+  BuildContext context, {
+  required Topic topic,
+  bool export = false,
+}) async {
+  final Client client = context.read<Client>();
+  const int pageSize = 75;
+  const int maxPages = 40;
+  List<Reply> posts = const [];
+  bool truncated = false;
+  bool postsLoaded = true;
+  try {
+    final List<Reply> loaded = [];
+    for (int page = 1; page <= maxPages; page++) {
+      final List<Reply> batch = await client.replies.page(
+        page: page,
+        limit: pageSize,
+        query: ReplyParams(topicId: topic.id).toQuery(),
+      );
+      loaded.addAll(batch);
+      if (batch.length < pageSize) break;
+      if (page == maxPages) truncated = true;
+    }
+    posts = loaded;
+  } on Object {
+    postsLoaded = false;
+  }
+  if (!context.mounted) return;
+  await Share.chooseDocument(
+    context,
+    export: export,
+    title: tagToRaw(topic.title),
+    subtitle: topic.creator,
+    body: topicExportBody(
+      topic,
+      posts,
+      truncated: truncated,
+      postsLoaded: postsLoaded,
+    ),
+    imageUrls: topicExportImages(posts),
+    url: client.withHost(topic.link),
+  );
+}
 
 class TopicInfo extends StatelessWidget {
   const TopicInfo({super.key, required this.topic});

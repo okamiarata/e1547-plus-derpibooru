@@ -689,7 +689,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                   const SizedBox(height: 16),
                   OutlinedButton(
                     onPressed: () => Navigator.of(context).pop(false),
-                    child: const Text('Close'),
+                    child: Text(context.tr('Close')),
                   ),
                 ],
               )
@@ -724,9 +724,9 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                   const SizedBox(height: 24),
                   if (_browserClosed) ...[
                     Text(
-                      'The browser window was closed without '
-                      'saving. Reopen it, finish signing in, and '
-                      'tap Confirm when it lights up.',
+                      context.tr(
+                        'The browser window was closed without saving. Reopen it, finish signing in, and tap Confirm when it lights up.',
+                      ),
                       style: Theme.of(context).textTheme.bodyMedium,
                     ),
                     const SizedBox(height: 12),
@@ -734,7 +734,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                       onPressed: _saving
                           ? null
                           : () => unawaited(_openBrowser()),
-                      child: const Text('Reopen sign-in window'),
+                      child: Text(context.tr('Reopen sign-in window')),
                     ),
                     const SizedBox(height: 8),
                   ],
@@ -753,7 +753,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                   const SizedBox(height: 8),
                   OutlinedButton(
                     onPressed: _saving ? null : _cancel,
-                    child: const Text('Cancel'),
+                    child: Text(context.tr('Cancel')),
                   ),
                 ],
               ),

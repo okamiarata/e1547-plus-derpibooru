@@ -62,7 +62,7 @@ class FollowTile extends StatelessWidget {
           },
           actionController: promptController,
           tag: follow.tags,
-          title: 'Edit follow',
+          title: context.tr('Edit follow'),
         ),
       );
     }
@@ -78,7 +78,7 @@ class FollowTile extends StatelessWidget {
           if ((follow.unseen ?? 0) > 0)
             PopupMenuTile(
               value: () => client.follows.markSeen(follow.id),
-              title: 'Mark as read',
+              title: context.tr('Mark as read'),
               icon: Icons.mark_email_read,
             ),
           if (PlatformCapabilities.hasNotifications && !bookmarked)
@@ -104,12 +104,20 @@ class FollowTile extends StatelessWidget {
               icon: bookmarked ? Icons.person_add : Icons.bookmark,
             ),
           if (promptController != null && follow.tags.split(' ').length > 1)
-            PopupMenuTile(value: editTitle, title: 'Rename', icon: Icons.label),
+            PopupMenuTile(
+              value: editTitle,
+              title: context.tr('Rename'),
+              icon: Icons.label,
+            ),
           if (promptController != null)
-            PopupMenuTile(value: edit, title: 'Edit', icon: Icons.edit),
+            PopupMenuTile(
+              value: edit,
+              title: context.tr('Edit'),
+              icon: Icons.edit,
+            ),
           PopupMenuTile(
             value: () => client.follows.delete(follow.id),
-            title: 'Unfollow',
+            title: context.tr('Unfollow'),
             icon: Icons.person_remove,
           ),
         ],

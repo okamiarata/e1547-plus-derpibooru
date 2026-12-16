@@ -24,7 +24,7 @@ class FollowMarkReadTile extends StatelessWidget {
         return ListTile(
           enabled: unseenCount > 0,
           leading: Icon(unseenCount > 0 ? Icons.mark_email_read : Icons.drafts),
-          title: const Text('unseen posts'),
+          title: Text(context.tr('unseen posts')),
           subtitle: unseenCount > 0
               ? TweenAnimationBuilder<int>(
                   tween: IntTween(begin: 0, end: unseenCount),
@@ -33,7 +33,7 @@ class FollowMarkReadTile extends StatelessWidget {
                     return Text('mark $value posts as seen');
                   },
                 )
-              : const Text('no unseen posts'),
+              : Text(context.tr('no unseen posts')),
           onTap: () {
             Scaffold.of(context).closeEndDrawer();
             client.follows.markAllSeen(null);
@@ -61,10 +61,10 @@ class FollowFilterReadTile extends StatelessWidget {
         secondary: Icon(
           filterUnseenFollows ? Icons.mark_email_unread : Icons.email,
         ),
-        title: const Text('show unseen first'),
+        title: Text(context.tr('show unseen first')),
         subtitle: filterUnseenFollows
-            ? const Text('filtering for unseen')
-            : const Text('all posts shown'),
+            ? Text(context.tr('filtering for unseen'))
+            : Text(context.tr('all posts shown')),
       ),
     );
   }
@@ -76,7 +76,7 @@ class FollowEditingTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      title: const Text('Edit'),
+      title: Text(context.tr('Edit')),
       leading: const Icon(Icons.edit),
       onTap: () {
         Scaffold.of(context).closeEndDrawer();
@@ -108,13 +108,12 @@ class FollowForceSyncTile extends StatelessWidget {
           builder: (context, progressSnapshot) => Column(
             children: [
               ListTile(
-                title: const Text('Force sync'),
+                title: Text(context.tr('Force sync')),
                 leading: const Icon(Icons.sync),
                 subtitle: (sync?.completed ?? true)
-                    ? const Text('sync all follows')
+                    ? Text(context.tr('sync all follows'))
                     : Text(
-                        'syncing follows... '
-                        '${NumberFormat('0.#%').format(progressSnapshot.data ?? 0)}',
+                        '${context.tr('syncing follows...')} ${NumberFormat('0.#%').format(progressSnapshot.data ?? 0)}',
                       ),
                 enabled: enabled,
                 onTap: () {

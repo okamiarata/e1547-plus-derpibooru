@@ -748,7 +748,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
           actions: [
             IconButton(
               icon: const Icon(Icons.check),
-              tooltip: 'Save character',
+              tooltip: context.tr('Save character'),
               onPressed: _saving ? null : _save,
             ),
           ],
@@ -771,9 +771,9 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
             const SizedBox(height: 16),
             TextField(
               controller: _nicknamesController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Nicknames (apodos)',
-                hintText: 'Separate nicknames with commas',
+                hintText: context.tr('Separate nicknames with commas'),
                 border: OutlineInputBorder(),
               ),
               enabled: !_saving,
@@ -781,9 +781,8 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
             const SizedBox(height: 16),
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Adopt / Fandom Species'),
-              subtitle: const Text(
-                'Bought adopt, or fursona of a closed/open species',
+              title: Text(context.tr('Adopt / Fandom Species')),
+              subtitle: Text(context.tr('Bought adopt, or fursona of a closed/open species'),
               ),
               value: _isAdopt,
               onChanged: _saving
@@ -822,11 +821,11 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
               const SizedBox(height: 16),
               _multilineField(
                 controller: _adoptTermsController,
-                label: 'Adopt / species terms of use',
+                label: context.tr('Adopt / species terms of use'),
               ),
               const SizedBox(height: 16),
             ],
-            const Text('Type', style: TextStyle(fontWeight: FontWeight.bold)),
+            Text(context.tr('Type'), style: TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
             SegmentedButton<CharacterType>(
               segments: [
@@ -847,9 +846,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
               const SizedBox(height: 8),
               CheckboxListTile(
                 title: const Text('Roleplay'),
-                subtitle: const Text(
-                  'Also appears in Roleplay Characters and enables '
-                  'the role fields.',
+                subtitle: Text(context.tr('Also appears in Roleplay Characters and enables the role fields.'),
                 ),
                 value: _roleplayEnabled,
                 onChanged: _saving || _type == CharacterType.roleplay
@@ -890,8 +887,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                 ],
               ),
               const SizedBox(height: 16),
-              const Text(
-                'Skills',
+              Text(context.tr('Skills'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               for (int i = 0; i < _roleplaySkills.length; i++) ...[
@@ -917,7 +913,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                             ),
                             IconButton(
                               icon: const Icon(Icons.delete),
-                              tooltip: 'Remove skill',
+                              tooltip: context.tr('Remove skill'),
                               onPressed: _saving
                                   ? null
                                   : () => setState(
@@ -974,7 +970,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                           () => _roleplaySkills.add(const RoleplaySkill()),
                         ),
                   icon: const Icon(Icons.add),
-                  label: const Text('Add skill'),
+                  label: Text(context.tr('Add skill')),
                 ),
               ),
               const SizedBox(height: 16),
@@ -1017,15 +1013,12 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                 enabled: !_saving,
               ),
               const SizedBox(height: 16),
-              const Text(
-                'System-specific sections',
+              Text(context.tr('System-specific sections'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(top: 4),
-                child: Text(
-                  'Configurable Journal blocks for this system. '
-                  'Drag to reorder.',
+                child: Text(context.tr('Configurable Journal blocks for this system. Drag to reorder.'),
                 ),
               ),
               const SizedBox(height: 8),
@@ -1049,9 +1042,9 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
               const SizedBox(height: 16),
               TextField(
                 controller: _sourceKindController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Source kind',
-                  hintText: 'franchise, comic, movie, series, anime…',
+                  hintText: context.tr('franchise, comic, movie, series, anime…'),
                   border: OutlineInputBorder(),
                 ),
                 enabled: !_saving,
@@ -1072,20 +1065,18 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                     ),
                 ],
               ),
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(top: 8),
-                child: Text(
-                  'Pick a kind above, or type any other — the field '
-                  'is free text.',
+                child: Text(context.tr('Pick a kind above, or type any other — the field is free text.'),
                 ),
               ),
             ],
             const SizedBox(height: 16),
             TextField(
               controller: _speciesController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Species',
-                hintText: 'Wolf, coyote, dragon…',
+                hintText: context.tr('Wolf, coyote, dragon…'),
                 border: OutlineInputBorder(),
               ),
               enabled: !_saving,
@@ -1111,41 +1102,39 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
               enabled: !_saving,
             ),
             const SizedBox(height: 16),
-            _multilineField(controller: _storiesController, label: 'Stories'),
+            _multilineField(controller: _storiesController, label: context.tr('Stories')),
             const SizedBox(height: 16),
             _multilineField(controller: _loreController, label: 'Lore'),
             const SizedBox(height: 16),
-            _multilineField(controller: _wishesController, label: 'Wishes'),
+            _multilineField(controller: _wishesController, label: context.tr('Wishes')),
             const SizedBox(height: 16),
-            _multilineField(controller: _valuesController, label: 'Values'),
+            _multilineField(controller: _valuesController, label: context.tr('Values')),
             const SizedBox(height: 16),
-            _multilineField(controller: _skillsController, label: 'Skills'),
+            _multilineField(controller: _skillsController, label: context.tr('Skills')),
             const SizedBox(height: 16),
             _multilineField(
               controller: _genderIdentityController,
-              label: 'Gender identity',
+              label: context.tr('Gender identity'),
             ),
             const SizedBox(height: 16),
             _multilineField(
               controller: _sexualityController,
-              label: 'Sexuality',
+              label: context.tr('Sexuality'),
             ),
             const SizedBox(height: 16),
             const Divider(),
-            const Text('Images', style: TextStyle(fontWeight: FontWeight.bold)),
-            const Padding(
+            Text(context.tr('Images'), style: TextStyle(fontWeight: FontWeight.bold)),
+            Padding(
               padding: EdgeInsets.only(top: 4),
-              child: Text(
-                'The first image is the main image. Tap the star on '
-                'an image to make it the main one.',
+              child: Text(context.tr('The first image is the main image. Tap the star on an image to make it the main one.'),
               ),
             ),
             const SizedBox(height: 8),
             if (_images.isEmpty && _pendingImages.isEmpty)
-              const Card(
+              Card(
                 child: ListTile(
                   leading: Icon(Icons.image_outlined),
-                  title: Text('No images yet'),
+                  title: Text(context.tr('No images yet')),
                 ),
               )
             else
@@ -1175,7 +1164,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                 FilledButton.tonalIcon(
                   onPressed: _saving ? null : _pickImages,
                   icon: const Icon(Icons.attach_file),
-                  label: const Text('Add from device'),
+                  label: Text(context.tr('Add from device')),
                 ),
               ],
             ),
@@ -1196,7 +1185,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                 const SizedBox(width: 8),
                 IconButton(
                   icon: const Icon(Icons.add),
-                  tooltip: 'Add image URL',
+                  tooltip: context.tr('Add image URL'),
                   onPressed: _saving || _resolvingImageUrl
                       ? null
                       : _addImageUrl,
@@ -1205,18 +1194,15 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
             ),
             if (_resolvingImageUrl) ...[
               const SizedBox(height: 4),
-              const Text('Resolving the link…'),
+              Text(context.tr('Resolving the link…')),
             ],
             const SizedBox(height: 16),
-            const Text(
-              'Reference Sheet',
+            Text(context.tr('Reference Sheet'),
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 4),
-              child: Text(
-                'Choose which character image is the reference '
-                'sheet, or none.',
+              child: Text(context.tr('Choose which character image is the reference sheet, or none.'),
               ),
             ),
             const SizedBox(height: 8),
@@ -1225,7 +1211,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
               runSpacing: 8,
               children: [
                 ChoiceChip(
-                  label: const Text('None'),
+                  label: Text(context.tr('None')),
                   selected: _referenceSheet == null,
                   onSelected: _saving
                       ? null
@@ -1243,15 +1229,12 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
             ),
             const SizedBox(height: 16),
             const Divider(),
-            const Text(
-              'Character columns',
+            Text(context.tr('Character columns'),
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 4),
-              child: Text(
-                'Relationships are managed below. Appearance, history '
-                'and the configurable columns live here.',
+              child: Text(context.tr('Relationships are managed below. Appearance, history and the configurable columns live here.'),
               ),
             ),
             const SizedBox(height: 16),
@@ -1334,8 +1317,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                   children: [
                     CheckboxListTile(
                       title: const Text('NSFW'),
-                      subtitle: const Text(
-                        'Enables the NSFW column for this character.',
+                      subtitle: Text(context.tr('Enables the NSFW column for this character.'),
                       ),
                       value: _isNsfw,
                       onChanged: _saving
@@ -1344,8 +1326,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                     ),
                     if (_isNsfw) ...[
                       const SizedBox(height: 16),
-                      const Text(
-                        'Kinks (tags, separated by commas)',
+                      Text(context.tr('Kinks (tags, separated by commas)'),
                         style: TextStyle(fontWeight: FontWeight.bold),
                       ),
                       for (final String group in const [
@@ -1362,7 +1343,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                             labelText: group == 'Fetishes'
                                 ? 'Fetishes (no level)'
                                 : 'Kinks — $group',
-                            hintText: 'kink one, kink two',
+                            hintText: context.tr('kink one, kink two'),
                             border: const OutlineInputBorder(),
                           ),
                           maxLines: 2,
@@ -1410,8 +1391,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                         enabled: !_saving,
                       ),
                       const SizedBox(height: 16),
-                      const Text(
-                        'NSFW sections',
+                      Text(context.tr('NSFW sections'),
                         style: TextStyle(fontWeight: FontWeight.bold),
                       ),
                       const SizedBox(height: 8),
@@ -1426,15 +1406,12 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
               },
             ),
             const Divider(),
-            const Text(
-              'Extra information',
+            Text(context.tr('Extra information'),
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 4),
-              child: Text(
-                'The same addable blocks as Journals: text, headings, '
-                'images, tables, files and more. Drag to reorder.',
+              child: Text(context.tr('The same addable blocks as Journals: text, headings, images, tables, files and more. Drag to reorder.'),
               ),
             ),
             const SizedBox(height: 8),
@@ -1445,16 +1422,12 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
             ),
             const SizedBox(height: 16),
             const Divider(),
-            const Text(
-              'Relationships',
+            Text(context.tr('Relationships'),
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 4),
-              child: Text(
-                'Other characters this one is related to — at least '
-                'whether they are friends. Tap a relationship to '
-                'remove it.',
+              child: Text(context.tr('Other characters this one is related to — at least whether they are friends. Tap a relationship to remove it.'),
               ),
             ),
             const SizedBox(height: 8),
@@ -1468,10 +1441,10 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                   ..._pendingRelationships,
                 ];
                 if (all.isEmpty) {
-                  return const Card(
+                  return Card(
                     child: ListTile(
                       leading: Icon(Icons.group_outlined),
-                      title: Text('No relationships yet'),
+                      title: Text(context.tr('No relationships yet')),
                     ),
                   );
                 }
@@ -1485,7 +1458,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                           subtitle: Text(entry.$2),
                           trailing: IconButton(
                             icon: const Icon(Icons.close),
-                            tooltip: 'Remove relationship',
+                            tooltip: context.tr('Remove relationship'),
                             onPressed: _saving
                                 ? null
                                 : () => _removeRelationship(entry.$1, entry.$2),
@@ -1502,13 +1475,13 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                 FilledButton.tonalIcon(
                   onPressed: _saving ? null : _addRelationship,
                   icon: const Icon(Icons.add),
-                  label: const Text('Add relationship'),
+                  label: Text(context.tr('Add relationship')),
                 ),
               ],
             ),
             const SizedBox(height: 16),
             const Divider(),
-            const Text('Tags', style: TextStyle(fontWeight: FontWeight.bold)),
+            Text(context.tr('Tags'), style: TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
             DropdownButtonFormField<String>(
               initialValue: _tagSource,
@@ -1550,21 +1523,18 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
               labelText: 'Tags',
               autofocus: false,
             ),
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 4),
-              child: Text(
-                'Separate tags with spaces; use _ inside a tag name '
-                '(pinkie_pie). Tag suggestions follow your current '
-                'source.',
+              child: Text(context.tr('Separate tags with spaces; use _ inside a tag name (pinkie_pie). Tag suggestions follow your current source.'),
               ),
             ),
             const SizedBox(height: 16),
             TextField(
               controller: _linkController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Publication link (optional)',
                 hintText:
-                    'https://derpibooru.org/images/… or furaffinity.net/view/…',
+                    context.tr('https://derpibooru.org/images/… or furaffinity.net/view/…'),
                 border: OutlineInputBorder(),
               ),
               enabled: !_saving,
@@ -1585,17 +1555,12 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
             ],
             const SizedBox(height: 16),
             const Divider(),
-            const Text(
-              'Profile sync',
+            Text(context.tr('Profile sync'),
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 4),
-              child: Text(
-                'Import safe profile fields (name, species, gender, '
-                'description, avatar) from an F-List, D&D Beyond or Kiln '
-                'link. You get a preview '
-                'first — nothing is applied until you confirm it.',
+              child: Text(context.tr('Import safe profile fields (name, species, gender, description, avatar) from an F-List, D&D Beyond or Kiln link. You get a preview first — nothing is applied until you confirm it.'),
               ),
             ),
             const SizedBox(height: 8),
@@ -1788,7 +1753,7 @@ Future<String?> _pickRelationKind(BuildContext context) async {
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setDialogState) => AlertDialog(
-        title: const Text('How are they related?'),
+        title: Text(context.tr('How are they related?')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1818,12 +1783,12 @@ Future<String?> _pickRelationKind(BuildContext context) async {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () =>
                 Navigator.of(context).pop(relationController.text.trim()),
-            child: const Text('Add'),
+            child: Text(context.tr('Add')),
           ),
         ],
       ),
@@ -1848,7 +1813,7 @@ Future<({int relatedId, String relation})?> pickCharacterRelationship(
   final Object? picked = await showDialog<Object>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Add relationship'),
+      title: Text(context.tr('Add relationship')),
       content: SizedBox(
         width: double.maxFinite,
         child: ListView(
@@ -1856,26 +1821,25 @@ Future<({int relatedId, String relation})?> pickCharacterRelationship(
           children: [
             ListTile(
               leading: const Icon(Icons.person_add),
-              title: const Text('Create new character'),
+              title: Text(context.tr('Create new character')),
               onTap: () => Navigator.of(context).pop('create'),
             ),
             ListTile(
               leading: const Icon(Icons.download),
-              title: const Text('Import new character'),
-              subtitle: const Text('F-List, D&D Beyond or Kiln profile link'),
+              title: Text(context.tr('Import new character')),
+              subtitle: Text(context.tr('F-List, D&D Beyond or Kiln profile link')),
               onTap: () => Navigator.of(context).pop('import'),
             ),
             ListTile(
               leading: const Icon(Icons.search),
-              title: const Text('Search character'),
-              subtitle: const Text(
-                'Find one in Characters sources (F-List), then import it',
+              title: Text(context.tr('Search character')),
+              subtitle: Text(context.tr('Find one in Characters sources (F-List), then import it'),
               ),
               onTap: () => Navigator.of(context).pop('search'),
             ),
             const Divider(),
             if (others.isEmpty)
-              const ListTile(title: Text('No other characters yet.'))
+              ListTile(title: Text(context.tr('No other characters yet.')))
             else
               for (final StudioCharacter character in others)
                 ListTile(
@@ -1890,7 +1854,7 @@ Future<({int relatedId, String relation})?> pickCharacterRelationship(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     ),

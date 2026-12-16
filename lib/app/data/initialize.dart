@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/l10n.dart';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -8,6 +9,7 @@ import 'package:e1547/files/files.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/query/query.dart';
+import 'package:e1547/shared/data/last_screen.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:notified_preferences/notified_preferences.dart';
@@ -113,10 +115,16 @@ void registerFlutterErrorHandler(
 ) {
   WidgetsFlutterBinding.ensureInitialized();
   WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
+    // §468: an uncaught error means this session must not be
+    // restored on the next launch.
+    markLastScreenErrorClose();
     handler(error, stack);
     return false;
   };
-  FlutterError.onError = (details) => handler(details.exception, details.stack);
+  FlutterError.onError = (details) {
+    markLastScreenErrorClose();
+    handler(details.exception, details.stack);
+  };
   // §404 anti-grey: a build/layout crash in release used to
   // paint Flutter's plain grey ErrorWidget, and in the
   // bottom player bar its box expanded over the whole
@@ -148,7 +156,7 @@ void registerFlutterErrorHandler(
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'This part could not be shown.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Color(0xFFFFFFFF), fontSize: 14),

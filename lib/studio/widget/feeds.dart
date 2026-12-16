@@ -88,7 +88,7 @@ void showFanboxWriteError(BuildContext context, Object error) {
       duration: const Duration(seconds: 8),
       action: error is FanboxSessionException
           ? SnackBarAction(
-              label: 'Sign in',
+              label: context.tr('Sign in'),
               onPressed: () => unawaited(reconnectFanboxSession(context)),
             )
           : null,
@@ -394,7 +394,7 @@ Future<String?> showFanboxSearch(
         }
 
         return AlertDialog(
-          title: const Text('Search Creators and tags'),
+          title: Text(context.tr('Search Creators and tags')),
           content: SizedBox(
             width: 480,
             child: Column(
@@ -426,7 +426,7 @@ Future<String?> showFanboxSearch(
                           await reconnectFanboxSession(context);
                         },
                         icon: const Icon(Icons.login),
-                        label: const Text('Sign in'),
+                        label: Text(context.tr('Sign in')),
                       ),
                     ),
                 ],
@@ -447,17 +447,21 @@ Future<String?> showFanboxSearch(
                             ).pop(fanboxTagFeedUrl(t.tag)),
                           ),
                         if (results!.creators.isEmpty && results!.tags.isEmpty)
-                          const ListTile(
-                            title: Text('No creators or tags found'),
+                          ListTile(
+                            title: Text(
+                              context.tr('No creators or tags found'),
+                            ),
                           ),
                       ] else ...[
                         if (following.isNotEmpty) ...[
-                          const ListTile(title: Text('Following on FANBOX')),
+                          ListTile(
+                            title: Text(context.tr('Following on FANBOX')),
+                          ),
                           for (final FanboxCreator c in following)
                             creatorTile(c),
                         ],
                         if (recommended.isNotEmpty) ...[
-                          const ListTile(title: Text('Recommended')),
+                          ListTile(title: Text(context.tr('Recommended'))),
                           for (final FanboxCreator c in recommended)
                             if (!followedIds.contains(c.creatorId))
                               creatorTile(c),
@@ -472,11 +476,11 @@ Future<String?> showFanboxSearch(
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: busy ? null : run,
-              child: const Text('Search'),
+              child: Text(context.tr('Search')),
             ),
           ],
         );
@@ -815,7 +819,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
         FilledButton.icon(
           onPressed: _reconnect,
           icon: const Icon(Icons.add),
-          label: const Text('Reconnect FANBOX session'),
+          label: Text(context.tr('Reconnect FANBOX session')),
         ),
       ],
     ),
@@ -843,9 +847,9 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       title: Text(c.name),
       subtitle: Text('@${c.creatorId}${c.hasAdultContent ? ' · NSFW' : ''}'),
       trailing: subscribed
-          ? const Chip(
+          ? Chip(
               avatar: Icon(Icons.check, size: 16),
-              label: Text('Subscribed'),
+              label: Text(context.tr('Subscribed')),
             )
           : !_hasFanboxSession
           ? null
@@ -890,7 +894,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
               children: [
                 ActionChip(
                   avatar: const Icon(Icons.article, size: 16),
-                  label: const Text('Posts'),
+                  label: Text(context.tr('Posts')),
                   onPressed: () => _openCreator(c),
                 ),
                 ActionChip(
@@ -900,7 +904,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                 ),
                 ActionChip(
                   avatar: const Icon(Icons.shopping_bag, size: 16),
-                  label: const Text('Shop'),
+                  label: Text(context.tr('Shop')),
                   onPressed: () => _openCreator(c, tab: 2),
                 ),
               ],
@@ -919,15 +923,16 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
-          title: const Text('Manage follows'),
+          title: Text(context.tr('Manage follows')),
           content: SizedBox(
             width: 480,
             child: _followingError != null && _following.isEmpty
                 ? Text(_followingError!)
                 : _following.isEmpty
-                ? const Text(
-                    'No followed creators yet. Search above or '
-                    'follow someone from Recommended users.',
+                ? Text(
+                    context.tr(
+                      'No followed creators yet. Search above or follow someone from Recommended users.',
+                    ),
                   )
                 : ListView(
                     shrinkWrap: true,
@@ -958,7 +963,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                                 setDialogState(() {});
                               }
                             },
-                            child: const Text('Remove'),
+                            child: Text(context.tr('Remove')),
                           ),
                           onTap: () {
                             Navigator.of(dialogContext).pop();
@@ -976,11 +981,11 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                   await _reconnect();
                 },
                 icon: const Icon(Icons.add),
-                label: const Text('Reconnect FANBOX session'),
+                label: Text(context.tr('Reconnect FANBOX session')),
               ),
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Close'),
+              child: Text(context.tr('Close')),
             ),
           ],
         ),
@@ -1034,10 +1039,10 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       _errorTile('Your FANBOX follows could not load', _followingError!),
     for (final FanboxCreator c in _following) _followTile(c),
     if (_following.isEmpty && _followingError == null && !_loadingFollows)
-      const ListTile(
-        title: Text('No followed creators yet'),
+      ListTile(
+        title: Text(context.tr('No followed creators yet')),
         subtitle: Text(
-          'Search above or follow someone from Recommended users.',
+          context.tr('Search above or follow someone from Recommended users.'),
         ),
       ),
   ];
@@ -1046,11 +1051,12 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
     for (final FanboxCreator c in _subscribed)
       _followTile(c, localSubscription: true),
     if (_subscribed.isEmpty && !_loadingSubscribed)
-      const ListTile(
-        title: Text('No subscribed creators yet'),
+      ListTile(
+        title: Text(context.tr('No subscribed creators yet')),
         subtitle: Text(
-          'Subscribe to a creator and they will show here, '
-          'separate from your FANBOX follows.',
+          context.tr(
+            'Subscribe to a creator and they will show here, separate from your FANBOX follows.',
+          ),
         ),
       ),
   ];
@@ -1066,7 +1072,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
         readerContentBuilder: widget.readerContentBuilder,
       ),
     if (_newPosts.isEmpty && _newError == null && !_loadingNew)
-      const ListTile(title: Text('No new posts from your follows')),
+      ListTile(title: Text(context.tr('No new posts from your follows'))),
   ];
 
   List<Widget> _recommendedChildren() => [
@@ -1077,7 +1083,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
     if (_recommendedError != null)
       ListTile(
         leading: const Icon(Icons.warning_amber),
-        title: const Text('Recommended users could not load'),
+        title: Text(context.tr('Recommended users could not load')),
         subtitle: Text(_recommendedError!),
       ),
     for (final FanboxCreator c in _recommended)
@@ -1087,7 +1093,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
     if (_recommended.isEmpty &&
         _recommendedError == null &&
         !_loadingRecommended)
-      const ListTile(title: Text('No recommended users')),
+      ListTile(title: Text(context.tr('No recommended users'))),
   ];
 
   @override
@@ -1110,12 +1116,12 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                       _searchError == null
                   ? IconButton(
                       icon: const Icon(Icons.arrow_forward),
-                      tooltip: 'Search FANBOX',
+                      tooltip: context.tr('Search FANBOX'),
                       onPressed: _searching ? null : _search,
                     )
                   : IconButton(
                       icon: const Icon(Icons.close),
-                      tooltip: 'Clear search',
+                      tooltip: context.tr('Clear search'),
                       onPressed: () => setState(() {
                         _searchGeneration++;
                         _searching = false;
@@ -1130,22 +1136,22 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
           child: Wrap(
             spacing: 12,
             runSpacing: 8,
             children: [
               SegmentedButton<bool>(
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: false,
                     icon: Icon(Icons.person),
-                    label: Text('Users'),
+                    label: Text(context.tr('Users')),
                   ),
                   ButtonSegment(
                     value: true,
                     icon: Icon(Icons.article),
-                    label: Text('Posts'),
+                    label: Text(context.tr('Posts')),
                   ),
                 ],
                 selected: {_searchPosts},
@@ -1204,7 +1210,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: FilledButton(
                         onPressed: _search,
-                        child: const Text('Try again'),
+                        child: Text(context.tr('Try again')),
                       ),
                     ),
                   ],
@@ -1246,7 +1252,9 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                               ),
                       ),
                     if (_results!.creators.isEmpty && _results!.tags.isEmpty)
-                      const ListTile(title: Text('No creators or tags found')),
+                      ListTile(
+                        title: Text(context.tr('No creators or tags found')),
+                      ),
                   ],
                 )
               : LayoutBuilder(
@@ -1281,7 +1289,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                                   action: OutlinedButton.icon(
                                     onPressed: _showManageFollows,
                                     icon: const Icon(Icons.people, size: 18),
-                                    label: const Text('Manage follows'),
+                                    label: Text(context.tr('Manage follows')),
                                   ),
                                 ),
                               ),
@@ -1325,7 +1333,9 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                                             Icons.people,
                                             size: 18,
                                           ),
-                                          label: const Text('Manage follows'),
+                                          label: Text(
+                                            context.tr('Manage follows'),
+                                          ),
                                         ),
                                       ),
                                   ],
@@ -1490,7 +1500,7 @@ class FanboxCreatorPage extends StatelessWidget {
                 if (onSubscribe != null)
                   IconButton(
                     icon: const Icon(Icons.add),
-                    tooltip: 'Subscribe to creator',
+                    tooltip: context.tr('Subscribe to creator'),
                     onPressed: () => onSubscribe!(
                       fanboxCreatorFeedUrl(creatorId),
                       '$fanboxFeedTitle @$creatorId',
@@ -1570,7 +1580,7 @@ class FanboxCreatorPage extends StatelessWidget {
                               subtitle: Text(plan.description),
                             ),
                           if (snapshot.data!.profile.plans.isEmpty)
-                            const ListTile(title: Text('No plans')),
+                            ListTile(title: Text(context.tr('No plans'))),
                         ],
                       ),
                       ListView(
@@ -1592,7 +1602,9 @@ class FanboxCreatorPage extends StatelessWidget {
                               onTap: () => openInlineLink(context, item.url),
                             ),
                           if (snapshot.data!.profile.shopItems.isEmpty)
-                            const ListTile(title: Text('No BOOTH shop items')),
+                            ListTile(
+                              title: Text(context.tr('No BOOTH shop items')),
+                            ),
                         ],
                       ),
                     ],
@@ -2459,13 +2471,13 @@ class _FeedsPageState extends State<FeedsPage> {
             if (widget.fanboxOnly)
               IconButton(
                 icon: const Icon(Icons.add),
-                tooltip: 'Add a FANBOX creator',
+                tooltip: context.tr('Add a FANBOX creator'),
                 onPressed: _showAddFanboxCreator,
               ),
             _sourceButton(),
             IconButton(
               icon: const Icon(Icons.refresh),
-              tooltip: 'Refresh feeds',
+              tooltip: context.tr('Refresh feeds'),
               onPressed: _refresh,
             ),
           ],
@@ -2474,7 +2486,7 @@ class _FeedsPageState extends State<FeedsPage> {
       // The drawer is what opens the menu (and the mode switcher
       // lives in it): without it the hamburger button never shows
       // on this first route and the menu is unreachable.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: widget.fanboxOnly
           ? FanboxHomeBody(
               key: _fanboxHomeKey,
@@ -2522,9 +2534,9 @@ class _FeedsPageState extends State<FeedsPage> {
                         return const Center(child: HexagonalLoadingIndicator());
                       }
                       if (_data == null && _loadError != null) {
-                        return const IconMessage(
+                        return IconMessage(
                           icon: Icon(Icons.warning_amber),
-                          title: Text('Failed to load the feeds'),
+                          title: Text(context.tr('Failed to load the feeds')),
                         );
                       }
                       final _FeedsData data =
@@ -2593,20 +2605,20 @@ class _FeedsPageState extends State<FeedsPage> {
                           HorizontalWheelScrollView(
                             child: SegmentedButton<String>(
                               segments: [
-                                const ButtonSegment(
+                                ButtonSegment(
                                   value: 'favorites',
                                   icon: Icon(Icons.favorite),
-                                  label: Text('Favorites'),
+                                  label: Text(context.tr('Favorites')),
                                 ),
-                                const ButtonSegment(
+                                ButtonSegment(
                                   value: 'history',
                                   icon: Icon(Icons.history),
-                                  label: Text('History'),
+                                  label: Text(context.tr('History')),
                                 ),
-                                const ButtonSegment(
+                                ButtonSegment(
                                   value: 'saved',
                                   icon: Icon(Icons.download),
-                                  label: Text('Saved'),
+                                  label: Text(context.tr('Saved')),
                                 ),
                                 if (!nsfwHiddenSwitch.value)
                                   const ButtonSegment(
@@ -2658,12 +2670,14 @@ class _FeedsPageState extends State<FeedsPage> {
                             for (final _FeedLoad load in failed)
                               _errorCard(load),
                             if (!_loading && merged.isEmpty && failed.isEmpty)
-                              const Card(
+                              Card(
                                 child: ListTile(
                                   leading: Icon(Icons.inbox),
-                                  title: Text('No items yet'),
+                                  title: Text(context.tr('No items yet')),
                                   subtitle: Text(
-                                    'These feeds published nothing the app could read.',
+                                    context.tr(
+                                      'These feeds published nothing the app could read.',
+                                    ),
                                   ),
                                 ),
                               )
@@ -2746,8 +2760,20 @@ class _FeedsPageState extends State<FeedsPage> {
         _source.kind == FeedSourceKind.stories) {
       return const [];
     }
+    // §485: an NSFW journal leaves the Feeds stream while
+    // the NSFW switch is off, like NSFW feed items do.
     return data.journals
-        .where((journal) => _filter == null || journal.category == _filter)
+        .where(
+          (journal) =>
+              (_filter == null || journal.category == _filter) &&
+              !(nsfwHiddenSwitch.value &&
+                  (ContentMarks.instance.isElementNsfw(
+                        'journal:${journal.id}',
+                      ) ||
+                      ContentMarks.instance.isElementNsfw(
+                        'note:${journal.id}',
+                      ))),
+        )
         .toList();
   }
 
@@ -2939,7 +2965,7 @@ class _FeedsPageState extends State<FeedsPage> {
           context: context,
           showDragHandle: true,
           builder: (sheetContext) => SourceMenuSheet(
-            title: 'Feed source',
+            title: context.tr('Feed source'),
             children: [
               const GlobalContentSwitches(showCustomHosts: false),
               const Divider(),
@@ -2982,7 +3008,7 @@ class _FeedsPageState extends State<FeedsPage> {
               const Divider(),
               SourceMenuTile(
                 leading: const Icon(Icons.add, size: 32),
-                title: 'Add source',
+                title: context.tr('Add source'),
                 subtitle: widget.fanboxOnly
                     ? 'Add a FANBOX creator'
                     : 'Add a feed source',
@@ -3004,8 +3030,8 @@ class _FeedsPageState extends State<FeedsPage> {
               if (!widget.fanboxOnly)
                 SourceMenuTile(
                   leading: const Icon(Icons.telegram, size: 32),
-                  title: 'Telegram channels',
-                  subtitle: 'Pick, add or remove Telegram channels',
+                  title: context.tr('Telegram channels'),
+                  subtitle: context.tr('Pick, add or remove Telegram channels'),
                   onTap: () {
                     Navigator.of(sheetContext).pop();
                     _showTelegramSheet();
@@ -3013,8 +3039,8 @@ class _FeedsPageState extends State<FeedsPage> {
                 ),
               SourceMenuTile(
                 leading: const Icon(Icons.rss_feed, size: 32),
-                title: 'Manage Feeds',
-                subtitle: 'Edit or remove feed sources',
+                title: context.tr('Manage Feeds'),
+                subtitle: context.tr('Edit or remove feed sources'),
                 onTap: () {
                   Navigator.of(sheetContext).pop();
                   Navigator.of(context).push(
@@ -3061,17 +3087,15 @@ class _FeedsPageState extends State<FeedsPage> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
-          title: const Text('Add a FANBOX creator'),
+          title: Text(context.tr('Add a FANBOX creator')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'FANBOX is per profile: enter a creator URL '
-                '(fanbox.cc/@creator), @creator or creatorId. '
-                'Their public posts join this section; '
-                'supporters-only posts show only their public '
-                'title and cover.',
+              Text(
+                context.tr(
+                  'FANBOX is per profile: enter a creator URL (fanbox.cc/@creator), @creator or creatorId. Their public posts join this section; supporters-only posts show only their public title and cover.',
+                ),
               ),
               const SizedBox(height: 16),
               TextField(
@@ -3097,7 +3121,7 @@ class _FeedsPageState extends State<FeedsPage> {
                 children: [
                   OutlinedButton.icon(
                     icon: const Icon(Icons.home),
-                    label: const Text('Home (followed)'),
+                    label: Text(context.tr('Home (followed)')),
                     onPressed: () async {
                       error = await _subscribeFanboxUrl(
                         fanboxHomeFeedUrl,
@@ -3112,7 +3136,7 @@ class _FeedsPageState extends State<FeedsPage> {
                   ),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.people),
-                    label: const Text('My followed creators'),
+                    label: Text(context.tr('My followed creators')),
                     onPressed: () async {
                       error = await _importFanboxFollowing();
                       if (error == null && dialogContext.mounted) {
@@ -3124,7 +3148,7 @@ class _FeedsPageState extends State<FeedsPage> {
                   ),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.search),
-                    label: const Text('Search Creators and tags'),
+                    label: Text(context.tr('Search Creators and tags')),
                     onPressed: () async {
                       final String? picked = await showFanboxSearch(
                         dialogContext,
@@ -3146,7 +3170,7 @@ class _FeedsPageState extends State<FeedsPage> {
                   ),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.person),
-                    label: const Text('View profile'),
+                    label: Text(context.tr('View profile')),
                     onPressed: () {
                       final String? url = fanboxCreatorFeedUrlFromInput(
                         controller.text,
@@ -3187,7 +3211,7 @@ class _FeedsPageState extends State<FeedsPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () async {
@@ -3200,7 +3224,7 @@ class _FeedsPageState extends State<FeedsPage> {
                   setDialogState(() {});
                 }
               },
-              child: const Text('Add'),
+              child: Text(context.tr('Add')),
             ),
           ],
         ),
@@ -3339,14 +3363,14 @@ class _FeedsPageState extends State<FeedsPage> {
       padding: const EdgeInsets.only(bottom: 8),
       child: CategorySegmentedButton<String>(
         segments: [
-          (value: 'all', label: 'All', icon: Icons.select_all),
+          (value: 'all', label: context.tr('All'), icon: Icons.select_all),
           for (final FeedCategory category in categories)
             (
               value: 'cat:${category.name}',
               label: category.label,
               icon: _feedCategoryIcon(category),
             ),
-          (value: 'saved', label: 'Saved', icon: Icons.download),
+          (value: 'saved', label: context.tr('Saved'), icon: Icons.download),
         ],
         selected: _savedOnly
             ? 'saved'
@@ -3389,15 +3413,18 @@ class _FeedsPageState extends State<FeedsPage> {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: HexagonalLoadingIndicator());
         }
-        final List<FeedMark> marks = snapshot.data ?? const [];
+        final List<FeedMark> marks = (snapshot.data ?? const [])
+            .where((mark) => !(nsfwHiddenSwitch.value && mark.nsfw))
+            .toList();
         if (marks.isEmpty) {
-          return const Card(
+          return Card(
             child: ListTile(
               leading: Icon(Icons.download),
-              title: Text('Nothing downloaded yet'),
+              title: Text(context.tr('Nothing downloaded yet')),
               subtitle: Text(
-                'Use Download in the "+" menu on a feed card or '
-                'a wiki article to read it offline.',
+                context.tr(
+                  'Use Download in the "+" menu on a feed card or a wiki article to read it offline.',
+                ),
               ),
             ),
           );
@@ -3461,7 +3488,7 @@ class _FeedsPageState extends State<FeedsPage> {
                 ),
                 IconButton(
                   icon: const Icon(Icons.refresh),
-                  tooltip: 'Retry',
+                  tooltip: context.tr('Retry'),
                   onPressed: _refresh,
                 ),
               ],
@@ -3499,7 +3526,7 @@ class _FeedsPageState extends State<FeedsPage> {
     if (added == true && mounted) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Feed added')));
+      ).showSnackBar(SnackBar(content: Text(context.tr('Feed added'))));
     }
   }
 
@@ -3841,13 +3868,13 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
             children: [
               ListTile(
                 leading: const Icon(Icons.image_outlined),
-                title: const Text('Open post'),
-                subtitle: const Text('The updated page shown here'),
+                title: Text(context.tr('Open post')),
+                subtitle: Text(context.tr('The updated page shown here')),
                 onTap: () => Navigator.of(sheetContext).pop('post'),
               ),
               ListTile(
                 leading: const Icon(Icons.auto_stories_outlined),
-                title: const Text('Open pool'),
+                title: Text(context.tr('Open pool')),
                 subtitle: Text(item.title),
                 onTap: () => Navigator.of(sheetContext).pop('pool'),
               ),
@@ -4219,7 +4246,41 @@ class FeedItemActions extends StatefulWidget {
     this.downloadCategory = DownloadCategory.feeds,
     this.extraMenuItems = const [],
     this.onExtraAction,
+    this.shareBody,
+    this.shareImageUrls,
+    this.shareTags,
+    this.shareUrl = unsetShareUrl,
+    this.shareContentLoader,
   });
+
+  /// §495: sentinel for [shareUrl] — "no override, share
+  /// [FeedItem.link]" as opposed to an explicit null ("this
+  /// content has no original link", e.g. a local lore entry).
+  static const Object unsetShareUrl = Object();
+
+  /// §495: complete Share/Export overrides for surfaces
+  /// whose [FeedItem] is only a card stub (Lore/Wiki entries
+  /// and wiki articles: the item carries an excerpt and one
+  /// cover, the document must carry every block, image and
+  /// tag). Null keeps the item's own summary/image/tags.
+  final String? shareBody;
+  final List<String>? shareImageUrls;
+  final List<String>? shareTags;
+
+  /// §495: the original link to share, when it differs from
+  /// [FeedItem.link] (which stays the mark/download key).
+  /// [unsetShareUrl] shares the link; null shares no link.
+  final Object? shareUrl;
+
+  /// §495: async variant for complete content that must be
+  /// resolved first (a wiki article behind a search card,
+  /// linked character names on a lore entry). A null or
+  /// failed load falls back to the overrides/item stub.
+  final Future<
+    ({String? body, List<String> imageUrls, List<String> tags, String? url})?
+  >
+  Function()?
+  shareContentLoader;
 
   /// §389: extra options merged into the "+" menu (Lore/Wiki
   /// folder actions live here, no separate ⋮ button).
@@ -4375,7 +4436,7 @@ class _FeedItemActionsState extends State<FeedItemActions>
       children: [
         PopupMenuButton<String>(
           icon: const Icon(Icons.add),
-          tooltip: 'Save options',
+          tooltip: context.tr('Save options'),
           onSelected: (String action) async {
             switch (action) {
               case 'watch_later':
@@ -4469,17 +4530,100 @@ class _FeedItemActionsState extends State<FeedItemActions>
                 );
               case 'share':
               case 'export':
+                // §495: complete-content overrides (Lore/
+                // Wiki) win over the card stub; the loader
+                // resolves first when given, and a failed
+                // load falls back instead of failing Share.
+                // Without overrides the item itself exports
+                // complete: full body (the stored snapshot
+                // or the reader's resolved body when either
+                // is fuller than the card's), every image,
+                // the feed tags plus the user's own mark
+                // tags, and the mark notes.
+                FeedItem exportItem = widget.item;
+                bool htmlBody(String? value) =>
+                    value != null &&
+                    value.trim().isNotEmpty &&
+                    !value.trimLeft().startsWith('[') &&
+                    !value.trimLeft().startsWith('{');
+                final String? storedContent = mark?.content;
+                if (htmlBody(storedContent) &&
+                    storedContent!.length > (exportItem.content?.length ?? 0)) {
+                  exportItem = exportItem.copyWith(content: storedContent);
+                }
+                if (widget.shareBody == null &&
+                    widget.shareContentLoader == null &&
+                    widget.contentSnapshotLoader != null &&
+                    (exportItem.isExcerpt || !exportItem.hasContent)) {
+                  try {
+                    final String? loaded =
+                        await widget.contentSnapshotLoader!();
+                    if (htmlBody(loaded) &&
+                        loaded!.length > (exportItem.content?.length ?? 0)) {
+                      exportItem = exportItem.copyWith(
+                        content: loaded,
+                        isExcerpt: false,
+                      );
+                    }
+                  } on Object catch (_) {
+                    // Fall back to the body the item carries.
+                  }
+                }
+                String? shareBody = widget.shareBody ?? exportItem.exportBody;
+                List<String> shareImages =
+                    widget.shareImageUrls ?? exportItem.exportImages;
+                List<String> shareTags = {
+                  ...(widget.shareTags ?? widget.item.tags),
+                  ...?mark?.customTags,
+                }.toList();
+                String? shareUrl =
+                    identical(widget.shareUrl, FeedItemActions.unsetShareUrl)
+                    ? widget.item.link
+                    : widget.shareUrl as String?;
+                final Future<
+                  ({
+                    String? body,
+                    List<String> imageUrls,
+                    List<String> tags,
+                    String? url,
+                  })?
+                >
+                Function()?
+                shareLoader = widget.shareContentLoader;
+                if (shareLoader != null) {
+                  try {
+                    final loaded = await shareLoader();
+                    if (loaded != null) {
+                      shareBody = loaded.body ?? shareBody;
+                      if (loaded.imageUrls.isNotEmpty) {
+                        shareImages = loaded.imageUrls;
+                      }
+                      if (loaded.tags.isNotEmpty) shareTags = loaded.tags;
+                      shareUrl = loaded.url;
+                    }
+                  } on Object catch (_) {
+                    // Fall back to the overrides/item stub.
+                  }
+                }
+                // §495: mark notes join after the loader, so
+                // a resolved complete body never drops them.
+                final String markNotes = mark?.notes.trim() ?? '';
+                if (markNotes.isNotEmpty) {
+                  shareBody = [
+                    if ((shareBody ?? '').trim().isNotEmpty) shareBody!.trim(),
+                    '## Notes\n$markNotes',
+                  ].join('\n\n');
+                }
+                if (!context.mounted) return;
                 await Share.chooseDocument(
                   context,
                   export: action == 'export',
                   title: widget.item.title,
                   subtitle: widget.item.feedTitle,
-                  url: widget.item.link,
-                  body: widget.item.summary,
-                  tags: widget.item.tags,
-                  imageUrls: [
-                    if (widget.item.imageUrl != null) widget.item.imageUrl!,
-                  ],
+                  url: shareUrl,
+                  body: (shareBody ?? '').trim().isEmpty ? null : shareBody,
+                  tags: shareTags,
+                  imageUrls: shareImages,
                 );
               case 'wallpaper':
                 // §399: feed image as background.
@@ -4529,13 +4673,13 @@ class _FeedItemActionsState extends State<FeedItemActions>
                 ],
               ),
             ),
-            const PopupMenuItem<String>(
+            PopupMenuItem<String>(
               value: 'edit',
               child: Row(
                 children: [
                   Icon(Icons.edit_outlined),
                   SizedBox(width: 16),
-                  Flexible(child: Text('Edit tags and notes')),
+                  Flexible(child: Text(context.tr('Edit tags and notes'))),
                 ],
               ),
             ),
@@ -4579,19 +4723,19 @@ class _FeedItemActionsState extends State<FeedItemActions>
                 ],
               ),
             ),
-            Share.popupMenuItem(),
-            Share.exportPopupMenuItem(),
+            Share.popupMenuItem(context: context),
+            Share.exportPopupMenuItem(context: context),
             if (wallpaperImageUrl(widget.item.imageUrl))
               wallpaperPopupMenuItem(),
             ...widget.extraMenuItems,
             if (!markKey.startsWith('lore:'))
-              const PopupMenuItem<String>(
+              PopupMenuItem<String>(
                 value: 'browser',
                 child: Row(
                   children: [
                     Icon(Icons.open_in_browser),
                     SizedBox(width: 16),
-                    Flexible(child: Text('Open in browser')),
+                    Flexible(child: Text(context.tr('Open in browser'))),
                   ],
                 ),
               ),
@@ -4704,15 +4848,15 @@ class _FeedItemEditDialogState extends State<_FeedItemEditDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Edit tags and notes'),
+      title: Text(context.tr('Edit tags and notes')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(
             controller: _tagsController,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: 'Tags',
-              hintText: 'tag one, tag two',
+              hintText: context.tr('tag one, tag two'),
               border: OutlineInputBorder(),
             ),
             textInputAction: TextInputAction.next,
@@ -4720,9 +4864,9 @@ class _FeedItemEditDialogState extends State<_FeedItemEditDialog> {
           const SizedBox(height: 12),
           TextField(
             controller: _notesController,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: 'Note',
-              hintText: 'A note for this item',
+              hintText: context.tr('A note for this item'),
               border: OutlineInputBorder(),
             ),
             maxLines: 4,
@@ -4733,13 +4877,13 @@ class _FeedItemEditDialogState extends State<_FeedItemEditDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () => Navigator.of(
             context,
           ).pop((tags: _tagsController.text, notes: _notesController.text)),
-          child: const Text('Save'),
+          child: Text(context.tr('Save')),
         ),
       ],
     );
@@ -4829,11 +4973,11 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
       appBar: TransparentAppBar(
         child: DefaultAppBar(
           leading: const PageCloseButton(),
-          title: const Text('Manage feeds'),
+          title: Text(context.tr('Manage feeds')),
           actions: [
             IconButton(
               icon: const Icon(Icons.add),
-              tooltip: 'Add a feed',
+              tooltip: context.tr('Add a feed'),
               onPressed: _showAddDialog,
             ),
           ],
@@ -4849,9 +4993,9 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
                 return const Center(child: HexagonalLoadingIndicator());
               }
               if (snapshot.hasError) {
-                return const IconMessage(
+                return IconMessage(
                   icon: Icon(Icons.warning_amber),
-                  title: Text('Failed to load the feeds'),
+                  title: Text(context.tr('Failed to load the feeds')),
                 );
               }
               final List<FeedSubscription> feeds = snapshot.data ?? const [];
@@ -4864,27 +5008,23 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
                       children: [
                         const Icon(Icons.rss_feed, size: 48),
                         const SizedBox(height: 16),
-                        const Text(
-                          'No feeds yet',
+                        Text(
+                          context.tr('No feeds yet'),
                           style: TextStyle(fontSize: 20),
                           textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 8),
-                        const Text(
-                          'Add an RSS, Atom or JSON feed URL — a furry news '
-                          'site, a YouTube channel feed, a podcast '
-                          'feed. A YouTube channel page URL works too: '
-                          'paste the channel link and the app builds '
-                          'the feed URL from it. An RSS-Bridge URL (a '
-                          'bridge feed from rss-bridge.org) works like '
-                          'any other feed URL.',
+                        Text(
+                          context.tr(
+                            'Add an RSS, Atom or JSON feed URL — a furry news site, a YouTube channel feed, a podcast feed. A YouTube channel page URL works too: paste the channel link and the app builds the feed URL from it. An RSS-Bridge URL (a bridge feed from rss-bridge.org) works like any other feed URL.',
+                          ),
                           textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 16),
                         FilledButton.icon(
                           onPressed: _showAddDialog,
                           icon: const Icon(Icons.add),
-                          label: const Text('Add a feed'),
+                          label: Text(context.tr('Add a feed')),
                         ),
                       ],
                     ),
@@ -4941,12 +5081,12 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
                             ),
                             IconButton(
                               icon: const Icon(Icons.edit_outlined),
-                              tooltip: 'Edit feed',
+                              tooltip: context.tr('Edit feed'),
                               onPressed: () => _editFeed(feed),
                             ),
                             IconButton(
                               icon: const Icon(Icons.delete),
-                              tooltip: 'Remove feed',
+                              tooltip: context.tr('Remove feed'),
                               onPressed: () async {
                                 await _repository.delete(feed.id!);
                                 if (context.mounted) {
@@ -4989,7 +5129,7 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
                 title: const Text('NSFW'),
-                subtitle: const Text('Hide this feed while NSFW is off.'),
+                subtitle: Text(context.tr('Hide this feed while NSFW is off.')),
                 value: nsfw,
                 onChanged: (value) =>
                     setDialogState(() => nsfw = value ?? false),
@@ -5010,11 +5150,11 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Save'),
+              child: Text(context.tr('Save')),
             ),
           ],
         ),
@@ -5052,7 +5192,7 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
     if (added == true && mounted) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Feed added')));
+      ).showSnackBar(SnackBar(content: Text(context.tr('Feed added'))));
     }
   }
 }
@@ -5078,7 +5218,7 @@ class _FurAffinityContentSelector extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('Content'),
+        Text(context.tr('Content')),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
@@ -5230,7 +5370,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
         fListGroupsFeedUrl(fListPage),
         _category,
         nsfw: true,
-        title: 'F-List Groups',
+        title: context.tr('F-List Groups'),
       );
       return;
     }
@@ -5551,7 +5691,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
       fListGroupsFeedUrl(page),
       _category,
       nsfw: true,
-      title: 'F-List Groups',
+      title: context.tr('F-List Groups'),
     );
   }
 
@@ -5698,7 +5838,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             title: const Text('NSFW'),
-            subtitle: const Text('Mark this feed as adult content.'),
+            subtitle: Text(context.tr('Mark this feed as adult content.')),
             value: _nsfw,
             onChanged: _busy
                 ? null
@@ -5756,10 +5896,10 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     return AlertDialog(
       title: Row(
         children: [
-          const Expanded(child: Text('Add a feed')),
+          Expanded(child: Text(context.tr('Add a feed'))),
           IconButton(
             icon: const Icon(Icons.close),
-            tooltip: 'Close',
+            tooltip: context.tr('Close'),
             onPressed: () => Navigator.of(context).maybePop(),
           ),
         ],
@@ -5774,7 +5914,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Recommended', style: theme.textTheme.titleSmall),
+          Text(context.tr('Recommended'), style: theme.textTheme.titleSmall),
           const SizedBox(height: 8),
           // The FurAffinity feed first: a virtual feed, not a URL
           // one — its note says "Sign in to FurAffinity first"
@@ -5786,7 +5926,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
           // alphabetical inside each topic.
           _FeedTopicHeader(FeedTopic.furry),
           _FeedSourceGroup(
-            title: 'FurAffinity Feeds',
+            title: context.tr('FurAffinity Feeds'),
             icon: Icons.pets,
             initiallyExpanded: _selectedSource == 'furaffinity',
             children: [
@@ -5820,13 +5960,13 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
           ),
           if (showTailspaceFeedGroup)
             _FeedSourceGroup(
-              title: 'Tailspace Feeds',
+              title: context.tr('Tailspace Feeds'),
               icon: Icons.auto_stories,
               initiallyExpanded: _selectedSource == 'tailspace',
               children: [
                 _RecommendationCard(
                   icon: Icons.auto_stories,
-                  title: 'Tailspace feed',
+                  title: context.tr('Tailspace feed'),
                   description:
                       'Personal feed from your manually added Tailspace '
                       'Custom Host (website session required).',
@@ -5851,7 +5991,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
               ],
             ),
           _FeedSourceGroup(
-            title: 'SoFurry Feeds',
+            title: context.tr('SoFurry Feeds'),
             icon: Icons.pets,
             initiallyExpanded: _selectedSource?.startsWith('sofurry:') ?? false,
             children: [
@@ -5889,7 +6029,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
             _FeedTopicHeader(FeedTopic.characters),
             _RecommendationCard(
               icon: Icons.forum_outlined,
-              title: 'F-List Groups',
+              title: context.tr('F-List Groups'),
               description:
                   'Threads from one F-List group or forum, read with '
                   'your saved website session.',
@@ -5917,7 +6057,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
           ],
           _FeedTopicHeader(FeedTopic.general),
           _FeedSourceGroup(
-            title: 'DeviantArt Feeds',
+            title: context.tr('DeviantArt Feeds'),
             icon: Icons.auto_stories,
             initiallyExpanded:
                 _selectedSource?.startsWith('deviantart-') ?? false,
@@ -6078,7 +6218,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
             ],
           ),
           _FeedSourceGroup(
-            title: 'Pixiv Feeds',
+            title: context.tr('Pixiv Feeds'),
             icon: Icons.auto_stories,
             initiallyExpanded:
                 (_selectedSource?.startsWith('pixiv:') ?? false) ||
@@ -6390,9 +6530,11 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
           ),
           ..._recommendedCards(FeedTopic.general),
           const SizedBox(height: 16),
-          Text('More sources', style: theme.textTheme.titleSmall),
+          Text(context.tr('More sources'), style: theme.textTheme.titleSmall),
           const SizedBox(height: 4),
-          const Text('Tap one, enter a name, and the app finds its feed.'),
+          Text(
+            context.tr('Tap one, enter a name, and the app finds its feed.'),
+          ),
           const SizedBox(height: 8),
           for (final FeedResolverRecommendation resolver
               in feedResolverRecommendations) ...[
@@ -6427,7 +6569,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
           ],
           _RecommendationCard(
             icon: Icons.rss_feed,
-            title: 'Add a custom feed',
+            title: context.tr('Add a custom feed'),
             description:
                 'Paste a feed URL. Supports RSS 2.0, Atom, '
                 'RDF (RSS 1.0), JSON Feed and a site journal '
@@ -6458,7 +6600,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     );
@@ -6483,6 +6625,10 @@ IconData _resolverIcon(FeedResolverKind kind) => switch (kind) {
   FeedResolverKind.soundCloud => Icons.audiotrack,
   FeedResolverKind.reddit => Icons.forum_outlined,
   FeedResolverKind.pinterest => Icons.push_pin_outlined,
+  FeedResolverKind.itchUser => Icons.person_outline,
+  FeedResolverKind.itchTag => Icons.sell_outlined,
+  FeedResolverKind.itchProject => Icons.sports_esports_outlined,
+  FeedResolverKind.itchDevlogs => Icons.article_outlined,
 };
 
 /// Topic header in the add-feed Recommended list, in the
@@ -6717,19 +6863,20 @@ class _TelegramChannelsSheetState extends State<_TelegramChannelsSheet> {
   @override
   Widget build(BuildContext context) {
     return SourceMenuSheet(
-      title: 'Telegram channels',
+      title: context.tr('Telegram channels'),
       children: [
         const GlobalContentSwitches(showAi: false),
         const Divider(),
         if (_loading)
           const Center(child: HexagonalLoadingIndicator())
         else if (_channels.isEmpty)
-          const ListTile(
+          ListTile(
             leading: Icon(Icons.telegram),
-            title: Text('No Telegram channels yet'),
+            title: Text(context.tr('No Telegram channels yet')),
             subtitle: Text(
-              'Add a public channel to read it here as guest — '
-              'no account needed.',
+              context.tr(
+                'Add a public channel to read it here as guest — no account needed.',
+              ),
             ),
           )
         else
@@ -6765,7 +6912,7 @@ class _TelegramChannelsSheetState extends State<_TelegramChannelsSheet> {
         const Divider(),
         ListTile(
           leading: const Icon(Icons.add),
-          title: const Text('Add Telegram channel'),
+          title: Text(context.tr('Add Telegram channel')),
           onTap: _busy ? null : _add,
         ),
       ],
@@ -6811,7 +6958,7 @@ class _AddTelegramChannelDialogState extends State<_AddTelegramChannelDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add Telegram channel'),
+      title: Text(context.tr('Add Telegram channel')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -6830,7 +6977,7 @@ class _AddTelegramChannelDialogState extends State<_AddTelegramChannelDialog> {
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             title: const Text('NSFW'),
-            subtitle: const Text('Mark this feed as adult content.'),
+            subtitle: Text(context.tr('Mark this feed as adult content.')),
             value: _nsfw,
             onChanged: (value) => setState(() => _nsfw = value ?? false),
           ),
@@ -6844,9 +6991,9 @@ class _AddTelegramChannelDialogState extends State<_AddTelegramChannelDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
-        FilledButton(onPressed: _submit, child: const Text('Add')),
+        FilledButton(onPressed: _submit, child: Text(context.tr('Add'))),
       ],
     );
   }

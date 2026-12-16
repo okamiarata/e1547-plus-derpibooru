@@ -118,7 +118,7 @@ class _CoverImageState extends State<CoverImage> {
           );
           if (!widget.interactive) return image;
           return InkWell(
-            onTap: () => openMediaViewer(context, file: file, title: 'Image'),
+            onTap: () => openMediaViewer(context, file: file, title: context.tr('Image')),
             child: image,
           );
         },
@@ -191,7 +191,7 @@ class _CoverImageState extends State<CoverImage> {
       onTap: () => openMediaViewer(
         context,
         imageUrl: widget.image.value,
-        title: 'Image',
+        title: context.tr('Image'),
       ),
       child: image,
     );
@@ -329,15 +329,15 @@ class _CoverImageDialogState extends State<_CoverImageDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Cover image'),
+      title: Text(context.tr('Cover image')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'url', label: Text('Image URL')),
-              ButtonSegment(value: 'post', label: Text('Post link')),
-              ButtonSegment(value: 'file', label: Text('File')),
+            segments: [
+              ButtonSegment(value: 'url', label: Text(context.tr('Image URL'))),
+              ButtonSegment(value: 'post', label: Text(context.tr('Post link'))),
+              ButtonSegment(value: 'file', label: Text(context.tr('File'))),
             ],
             selected: {_kind},
             onSelectionChanged: (selection) =>
@@ -369,7 +369,7 @@ class _CoverImageDialogState extends State<_CoverImageDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         if (_kind != 'file')
           FilledButton(
@@ -387,7 +387,7 @@ class _CoverImageDialogState extends State<_CoverImageDialog> {
                 _kind == 'post' ? NoteImage.post(value) : NoteImage.url(value),
               );
             },
-            child: const Text('Add'),
+            child: Text(context.tr('Add')),
           ),
       ],
     );
@@ -432,7 +432,7 @@ class CoverImageField extends StatelessWidget {
             if (cover != null)
               TextButton(
                 onPressed: enabled ? () => onChanged(null) : null,
-                child: const Text('Remove'),
+                child: Text(context.tr('Remove')),
               ),
           ],
         ),

@@ -17,6 +17,9 @@ class TopicsPage extends StatelessWidget {
     if (isFListHost(context.watch<Client>().host)) {
       return const RouterDrawerEntry<TopicsPage>(child: FListGroupsPage());
     }
+    if (isItchHost(context.watch<Client>().host)) {
+      return const RouterDrawerEntry<TopicsPage>(child: ItchForumPage());
+    }
     if (isPhilomenaHost(context.watch<Client>().host)) {
       return const RouterDrawerEntry<TopicsPage>(child: PhilomenaForumsPage());
     }
@@ -31,11 +34,11 @@ class TopicsPage extends StatelessWidget {
       // Bluesky has no forum.
       return RouterDrawerEntry<TopicsPage>(
         child: AdaptiveScaffold(
-          appBar: const DefaultAppBar(
-            title: Text('Topics'),
+          appBar: DefaultAppBar(
+            title: Text(context.tr('Topics')),
             actions: [ContextDrawerButton()],
           ),
-          drawer: const RouterDrawer(),
+          drawer: routerDrawerFor(context),
           body: Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
@@ -72,16 +75,16 @@ class TopicsPage extends StatelessWidget {
         create: (_) => TopicFilter(),
         child: ChangeNotifierProvider(
           create: (_) => TopicParamsController(TopicParams.fromQuery(query)),
-          child: const TopicsHistoryConnector(
+          child: TopicsHistoryConnector(
             child: AdaptiveScaffold(
               appBar: DefaultAppBar(
-                title: Text('Topics'),
+                title: Text(context.tr('Topics')),
                 actions: [ContextDrawerButton()],
               ),
-              floatingActionButton: TopicSearchFab(),
-              drawer: RouterDrawer(),
-              endDrawer: TopicListDrawer(),
-              body: TopicList(),
+              floatingActionButton: const TopicSearchFab(),
+              drawer: routerDrawerFor(context),
+              endDrawer: const TopicListDrawer(),
+              body: const TopicList(),
             ),
           ),
         ),

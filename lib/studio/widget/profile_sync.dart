@@ -115,7 +115,7 @@ class _CharacterProfileSyncDialogState
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Sync profile from a roleplay site'),
+      title: Text(context.tr('Sync profile from a roleplay site')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -123,7 +123,7 @@ class _CharacterProfileSyncDialogState
           children: [
             SegmentedButton<CharacterProfileSyncSource>(
               showSelectedIcon: false,
-              segments: const [
+              segments: [
                 ButtonSegment(
                   value: CharacterProfileSyncSource.fList,
                   label: Text('F-List'),
@@ -134,7 +134,7 @@ class _CharacterProfileSyncDialogState
                 ),
                 ButtonSegment(
                   value: CharacterProfileSyncSource.kiln,
-                  label: Text('Kiln'),
+                  label: Text(context.tr('Kiln')),
                 ),
               ],
               selected: {_source},
@@ -211,7 +211,7 @@ class _CharacterProfileSyncDialogState
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: _preview == null
@@ -220,7 +220,7 @@ class _CharacterProfileSyncDialogState
                   _preview!.nsfwChoice = _nsfw;
                   Navigator.of(context).pop(_preview);
                 },
-          child: const Text('Apply to character'),
+          child: Text(context.tr('Apply to character')),
         ),
       ],
     );
@@ -283,9 +283,7 @@ class _PreviewCard extends StatelessWidget {
             ),
             if (result.description.isNotEmpty) ...[
               const SizedBox(height: 8),
-              const Text(
-                'Check the description before applying — it may '
-                'contain adult content.',
+              Text(context.tr('Check the description before applying — it may contain adult content.'),
                 style: TextStyle(fontStyle: FontStyle.italic),
               ),
             ],

@@ -207,9 +207,9 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
           padding: defaultActionListPadding,
           child: TextField(
             controller: _controller,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               prefixIcon: Icon(Icons.search),
-              hintText: 'Search characters',
+              hintText: context.tr('Search characters'),
               border: OutlineInputBorder(),
             ),
             onChanged: _onQueryChanged,
@@ -239,7 +239,7 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
                   icon: const Icon(Icons.warning_amber),
                   action: FilledButton(
                     onPressed: _load,
-                    child: const Text('Try again'),
+                    child: Text(context.tr('Try again')),
                   ),
                 )
               : pools.isEmpty
@@ -274,21 +274,19 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
                               ? Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    const Text(
-                                      'Failed to load more pools.',
+                                    Text(
+                                      context.tr('Failed to load more pools.'),
                                       textAlign: TextAlign.center,
                                     ),
                                     FilledButton(
                                       onPressed: _loadMore,
-                                      child: const Text('Retry'),
+                                      child: Text(context.tr('Retry')),
                                     ),
                                   ],
                                 )
-                              : _loadingMore
-                              ? const HexagonalLoadingIndicator()
-                              : FilledButton(
-                                  onPressed: _loadMore,
-                                  child: const Text('Load more'),
+                              : AutoLoadMoreFooter(
+                                  onLoadMore: _loadMore,
+                                  loading: _loadingMore,
                                 ),
                         );
                       }
@@ -476,7 +474,7 @@ class _FListCharacterPoolPageState extends State<FListCharacterPoolPage> {
           ComicViewModeMenuButton(mode: _mode, onChanged: _setMode),
           IconButton(
             icon: const Icon(Icons.info_outline),
-            tooltip: 'About',
+            tooltip: context.tr('About'),
             onPressed: () => showSyntheticPoolAbout(
               context: context,
               title: _pool.name,
@@ -505,7 +503,7 @@ class _FListCharacterPoolPageState extends State<FListCharacterPoolPage> {
                   ),
                   FilledButton.tonal(
                     onPressed: _load,
-                    child: const Text('Retry'),
+                    child: Text(context.tr('Retry')),
                   ),
                 ],
               ),
@@ -534,8 +532,10 @@ class _FListCharacterPoolPageState extends State<FListCharacterPoolPage> {
                 const Divider(height: 1),
                 Expanded(
                   child: posts.isEmpty
-                      ? const Center(
-                          child: Text('This character has no images.'),
+                      ? Center(
+                          child: Text(
+                            context.tr('This character has no images.'),
+                          ),
                         )
                       : Column(
                           children: [

@@ -302,10 +302,10 @@ class _ArtistNameState extends State<ArtistName> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
-              'This JSON carries no profile image. Choose a '
-              'file or paste an image URL; it is kept on this '
-              'device and shown on Profile.',
+            Text(
+              context.tr(
+                'This JSON carries no profile image. Choose a file or paste an image URL; it is kept on this device and shown on Profile.',
+              ),
             ),
             TextField(
               controller: urlController,
@@ -321,15 +321,15 @@ class _ArtistNameState extends State<ArtistName> {
           if (hasAuthorAvatarOverride(host: host, username: username))
             TextButton(
               onPressed: () => Navigator.of(context).pop('remove'),
-              child: const Text('Remove'),
+              child: Text(context.tr('Remove')),
             ),
           TextButton(
             onPressed: () => Navigator.of(context).pop('file'),
-            child: const Text('Choose file'),
+            child: Text(context.tr('Choose file')),
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop('url'),
-            child: const Text('Use URL'),
+            child: Text(context.tr('Use URL')),
           ),
         ],
       ),
@@ -505,7 +505,7 @@ class _ArtistNameState extends State<ArtistName> {
             if (isCustomHostGalleryHost(host) && handle.isNotEmpty)
               IconButton(
                 icon: const Icon(Icons.add_a_photo_outlined, size: 18),
-                tooltip: 'Set profile image (file or URL)',
+                tooltip: context.tr('Set profile image (file or URL)'),
                 onPressed: () => _setProfileImage(host, handle),
               ),
           ],
@@ -564,7 +564,7 @@ class _ArtistNameState extends State<ArtistName> {
       return Padding(
         padding: const EdgeInsets.all(8),
         child: Text(
-          'no artist',
+          context.tr('no artist'),
           style: TextStyle(
             color: Theme.of(context).textTheme.titleSmall!.color,
             fontStyle: FontStyle.italic,

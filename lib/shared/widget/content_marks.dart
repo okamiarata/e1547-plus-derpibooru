@@ -50,7 +50,7 @@ class ContentMarkButtons extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             button(ai: false, label: 'NSFW'),
-            button(ai: true, label: 'AI'),
+            button(ai: true, label: context.tr('AI')),
           ],
         );
       },

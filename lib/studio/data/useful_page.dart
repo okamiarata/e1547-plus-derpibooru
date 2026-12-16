@@ -141,6 +141,20 @@ class UsefulPage {
       ? customCategory
       : category.label;
 
+  /// §495: the card's favicon for Share/Export, so the
+  /// exported document carries the site's image like the
+  /// grid card does. Empty when the URL has no favicon to
+  /// ask (non-web scheme, no host).
+  List<String> get exportImages => [?usefulPageFaviconUrl(url)];
+
+  /// §495: where the page sits, for the exported document's
+  /// subtitle — section, category and audience, deduplicated.
+  String get exportSubtitle => {
+    sectionKind.label,
+    effectiveCategory,
+    audience.label,
+  }.where((value) => value.trim().isNotEmpty).join(' · ');
+
   bool matches(String query) => task6Matches(query, [
     title,
     url,

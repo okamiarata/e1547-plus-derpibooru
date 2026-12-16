@@ -337,7 +337,7 @@ class _FListSearchPageState extends State<FListSearchPage> {
           ),
         ),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: body,
     );
   }
@@ -347,13 +347,10 @@ class _FListSearchPageState extends State<FListSearchPage> {
       valueListenable: context.read<Settings>().hideNsfwPublished,
       builder: (context, hideNsfw, _) {
         if (hideNsfw) {
-          return const Center(
+          return Center(
             child: Padding(
               padding: EdgeInsets.all(24),
-              child: Text(
-                'F-List is an adult character directory and '
-                '“Hide NSFW works” is on in Settings, so '
-                'search is hidden. Turn it off to search.',
+              child: Text(context.tr('F-List is an adult character directory and “Hide NSFW works” is on in Settings, so search is hidden. Turn it off to search.'),
                 textAlign: TextAlign.center,
               ),
             ),
@@ -419,21 +416,21 @@ class _FListSearchPageState extends State<FListSearchPage> {
               ),
             if (_tab != null && widget.showImportTabs)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     SegmentedButton<FListImportTab>(
-                      segments: const [
+                      segments: [
                         ButtonSegment(
                           value: FListImportTab.favourites,
                           icon: Icon(Icons.favorite),
-                          label: Text('Favourites'),
+                          label: Text(context.tr('Favourites')),
                         ),
                         ButtonSegment(
                           value: FListImportTab.bookmarks,
                           icon: Icon(Icons.bookmark),
-                          label: Text('Bookmarks'),
+                          label: Text(context.tr('Bookmarks')),
                         ),
                       ],
                       selected: {_tab!},
@@ -510,12 +507,10 @@ class _FListSearchPageState extends State<FListSearchPage> {
       itemCount: _results.length + (_nextUrl == null ? 0 : 1),
       itemBuilder: (context, index) {
         if (index == _results.length) {
-          return Padding(
-            padding: const EdgeInsets.all(16),
-            child: FilledButton.tonal(
-              onPressed: _loading ? null : () => _search(more: true),
-              child: Text(_loading ? 'Loading…' : 'Load more'),
-            ),
+          return AutoLoadMoreFooter(
+            onLoadMore: () => _search(more: true),
+            loading: _loading,
+            error: _error,
           );
         }
         final FListSearchResult result = _results[index];

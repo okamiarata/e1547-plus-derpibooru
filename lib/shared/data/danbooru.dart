@@ -29,3 +29,63 @@ bool isDanbooruUploadHost(String host) =>
 /// Whether [host] is e926, e621's SFW-only mirror: uploads there
 /// must use rating `s`.
 bool isE926Host(String host) => _normalizedHostName(host) == 'e926.net';
+
+/// §454: Danbooru-family artist query translation. The artist
+/// is a plain tag there (`junoandmaxx`), not a namespaced
+/// search: `artist:<name>` / `creator:<name>` become the tag,
+/// and `uploader:<name>` becomes `user:<name>` (the uploads
+/// search those hosts actually answer).
+String danbooruArtistQuery(String tags) => tags
+    .split(RegExp(r'\s+'))
+    .where((token) => token.isNotEmpty)
+    .map((token) {
+      final String lower = token.toLowerCase();
+      for (final String prefix in const ['artist:', 'creator:']) {
+        if (lower.startsWith(prefix)) return token.substring(prefix.length);
+      }
+      if (lower.startsWith('uploader:')) {
+        return 'user:${token.substring('uploader:'.length)}';
+      }
+      return token;
+    })
+    .join(' ');
+
+/// §454: fallback for an artist who is not a user on the host
+/// (`user:junoandmaxx` uploads = 0, the artist tag has the
+/// posts): replace the `user:<name>` token with the plain
+/// artist tag. Null when there is no user token to replace.
+String? danbooruUserArtistFallback(String tags) {
+  bool replaced = false;
+  final List<String> tokens = tags
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty)
+      .map((token) {
+        if (token.toLowerCase().startsWith('user:') && token.length > 5) {
+          replaced = true;
+          return token.substring(5);
+        }
+        return token;
+      })
+      .toList();
+  return replaced ? tokens.join(' ') : null;
+}
+
+/// §454: Philomena twin — `uploader:<name>` empty (the artist
+/// never uploaded there) falls back to the `artist:<name>`
+/// tag their works carry.
+String? philomenaUploaderArtistFallback(String tags) {
+  bool replaced = false;
+  final List<String> tokens = tags
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty)
+      .map((token) {
+        if (token.toLowerCase().startsWith('uploader:') &&
+            token.length > 'uploader:'.length) {
+          replaced = true;
+          return 'artist:${token.substring('uploader:'.length)}';
+        }
+        return token;
+      })
+      .toList();
+  return replaced ? tokens.join(' ') : null;
+}

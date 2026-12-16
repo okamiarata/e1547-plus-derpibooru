@@ -9,11 +9,11 @@ class CommentListDrawer extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = context.watch<CommentParamsController>();
     return ContextDrawer(
-      title: const Text('Comments'),
+      title: Text(context.tr('Comments')),
       children: [
         SwitchListTile(
           secondary: const Icon(Icons.sort),
-          title: const Text('Comment order'),
+          title: Text(context.tr('Comment order')),
           subtitle: Text(switch (controller.value.order) {
             CommentOrder.oldest => 'oldest first',
             CommentOrder.newest => 'newest first',

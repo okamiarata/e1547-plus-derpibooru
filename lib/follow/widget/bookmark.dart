@@ -58,7 +58,7 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
     final String? url = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Bookmark a post'),
+        title: Text(context.tr('Bookmark a post')),
         content: TextField(
           controller: controller,
           autofocus: true,
@@ -71,11 +71,11 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Bookmark'),
+            child: Text(context.tr('Bookmark')),
           ),
         ],
       ),
@@ -94,7 +94,7 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
           postId: post.id,
         )) {
           messenger.showSnackBar(
-            const SnackBar(content: Text('Already bookmarked locally')),
+            SnackBar(content: Text(context.tr('Already bookmarked locally'))),
           );
           return;
         }
@@ -104,14 +104,15 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
           url: url,
         );
         messenger.showSnackBar(
-          const SnackBar(content: Text('Bookmarked locally')),
+          SnackBar(content: Text(context.tr('Bookmarked locally'))),
         );
       case PublicationLinkUnsupported():
         messenger.showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
-              'That link is not a post on a supported source yet. '
-              'Open the post in Gallery and tap the bookmark icon.',
+              context.tr(
+                'That link is not a post on a supported source yet. Open the post in Gallery and tap the bookmark icon.',
+              ),
             ),
           ),
         );
@@ -157,22 +158,24 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Posts saved locally in FluffyHoofs — '
-                          'the local alternative to liking on '
-                          'the source.',
+                        Text(
+                          context.tr(
+                            'Posts saved locally in FluffyHoofs — the local alternative to liking on the source.',
+                          ),
                         ),
-                        const SizedBox(height: 12),
+                        SizedBox(height: 12),
                         TextField(
                           controller: _search,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             prefixIcon: Icon(Icons.search),
-                            hintText: 'Search title, artist, tag or source',
+                            hintText: context.tr(
+                              'Search title, artist, tag or source',
+                            ),
                             border: OutlineInputBorder(),
                           ),
                           onChanged: (_) => setState(() {}),
                         ),
-                        const SizedBox(height: 12),
+                        SizedBox(height: 12),
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
@@ -180,14 +183,14 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
                           children: [
                             if (!widget.embeddedAllSources)
                               SegmentedButton<bool>(
-                                segments: const [
+                                segments: [
                                   ButtonSegment(
                                     value: false,
-                                    label: Text('This source'),
+                                    label: Text(context.tr('This source')),
                                   ),
                                   ButtonSegment(
                                     value: true,
-                                    label: Text('All sources'),
+                                    label: Text(context.tr('All sources')),
                                   ),
                                 ],
                                 selected: {_allSources},
@@ -196,18 +199,18 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
                                 ),
                               ),
                             SegmentedButton<LocalBookmarkSort>(
-                              segments: const [
+                              segments: [
                                 ButtonSegment(
                                   value: LocalBookmarkSort.newest,
-                                  label: Text('Newest'),
+                                  label: Text(context.tr('Newest')),
                                 ),
                                 ButtonSegment(
                                   value: LocalBookmarkSort.oldest,
-                                  label: Text('Oldest'),
+                                  label: Text(context.tr('Oldest')),
                                 ),
                                 ButtonSegment(
                                   value: LocalBookmarkSort.artist,
-                                  label: Text('Artist'),
+                                  label: Text(context.tr('Artist')),
                                 ),
                               ],
                               selected: {_sort},
@@ -221,15 +224,15 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
                   ),
                 ),
                 if (records.isEmpty)
-                  const SliverFillRemaining(
+                  SliverFillRemaining(
                     hasScrollBody: false,
                     child: Center(
                       child: Padding(
                         padding: EdgeInsets.all(24),
                         child: Text(
-                          'No bookmarks\n\n'
-                          'Tap the bookmark icon on any post to '
-                          'save it here locally.',
+                          context.tr(
+                            'No bookmarks\n\nTap the bookmark icon on any post to save it here locally.',
+                          ),
                           textAlign: TextAlign.center,
                         ),
                       ),
@@ -263,10 +266,10 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
     if (widget.embeddedAllSources) return body;
     return RouterDrawerEntry<FollowsBookmarkPage>(
       child: AdaptiveScaffold(
-        appBar: const DefaultAppBar(title: Text('Bookmarks')),
-        drawer: const RouterDrawer(),
+        appBar: DefaultAppBar(title: Text(context.tr('Bookmarks'))),
+        drawer: routerDrawerFor(context),
         floatingActionButton: FloatingActionButton(
-          tooltip: 'Bookmark a post by URL',
+          tooltip: context.tr('Bookmark a post by URL'),
           onPressed: _addByUrl,
           child: const Icon(Icons.add),
         ),
@@ -359,13 +362,13 @@ class _LegacyTagBookmarks extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Saved tags (before post bookmarks)',
+                context.tr('Saved tags (before post bookmarks)'),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
-              const Text(
-                'These are tag saves, not posts. Move them to '
-                'Subscriptions to keep them with your local '
-                'tags/pools/artists.',
+              Text(
+                context.tr(
+                  'These are tag saves, not posts. Move them to Subscriptions to keep them with your local tags/pools/artists.',
+                ),
               ),
               for (final Follow follow in legacy)
                 ListTile(
@@ -382,11 +385,11 @@ class _LegacyTagBookmarks extends StatelessWidget {
                           );
                           query.invalidate();
                         },
-                        child: const Text('Move to Subscriptions'),
+                        child: Text(context.tr('Move to Subscriptions')),
                       ),
                       IconButton(
                         icon: const Icon(Icons.delete_outline),
-                        tooltip: 'Delete saved tag',
+                        tooltip: context.tr('Delete saved tag'),
                         onPressed: () async {
                           await client.follows.delete(follow.id);
                           query.invalidate();

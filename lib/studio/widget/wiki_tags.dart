@@ -131,13 +131,13 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
     final Client client = context.read<Client>();
     final String host = client.host;
     return Scaffold(
-      appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Wiki / Tags')),
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(title: Text(context.tr('Wiki / Tags'))),
       ),
       // The drawer is what opens the menu (and the mode switcher
       // lives in it): without it the hamburger button never shows
       // on this first route and the menu is unreachable.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => Column(
           children: [
@@ -186,7 +186,7 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
                   else if (_query.isEmpty)
                     _SearchHint(
                       icon: Icons.menu_book,
-                      title: 'Search the wiki by tag',
+                      title: context.tr('Search the wiki by tag'),
                       body:
                           isBlueskyHost(host) ||
                               isPixivHost(host) ||
@@ -228,8 +228,7 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
                     _WikiTagCard(article: _result!),
                   if (_savedWikis.isNotEmpty) ...[
                     const SizedBox(height: 16),
-                    Text(
-                      'Saved',
+                    Text(context.tr('Saved'),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 4),

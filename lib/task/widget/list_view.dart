@@ -57,8 +57,8 @@ class SliverTasksList extends StatelessWidget {
       ),
       builderDelegate: defaultPagedChildBuilderDelegate<Task>(
         onRetry: () {},
-        onEmpty: const Text('No tasks'),
-        onError: const Text('Failed to load tasks'),
+        onEmpty: Text(context.tr('No tasks')),
+        onError: Text(context.tr('Failed to load tasks')),
         itemBuilder: (context, task, index) => TaskTile(
           task: task,
           controller: context.read<TasksController>(),

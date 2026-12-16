@@ -73,7 +73,7 @@ class PoolDisplay extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const RelationHeader(title: 'Pools'),
+            RelationHeader(title: context.tr('Pools')),
             ListTile(
               leading: _poolCover(
                 post.preview ?? post.sample,
@@ -111,7 +111,7 @@ class PoolDisplay extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const RelationHeader(title: 'Pools'),
+          RelationHeader(title: context.tr('Pools')),
           ...poolTags.map((tag) => PhilomenaPoolRelationTile(tag: tag)),
           const Divider(),
         ],
@@ -134,7 +134,7 @@ class PoolDisplay extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const RelationHeader(title: 'Pools'),
+          RelationHeader(title: context.tr('Pools')),
           for (final TailspaceCollectionPool collection in collections)
             ListTile(
               leading: _poolCover(
@@ -205,7 +205,7 @@ class PoolDisplay extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const RelationHeader(title: 'Pools'),
+          RelationHeader(title: context.tr('Pools')),
           for (final FurAffinityFolder folder in folders)
             ListTile(
               leading: _poolCover(
@@ -241,7 +241,7 @@ class PoolDisplay extends StatelessWidget {
                     : post.description.split('\n').first.trim(),
                 maxLines: 2,
               ),
-              subtitle: const Text('Open pool'),
+              subtitle: Text(context.tr('Open pool')),
               trailing: const Icon(Icons.arrow_right),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(
@@ -270,7 +270,7 @@ class PoolDisplay extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const RelationHeader(title: 'Pools'),
+          RelationHeader(title: context.tr('Pools')),
           for (final SoFurryFolderPool folder in folders)
             ListTile(
               leading: _poolCover(
@@ -313,14 +313,14 @@ class PoolDisplay extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const RelationHeader(title: 'Pools'),
+          RelationHeader(title: context.tr('Pools')),
           ListTile(
             leading: _poolCover(
               post.preview ?? post.sample,
               kind: postMediaKind(post),
             ),
             title: Text(pool.name, maxLines: 2),
-            subtitle: const Text('Artist pool · Open pool'),
+            subtitle: Text(context.tr('Artist pool · Open pool')),
             trailing: const Icon(Icons.arrow_right),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(
@@ -344,13 +344,13 @@ class PoolDisplay extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const RelationHeader(title: 'Pools'),
+          RelationHeader(title: context.tr('Pools')),
           ListTile(
             // Pool cover is the character's profile image,
             // not this linked image (Okami, 2026-12-11).
             leading: _poolCover(pool.cover, kind: postMediaKind(post)),
             title: Text(pool.name, maxLines: 2),
-            subtitle: const Text('Character pool · Open pool'),
+            subtitle: Text(context.tr('Character pool · Open pool')),
             trailing: const Icon(Icons.arrow_right),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(
@@ -385,7 +385,7 @@ class PoolDisplay extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const RelationHeader(title: 'Pools'),
+          RelationHeader(title: context.tr('Pools')),
           ListTile(
             leading: _poolCover(
               post.preview ?? post.sample,
@@ -431,7 +431,7 @@ class PoolDisplay extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const RelationHeader(title: 'Pools'),
+          RelationHeader(title: context.tr('Pools')),
           ListTile(
             leading: _poolCover(
               post.preview ?? post.sample,
@@ -465,7 +465,7 @@ class PoolDisplay extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const RelationHeader(title: 'Pools'),
+        RelationHeader(title: context.tr('Pools')),
         ...pools.map((id) => PoolRelationTile(id: id)),
         const Divider(),
       ],

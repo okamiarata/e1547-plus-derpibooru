@@ -586,7 +586,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             // the same login. Navigation only — still no save.
             _redditOldRedirected = true;
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Finishing sign-in on old Reddit…')),
+              SnackBar(
+                content: Text(context.tr('Finishing sign-in on old Reddit…')),
+              ),
             );
             await controller.loadRequest(Uri.parse('https://old.reddit.com/'));
             return;
@@ -657,6 +659,13 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             pageHtml: html,
             expectedUsername: widget.expectedUsername,
           );
+        } else if (isItchHost(host)) {
+          ready = itchCaptureSessionReady(
+            cookies: byName,
+            pageHtml: html,
+            pageUrl: url,
+            expectedUsername: widget.expectedUsername,
+          );
         } else if (isWildDreamHost(host)) {
           ready = wildDreamCaptureSessionReady(
             cookies: byName,
@@ -679,7 +688,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             // same login. Navigation only — still no save.
             _ehentaiExRedirected = true;
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Finishing sign-in on ExHentai…')),
+              SnackBar(
+                content: Text(context.tr('Finishing sign-in on ExHentai…')),
+              ),
             );
             await controller.loadRequest(Uri.parse('https://exhentai.org/'));
             return;
@@ -741,10 +752,11 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       if (!mounted) return;
       if (!_sessionReady) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
-              'Session is not ready yet — wait for the check '
-              'button to light up, then tap it.',
+              context.tr(
+                'Session is not ready yet — wait for the check button to light up, then tap it.',
+              ),
             ),
           ),
         );
@@ -783,7 +795,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
               ),
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(true),
-                child: const Text('Save Pixiv only'),
+                child: Text(context.tr('Save Pixiv only')),
               ),
             ],
           ),
@@ -806,10 +818,11 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       if (!mounted) return;
       if (!saved) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
-              'Nothing was saved — the session is incomplete. '
-              'Finish signing in, then tap the check again.',
+              context.tr(
+                'Nothing was saved — the session is incomplete. Finish signing in, then tap the check again.',
+              ),
             ),
           ),
         );
@@ -901,7 +914,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
                         Uri.parse(rule34AccountOptionsUrl),
                       ),
                     ),
-                    child: const Text('Account options'),
+                    child: Text(context.tr('Account options')),
                   ),
                   TextButton(
                     onPressed: () => unawaited(
@@ -909,12 +922,12 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
                         Uri.parse(rule34ReactPreferencesUrl),
                       ),
                     ),
-                    child: const Text('Preferences'),
+                    child: Text(context.tr('Preferences')),
                   ),
                 ],
                 TextButton(
                   onPressed: () => unawaited(_clearThenLoad(controller)),
-                  child: const Text('Reload'),
+                  child: Text(context.tr('Reload')),
                 ),
               ],
             ),

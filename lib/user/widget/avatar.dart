@@ -139,6 +139,14 @@ class EaredAvatarPlaceholder extends StatelessWidget {
   final bool question;
   final bool questionTop;
 
+  /// §483: the hexagon stays white in every theme, so the
+  /// silhouette must stay dark in every theme too. The old
+  /// `onSurfaceVariant` silhouette turned near-white in the
+  /// dark theme and vanished into the white hexagon,
+  /// leaving a blank hexagon in Accounts.
+  static const Color hexagonColor = Colors.white;
+  static const Color silhouetteColor = Color(0xFF4A4A57);
+
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
@@ -153,12 +161,19 @@ class EaredAvatarPlaceholder extends StatelessWidget {
             key: const ValueKey('hexagon-avatar-placeholder'),
             painter: _EaredAvatarPainter(
               ears: ears,
-              // §382: the hexagon itself stays white, as the
-              // original placeholder; the silhouette inside
-              // carries the theme.
-              hexagon: Colors.white,
-              silhouette: scheme.onSurfaceVariant.withValues(alpha: 0.72),
-              inner: scheme.primary.withValues(alpha: 0.55),
+              // §382/§483: the hexagon itself stays white, as
+              // the original placeholder, and the silhouette
+              // stays dark enough to read on white in light
+              // and dark themes alike; only the inner ear
+              // carries the theme accent, darkened so a pale
+              // accent (yellow) still shows on white.
+              hexagon: hexagonColor,
+              silhouette: silhouetteColor,
+              inner: Color.lerp(
+                scheme.primary,
+                Colors.black,
+                0.38,
+              )!.withValues(alpha: 0.85),
             ),
           ),
           if (question)

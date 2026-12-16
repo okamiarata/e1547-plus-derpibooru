@@ -62,6 +62,7 @@ Post _itchPost({
   DateTime? createdAt,
   Relationships? relationships,
   String? file,
+  bool isFavorited = false,
 }) {
   final String description = [
     title,
@@ -101,7 +102,7 @@ Post _itchPost({
     isDeleted: false,
     rating: adult ? Rating.e : Rating.s,
     favCount: 0,
-    isFavorited: false,
+    isFavorited: isFavorited,
     commentCount: 0,
     description: description,
     sources: [url, if (creator.isNotEmpty) itchCreatorUrl(creator)],
@@ -362,4 +363,274 @@ User? itchUserFromCreatorHtml(String html, {required String creator}) {
       negativeFeedbackCount: null,
     ),
   );
+}
+
+/// §477 official API (api.itch.io) with the user's own API
+/// key: profile + collections. Follows/feed have no API
+/// endpoint, so those read the website session HTML.
+Future<Object?> itchApi(
+  Dio dio,
+  String path, {
+  required String apiKey,
+  Map<String, Object?> query = const {},
+  bool post = false,
+  CancelToken? cancelToken,
+}) async {
+  try {
+    final Response<Object?> response = await dio.request<Object?>(
+      '$itchApiBaseUrl$path',
+      queryParameters: query.isEmpty ? null : query,
+      options: Options(
+        method: post ? 'POST' : 'GET',
+        headers: {'Authorization': 'Bearer $apiKey'},
+      ),
+      cancelToken: cancelToken,
+    );
+    final Object? data = response.data;
+    if (data is Map && data['errors'] is List) {
+      final List<dynamic> errors = data['errors'] as List<dynamic>;
+      throw ItchException(
+        'itch.io API: ${errors.join('; ')}. Check your API '
+        'key in Edit account.',
+      );
+    }
+    return data;
+  } on DioException catch (e) {
+    if (e.type == DioExceptionType.cancel) rethrow;
+    throw ItchException(
+      'itch.io API did not answer '
+      '(${e.response?.statusCode ?? e.type.name}). Check '
+      'your API key and connection.',
+    );
+  }
+}
+
+class ItchCollection {
+  const ItchCollection({
+    required this.id,
+    required this.title,
+    required this.url,
+    required this.gamesCount,
+    required this.isPrivate,
+    this.description = '',
+    this.hasGame,
+    this.createdAt,
+    this.updatedAt,
+  });
+  final int id;
+  final String title;
+  final String url;
+  final int gamesCount;
+  final bool isPrivate;
+  final String description;
+  final bool? hasGame;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+  bool get isFavorites {
+    final String t = title.trim().toLowerCase();
+    return t == 'favorites' || t == 'favourites';
+  }
+}
+
+ItchCollection? itchCollectionFromJson(Object? json) {
+  if (json is! Map) return null;
+  final int? id = (json['id'] as num?)?.toInt();
+  if (id == null || id <= 0) return null;
+  return ItchCollection(
+    id: id,
+    title: json['title']?.toString() ?? 'Collection $id',
+    url: json['url']?.toString() ?? '$itchBaseUrl/c/$id',
+    gamesCount: (json['games_count'] as num?)?.toInt() ?? 0,
+    isPrivate: json['private'] == true,
+    description: json['description']?.toString() ?? '',
+    hasGame: json['has_game'] is bool ? json['has_game'] as bool : null,
+    createdAt: DateTime.tryParse(json['created_at']?.toString() ?? ''),
+    updatedAt: DateTime.tryParse(json['updated_at']?.toString() ?? ''),
+  );
+}
+
+Future<({String username, String displayName, String? avatarUrl})>
+itchApiProfile(
+  Dio dio, {
+  required String apiKey,
+  CancelToken? cancelToken,
+}) async {
+  final Object? data = await itchApi(
+    dio,
+    '/profile',
+    apiKey: apiKey,
+    cancelToken: cancelToken,
+  );
+  final Object? user = data is Map ? data['user'] : null;
+  if (user is! Map || (user['username']?.toString() ?? '').isEmpty) {
+    throw const ItchException(
+      'itch.io API key was not accepted. Generate your own '
+      'key in itch.io account settings and paste it in '
+      'Edit account.',
+    );
+  }
+  return (
+    username: user['username'].toString(),
+    displayName: user['display_name']?.toString() ?? '',
+    avatarUrl: user['cover_url']?.toString(),
+  );
+}
+
+Future<List<ItchCollection>> itchApiCollections(
+  Dio dio, {
+  required String apiKey,
+  int? gameId,
+  CancelToken? cancelToken,
+}) async {
+  final Object? data = await itchApi(
+    dio,
+    '/profile/collections',
+    apiKey: apiKey,
+    query: {if (gameId != null) 'game_id': gameId},
+    cancelToken: cancelToken,
+  );
+  final Object? list = data is Map ? data['collections'] : null;
+  if (list is! List) return const [];
+  return list.map(itchCollectionFromJson).whereType<ItchCollection>().toList();
+}
+
+/// One API game object → Gallery post (collection games,
+/// owned keys). Creator from `user.username`/URL.
+Post? itchPostFromApiGame(Object? json, {bool isFavorited = false}) {
+  if (json is! Map) return null;
+  final int? id = (json['id'] as num?)?.toInt();
+  final String url = json['url']?.toString() ?? '';
+  if (id == null || id <= 0 || url.isEmpty) return null;
+  final Object? user = json['user'];
+  final String creator =
+      (user is Map ? user['username']?.toString() : null) ??
+      itchCreatorOf(url) ??
+      '';
+  final int minPrice = (json['min_price'] as num?)?.toInt() ?? 0;
+  final List<String> traits = [
+    if (json['traits'] is List)
+      for (final Object? t in json['traits'] as List<dynamic>) t.toString(),
+  ];
+  return _itchPost(
+    id: id,
+    title: json['title']?.toString() ?? 'itch.io project $id',
+    url: url,
+    creator: creator.toLowerCase(),
+    creatorName: user is Map ? (user['display_name']?.toString() ?? '') : '',
+    cover: json['cover_url']?.toString(),
+    price: minPrice > 0 ? '\$${(minPrice / 100).toStringAsFixed(2)}' : '',
+    genre: json['classification']?.toString() ?? '',
+    blurb: json['short_text']?.toString() ?? '',
+    itemTags: traits,
+    isFavorited: isFavorited,
+    createdAt:
+        DateTime.tryParse(json['published_at']?.toString() ?? '') ??
+        DateTime.tryParse(json['created_at']?.toString() ?? ''),
+  );
+}
+
+Future<List<Post>> itchApiCollectionGames(
+  Dio dio, {
+  required String apiKey,
+  required int collectionId,
+  int page = 1,
+  bool markFavorited = false,
+  CancelToken? cancelToken,
+}) async {
+  final Object? data = await itchApi(
+    dio,
+    '/collections/$collectionId/collection-games',
+    apiKey: apiKey,
+    query: {'page': page, 'per_page': 100},
+    cancelToken: cancelToken,
+  );
+  final Object? list = data is Map ? data['collection_games'] : null;
+  if (list is! List) return const [];
+  return [
+    for (final Object? entry in list)
+      if (entry is Map)
+        itchPostFromApiGame(entry['game'], isFavorited: markFavorited),
+  ].whereType<Post>().toList();
+}
+
+/// Favorites collection, created on first use (§477).
+Future<ItchCollection> itchFavoritesCollection(
+  Dio dio, {
+  required String apiKey,
+  bool create = false,
+  CancelToken? cancelToken,
+}) async {
+  final List<ItchCollection> all = await itchApiCollections(
+    dio,
+    apiKey: apiKey,
+    cancelToken: cancelToken,
+  );
+  for (final ItchCollection c in all) {
+    if (c.isFavorites) return c;
+  }
+  if (!create) {
+    throw const ItchException(
+      'No Favorites collection on itch.io yet. Heart a '
+      'project in the app to create it, or make a '
+      'collection titled Favorites on itch.io.',
+    );
+  }
+  final Object? data = await itchApi(
+    dio,
+    '/collections',
+    apiKey: apiKey,
+    query: {'title': 'Favorites', 'private': 'false'},
+    post: true,
+    cancelToken: cancelToken,
+  );
+  final ItchCollection? created = itchCollectionFromJson(
+    data is Map ? data['collection'] : null,
+  );
+  if (created == null) {
+    throw const ItchException(
+      'itch.io did not create the Favorites collection.',
+    );
+  }
+  return created;
+}
+
+Future<void> itchSetFavorite(
+  Dio dio, {
+  required String apiKey,
+  required int gameId,
+  required bool favorite,
+  CancelToken? cancelToken,
+}) async {
+  final ItchCollection fav = await itchFavoritesCollection(
+    dio,
+    apiKey: apiKey,
+    create: favorite,
+    cancelToken: cancelToken,
+  );
+  await itchApi(
+    dio,
+    '/collections/${fav.id}/${favorite ? 'add-game' : 'remove-game'}',
+    apiKey: apiKey,
+    query: {'game_id': gameId},
+    post: true,
+    cancelToken: cancelToken,
+  );
+}
+
+/// Followed creators parsed from signed-in feed/profile
+/// HTML: `/profile/<name>` links, excluding [self].
+/// Route shape is unverified without a HAR, so callers
+/// surface an honest empty/error instead of faking.
+List<String> itchFollowingFromHtml(String html, {String? self}) {
+  final Document document = parse(html);
+  final Set<String> names = {};
+  for (final Element a in document.querySelectorAll('a[href]')) {
+    final String href = a.attributes['href'] ?? '';
+    final RegExpMatch? m = RegExp(
+      r'itch\.io/profile/([A-Za-z0-9_-]+)',
+    ).firstMatch(href);
+    final String? name = m?.group(1)?.toLowerCase();
+    if (name != null && name != self?.toLowerCase()) names.add(name);
+  }
+  return names.toList()..sort();
 }

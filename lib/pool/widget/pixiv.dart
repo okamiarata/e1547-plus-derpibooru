@@ -162,7 +162,7 @@ class _PixivCollectionsPageState extends State<PixivCollectionsPage> {
               ),
               IconButton(
                 icon: const Icon(Icons.search),
-                tooltip: 'Search',
+                tooltip: context.tr('Search'),
                 onPressed: () => _search(reset: true),
               ),
             ],
@@ -189,7 +189,10 @@ class _PixivCollectionsPageState extends State<PixivCollectionsPage> {
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 12),
-              FilledButton(onPressed: _load, child: const Text('Try again')),
+              FilledButton(
+                onPressed: _load,
+                child: Text(context.tr('Try again')),
+              ),
             ],
           ),
         ),
@@ -255,21 +258,20 @@ class _PixivCollectionsPageState extends State<PixivCollectionsPage> {
       return Center(child: Text(_searchError!));
     }
     if (_results.isEmpty) {
-      return const Center(child: Text('No pools found'));
+      return Center(child: Text(context.tr('No pools found')));
     }
     final Client client = context.read<Client>();
     return GridView.builder(
       padding: const EdgeInsets.all(12),
       gridDelegate: customGridDelegate(context),
-      itemCount: _results.length + 1,
+      itemCount: _results.length + (_searchExhausted ? 0 : 1),
       itemBuilder: (context, index) {
         if (index == _results.length) {
           return Center(
-            child: TextButton(
-              onPressed: _searchLoading || _searchExhausted
-                  ? null
-                  : () => _search(),
-              child: Text(_searchExhausted ? 'No more pools' : 'Load more'),
+            child: AutoLoadMoreFooter(
+              onLoadMore: () => _search(),
+              loading: _searchLoading,
+              error: _searchError,
             ),
           );
         }
@@ -622,7 +624,7 @@ class _PixivMultiPageGridPoolPageState
           ComicViewModeMenuButton(mode: _mode, onChanged: _setMode),
           IconButton(
             icon: const Icon(Icons.info_outline),
-            tooltip: 'About',
+            tooltip: context.tr('About'),
             onPressed: () => showSyntheticPoolAbout(
               context: context,
               title: widget.title,
@@ -637,7 +639,7 @@ class _PixivMultiPageGridPoolPageState
           const ContextDrawerButton(),
         ],
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       endDrawer: ContextDrawer(
         title: const Text('Pool'),
         children: [
@@ -645,7 +647,7 @@ class _PixivMultiPageGridPoolPageState
             ListTile(
               leading: const Icon(Icons.person),
               title: Text(first.uploaderName ?? 'Artist'),
-              subtitle: const Text('Artist uploads'),
+              subtitle: Text(context.tr('Artist uploads')),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(
                   builder: (_) => preserveClientRoute(
@@ -676,7 +678,7 @@ class _PixivMultiPageGridPoolPageState
                       const SizedBox(height: 12),
                       FilledButton(
                         onPressed: _load,
-                        child: const Text('Try again'),
+                        child: Text(context.tr('Try again')),
                       ),
                     ],
                   ),
@@ -794,7 +796,7 @@ class _PixivCollectionPoolPageState extends State<PixivCollectionPoolPage> {
           ComicViewModeMenuButton(mode: _mode, onChanged: _setMode),
           IconButton(
             icon: const Icon(Icons.info_outline),
-            tooltip: 'About',
+            tooltip: context.tr('About'),
             onPressed: () => showSyntheticPoolAbout(
               context: context,
               title: title,
@@ -810,7 +812,7 @@ class _PixivCollectionPoolPageState extends State<PixivCollectionPoolPage> {
           const ContextDrawerButton(),
         ],
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       endDrawer: ContextDrawer(
         title: const Text('Pool'),
         children: [
@@ -818,7 +820,7 @@ class _PixivCollectionPoolPageState extends State<PixivCollectionPoolPage> {
             ListTile(
               leading: const Icon(Icons.person),
               title: Text(collection!.artistName ?? 'Artist'),
-              subtitle: const Text('Artist uploads'),
+              subtitle: Text(context.tr('Artist uploads')),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(
                   builder: (_) => preserveClientRoute(
@@ -849,7 +851,7 @@ class _PixivCollectionPoolPageState extends State<PixivCollectionPoolPage> {
                       const SizedBox(height: 12),
                       FilledButton(
                         onPressed: _load,
-                        child: const Text('Try again'),
+                        child: Text(context.tr('Try again')),
                       ),
                     ],
                   ),

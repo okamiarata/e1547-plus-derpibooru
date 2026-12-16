@@ -46,6 +46,10 @@ class CategorySegmentedButton<T> extends StatelessWidget {
               )
             : 0;
         final Widget button = SegmentedButton<T>(
+          // §449: no selected checkmark shifting the
+          // icon + label group off center; the accent
+          // fill already marks the selection.
+          showSelectedIcon: false,
           expandedInsets: mobile ? EdgeInsets.zero : null,
           segments: [
             for (final (int index, CategorySegment<T> segment)

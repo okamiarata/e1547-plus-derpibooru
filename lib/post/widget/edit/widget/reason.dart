@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/l10n.dart';
 import 'package:e1547/ticket/ticket.dart';
 import 'package:flutter/material.dart';
 
@@ -14,13 +15,16 @@ class EditReasonDisplay extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Edit reason (optional)', style: TextStyle(fontSize: 16)),
+          Text(
+            context.tr('Edit reason (optional)'),
+            style: TextStyle(fontSize: 16),
+          ),
           const SizedBox(height: 8),
           TextFormField(
             controller: controller,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               border: OutlineInputBorder(),
-              hintText: 'Why are you editing this post?',
+              hintText: context.tr('Why are you editing this post?'),
             ),
             enabled: enabled,
           ),

@@ -33,9 +33,9 @@ class WikiLoadingPage extends StatelessWidget {
           body: child(context),
         ),
         skeleton: (context) => const WikiPage(wiki: WikiGhost()),
-        onError: const Text('Failed to load wiki'),
+        onError: Text(context.tr('Failed to load wiki')),
         onRetry: query.invalidate,
-        onEmpty: const Text('Wiki not found'),
+        onEmpty: Text(context.tr('Wiki not found')),
         child: (context) => WikiPage(wiki: state.data!),
       ),
     );

@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/l10n.dart';
 import 'dart:math';
 
 import 'package:e1547/studio/studio.dart';
@@ -82,7 +83,7 @@ class _RollADicePageState extends State<RollADicePage> {
     final ThemeData theme = Theme.of(context);
     final DiceRoll? last = _last;
     return Scaffold(
-      appBar: AppBar(title: const Text('Roll a Dice')),
+      appBar: AppBar(title: Text(context.tr('Roll a Dice'))),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -121,19 +122,12 @@ class _RollADicePageState extends State<RollADicePage> {
               FilledButton.icon(
                 onPressed: () => _roll(),
                 icon: const Icon(Icons.casino),
-                label: const Text('Roll'),
+                label: Text(context.tr('Roll')),
               ),
             ],
           ),
           const SizedBox(height: 8),
-          Text(
-            'Notation (RPG Dice Roller style): XdY, d% percentile, '
-            '+5 / -1 modifiers, kh/kl keep, dh/dl drop, min/max '
-            '(4d6min3), exploding 2d6! (!! compound, !p '
-            'penetrating), re-roll d6r / d6ro, unique 2d10u, '
-            'success pools 5d10>=8 with failures 4d6>4f<3, '
-            'several terms like 2d6+1d4. Rolled on this device '
-            '— no account, no key, no connection needed.',
+          Text(context.tr('Notation (RPG Dice Roller style): XdY, d% percentile, +5 / -1 modifiers, kh/kl keep, dh/dl drop, min/max (4d6min3), exploding 2d6! (!! compound, !p penetrating), re-roll d6r / d6ro, unique 2d10u, success pools 5d10>=8 with failures 4d6>4f<3, several terms like 2d6+1d4. Rolled on this device — no account, no key, no connection needed.'),
             style: theme.textTheme.bodySmall,
           ),
           if (last != null) ...<Widget>[
@@ -155,9 +149,9 @@ class _RollADicePageState extends State<RollADicePage> {
                       ),
                     ),
                     if (last.isNatural20)
-                      const Text('Natural 20! 🎉')
+                      Text(context.tr('Natural 20! 🎉'))
                     else if (last.isNatural1)
-                      const Text('Natural 1… 💀'),
+                      Text(context.tr('Natural 1… 💀')),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
@@ -208,12 +202,12 @@ class _RollADicePageState extends State<RollADicePage> {
                         );
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Roll copied')),
+                            SnackBar(content: Text(context.tr('Roll copied'))),
                           );
                         }
                       },
                       icon: const Icon(Icons.copy),
-                      label: const Text('Copy roll'),
+                      label: Text(context.tr('Copy roll')),
                     ),
                   ],
                 ),
@@ -224,14 +218,14 @@ class _RollADicePageState extends State<RollADicePage> {
             const SizedBox(height: 20),
             Row(
               children: <Widget>[
-                Text('History', style: theme.textTheme.titleMedium),
+                Text(context.tr('History'), style: theme.textTheme.titleMedium),
                 const Spacer(),
                 TextButton(
                   onPressed: () => setState(() {
                     _history.clear();
                     _last = null;
                   }),
-                  child: const Text('Clear'),
+                  child: Text(context.tr('Clear')),
                 ),
               ],
             ),

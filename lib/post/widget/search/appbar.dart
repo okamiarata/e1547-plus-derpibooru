@@ -72,8 +72,8 @@ class _PostPageTitle extends StatelessWidget {
     final tags = params.tags ?? '';
     final map = TagMap(tags);
 
-    if (map.isEmpty) return const Text('Search');
-    if (map['order'] == 'rank') return const Text('Hot');
+    if (map.isEmpty) return Text(context.tr('Search'));
+    if (map['order'] == 'rank') return Text(context.tr('Hot'));
     final fav = map['fav'];
     if (fav != null) {
       return Text(
@@ -85,7 +85,7 @@ class _PostPageTitle extends StatelessWidget {
     // is the pool, not the artist's loose uploads (§105:
     // the two pages titled alike, so Okami could not tell
     // which route had no reading modes).
-    if (map['folder'] != null) return const Text('Comic folder');
+    if (map['folder'] != null) return Text(context.tr('Comic folder'));
 
     final uploader = map['user'];
     if (uploader != null) {

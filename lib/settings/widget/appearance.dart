@@ -133,7 +133,7 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
       await Clipboard.setData(ClipboardData(text: spec.encode()));
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Theme JSON copied to clipboard.')),
+        SnackBar(content: Text(context.tr('Theme JSON copied to clipboard.'))),
       );
     }
   }
@@ -143,7 +143,7 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
     if (spec == null) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('That is not a valid theme file.')),
+        SnackBar(content: Text(context.tr('That is not a valid theme file.'))),
       );
       return;
     }
@@ -300,11 +300,11 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: const Text('CANCEL'),
+                child: Text(context.tr('CANCEL')),
               ),
               ElevatedButton(
                 onPressed: () => Navigator.pop(context, value),
-                child: const Text('USE'),
+                child: Text(context.tr('USE')),
               ),
             ],
           );
@@ -337,8 +337,8 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
     final Settings settings = context.watch<Settings>();
     final CustomThemeSpec preview = _spec();
     return Scaffold(
-      appBar: const DefaultAppBar(title: Text('Themes & app identity')),
-      drawer: const RouterDrawer(),
+      appBar: DefaultAppBar(title: Text(context.tr('Themes & app identity'))),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => ListView(
           padding: defaultActionListPadding.add(
@@ -387,7 +387,7 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
                             foregroundColor: Colors.white,
                           ),
                           onPressed: () {},
-                          child: const Text('Primary'),
+                          child: Text(context.tr('Primary')),
                         ),
                         const SizedBox(width: 8),
                         ElevatedButton(
@@ -396,7 +396,7 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
                             foregroundColor: Colors.white,
                           ),
                           onPressed: () {},
-                          child: const Text('Accent'),
+                          child: Text(context.tr('Accent')),
                         ),
                       ],
                     ),
@@ -415,7 +415,7 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
             _colorTile('Surface / cards', _surface, (c) => _surface = c),
             _colorTile('Text', _text, (c) => _text = c),
             SwitchListTile(
-              title: const Text('Dark theme'),
+              title: Text(context.tr('Dark theme')),
               value: _dark,
               onChanged: (value) => setState(() => _dark = value),
             ),
@@ -425,31 +425,33 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
                 ElevatedButton.icon(
                   onPressed: _save,
                   icon: const Icon(Icons.save),
-                  label: const Text('Save & apply'),
+                  label: Text(context.tr('Save & apply')),
                 ),
                 OutlinedButton.icon(
                   onPressed: _export,
                   icon: const Icon(Icons.upload_file),
-                  label: const Text('Export'),
+                  label: Text(context.tr('Export')),
                 ),
                 OutlinedButton.icon(
                   onPressed: _import,
                   icon: const Icon(Icons.download),
-                  label: const Text('Import'),
+                  label: Text(context.tr('Import')),
                 ),
               ],
             ),
             const Divider(),
-            const SectionHeader(
+            SectionHeader(
               indent: SectionHeader.listTileIndent,
-              title: 'Saved custom themes',
+              title: context.tr('Saved custom themes'),
             ),
             ValueListenableBuilder<List<String>>(
               valueListenable: settings.customThemes,
               builder: (context, _, _) {
                 final List<CustomThemeSpec> specs = settings.customThemeSpecs;
                 if (specs.isEmpty) {
-                  return const ListTile(title: Text('No custom themes yet'));
+                  return ListTile(
+                    title: Text(context.tr('No custom themes yet')),
+                  );
                 }
                 return Column(
                   children: [
@@ -478,9 +480,9 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
               },
             ),
             const Divider(),
-            const SectionHeader(
+            SectionHeader(
               indent: SectionHeader.listTileIndent,
-              title: 'App name & icon',
+              title: context.tr('App name & icon'),
             ),
             TextField(
               controller: _appName,
@@ -544,20 +546,16 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
               ],
             ),
             const SizedBox(height: 12),
-            const Text(
-              'Android limit: the launcher can only use the predefined '
-              'Default / Paw / Heart / Star / Moon aliases shipped in '
-              'the APK. Your own image and name apply inside the app, '
-              'in notifications and on desktop (window title/icon where '
-              'the OS allows it), but cannot become an arbitrary '
-              'Android launcher icon/name without a rebuild. Package '
-              'and data never change.',
+            Text(
+              context.tr(
+                'Android limit: the launcher can only use the predefined Default / Paw / Heart / Star / Moon aliases shipped in the APK. Your own image and name apply inside the app, in notifications and on desktop (window title/icon where the OS allows it), but cannot become an arbitrary Android launcher icon/name without a rebuild. Package and data never change.',
+              ),
             ),
             const SizedBox(height: 12),
             ElevatedButton.icon(
               onPressed: () => _applyIdentity(settings),
               icon: const Icon(Icons.check),
-              label: const Text('Apply name & icon'),
+              label: Text(context.tr('Apply name & icon')),
             ),
           ],
         ),

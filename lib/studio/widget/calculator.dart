@@ -240,13 +240,11 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
     final StudioMaterial? picked = await showDialog<StudioMaterial>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Add a material from the library'),
+        title: Text(context.tr('Add a material from the library')),
         content: SizedBox(
           width: double.maxFinite,
           child: materials.isEmpty
-              ? const Text(
-                  'No materials in the library yet — add them '
-                  'from the Materials page first.',
+              ? Text(context.tr('No materials in the library yet — add them from the Materials page first.'),
                 )
               : ListView.builder(
                   shrinkWrap: true,
@@ -270,7 +268,7 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
         ],
       ),
@@ -352,11 +350,11 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
     final StudioWork? work = widget.work ?? _selectedWork;
     final double? budget = _isProject ? work?.budget : null;
     return Scaffold(
-      appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Price calculator')),
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(title: Text(context.tr('Price calculator'))),
       ),
       // Sections keep the menu button: the drawer lives on this page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => ListView(
           padding: LimitedWidthLayout.of(
@@ -370,9 +368,9 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
                   final List<StudioWork> works = snapshot.data ?? [];
                   return DropdownButtonFormField<int>(
                     initialValue: _selectedWorkId,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Attach to',
-                      hintText: 'Pick a request or project (optional)',
+                      hintText: context.tr('Pick a request or project (optional)'),
                       border: OutlineInputBorder(),
                     ),
                     items: [
@@ -403,9 +401,9 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
             const SizedBox(height: 16),
             DropdownButtonFormField<StudioCurrency>(
               initialValue: _currency,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Currency',
-                hintText: 'Symbol + code — a label only, never converted',
+                hintText: context.tr('Symbol + code — a label only, never converted'),
                 border: OutlineInputBorder(),
               ),
               items: [
@@ -432,9 +430,9 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
                     border: OutlineInputBorder(),
                   ),
                   items: [
-                    const DropdownMenuItem(
+                    DropdownMenuItem(
                       value: 'custom',
-                      child: Text('Custom base'),
+                      child: Text(context.tr('Custom base')),
                     ),
                     for (final StudioTemplate template in templates)
                       DropdownMenuItem(
@@ -488,29 +486,28 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
             ),
             const SizedBox(height: 16),
             _linesSection(
-              title: 'Services / add-ons',
+              title: context.tr('Services / add-ons'),
               lines: _services,
               suggestions: _serviceSuggestions,
               addLabel: 'Add service',
             ),
             const SizedBox(height: 16),
             _linesSection(
-              title: 'Materials (traditional work)',
+              title: context.tr('Materials (traditional work)'),
               lines: _materials,
               suggestions: _materialSuggestions,
               addLabel: 'Add material',
               onAddLibrary: _addLibraryMaterial,
             ),
             const SizedBox(height: 16),
-            const Text(
-              'Rush / urgent fee',
+            Text(context.tr('Rush / urgent fee'),
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
-            const SizedBox(height: 8),
+            SizedBox(height: 8),
             SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'flat', label: Text('Flat amount')),
-                ButtonSegment(value: 'percent', label: Text('% of subtotal')),
+              segments: [
+                ButtonSegment(value: 'flat', label: Text(context.tr('Flat amount'))),
+                ButtonSegment(value: 'percent', label: Text(context.tr('% of subtotal'))),
               ],
               selected: {_rushType},
               onSelectionChanged: (Set<String> value) =>
@@ -531,9 +528,9 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
             const SizedBox(height: 16),
             TextField(
               controller: _shippingController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Shipping',
-                hintText: 'For physical / traditional work',
+                hintText: context.tr('For physical / traditional work'),
                 border: OutlineInputBorder(),
               ),
               keyboardType: const TextInputType.numberWithOptions(
@@ -568,9 +565,7 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
                     ),
                     if (quote.hasMixedCurrencies) ...[
                       const SizedBox(height: 8),
-                      const Text(
-                        'Mixed currencies — totals are grouped by '
-                        'currency, nothing is converted:',
+                      Text(context.tr('Mixed currencies — totals are grouped by currency, nothing is converted:'),
                       ),
                       for (final MapEntry<String, double> entry
                           in quote.totalsByCurrency.entries)
@@ -601,7 +596,7 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
                           bold: true,
                         )
                       else
-                        const Text('Attach will set the budget to this total.'),
+                        Text(context.tr('Attach will set the budget to this total.')),
                     ],
                   ],
                 ),
@@ -697,7 +692,7 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
                     ),
                     IconButton(
                       icon: const Icon(Icons.delete),
-                      tooltip: 'Remove line',
+                      tooltip: context.tr('Remove line'),
                       onPressed: () => _removeLine(lines, line),
                     ),
                   ],
@@ -738,7 +733,7 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
             ),
             if (onAddLibrary != null)
               ActionChip(
-                label: const Text('+ From the materials library'),
+                label: Text(context.tr('+ From the materials library')),
                 onPressed: onAddLibrary,
               ),
           ],

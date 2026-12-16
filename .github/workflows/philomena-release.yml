@@ -2,7 +2,8 @@ name: Release Derpibooru builds
 
 # Publishes a GitHub Release with the FluffyHoofs builds when a version
 # tag (v*) is pushed, e.g. v21.2.1-fluffyhoof.1: the Android profile
-# APK plus the Windows installer and the Linux DEB, RPM, AppImage,
+# APK plus the Windows installer, the Windows portable ZIP (§493)
+# and the Linux DEB, RPM, AppImage,
 # tarball and Flatpak. The desktop jobs are the same builds as
 # philomena-desktop.yml, copied here so a tag push builds everything
 # the release ships.
@@ -59,18 +60,45 @@ jobs:
       - name: install InnoSetup
         run: bundle exec fastlane windows bootstrap
 
+      - name: build Windows bundle
+        run: flutter build windows --release
+
+      - name: verify and sign Windows bundle
+        shell: pwsh
+        env:
+          WINDOWS_CODE_SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_BASE64 }}
+          WINDOWS_CODE_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_PASSWORD }}
+        run: ./tool/windows_package.ps1 -Mode Bundle
+
       - name: build EXE
         run: bundle exec fastlane windows build
 
+      - name: verify and sign Windows installer
+        shell: pwsh
+        env:
+          WINDOWS_CODE_SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_BASE64 }}
+          WINDOWS_CODE_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_PASSWORD }}
+        run: ./tool/windows_package.ps1 -Mode Installer
+
       - name: package release
         shell: bash
-        run: mv "$(find dist -name '*.exe' | head -1)" e1547-philomena-windows-setup.exe
+        run: mv "$(find dist -name '*.exe' | head -1)" FluffyHoofs-windows-setup.exe
 
       - name: upload EXE to artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: e1547-philomena-windows-exe
-          path: e1547-philomena-windows-setup.exe
+          name: FluffyHoofs-windows-exe
+          path: FluffyHoofs-windows-setup.exe
+
+      - name: package portable ZIP
+        shell: pwsh
+        run: ./tool/windows_package.ps1 -Mode Portable
+
+      - name: upload portable ZIP to artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: FluffyHoofs-windows-portable
+          path: FluffyHoofs-windows-portable.zip
 
   linux-build:
     runs-on: ubuntu-latest
@@ -251,7 +279,13 @@ jobs:
       - name: download Windows installer
         uses: actions/download-artifact@v8
         with:
-          name: e1547-philomena-windows-exe
+          name: FluffyHoofs-windows-exe
+          path: desktop
+
+      - name: download Windows portable ZIP
+        uses: actions/download-artifact@v8
+        with:
+          name: FluffyHoofs-windows-portable
           path: desktop
 
       - name: download Linux DEB
@@ -286,7 +320,8 @@ jobs:
 
       - name: rename desktop files
         run: |
-          mv desktop/e1547-philomena-windows-setup.exe e1547-${{ github.ref_name }}-windows-setup.exe
+          mv desktop/FluffyHoofs-windows-setup.exe FluffyHoofs-${{ github.ref_name }}-windows-setup.exe
+          mv desktop/FluffyHoofs-windows-portable.zip FluffyHoofs-${{ github.ref_name }}-windows-portable.zip
           mv desktop/e1547-philomena-linux.deb e1547-${{ github.ref_name }}-linux.deb
           mv desktop/e1547-philomena-linux.rpm e1547-${{ github.ref_name }}-linux.rpm
           mv desktop/e1547-philomena-linux.AppImage e1547-${{ github.ref_name }}-linux.AppImage
@@ -300,7 +335,8 @@ jobs:
           name: FluffyHoofs ${{ github.ref_name }}
           files: |
             e1547-${{ github.ref_name }}.apk
-            e1547-${{ github.ref_name }}-windows-setup.exe
+            FluffyHoofs-${{ github.ref_name }}-windows-setup.exe
+            FluffyHoofs-${{ github.ref_name }}-windows-portable.zip
             e1547-${{ github.ref_name }}-linux.deb
             e1547-${{ github.ref_name }}-linux.rpm
             e1547-${{ github.ref_name }}-linux.AppImage
@@ -322,7 +358,7 @@ jobs:
             - FluffyHoofs branding: Twilight lavender app icon and 39 theme palettes (Sites, Mane 6, Eeveelutions, Cult of the Lamb, Beastars, Zootopia, Helluva Boss, Digital Circus, Undertale, More ponies) in Settings → Theme.
             - The About page no longer shows donors — those belong to the original project; the original project's links stay under "Original Project".
             - Profile build: near-release speed, signed with the debug key.
-            - Desktop builds: Windows installer (e1547-${{ github.ref_name }}-windows-setup.exe) and Linux DEB, RPM, AppImage, tarball and Flatpak (e1547-${{ github.ref_name }}-linux.*). Linux needs system GTK3; the AppImage and tarball also need libmpv2 for video. The Flatpak builds mpv from source against the GNOME runtime's ffmpeg, so video works there too.
+            - Desktop builds: Windows installer (FluffyHoofs-${{ github.ref_name }}-windows-setup.exe) and Linux DEB, RPM, AppImage, tarball and Flatpak (e1547-${{ github.ref_name }}-linux.*). Linux needs system GTK3; the AppImage and tarball also need libmpv2 for video. The Flatpak builds mpv from source against the GNOME runtime's ffmpeg, so video works there too.
 
             Install the APK, add an account with host https://derpibooru.org, and see the README for the sign-in steps.
 

@@ -43,7 +43,7 @@ class _PoolPostsViewState extends State<PoolPostsView> {
   @override
   Widget build(BuildContext context) {
     final List<Post> posts = widget.posts;
-    return switch (widget.mode) {
+    final Widget view = switch (widget.mode) {
       ComicViewMode.grid => GridView.builder(
         shrinkWrap: widget.shrinkWrap,
         physics: widget.shrinkWrap
@@ -129,5 +129,10 @@ class _PoolPostsViewState extends State<PoolPostsView> {
         ),
       ),
     };
+    // §496: last page clear above the playback bar,
+    // only while the player is open. Shrink-wrapped
+    // inside an outer scroll, the outer body owns the
+    // end padding instead.
+    return widget.shrinkWrap ? view : PlaybackBodyPadding(child: view);
   }
 }

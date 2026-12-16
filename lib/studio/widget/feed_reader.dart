@@ -298,7 +298,7 @@ class BrowseCopyLinkActions extends StatelessWidget {
       children: [
         IconButton(
           icon: const Icon(Icons.link),
-          tooltip: 'Copy link',
+          tooltip: context.tr('Copy link'),
           onPressed: () async {
             await Clipboard.setData(ClipboardData(text: url));
             if (context.mounted) {
@@ -313,7 +313,7 @@ class BrowseCopyLinkActions extends StatelessWidget {
         ),
         IconButton(
           icon: const Icon(Icons.open_in_browser),
-          tooltip: 'Browse',
+          tooltip: context.tr('Browse'),
           onPressed: () => launch(url),
         ),
       ],
@@ -654,7 +654,7 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
             if (_controller != null)
               IconButton(
                 icon: const Icon(Icons.refresh),
-                tooltip: 'Reload',
+                tooltip: context.tr('Reload'),
                 onPressed: _reload,
               ),
             BrowseCopyLinkActions(url: widget.item.link),
@@ -665,7 +665,7 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
       // page too, next to the back button (see
       // getLeadingConfiguration) — the menu is reachable from
       // every section instead of the back arrow replacing it.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -689,15 +689,15 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
     }
     final WebViewController? controller = _controller;
     if (controller == null) {
-      return const IconMessage(
+      return IconMessage(
         icon: Icon(Icons.warning_amber),
-        title: Text('The reader is not available here'),
+        title: Text(context.tr('The reader is not available here')),
       );
     }
     if (_error) {
       return IconMessage(
         icon: const Icon(Icons.warning_amber),
-        title: const Text('Could not load this article'),
+        title: Text(context.tr('Could not load this article')),
         action: Wrap(
           spacing: 8,
           alignment: WrapAlignment.center,
@@ -705,12 +705,12 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
             FilledButton.icon(
               onPressed: _reload,
               icon: const Icon(Icons.refresh),
-              label: const Text('Retry'),
+              label: Text(context.tr('Retry')),
             ),
             OutlinedButton.icon(
               onPressed: () => launch(widget.item.link),
               icon: const Icon(Icons.open_in_browser),
-              label: const Text('Browse'),
+              label: Text(context.tr('Browse')),
             ),
           ],
         ),
@@ -849,14 +849,14 @@ class _FeedReaderDesktopState extends State<_FeedReaderDesktop> {
         title: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Could not open the reader'),
+            Text(context.tr('Could not open the reader')),
             Text(_error!, textAlign: TextAlign.center),
           ],
         ),
         action: OutlinedButton.icon(
           onPressed: () => launch(widget.item.link),
           icon: const Icon(Icons.open_in_browser),
-          label: const Text('Browse'),
+          label: Text(context.tr('Browse')),
         ),
       );
     }
@@ -865,7 +865,7 @@ class _FeedReaderDesktopState extends State<_FeedReaderDesktop> {
     }
     return IconMessage(
       icon: const Icon(Icons.open_in_new),
-      title: const Text('The article opened in a separate window'),
+      title: Text(context.tr('The article opened in a separate window')),
       action: Wrap(
         spacing: 8,
         alignment: WrapAlignment.center,
@@ -873,12 +873,12 @@ class _FeedReaderDesktopState extends State<_FeedReaderDesktop> {
           FilledButton.icon(
             onPressed: _open,
             icon: const Icon(Icons.refresh),
-            label: const Text('Open again'),
+            label: Text(context.tr('Open again')),
           ),
           OutlinedButton.icon(
             onPressed: () => launch(widget.item.link),
             icon: const Icon(Icons.open_in_browser),
-            label: const Text('Browse'),
+            label: Text(context.tr('Browse')),
           ),
         ],
       ),

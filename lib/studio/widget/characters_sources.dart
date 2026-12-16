@@ -20,10 +20,20 @@ class CharactersSourcesButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      icon: const Icon(Icons.source),
-      tooltip: 'Characters sources',
-      onPressed: () => showCharactersSourcesSheet(context),
+    // §458: same form as Gallery's source switcher —
+    // icon + chevron in the full dropdown zone, never a
+    // bare IconButton.
+    return DropdownZoneButton(
+      tooltip: context.tr('Characters sources'),
+      onTap: () => showCharactersSourcesSheet(context),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.source, size: 26),
+          SizedBox(width: 2),
+          Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
+        ],
+      ),
     );
   }
 }
@@ -117,7 +127,7 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
         subtitle: guestNote,
         trailing: TextButton(
           onPressed: () => _addIdentity(host),
-          child: const Text('Add'),
+          child: Text(context.tr('Add')),
         ),
       );
     }
@@ -132,7 +142,7 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
                 : '$guestNote (${identity.usernameOrAnon})',
             trailing: TextButton(
               onPressed: () => _editIdentity(identity),
-              child: const Text('Edit'),
+              child: Text(context.tr('Edit')),
             ),
           ),
       ],
@@ -142,10 +152,10 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
+      appBar: TransparentAppBar(
         child: DefaultAppBar(
           leading: PageCloseButton(),
-          title: Text('Characters sources'),
+          title: Text(context.tr('Characters sources')),
           showIdentitySwitcher: false,
         ),
       ),
@@ -159,50 +169,43 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
             url: 'https://www.fimfiction.net',
             title: 'Fimfiction',
             subtitle:
-                'Guest — metadata, tags, chapter text and '
-                'search by public pages. No session needed.',
+                context.tr('Guest — metadata, tags, chapter text and search by public pages. No session needed.'),
           ),
           _sourceTile(
             url: 'https://mlpfictions.com',
             title: 'MLP Fictions',
             subtitle:
-                'Guest static archive — import by link, '
-                'then Download EPUB in the chapter selector.',
+                context.tr('Guest static archive — import by link, then Download EPUB in the chapter selector.'),
           ),
           _sourceTile(
             url: 'https://www.wilddream.net',
             title: 'WildDream',
             subtitle:
-                'Guest articles zone — import by article '
-                'link; search when the site answers.',
+                context.tr('Guest articles zone — import by article link; search when the site answers.'),
           ),
           _sourceTile(
             url: 'https://www.wattpad.com',
             title: 'Wattpad',
             subtitle:
-                'Link import only (not in search); Update '
-                'refreshes chapters.',
+                context.tr('Link import only (not in search); Update refreshes chapters.'),
           ),
           _sourceTile(
             url: 'https://m.fanfiction.net',
             title: 'FanFiction.net',
             subtitle:
-                'Link import only (not in search), guest — '
-                'chapters read one by one; Update refreshes.',
+                context.tr('Link import only (not in search), guest — chapters read one by one; Update refreshes.'),
           ),
           _sourceTile(
             url: 'https://archiveofourown.org',
             title: 'Archive of Our Own',
             subtitle:
-                'Guest — import by work link and search '
-                'public works; locked works cannot import.',
+                context.tr('Guest — import by work link and search public works; locked works cannot import.'),
           ),
           _sourceTile(
             url: 'https://fse.anthro.fr',
             title: 'Furry Search Engine',
             subtitle:
-                'Guest full-text search over SoFurry '
-                'stories; imports reuse your SoFurry session.',
+                context.tr('Guest full-text search over SoFurry stories; imports reuse your SoFurry session.'),
           ),
           FutureBuilder<List<Identity>>(
             future: _identitiesFuture,
@@ -296,56 +299,56 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
                       children: [
                         TextButton(
                           onPressed: () => showFListSearchPage(context),
-                          child: const Text('Search'),
+                          child: Text(context.tr('Search')),
                         ),
                         TextButton(
                           onPressed: () => showFListCharacterFeedPage(
                             context,
                             FListCharacterFeed.created,
                           ),
-                          child: const Text('Created'),
+                          child: Text(context.tr('Created')),
                         ),
                         TextButton(
                           onPressed: () => showFListCharacterFeedPage(
                             context,
                             FListCharacterFeed.updated,
                           ),
-                          child: const Text('Updated'),
+                          child: Text(context.tr('Updated')),
                         ),
                         TextButton(
                           onPressed: () =>
                               showFListFavouritesBookmarksPage(context),
-                          child: const Text('Favourites'),
+                          child: Text(context.tr('Favourites')),
                         ),
                         TextButton(
                           onPressed: () => showFListFavouritesBookmarksPage(
                             context,
                             initialTab: FListImportTab.bookmarks,
                           ),
-                          child: const Text('Bookmarks'),
+                          child: Text(context.tr('Bookmarks')),
                         ),
                         TextButton(
                           onPressed: () => showFListUserPage(context),
-                          child: const Text('User'),
+                          child: Text(context.tr('User')),
                         ),
                         TextButton(
                           onPressed: () => showFListMyCharactersPage(context),
-                          child: const Text('My characters'),
+                          child: Text(context.tr('My characters')),
                         ),
                         TextButton(
                           onPressed: () =>
                               showCharacterProfileSyncDialog(context),
-                          child: const Text('Sync'),
+                          child: Text(context.tr('Sync')),
                         ),
                         if (candidates.isEmpty)
                           TextButton(
                             onPressed: () => _addIdentity('f-list.net'),
-                            child: const Text('Add'),
+                            child: Text(context.tr('Add')),
                           )
                         else
                           TextButton(
                             onPressed: () => _editIdentity(candidates.first),
-                            child: const Text('Edit'),
+                            child: Text(context.tr('Edit')),
                           ),
                       ],
                     ),
@@ -358,28 +361,26 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
             url: 'https://www.dndbeyond.com',
             title: 'D&D Beyond',
             subtitle:
-                'Public character sheet by link — privacy '
-                'must be Public, no login needed.',
+                context.tr('Public character sheet by link — privacy must be Public, no login needed.'),
             trailing: TextButton(
               onPressed: () => showCharacterProfileSyncDialog(
                 context,
                 initialSource: CharacterProfileSyncSource.dndBeyond,
               ),
-              child: const Text('Sync'),
+              child: Text(context.tr('Sync')),
             ),
           ),
           _sourceTile(
             url: 'https://kilnrpg.com',
-            title: 'Kiln',
+            title: context.tr('Kiln'),
             subtitle:
-                'Shared/public sheet by link — private '
-                'characters need sharing first.',
+                context.tr('Shared/public sheet by link — private characters need sharing first.'),
             trailing: TextButton(
               onPressed: () => showCharacterProfileSyncDialog(
                 context,
                 initialSource: CharacterProfileSyncSource.kiln,
               ),
-              child: const Text('Sync'),
+              child: Text(context.tr('Sync')),
             ),
           ),
           // §267: user-declared character JSON sources.
@@ -397,8 +398,7 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
                       url: 'https://${spec.host}',
                       title: spec.name,
                       subtitle:
-                          'Guest characters.json — search and '
-                          'import profiles.',
+                          context.tr('Guest characters.json — search and import profiles.'),
                       trailing: TextButton(
                         onPressed: () => Navigator.of(context).push(
                           MaterialPageRoute(
@@ -406,7 +406,7 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
                                 JsonCharacterSourcePage(spec: spec),
                           ),
                         ),
-                        child: const Text('Search'),
+                        child: Text(context.tr('Search')),
                       ),
                     ),
                 ],
@@ -516,7 +516,7 @@ class _JsonCharacterSourcePageState extends State<JsonCharacterSourcePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: DefaultAppBar(title: Text(widget.spec.name)),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: Column(
         children: [
           Padding(

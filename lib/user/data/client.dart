@@ -474,6 +474,35 @@ class UserClient {
     return boothFollowsFromHtml(html);
   }
 
+  /// §477 creators followed on itch.io, read from the
+  /// signed-in personal feed (no API endpoint). The
+  /// following-list route shape is unverified without a
+  /// HAR, so an empty parse is an honest error, never a
+  /// fake empty list. Follow/unfollow writing stays
+  /// unmapped until a sanitized HAR verifies it.
+  Future<List<String>> itchFollows() async {
+    if (!hasItchSession(identity.headers)) {
+      throw const ItchException(
+        'itch.io follows need the website session: sign in '
+        'on itch.io in Edit account.',
+      );
+    }
+    final String html = await itchHtmlGet(dio, itchFeedUrl);
+    final List<String> follows = itchFollowingFromHtml(
+      html,
+      self: identity.username,
+    );
+    if (follows.isEmpty) {
+      throw const ItchException(
+        'No followed creators could be read from your '
+        'itch.io feed yet. If you follow creators there, '
+        'this needs a sanitized HAR of itch.io/my-feed '
+        'to map the following list.',
+      );
+    }
+    return follows;
+  }
+
   String _requireSoFurryWebsiteCookie() {
     final String? cookie = soFurryWebsiteCookie(identity.headers);
     if (cookie == null || cookie.isEmpty) {

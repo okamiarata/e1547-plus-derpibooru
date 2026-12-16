@@ -4,6 +4,228 @@ import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+/// §495: one contact as a complete shareable document —
+/// the same shape [Share.chooseDocument] takes, built purely
+/// so it is testable without the page.
+typedef ContactDocument = ({
+  String title,
+  String? subtitle,
+  String body,
+  List<String> tags,
+  List<String> imageUrls,
+  String? url,
+});
+
+/// §495: the complete contact document for Share/Export:
+/// category, every way to reach them (with the resolved
+/// profile link), art/provider pages, artist and character
+/// tags, and the avatar. The linked sections the detail page
+/// shows (characters, depicted characters, requested works,
+/// artist requests, materials) travel as preformatted lines
+/// the caller loaded. [avatarPath] is the resolved absolute
+/// path of a local avatar so PDF/EPUB can embed it; without
+/// it a local avatar keeps its file name, never drops.
+/// Unlike the contact card's older export, nothing here is
+/// reduced to a bare list of links.
+ContactDocument contactDocument(
+  Contact contact, {
+  String? avatarPath,
+  List<String> characters = const [],
+  List<String> depictedCharacters = const [],
+  List<String> requestedWorks = const [],
+  List<String> artistRequests = const [],
+  List<String> materials = const [],
+  List<String> notes = const [],
+}) {
+  final List<String> parts = [];
+  void lines(String title, List<String> values) {
+    final List<String> kept = [
+      for (final String value in values)
+        if (value.trim().isNotEmpty) value.trim(),
+    ];
+    if (kept.isEmpty) return;
+    parts.add('## $title\n\n${kept.join('\n')}');
+  }
+
+  lines('Details', [
+    'Category: ${contact.categoryLabel}',
+    if (contact.isSelf) 'My contact',
+    if (isArtistContact(contact)) 'Artist',
+  ]);
+  lines('Ways to reach them', [
+    for (final ContactMethodEntry method in contact.methods)
+      [
+        method.isUrl
+            ? Share.sanitizeUrl(method.displayWithNetwork)
+            : method.displayWithNetwork,
+        if (method.profileUrl != null) method.profileUrl!,
+      ].join(' — '),
+  ]);
+  lines('Art pages', [
+    for (final String page in contact.artistPages) Share.sanitizeUrl(page),
+  ]);
+  if (contact.providerPage != null && contact.providerPage!.trim().isNotEmpty) {
+    lines('Provider page', [Share.sanitizeUrl(contact.providerPage!.trim())]);
+  }
+  lines('Tags', [
+    if (contact.artistTag != null && contact.artistTag!.isNotEmpty)
+      [
+        'Artist tag: @${contact.artistTag}',
+        if (contact.artistTagSource != null &&
+            contact.artistTagSource!.isNotEmpty)
+          '(${contact.artistTagSource})',
+        if (contact.artistTagLink != null && contact.artistTagLink!.isNotEmpty)
+          Share.sanitizeUrl(contact.artistTagLink!),
+      ].join(' '),
+    for (final ContactCharacterTag tag in contact.characterTags)
+      [
+        'Character tag: ${tag.tag}',
+        if (tag.source != null && tag.source!.isNotEmpty) '(${tag.source})',
+      ].join(' '),
+  ]);
+  lines('Characters', characters);
+  lines('Depicted characters', depictedCharacters);
+  lines('Requested by ${contact.name}', requestedWorks);
+  lines('Artist requests', artistRequests);
+  lines('Materials', materials);
+  // Notes/descriptions linked to this contact (the contact
+  // itself has no notes field; notes link to it instead).
+  if (notes.isNotEmpty) {
+    parts.add('## Notes\n\n${notes.join('\n\n')}');
+  }
+
+  final CharacterImage? image = contact.image;
+  final String? url = contact.artistPages.isNotEmpty
+      ? Share.sanitizeUrl(contact.artistPages.first)
+      : (contact.providerPage != null &&
+                contact.providerPage!.startsWith('http')
+            ? contact.providerPage
+            : contact.artistTagLink);
+  return (
+    title: contact.name,
+    subtitle: contact.categoryLabel,
+    body: parts.join('\n\n'),
+    tags: [
+      if (contact.artistTag != null && contact.artistTag!.isNotEmpty)
+        contact.artistTag!,
+      for (final ContactCharacterTag tag in contact.characterTags) tag.tag,
+    ],
+    imageUrls: [
+      if (image != null && image.path.isNotEmpty)
+        image.isLocal ? (avatarPath ?? image.path) : image.path,
+    ],
+    url: url != null && url.startsWith('http') ? Share.sanitizeUrl(url) : null,
+  );
+}
+
+/// §495: Share/Export one contact through the shared
+/// document chooser — the ONE path for the detail page and
+/// the Contact List card, so both export the same complete
+/// document: avatar (local file resolved), every network/
+/// page, artist + character tags, linked characters and
+/// depicted characters, requested works, artist requests,
+/// materials, and notes linked to the contact, with every
+/// link sanitized by [contactDocument].
+Future<void> shareOrExportContact(
+  BuildContext context,
+  Contact contact,
+  ContactRepository repository, {
+  required bool export,
+}) async {
+  final StudioRepository studio = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+  final int? id = contact.id;
+  final List<StudioCharacter> characters = await repository.linkedCharacters(
+    contact,
+  );
+  final List<DepictedCharacter> depicted = id == null
+      ? const []
+      : await studio.depictedCharactersForOwner(id);
+  final List<StudioWork> works = id == null
+      ? const []
+      : (await studio.allWorks())
+            .where((work) => work.requesterContactId == id)
+            .toList();
+  final List<ArtistRequest> requests = id == null
+      ? const []
+      : await studio.artistRequestsForContact(id);
+  final List<StudioMaterial> materials = id == null
+      ? const []
+      : await studio.materialsByProviderContact(id);
+  final List<StudioNote> notes = id == null
+      ? const []
+      : (await studio.allNotes())
+            .where(
+              (note) => note.links.any(
+                (link) => link.targetType == 'contact' && link.targetId == id,
+              ),
+            )
+            .toList();
+  String? avatarPath;
+  final CharacterImage? image = contact.image;
+  if (image != null && image.isLocal) {
+    avatarPath = (await repository.localImageFile(image.path))?.path;
+  }
+  if (!context.mounted) return;
+  final ContactDocument document = contactDocument(
+    contact,
+    avatarPath: avatarPath,
+    characters: [
+      for (final StudioCharacter character in characters)
+        '${character.name} — ${character.type.label}'
+            '${character.species.isEmpty ? '' : ' • ${character.species}'}',
+    ],
+    depictedCharacters: [
+      for (final DepictedCharacter character in depicted)
+        '${character.name} — ${character.kind.label}'
+            '${character.franchise.isEmpty ? '' : ' • ${character.franchise}'}',
+    ],
+    requestedWorks: [
+      for (final StudioWork work in works)
+        '${work.title} — ${work.status.label}'
+            '${work.dueDate == null ? '' : ' • due ${DateFormatting.named(work.dueDate!)}'}',
+    ],
+    artistRequests: [
+      for (final ArtistRequest request in requests)
+        [
+          request.status.label,
+          if (request.description.isNotEmpty) request.description,
+          if (request.tags.isNotEmpty) request.tags.join(', '),
+          if (request.deliveredLink != null &&
+              request.deliveredLink!.isNotEmpty)
+            Share.sanitizeUrl(request.deliveredLink!),
+        ].join(' — '),
+    ],
+    materials: [
+      for (final StudioMaterial material in materials)
+        [
+          material.name,
+          if (material.category.isNotEmpty) material.category,
+          formatCurrencyAmount(material.price, material.currency.code),
+          'Stock: ${material.stock}',
+        ].join(' — '),
+    ],
+    notes: [
+      for (final StudioNote note in notes)
+        [
+          '### ${note.title}',
+          if (note.exportBody.isNotEmpty) note.exportBody,
+        ].join('\n\n'),
+    ],
+  );
+  await Share.chooseDocument(
+    context,
+    export: export,
+    title: document.title,
+    subtitle: document.subtitle,
+    body: document.body.isEmpty ? null : document.body,
+    tags: document.tags,
+    imageUrls: document.imageUrls,
+    url: document.url,
+  );
+}
+
 /// One contact's detail page, designed like the app's own
 /// profile page (`UserPage`): a large circular avatar on top,
 /// the name below it, then the category and the list of ways to
@@ -86,16 +308,37 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
     });
   }
 
+  /// §495: Share/Export this contact through the shared
+  /// document chooser, loading every linked section the
+  /// detail page shows and resolving a local avatar first.
+  Future<void> _shareOrExport({required bool export}) async {
+    final Contact? contact = await _contactFuture;
+    if (contact == null || !mounted) return;
+    // §495: the shared complete-contact path, same as the
+    // Contact List card (see [shareOrExportContact]).
+    await shareOrExportContact(context, contact, _repository, export: export);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: const Text('Contact'),
+          title: Text(context.tr('Contact')),
           actions: [
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.add),
+              tooltip: context.tr('More options'),
+              onSelected: (choice) =>
+                  _shareOrExport(export: choice == 'export'),
+              itemBuilder: (context) => [
+                Share.popupMenuItem(context: context),
+                Share.exportPopupMenuItem(context: context),
+              ],
+            ),
             IconButton(
               icon: const Icon(Icons.edit),
-              tooltip: 'Edit contact',
+              tooltip: context.tr('Edit contact'),
               onPressed: () async {
                 final Contact? contact = await _contactFuture;
                 if (contact == null || !context.mounted) return;
@@ -104,7 +347,7 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
             ),
             IconButton(
               icon: const Icon(Icons.delete),
-              tooltip: 'Delete contact',
+              tooltip: context.tr('Delete contact'),
               onPressed: () async {
                 final Contact? contact = await _contactFuture;
                 if (contact == null || !context.mounted) return;
@@ -130,9 +373,9 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
               }
               final Contact? contact = snapshot.data;
               if (snapshot.hasError || contact == null) {
-                return const IconMessage(
+                return IconMessage(
                   icon: Icon(Icons.warning_amber),
-                  title: Text('Could not load this contact'),
+                  title: Text(context.tr('Could not load this contact')),
                 );
               }
               return ListView(
@@ -162,12 +405,12 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
                   Center(child: Chip(label: Text(contact.categoryLabel))),
                   const SizedBox(height: 24),
                   Text(
-                    'Ways to reach them',
+                    context.tr('Ways to reach them'),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
                   if (contact.methods.isEmpty)
-                    const Text('No methods saved for this contact.'),
+                    Text(context.tr('No methods saved for this contact.')),
                   for (final ContactMethodEntry method in contact.methods)
                     Card(
                       margin: const EdgeInsets.only(bottom: 8),
@@ -191,7 +434,7 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
                       contact.artistPages.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     Text(
-                      'Art pages',
+                      context.tr('Art pages'),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 8),
@@ -250,7 +493,7 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Characters',
+                            context.tr('Characters'),
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                           const SizedBox(height: 8),
@@ -314,7 +557,7 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Depicted characters',
+                            context.tr('Depicted characters'),
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                           const SizedBox(height: 8),
@@ -384,7 +627,7 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
             actions: [
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Close'),
+                child: Text(context.tr('Close')),
               ),
             ],
           ),
@@ -435,7 +678,10 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Provider', style: Theme.of(context).textTheme.titleMedium),
+        Text(
+          context.tr('Provider'),
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
         const SizedBox(height: 8),
         if (contact.providerPage != null &&
             contact.providerPage!.trim().isNotEmpty)
@@ -444,17 +690,22 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
             child: ListTile(
               leading: const Icon(Icons.store),
               title: Text(contact.providerPage!, maxLines: 1),
-              subtitle: const Text('Provider page • opens in the browser'),
+              subtitle: Text(
+                context.tr('Provider page • opens in the browser'),
+              ),
               trailing: const Icon(Icons.open_in_new),
               onTap: () => _launchOrCopy(contact.providerPage!.trim()),
             ),
           )
         else
-          const Text('No provider page saved for this contact.'),
+          Text(context.tr('No provider page saved for this contact.')),
         const SizedBox(height: 8),
         Row(
           children: [
-            Text('Materials', style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              context.tr('Materials'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const Spacer(),
             FilledButton.tonalIcon(
               onPressed: () async {
@@ -465,7 +716,7 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
                 );
               },
               icon: const Icon(Icons.add),
-              label: const Text('Add material'),
+              label: Text(context.tr('Add material')),
             ),
           ],
         ),
@@ -475,7 +726,9 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
           builder: (context, snapshot) {
             final List<StudioMaterial> materials = snapshot.data ?? const [];
             if (materials.isEmpty) {
-              return const Text('No materials linked to this provider yet.');
+              return Text(
+                context.tr('No materials linked to this provider yet.'),
+              );
             }
             return Column(
               children: [
@@ -571,7 +824,7 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
                         dueDate: work.dueDate,
                         status: work.status.name,
                       ))
-                        const Chip(label: Text('Overdue')),
+                        Chip(label: Text(context.tr('Overdue'))),
                       const Icon(Icons.chevron_right),
                     ],
                   ),
@@ -601,7 +854,7 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
         Row(
           children: [
             Text(
-              'Artist Request',
+              context.tr('Artist Request'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const Spacer(),
@@ -614,7 +867,7 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
                 );
               },
               icon: const Icon(Icons.add),
-              label: const Text('Add request'),
+              label: Text(context.tr('Add request')),
             ),
           ],
         ),
@@ -624,7 +877,7 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
           builder: (context, snapshot) {
             final List<ArtistRequest> requests = snapshot.data ?? const [];
             if (requests.isEmpty) {
-              return const Text('No requests made to this artist yet.');
+              return Text(context.tr('No requests made to this artist yet.'));
             }
             return Column(
               children: [

@@ -490,18 +490,16 @@ class _UploadPageState extends State<UploadPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete ${draftDisplayTitle(draft)}?'),
-        content: const Text(
-          'This deletes the draft and its saved file. '
-          'This cannot be undone.',
+        content: Text(context.tr('This deletes the draft and its saved file. This cannot be undone.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -1072,11 +1070,7 @@ class _UploadPageState extends State<UploadPage> {
       child: ListTile(
         leading: const Icon(Icons.cloud_upload),
         title: Text('Submitting “${work.title}”'),
-        subtitle: const Text(
-          'Title, tags and description were filled in from the '
-          'finished work. Pick the file by hand — after a '
-          'successful upload the work is marked published with '
-          'the post link.',
+        subtitle: Text(context.tr('Title, tags and description were filled in from the finished work. Pick the file by hand — after a successful upload the work is marked published with the post link.'),
         ),
       ),
     );
@@ -1100,12 +1094,10 @@ class _UploadPageState extends State<UploadPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const ListTile(
+                ListTile(
                   leading: Icon(Icons.schedule),
-                  title: Text('Scheduled uploads due'),
-                  subtitle: Text(
-                    'Scheduled uploads do not run by themselves — '
-                    'send each one by hand from here.',
+                  title: Text(context.tr('Scheduled uploads due')),
+                  subtitle: Text(context.tr('Scheduled uploads do not run by themselves — send each one by hand from here.'),
                   ),
                 ),
                 for (final UploadDraft draft in due)
@@ -1121,19 +1113,19 @@ class _UploadPageState extends State<UploadPage> {
                           onPressed: _uploading
                               ? null
                               : () => _uploadNow(draft, eligible),
-                          child: const Text('Upload now'),
+                          child: Text(context.tr('Upload now')),
                         ),
                         TextButton(
                           onPressed: _uploading
                               ? null
                               : () => _rescheduleDraft(draft),
-                          child: const Text('Reschedule'),
+                          child: Text(context.tr('Reschedule')),
                         ),
                         TextButton(
                           onPressed: _uploading
                               ? null
                               : () => _cancelSchedule(draft),
-                          child: const Text('Cancel schedule'),
+                          child: Text(context.tr('Cancel schedule')),
                         ),
                       ],
                     ),
@@ -1155,17 +1147,12 @@ class _UploadPageState extends State<UploadPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Divider(),
-        const Text(
-          'Saved drafts',
+        Text(context.tr('Saved drafts'),
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
-        const Padding(
+        Padding(
           padding: EdgeInsets.only(top: 4),
-          child: Text(
-            'Drafts are saved on this device with their file. Tap '
-            'one to load it back into the form; saving again '
-            'updates it. A draft is deleted once it has been '
-            'uploaded.',
+          child: Text(context.tr('Drafts are saved on this device with their file. Tap one to load it back into the form; saving again updates it. A draft is deleted once it has been uploaded.'),
           ),
         ),
         const SizedBox(height: 8),
@@ -1179,14 +1166,14 @@ class _UploadPageState extends State<UploadPage> {
               );
             }
             if (snapshot.hasError) {
-              return const IconMessage(
+              return IconMessage(
                 icon: Icon(Icons.warning_amber),
-                title: Text('Failed to load drafts'),
+                title: Text(context.tr('Failed to load drafts')),
               );
             }
             final List<UploadDraft> drafts = snapshot.data ?? [];
             if (drafts.isEmpty) {
-              return const Text('No saved drafts yet.');
+              return Text(context.tr('No saved drafts yet.'));
             }
             return Column(
               children: [
@@ -1221,7 +1208,7 @@ class _UploadPageState extends State<UploadPage> {
         onTap: _uploading ? null : () => _loadDraft(draft, eligible),
         trailing: IconButton(
           icon: const Icon(Icons.delete_outline),
-          tooltip: 'Delete draft',
+          tooltip: context.tr('Delete draft'),
           onPressed: _uploading ? null : () => _deleteDraft(draft),
         ),
       ),
@@ -1234,7 +1221,7 @@ class _UploadPageState extends State<UploadPage> {
       return Card(
         child: ListTile(
           leading: const Icon(Icons.image_outlined),
-          title: const Text('No file picked'),
+          title: Text(context.tr('No file picked')),
           subtitle: Text(
             _draftFileMissing
                 ? 'The draft’s original file is missing — pick a '
@@ -1247,7 +1234,7 @@ class _UploadPageState extends State<UploadPage> {
           trailing: FilledButton.tonalIcon(
             onPressed: _uploading ? null : _pickFile,
             icon: const Icon(Icons.attach_file),
-            label: const Text('Pick a file'),
+            label: Text(context.tr('Pick a file')),
           ),
         ),
       );
@@ -1309,7 +1296,7 @@ class _UploadPageState extends State<UploadPage> {
                     clipBehavior: Clip.antiAlias,
                     child: IconButton(
                       icon: const Icon(Icons.close),
-                      tooltip: 'Remove file',
+                      tooltip: context.tr('Remove file'),
                       onPressed: _uploading
                           ? null
                           : () => setState(() => _file = null),
@@ -1336,7 +1323,7 @@ class _UploadPageState extends State<UploadPage> {
             child: FilledButton.tonalIcon(
               onPressed: _uploading ? null : _pickFile,
               icon: const Icon(Icons.attach_file),
-              label: const Text('Pick a different file'),
+              label: Text(context.tr('Pick a different file')),
             ),
           ),
         ],
@@ -1408,7 +1395,7 @@ class _UploadPageState extends State<UploadPage> {
                 ),
                 TextButton(
                   onPressed: () => _cancelTarget(identity),
-                  child: const Text('Cancel'),
+                  child: Text(context.tr('Cancel')),
                 ),
               ],
             ),
@@ -1421,7 +1408,7 @@ class _UploadPageState extends State<UploadPage> {
                 Expanded(child: Text('Uploaded to $host')),
                 TextButton(
                   onPressed: () => launch(state.resultUrl!.toString()),
-                  child: const Text('View'),
+                  child: Text(context.tr('View')),
                 ),
               ],
             ),
@@ -1434,11 +1421,11 @@ class _UploadPageState extends State<UploadPage> {
                 if (state.duplicateUrl != null)
                   TextButton(
                     onPressed: () => launch(state.duplicateUrl!.toString()),
-                    child: const Text('View original'),
+                    child: Text(context.tr('View original')),
                   ),
                 TextButton(
                   onPressed: _uploading ? null : () => _upload([identity]),
-                  child: const Text('Retry'),
+                  child: Text(context.tr('Retry')),
                 ),
               ],
             ),
@@ -1450,7 +1437,7 @@ class _UploadPageState extends State<UploadPage> {
                 Expanded(child: Text('Cancelled on $host.')),
                 TextButton(
                   onPressed: _uploading ? null : () => _upload([identity]),
-                  child: const Text('Retry'),
+                  child: Text(context.tr('Retry')),
                 ),
               ],
             ),
@@ -1460,7 +1447,7 @@ class _UploadPageState extends State<UploadPage> {
                 Expanded(child: Text('Waiting to upload to $host…')),
                 TextButton(
                   onPressed: () => _cancelTarget(identity),
-                  child: const Text('Cancel'),
+                  child: Text(context.tr('Cancel')),
                 ),
               ],
             ),
@@ -1478,16 +1465,16 @@ class _UploadPageState extends State<UploadPage> {
         appBar: TransparentAppBar(
           child: DefaultAppBar(
             leading: BackButton(onPressed: _goBack),
-            title: const Text('Upload'),
+            title: Text(context.tr('Upload')),
             actions: [
               IconButton(
                 icon: const Icon(Icons.save),
-                tooltip: 'Save draft',
+                tooltip: context.tr('Save draft'),
                 onPressed: _uploading ? null : () => _saveDraft(),
               ),
               IconButton(
                 icon: const Icon(Icons.schedule),
-                tooltip: 'Schedule upload',
+                tooltip: context.tr('Schedule upload'),
                 onPressed: _uploading ? null : _scheduleDraft,
               ),
             ],
@@ -1496,7 +1483,7 @@ class _UploadPageState extends State<UploadPage> {
         // Sections keep the menu button: the drawer lives on this page.
         // (The leading stays the custom back button: Upload is a
         // multi-step form and _goBack walks its steps.)
-        drawer: const RouterDrawer(),
+        drawer: routerDrawerFor(context),
         body: LimitedWidthLayout.builder(
           builder: (context) {
             final List<Identity>? identities = snapshot.data;
@@ -1518,8 +1505,7 @@ class _UploadPageState extends State<UploadPage> {
                 _dueDraftsCard(eligible),
                 _fileCard(),
                 const SizedBox(height: 16),
-                const Text(
-                  'Rating',
+                Text(context.tr('Rating'),
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 8),
@@ -1547,16 +1533,15 @@ class _UploadPageState extends State<UploadPage> {
                 // BBCode, and plain text is valid BBCode.
                 if (_hasFurAffinityTarget(selected)) ...[
                   const SizedBox(height: 16),
-                  const Text(
-                    'FurAffinity details',
+                  Text(context.tr('FurAffinity details'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
                   TextField(
                     controller: _titleController,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Title',
-                      hintText: 'Submission title',
+                      hintText: context.tr('Submission title'),
                       border: OutlineInputBorder(),
                     ),
                     maxLength: furAffinityUploadMaxTitleLength,
@@ -1569,7 +1554,7 @@ class _UploadPageState extends State<UploadPage> {
                       if (value == null || _uploading) return;
                       setState(() => _faCategory = value);
                     },
-                    label: const Text('Category'),
+                    label: Text(context.tr('Category')),
                     expandedInsets: EdgeInsets.zero,
                     menuHeight: 300,
                     dropdownMenuEntries: [
@@ -1589,7 +1574,7 @@ class _UploadPageState extends State<UploadPage> {
                       if (value == null || _uploading) return;
                       setState(() => _faTheme = value);
                     },
-                    label: const Text('Theme'),
+                    label: Text(context.tr('Theme')),
                     expandedInsets: EdgeInsets.zero,
                     menuHeight: 300,
                     dropdownMenuEntries: [
@@ -1610,7 +1595,7 @@ class _UploadPageState extends State<UploadPage> {
                       if (value == null || _uploading) return;
                       setState(() => _faSpecies = value);
                     },
-                    label: const Text('Species'),
+                    label: Text(context.tr('Species')),
                     expandedInsets: EdgeInsets.zero,
                     menuHeight: 300,
                     dropdownMenuEntries: [
@@ -1630,7 +1615,7 @@ class _UploadPageState extends State<UploadPage> {
                       if (value == null || _uploading) return;
                       setState(() => _faGender = value);
                     },
-                    label: const Text('Gender'),
+                    label: Text(context.tr('Gender')),
                     expandedInsets: EdgeInsets.zero,
                     menuHeight: 300,
                     dropdownMenuEntries: [
@@ -1644,14 +1629,14 @@ class _UploadPageState extends State<UploadPage> {
                   ),
                   const SizedBox(height: 8),
                   SwitchListTile(
-                    title: const Text('Upload to scraps'),
+                    title: Text(context.tr('Upload to scraps')),
                     value: _faScrap,
                     onChanged: _uploading
                         ? null
                         : (bool value) => setState(() => _faScrap = value),
                   ),
                   SwitchListTile(
-                    title: const Text('Lock comments'),
+                    title: Text(context.tr('Lock comments')),
                     value: _faLockComments,
                     onChanged: _uploading
                         ? null
@@ -1695,14 +1680,9 @@ class _UploadPageState extends State<UploadPage> {
                 ],
                 const SizedBox(height: 16),
                 TagInput(controller: _tagsController, labelText: 'Tags'),
-                const Padding(
+                Padding(
                   padding: EdgeInsets.only(top: 4),
-                  child: Text(
-                    'At least 3 tags for Derpibooru and FurAffinity (1 '
-                    'for e621 and blep.art; Bluesky posts them as '
-                    'hashtags). Separate tags with spaces; use _ '
-                    'inside a tag name (pinkie_pie). The rating '
-                    'picker sets the rating on each site.',
+                  child: Text(context.tr('At least 3 tags for Derpibooru and FurAffinity (1 for e621 and blep.art; Bluesky posts them as hashtags). Separate tags with spaces; use _ inside a tag name (pinkie_pie). The rating picker sets the rating on each site.'),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -1718,11 +1698,10 @@ class _UploadPageState extends State<UploadPage> {
                 const SizedBox(height: 16),
                 TextField(
                   controller: _sourcesController,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Sources (optional)',
                     hintText:
-                        'One URL per line, up to 15 (10 on e621/blep.art; '
-                        'Bluesky appends them to the post text)',
+                        context.tr('One URL per line, up to 15 (10 on e621/blep.art; Bluesky appends them to the post text)'),
                     border: OutlineInputBorder(),
                   ),
                   maxLines: 3,
@@ -1738,10 +1717,8 @@ class _UploadPageState extends State<UploadPage> {
                         )
                         .any((identity) => isPhilomenaHost(identity.host)))
                   SwitchListTile(
-                    title: const Text('Post anonymously'),
-                    subtitle: const Text(
-                      'Philomena sites only — e621, blep.art and '
-                      'Bluesky always post under your account.',
+                    title: Text(context.tr('Post anonymously')),
+                    subtitle: Text(context.tr('Philomena sites only — e621, blep.art and Bluesky always post under your account.'),
                     ),
                     value: _anonymous,
                     onChanged: _uploading
@@ -1749,18 +1726,13 @@ class _UploadPageState extends State<UploadPage> {
                         : (bool value) => setState(() => _anonymous = value),
                   ),
                 if (_hasBlueskyTarget(selected))
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.only(top: 8),
-                    child: Text(
-                      'Bluesky: JPG/PNG/WebP up to 1 MB, post text '
-                      '(description + sources + hashtags) up to 300 '
-                      'characters. The rating picker becomes a '
-                      'content label (suggestive / nudity / sexual).',
+                    child: Text(context.tr('Bluesky: JPG/PNG/WebP up to 1 MB, post text (description + sources + hashtags) up to 300 characters. The rating picker becomes a content label (suggestive / nudity / sexual).'),
                     ),
                   ),
                 const Divider(),
-                const Text(
-                  'Upload to',
+                Text(context.tr('Upload to'),
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
                 if (identities == null)
@@ -1769,9 +1741,9 @@ class _UploadPageState extends State<UploadPage> {
                     child: Center(child: HexagonalLoadingIndicator()),
                   )
                 else if (snapshot.hasError)
-                  const IconMessage(
+                  IconMessage(
                     icon: Icon(Icons.warning_amber),
-                    title: Text('Failed to load accounts'),
+                    title: Text(context.tr('Failed to load accounts')),
                   )
                 else if (identities.isEmpty)
                   Card(
@@ -1780,13 +1752,7 @@ class _UploadPageState extends State<UploadPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Text(
-                            'No accounts yet. Add a Derpibooru, '
-                            'Tantabus, Furbooru, e621, e926 or '
-                            'blep.art account with an API key, a '
-                            'FurAffinity account with a website '
-                            'session, or a Bluesky account signed in '
-                            'with an app password.',
+                          Text(context.tr('No accounts yet. Add a Derpibooru, Tantabus, Furbooru, e621, e926 or blep.art account with an API key, a FurAffinity account with a website session, or a Bluesky account signed in with an app password.'),
                           ),
                           const SizedBox(height: 12),
                           FilledButton(
@@ -1795,7 +1761,7 @@ class _UploadPageState extends State<UploadPage> {
                                 builder: (context) => const IdentitiesPage(),
                               ),
                             ),
-                            child: const Text('Manage accounts'),
+                            child: Text(context.tr('Manage accounts')),
                           ),
                         ],
                       ),
@@ -1815,7 +1781,7 @@ class _UploadPageState extends State<UploadPage> {
                             builder: (context) => const IdentitiesPage(),
                           ),
                         ),
-                        child: const Text('Manage accounts'),
+                        child: Text(context.tr('Manage accounts')),
                       ),
                     ),
                 ],
@@ -1841,7 +1807,7 @@ class _UploadPageState extends State<UploadPage> {
                   FilledButton.tonalIcon(
                     onPressed: _cancelAll,
                     icon: const Icon(Icons.cancel),
-                    label: const Text('Cancel all'),
+                    label: Text(context.tr('Cancel all')),
                   )
                 else
                   FilledButton.icon(
@@ -1856,15 +1822,10 @@ class _UploadPageState extends State<UploadPage> {
                                 .toList(),
                           ),
                     icon: const Icon(Icons.cloud_upload),
-                    label: const Text('Upload'),
+                    label: Text(context.tr('Upload')),
                   ),
                 const SizedBox(height: 16),
-                const Text(
-                  'Uploads are manual, one file at a time — review '
-                  'everything before you post. Philomena asks that '
-                  'automated tools never use the upload endpoint, and '
-                  'e621/blep.art/Bluesky uploads go through their '
-                  'official APIs the same way.',
+                Text(context.tr('Uploads are manual, one file at a time — review everything before you post. Philomena asks that automated tools never use the upload endpoint, and e621/blep.art/Bluesky uploads go through their official APIs the same way.'),
                   style: TextStyle(fontStyle: FontStyle.italic),
                 ),
                 const SizedBox(height: 16),

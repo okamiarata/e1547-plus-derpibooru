@@ -192,9 +192,12 @@ class _PostEditPageState extends State<PostEditPage> {
           floatingActionButtonLocation: Handedness.of(
             context,
           ).floatingActionButtonLocation,
-          floatingActionButton: FloatingActionButton(
-            onPressed: _isLoading ? null : _saveChanges,
-            child: const Icon(Icons.check),
+          // §496: just above the playback bar.
+          floatingActionButton: PlaybackFabPadding(
+            child: FloatingActionButton(
+              onPressed: _isLoading ? null : _saveChanges,
+              child: const Icon(Icons.check),
+            ),
           ),
           body: _buildLayout(context),
         ),

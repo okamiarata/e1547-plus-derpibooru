@@ -120,6 +120,11 @@ class SourcePreset {
   /// Whether the site is itch.io (§440, read-only, guest-only
   /// shop listings/search/detail; no sign-in).
   bool get isItch => isItchHost(host);
+
+  /// Whether the site is Sheezy.Art (§482 preset: guest
+  /// browse/search/artist/detail HTML, optional website
+  /// session; no official reader API, read-only).
+  bool get isSheezy => isSheezyHost(host);
 }
 
 /// The sites offered in the picker, in picker order.
@@ -228,6 +233,13 @@ const List<SourcePreset> sourcePresets = [
   // Commissions / Shop, guest read-only listings/search/
   // creator/detail; buying stays manual on itch.io.
   SourcePreset(name: 'itch.io', host: 'https://itch.io'),
+  // Sheezy.Art (§482, Okami): general art community, preset
+  // like anthro.art/DeviantArt — the site publishes no
+  // reader API, so guest browse/search/artist/detail read
+  // its public HTML and the optional website session
+  // unlocks the account rating view. Read-only; like/
+  // follow writes wait for a HAR.
+  SourcePreset(name: 'Sheezy.Art', host: 'https://sheezy.art'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`
@@ -378,6 +390,7 @@ const Map<String, SourceCategory> _sourceCategoriesByHost = {
   'pixiv.net': SourceCategory.general,
   'fanbox.cc': SourceCategory.general,
   'danbooru.donmai.us': SourceCategory.general,
+  'sheezy.art': SourceCategory.general,
 };
 
 String _bareHost(String host) {

@@ -196,12 +196,20 @@ List<String> creatorComicAllPageUrls(CreatorComic comic) {
       ...chapterUrls(chapter.children),
     ],
   ];
-  return [
+  final List<String> all = [
     if (comic.coverUrl != null) comic.coverUrl!,
     for (final CreatorComicPage page in comic.pages)
       if (creatorComicReadDownUrl(page) case final String url) url,
     ...chapterUrls(comic.chapters),
   ];
+  // §495: the cover is usually also the first page (and a
+  // chapter cover its first page); exporting must not add
+  // that image again as an extra page.
+  final List<String> deduped = [];
+  for (final String url in all) {
+    if (deduped.isEmpty || deduped.last != url) deduped.add(url);
+  }
+  return deduped;
 }
 
 /// One chapter: a nested subfolder of a comic (or of another
@@ -1249,9 +1257,11 @@ Future<void> checkComicForUpdates(
   final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
   if (sources.isEmpty) {
     messenger.showSnackBar(
-      const SnackBar(
+      SnackBar(
         content: Text(
-          'No pool or source post found to check this comic for updates',
+          context.tr(
+            'No pool or source post found to check this comic for updates',
+          ),
         ),
       ),
     );
@@ -1260,12 +1270,12 @@ Future<void> checkComicForUpdates(
   showDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (context) => const AlertDialog(
+    builder: (context) => AlertDialog(
       content: Row(
         children: [
           CircularProgressIndicator(),
           SizedBox(width: 16),
-          Expanded(child: Text('Checking for updates…')),
+          Expanded(child: Text(context.tr('Checking for updates…'))),
         ],
       ),
     ),
@@ -1340,7 +1350,7 @@ Future<void> checkComicForUpdates(
   final bool? update = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Updates found'),
+      title: Text(context.tr('Updates found')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1358,11 +1368,11 @@ Future<void> checkComicForUpdates(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
-          child: const Text('Later'),
+          child: Text(context.tr('Later')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, true),
-          child: const Text('Update'),
+          child: Text(context.tr('Update')),
         ),
       ],
     ),
@@ -1730,7 +1740,7 @@ class SendToComicsButtons extends StatelessWidget {
     Widget label(String section) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text('Send to Comics', maxLines: 1),
+        Text(context.tr('Send to Comics'), maxLines: 1),
         Text(
           section,
           maxLines: 1,
@@ -1847,9 +1857,9 @@ Future<bool?> sendToComicsDestination(
         SimpleDialogOption(
           onPressed: () =>
               Navigator.pop(context, (comicId: '', chapterId: null)),
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.add),
-            title: Text('New comic'),
+            title: Text(context.tr('New comic')),
           ),
         ),
         for (final CreatorComic comic in existing) ...[
@@ -1944,321 +1954,350 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
           ),
           IconButton(
             icon: const Icon(Icons.add),
-            tooltip: 'New comic',
+            tooltip: context.tr('New comic'),
             onPressed: () => _create(context),
           ),
           IconButton(
             icon: const Icon(Icons.download_outlined),
-            tooltip: 'Import pool',
+            tooltip: context.tr('Import pool'),
             onPressed: () => _import(context),
           ),
         ],
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       // §303: Comics (Creator and Fiction) also gets the
       // FAB + the other Creator sections have.
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _create(context),
-        tooltip: 'New comic',
-        child: const Icon(Icons.add),
+      floatingActionButton: PlaybackFabPadding(
+        child: FloatingActionButton(
+          onPressed: () => _create(context),
+          tooltip: context.tr('New comic'),
+          child: const Icon(Icons.add),
+        ),
       ),
-      body: ValueListenableBuilder<int>(
-        valueListenable: CreatorComicsStore.version,
-        builder: (context, _, _) => FutureBuilder<List<CreatorComic>>(
-          future: CreatorComicsStore.all(scope: widget.scope),
-          builder: (context, snapshot) {
-            final List<CreatorComic> comics = (snapshot.data ?? const [])
-                .where(
-                  (c) =>
-                      !(nsfwHiddenSwitch.value && c.nsfw) &&
-                      !(aiHiddenSwitch.value && c.ai) &&
-                      switch (_markFilter) {
-                        'favorites' => c.liked,
-                        'watchLater' => c.watchLater,
-                        'read' => c.read,
-                        _ => true,
-                      } &&
-                      (_statusFilter == null ||
-                          c.publicationStatus == _statusFilter),
-                )
-                .toList();
-            return Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                  child: CategorySegmentedButton<ComicPublicationStatus?>(
-                    segments: [
-                      (value: null, label: 'All', icon: Icons.select_all),
-                      (
-                        value: ComicPublicationStatus.ongoing,
-                        label: 'Ongoing',
-                        icon: Icons.autorenew,
-                      ),
-                      (
-                        value: ComicPublicationStatus.finished,
-                        label: 'Finished',
-                        icon: Icons.check_circle_outline,
-                      ),
-                      if (widget.scope == 'fiction')
-                        (
-                          value: ComicPublicationStatus.unknown,
-                          label: 'Unknown',
-                          icon: Icons.help_outline,
-                        ),
-                    ],
-                    selected: _statusFilter,
-                    onChanged: (value) => setState(() => _statusFilter = value),
-                  ),
-                ),
-                SectionFoldersStrip(
-                  section: 'comics-${widget.scope}',
-                  label: widget.scope == 'fiction'
-                      ? 'Fiction Comics'
-                      : 'Comics',
-                ),
-                if (widget.scope == 'fiction')
-                  HorizontalWheelScrollView(
+      // §496: last comic clear above the playback bar,
+      // only while the player is open.
+      body: PlaybackBodyPadding(
+        child: ValueListenableBuilder<int>(
+          valueListenable: CreatorComicsStore.version,
+          builder: (context, _, _) => FutureBuilder<List<CreatorComic>>(
+            future: CreatorComicsStore.all(scope: widget.scope),
+            builder: (context, snapshot) {
+              final List<CreatorComic> comics = (snapshot.data ?? const [])
+                  .where(
+                    (c) =>
+                        !(nsfwHiddenSwitch.value && c.nsfw) &&
+                        !(aiHiddenSwitch.value && c.ai) &&
+                        switch (_markFilter) {
+                          'favorites' => c.liked,
+                          'watchLater' => c.watchLater,
+                          'read' => c.read,
+                          _ => true,
+                        } &&
+                        (_statusFilter == null ||
+                            c.publicationStatus == _statusFilter),
+                  )
+                  .toList();
+              return Column(
+                children: [
+                  Padding(
                     padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                    child: Row(
-                      children: [
-                        for (final (String value, String label) in const [
-                          ('all', 'All'),
-                          ('favorites', 'Favorites'),
-                          ('watchLater', 'Watch Later'),
-                          ('read', 'Read'),
-                        ])
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ChoiceChip(
-                              label: Text(label),
-                              selected: _markFilter == value,
-                              onSelected: (_) =>
-                                  setState(() => _markFilter = value),
-                            ),
+                    child: CategorySegmentedButton<ComicPublicationStatus?>(
+                      segments: [
+                        (
+                          value: null,
+                          label: context.tr('All'),
+                          icon: Icons.select_all,
+                        ),
+                        (
+                          value: ComicPublicationStatus.ongoing,
+                          label: context.tr('Ongoing'),
+                          icon: Icons.autorenew,
+                        ),
+                        (
+                          value: ComicPublicationStatus.finished,
+                          label: context.tr('Finished'),
+                          icon: Icons.check_circle_outline,
+                        ),
+                        if (widget.scope == 'fiction')
+                          (
+                            value: ComicPublicationStatus.unknown,
+                            label: context.tr('Unknown'),
+                            icon: Icons.help_outline,
                           ),
                       ],
+                      selected: _statusFilter,
+                      onChanged: (value) =>
+                          setState(() => _statusFilter = value),
                     ),
                   ),
-                Expanded(
-                  child: comics.isEmpty
-                      ? Center(
-                          child: Text(switch (_statusFilter) {
-                            ComicPublicationStatus.ongoing =>
-                              'No ongoing comics',
-                            ComicPublicationStatus.finished =>
-                              'No finished comics',
-                            ComicPublicationStatus.unknown =>
-                              'No comics with unknown status',
-                            null => 'No comics yet',
-                          }),
-                        )
-                      : GridView.builder(
-                          padding: const EdgeInsets.all(12),
-                          gridDelegate: customGridDelegate(
-                            context,
-                            aspectRatio: 0.72,
-                            spacing: 12,
-                          ),
-                          itemCount: comics.length,
-                          itemBuilder: (context, i) {
-                            final CreatorComic comic = comics[i];
-                            return Card(
-                              clipBehavior: Clip.antiAlias,
-                              child: InkWell(
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) =>
-                                        CreatorComicReaderPage(comic: comic),
+                  SectionFoldersStrip(
+                    section: 'comics-${widget.scope}',
+                    label: widget.scope == 'fiction'
+                        ? 'Fiction Comics'
+                        : 'Comics',
+                  ),
+                  if (widget.scope == 'fiction')
+                    HorizontalWheelScrollView(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                      child: Row(
+                        children: [
+                          for (final (String value, String label) in const [
+                            ('all', 'All'),
+                            ('favorites', 'Favorites'),
+                            ('watchLater', 'Watch Later'),
+                            ('read', 'Read'),
+                          ])
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: ChoiceChip(
+                                label: Text(label),
+                                selected: _markFilter == value,
+                                onSelected: (_) =>
+                                    setState(() => _markFilter = value),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  Expanded(
+                    child: comics.isEmpty
+                        ? Center(
+                            child: Text(switch (_statusFilter) {
+                              ComicPublicationStatus.ongoing =>
+                                'No ongoing comics',
+                              ComicPublicationStatus.finished =>
+                                'No finished comics',
+                              ComicPublicationStatus.unknown =>
+                                'No comics with unknown status',
+                              null => 'No comics yet',
+                            }),
+                          )
+                        : GridView.builder(
+                            padding: const EdgeInsets.all(12),
+                            gridDelegate: customGridDelegate(
+                              context,
+                              aspectRatio: 0.72,
+                              spacing: 12,
+                            ),
+                            itemCount: comics.length,
+                            itemBuilder: (context, i) {
+                              final CreatorComic comic = comics[i];
+                              return Card(
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  onTap: () => Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          CreatorComicReaderPage(comic: comic),
+                                    ),
                                   ),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      child: Stack(
-                                        fit: StackFit.expand,
-                                        children: [
-                                          _coverTile(comic.cover),
-                                          const Positioned(
-                                            top: 0,
-                                            right: 0,
-                                            child: MediaKindBadge(
-                                              kind: MediaKind.folder,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        child: Stack(
+                                          fit: StackFit.expand,
+                                          children: [
+                                            _coverTile(comic.cover),
+                                            const Positioned(
+                                              top: 0,
+                                              right: 0,
+                                              child: MediaKindBadge(
+                                                kind: MediaKind.folder,
+                                              ),
                                             ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.all(8),
-                                      child: FolderCountsText(
-                                        title: comic.title,
-                                        fileCount: comic.pageCount,
-                                        subfolderCount: comic.chapters.length,
-                                        suffix:
-                                            '${comic.nsfw ? ' · NSFW' : ''}'
-                                            '${comic.ai ? ' · AI' : ''}',
-                                      ),
-                                    ),
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.end,
-                                      children: [
-                                        PopupMenuButton<String>(
-                                          icon: const Icon(Icons.more_vert),
-                                          tooltip: 'Comic options',
-                                          onSelected: (value) {
-                                            if (value == 'share' ||
-                                                value == 'export') {
-                                              Share.chooseDocument(
-                                                context,
-                                                export: value == 'export',
-                                                title: comic.title,
-                                                subtitle:
-                                                    '${comic.pageCount} pages · '
-                                                    '${comic.publicationStatus.label}',
-                                                body: creatorComicChapterLines(
-                                                  comic.chapters,
-                                                ).join('\n'),
-                                                imageUrls:
-                                                    creatorComicAllPageUrls(
-                                                      comic,
-                                                    ),
-                                                url: comic.coverPostUrl,
-                                              );
-                                              return;
-                                            }
-                                            if (value == 'wallpaper') {
-                                              // §399: comic cover
-                                              // as background.
-                                              final List<String> pages =
-                                                  creatorComicAllPageUrls(
-                                                    comic,
-                                                  );
-                                              if (pages.isNotEmpty) {
-                                                showWallpaperResult(
-                                                  context,
-                                                  setBackgroundFromUrl(
-                                                    pages.first,
-                                                    title: comic.title,
-                                                  ),
-                                                );
-                                              }
-                                              return;
-                                            }
-                                            if (value == 'check-updates') {
-                                              checkComicForUpdates(
-                                                context,
-                                                comic,
-                                              );
-                                              return;
-                                            }
-                                            CreatorComicsStore.update(
-                                              comic.copyWith(
-                                                publicationStatus:
-                                                    ComicPublicationStatus.fromName(
-                                                      value,
-                                                    ),
-                                              ),
-                                            );
-                                          },
-                                          itemBuilder: (context) => [
-                                            if (comicUpdateSources(
-                                              comic,
-                                            ).isNotEmpty)
-                                              const PopupMenuItem<String>(
-                                                value: 'check-updates',
-                                                child: ListTile(
-                                                  leading: Icon(Icons.update),
-                                                  title: Text(
-                                                    'Check for updates',
-                                                  ),
-                                                ),
-                                              ),
-                                            Share.popupMenuItem(),
-                                            Share.exportPopupMenuItem(),
-                                            if (creatorComicAllPageUrls(
-                                              comic,
-                                            ).any(wallpaperImageUrl))
-                                              wallpaperPopupMenuItem(),
-                                            for (final ComicPublicationStatus
-                                                status
-                                                in [
-                                                  ComicPublicationStatus
-                                                      .ongoing,
-                                                  ComicPublicationStatus
-                                                      .finished,
-                                                  if (widget.scope == 'fiction')
-                                                    ComicPublicationStatus
-                                                        .unknown,
-                                                ])
-                                              CheckedPopupMenuItem<String>(
-                                                value: status.name,
-                                                checked:
-                                                    status ==
-                                                    comic.publicationStatus,
-                                                child: Text(
-                                                  'Mark as ${status.label}',
-                                                ),
-                                              ),
                                           ],
                                         ),
-                                        if (widget.scope == 'fiction') ...[
-                                          IconButton(
-                                            icon: Icon(
-                                              comic.liked
-                                                  ? Icons.favorite
-                                                  : Icons.favorite_border,
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.all(8),
+                                        child: FolderCountsText(
+                                          title: comic.title,
+                                          fileCount: comic.pageCount,
+                                          subfolderCount: comic.chapters.length,
+                                          suffix:
+                                              '${comic.nsfw ? ' · NSFW' : ''}'
+                                              '${comic.ai ? ' · AI' : ''}',
+                                        ),
+                                      ),
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.end,
+                                        children: [
+                                          PopupMenuButton<String>(
+                                            icon: const Icon(Icons.more_vert),
+                                            tooltip: context.tr(
+                                              'Comic options',
                                             ),
-                                            tooltip: 'Like',
-                                            onPressed: () =>
-                                                CreatorComicsStore.update(
-                                                  comic.copyWith(
-                                                    liked: !comic.liked,
+                                            onSelected: (value) {
+                                              if (value == 'share' ||
+                                                  value == 'export') {
+                                                Share.chooseDocument(
+                                                  context,
+                                                  export: value == 'export',
+                                                  title: comic.title,
+                                                  subtitle:
+                                                      '${comic.pageCount} pages · '
+                                                      '${comic.publicationStatus.label}',
+                                                  body:
+                                                      creatorComicChapterLines(
+                                                        comic.chapters,
+                                                      ).join('\n'),
+                                                  imageUrls:
+                                                      creatorComicAllPageUrls(
+                                                        comic,
+                                                      ),
+                                                  url: comic.coverPostUrl,
+                                                );
+                                                return;
+                                              }
+                                              if (value == 'wallpaper') {
+                                                // §399: comic cover
+                                                // as background.
+                                                final List<String> pages =
+                                                    creatorComicAllPageUrls(
+                                                      comic,
+                                                    );
+                                                if (pages.isNotEmpty) {
+                                                  showWallpaperResult(
+                                                    context,
+                                                    setBackgroundFromUrl(
+                                                      pages.first,
+                                                      title: comic.title,
+                                                    ),
+                                                  );
+                                                }
+                                                return;
+                                              }
+                                              if (value == 'check-updates') {
+                                                checkComicForUpdates(
+                                                  context,
+                                                  comic,
+                                                );
+                                                return;
+                                              }
+                                              CreatorComicsStore.update(
+                                                comic.copyWith(
+                                                  publicationStatus:
+                                                      ComicPublicationStatus.fromName(
+                                                        value,
+                                                      ),
+                                                ),
+                                              );
+                                            },
+                                            itemBuilder: (context) => [
+                                              if (comicUpdateSources(
+                                                comic,
+                                              ).isNotEmpty)
+                                                PopupMenuItem<String>(
+                                                  value: 'check-updates',
+                                                  child: ListTile(
+                                                    leading: Icon(Icons.update),
+                                                    title: Text(
+                                                      context.tr(
+                                                        'Check for updates',
+                                                      ),
+                                                    ),
                                                   ),
                                                 ),
-                                          ),
-                                          IconButton(
-                                            icon: Icon(
-                                              comic.watchLater
-                                                  ? Icons.watch_later
-                                                  : Icons.watch_later_outlined,
-                                            ),
-                                            tooltip: 'Watch Later',
-                                            onPressed: () =>
-                                                CreatorComicsStore.update(
-                                                  comic.copyWith(
-                                                    watchLater:
-                                                        !comic.watchLater,
+                                              Share.popupMenuItem(
+                                                context: context,
+                                              ),
+                                              Share.exportPopupMenuItem(
+                                                context: context,
+                                              ),
+                                              if (creatorComicAllPageUrls(
+                                                comic,
+                                              ).any(wallpaperImageUrl))
+                                                wallpaperPopupMenuItem(),
+                                              for (final ComicPublicationStatus
+                                                  status
+                                                  in [
+                                                    ComicPublicationStatus
+                                                        .ongoing,
+                                                    ComicPublicationStatus
+                                                        .finished,
+                                                    if (widget.scope ==
+                                                        'fiction')
+                                                      ComicPublicationStatus
+                                                          .unknown,
+                                                  ])
+                                                CheckedPopupMenuItem<String>(
+                                                  value: status.name,
+                                                  checked:
+                                                      status ==
+                                                      comic.publicationStatus,
+                                                  child: Text(
+                                                    'Mark as ${status.label}',
                                                   ),
                                                 ),
+                                            ],
                                           ),
-                                          IconButton(
-                                            icon: Icon(
-                                              comic.read
-                                                  ? Icons.check_circle
-                                                  : Icons.check_circle_outline,
-                                            ),
-                                            tooltip: 'Mark as Read',
-                                            onPressed: () =>
-                                                CreatorComicsStore.update(
-                                                  comic.copyWith(
-                                                    read: !comic.read,
+                                          if (widget.scope == 'fiction') ...[
+                                            IconButton(
+                                              icon: Icon(
+                                                comic.liked
+                                                    ? Icons.favorite
+                                                    : Icons.favorite_border,
+                                              ),
+                                              tooltip: context.tr('Like'),
+                                              onPressed: () =>
+                                                  CreatorComicsStore.update(
+                                                    comic.copyWith(
+                                                      liked: !comic.liked,
+                                                    ),
                                                   ),
-                                                ),
-                                          ),
+                                            ),
+                                            IconButton(
+                                              icon: Icon(
+                                                comic.watchLater
+                                                    ? Icons.watch_later
+                                                    : Icons
+                                                          .watch_later_outlined,
+                                              ),
+                                              tooltip: context.tr(
+                                                'Watch Later',
+                                              ),
+                                              onPressed: () =>
+                                                  CreatorComicsStore.update(
+                                                    comic.copyWith(
+                                                      watchLater:
+                                                          !comic.watchLater,
+                                                    ),
+                                                  ),
+                                            ),
+                                            IconButton(
+                                              icon: Icon(
+                                                comic.read
+                                                    ? Icons.check_circle
+                                                    : Icons
+                                                          .check_circle_outline,
+                                              ),
+                                              tooltip: context.tr(
+                                                'Mark as Read',
+                                              ),
+                                              onPressed: () =>
+                                                  CreatorComicsStore.update(
+                                                    comic.copyWith(
+                                                      read: !comic.read,
+                                                    ),
+                                                  ),
+                                            ),
+                                          ],
                                         ],
-                                      ],
-                                    ),
-                                  ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            );
-                          },
-                        ),
-                ),
-              ],
-            );
-          },
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -2267,7 +2306,7 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
   Future<void> _create(BuildContext context) async {
     final _FolderEdit? edit = await _editFolderDialog(
       context,
-      title: 'New comic',
+      title: context.tr('New comic'),
       initialTitle: '',
       nsfw: false,
       ai: false,
@@ -2296,7 +2335,7 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
-          title: const Text('Import pool'),
+          title: Text(context.tr('Import pool')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -2316,7 +2355,7 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
                 onChanged: (v) => setState(() => nsfw = v ?? false),
               ),
               CheckboxListTile(
-                title: const Text('AI Content'),
+                title: Text(context.tr('AI Content')),
                 value: ai,
                 onChanged: (v) => setState(() => ai = v ?? false),
               ),
@@ -2325,11 +2364,11 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Import'),
+              child: Text(context.tr('Import')),
             ),
           ],
         ),
@@ -2402,7 +2441,7 @@ Future<_FolderEdit?> _editFolderDialog(
                 children: [
                   TextButton.icon(
                     icon: const Icon(Icons.image_outlined),
-                    label: const Text('Cover: file / URL / post'),
+                    label: Text(context.tr('Cover: file / URL / post')),
                     onPressed: () async {
                       final NoteImage? picked = await showCoverImageDialog(
                         context,
@@ -2413,7 +2452,7 @@ Future<_FolderEdit?> _editFolderDialog(
                   if (cover != null)
                     IconButton(
                       icon: const Icon(Icons.clear),
-                      tooltip: 'Clear cover',
+                      tooltip: context.tr('Clear cover'),
                       onPressed: () => setState(() => cover = null),
                     ),
                 ],
@@ -2424,7 +2463,7 @@ Future<_FolderEdit?> _editFolderDialog(
                 onChanged: (v) => setState(() => nsfwValue = v ?? false),
               ),
               CheckboxListTile(
-                title: const Text('AI Content'),
+                title: Text(context.tr('AI Content')),
                 value: aiValue,
                 onChanged: (v) => setState(() => aiValue = v ?? false),
               ),
@@ -2434,7 +2473,7 @@ Future<_FolderEdit?> _editFolderDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, (
@@ -2443,7 +2482,7 @@ Future<_FolderEdit?> _editFolderDialog(
               nsfw: nsfwValue,
               ai: aiValue,
             )),
-            child: const Text('Save'),
+            child: Text(context.tr('Save')),
           ),
         ],
       ),
@@ -2651,7 +2690,7 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
           if (comicUpdateSources(_comic).isNotEmpty)
             IconButton(
               icon: const Icon(Icons.update),
-              tooltip: 'Check for updates',
+              tooltip: context.tr('Check for updates'),
               onPressed: () => checkComicForUpdates(
                 context,
                 _comic,
@@ -2664,40 +2703,43 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
             onChanged: _setViewMode,
           ),
           PopupMenuButton<String>(
-            tooltip: 'Add',
-            icon: const Icon(Icons.add),
+            tooltip: context.tr('Add'),
+            icon: Icon(Icons.add),
             onSelected: (value) {
               if (value == 'files') _addPageFiles(context);
               if (value == 'link') _addPageLink(context);
               if (value == 'chapter') _addChapter(context);
             },
-            itemBuilder: (context) => const [
+            itemBuilder: (context) => [
               PopupMenuItem(
                 value: 'files',
-                child: Text('Add pages from files'),
+                child: Text(context.tr('Add pages from files')),
               ),
               PopupMenuItem(
                 value: 'link',
-                child: Text('Add page by URL / post link'),
+                child: Text(context.tr('Add page by URL / post link')),
               ),
-              PopupMenuItem(value: 'chapter', child: Text('Add chapter')),
+              PopupMenuItem(
+                value: 'chapter',
+                child: Text(context.tr('Add chapter')),
+              ),
             ],
           ),
           IconButton(
             icon: const Icon(Icons.edit_outlined),
-            tooltip: 'Edit folder',
+            tooltip: context.tr('Edit folder'),
             onPressed: () => _editFolder(context),
           ),
           if (_chapterId == null)
             IconButton(
               icon: const Icon(Icons.account_tree_outlined),
-              tooltip: 'Parent / Children',
+              tooltip: context.tr('Parent / Children'),
               onPressed: () => _editRelations(context),
             ),
           if (_chapterId == null)
             IconButton(
               icon: const Icon(Icons.delete_outline),
-              tooltip: 'Delete comic',
+              tooltip: context.tr('Delete comic'),
               onPressed: () async {
                 await CreatorComicsStore.remove(_comic.id);
                 if (context.mounted) Navigator.of(context).pop();
@@ -2705,53 +2747,58 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
             ),
         ],
       ),
-      body: Column(
-        children: [
-          if (_resolving) const LinearProgressIndicator(minHeight: 2),
-          if (_resolveError != null)
-            MaterialBanner(
-              content: Text(_resolveError!),
-              actions: [
-                TextButton(
-                  onPressed: _resolveMissing,
-                  child: const Text('Retry'),
-                ),
-              ],
-            ),
-          if (_chapterId == null) _relationsBar(context),
-          Expanded(
-            child: chapters.isEmpty && pages.isEmpty
-                ? const Center(
-                    child: Text(
-                      'No pages yet. Add pages from files, a URL '
-                      'or a post link, or add a chapter.',
-                    ),
-                  )
-                : (switch (_viewMode) {
-                    ComicViewMode.vertical when pages.isNotEmpty =>
-                      _verticalReader(context, pages, chapters),
-                    ComicViewMode.lateral when pages.isNotEmpty =>
-                      _lateralReader(context, pages),
-                    _ => GridView.builder(
-                      padding: const EdgeInsets.all(12),
-                      gridDelegate: customGridDelegate(
-                        context,
-                        aspectRatio: 0.72,
-                        spacing: 12,
+      // §496: last page clear above the playback bar,
+      // only while the player is open.
+      body: PlaybackBodyPadding(
+        child: Column(
+          children: [
+            if (_resolving) const LinearProgressIndicator(minHeight: 2),
+            if (_resolveError != null)
+              MaterialBanner(
+                content: Text(_resolveError!),
+                actions: [
+                  TextButton(
+                    onPressed: _resolveMissing,
+                    child: Text(context.tr('Retry')),
+                  ),
+                ],
+              ),
+            if (_chapterId == null) _relationsBar(context),
+            Expanded(
+              child: chapters.isEmpty && pages.isEmpty
+                  ? Center(
+                      child: Text(
+                        context.tr(
+                          'No pages yet. Add pages from files, a URL or a post link, or add a chapter.',
+                        ),
                       ),
-                      itemCount: chapters.length + pages.length,
-                      // Pages first; subfolders/chapters at the bottom.
-                      itemBuilder: (context, i) => i < pages.length
-                          ? _pageCard(context, pages[i], i)
-                          : _chapterCard(
-                              context,
-                              chapters[i - pages.length],
-                              i - pages.length,
-                            ),
-                    ),
-                  }),
-          ),
-        ],
+                    )
+                  : (switch (_viewMode) {
+                      ComicViewMode.vertical when pages.isNotEmpty =>
+                        _verticalReader(context, pages, chapters),
+                      ComicViewMode.lateral when pages.isNotEmpty =>
+                        _lateralReader(context, pages),
+                      _ => GridView.builder(
+                        padding: const EdgeInsets.all(12),
+                        gridDelegate: customGridDelegate(
+                          context,
+                          aspectRatio: 0.72,
+                          spacing: 12,
+                        ),
+                        itemCount: chapters.length + pages.length,
+                        // Pages first; subfolders/chapters at the bottom.
+                        itemBuilder: (context, i) => i < pages.length
+                            ? _pageCard(context, pages[i], i)
+                            : _chapterCard(
+                                context,
+                                chapters[i - pages.length],
+                                i - pages.length,
+                              ),
+                      ),
+                    }),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2995,7 +3042,7 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
               children: [
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.all(8),
+                    padding: EdgeInsets.all(8),
                     child: FolderCountsText(
                       title: chapter.title,
                       fileCount: chapter.pageCount,
@@ -3009,12 +3056,27 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
                 PopupMenuButton<String>(
                   onSelected: (value) =>
                       _chapterAction(context, chapter, index, value),
-                  itemBuilder: (context) => const [
-                    PopupMenuItem(value: 'edit', child: Text('Edit chapter')),
-                    PopupMenuItem(value: 'up', child: Text('Move up')),
-                    PopupMenuItem(value: 'down', child: Text('Move down')),
-                    PopupMenuItem(value: 'move', child: Text('Move to…')),
-                    PopupMenuItem(value: 'delete', child: Text('Delete')),
+                  itemBuilder: (context) => [
+                    PopupMenuItem(
+                      value: 'edit',
+                      child: Text(context.tr('Edit chapter')),
+                    ),
+                    PopupMenuItem(
+                      value: 'up',
+                      child: Text(context.tr('Move up')),
+                    ),
+                    PopupMenuItem(
+                      value: 'down',
+                      child: Text(context.tr('Move down')),
+                    ),
+                    PopupMenuItem(
+                      value: 'move',
+                      child: Text(context.tr('Move to…')),
+                    ),
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Text(context.tr('Delete')),
+                    ),
                   ],
                 ),
               ],
@@ -3059,7 +3121,7 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
               children: [
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.all(8),
+                    padding: EdgeInsets.all(8),
                     child: Text(
                       '${index + 1}. ${page.title}'
                       '${page.manualWorkId == null ? '' : ' · Creator'}',
@@ -3071,15 +3133,27 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
                 PopupMenuButton<String>(
                   onSelected: (value) =>
                       _pageAction(context, page, index, value),
-                  itemBuilder: (context) => const [
+                  itemBuilder: (context) => [
                     PopupMenuItem(
                       value: 'details',
-                      child: Text('Creator details / category'),
+                      child: Text(context.tr('Creator details / category')),
                     ),
-                    PopupMenuItem(value: 'up', child: Text('Move up')),
-                    PopupMenuItem(value: 'down', child: Text('Move down')),
-                    PopupMenuItem(value: 'move', child: Text('Move to…')),
-                    PopupMenuItem(value: 'remove', child: Text('Remove')),
+                    PopupMenuItem(
+                      value: 'up',
+                      child: Text(context.tr('Move up')),
+                    ),
+                    PopupMenuItem(
+                      value: 'down',
+                      child: Text(context.tr('Move down')),
+                    ),
+                    PopupMenuItem(
+                      value: 'move',
+                      child: Text(context.tr('Move to…')),
+                    ),
+                    PopupMenuItem(
+                      value: 'remove',
+                      child: Text(context.tr('Remove')),
+                    ),
                   ],
                 ),
               ],
@@ -3148,8 +3222,11 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
     if (picked == null) return;
     final CreatorComicPage page = switch (picked.kind) {
       'file' => CreatorComicPage(title: picked.value, fileName: picked.value),
-      'post' => CreatorComicPage(title: 'Post page', postUrl: picked.value),
-      _ => CreatorComicPage(title: 'Page', imageUrl: picked.value),
+      'post' => CreatorComicPage(
+        title: context.tr('Post page'),
+        postUrl: picked.value,
+      ),
+      _ => CreatorComicPage(title: context.tr('Page'), imageUrl: picked.value),
     };
     await _save(_withFolder(pages: [..._pages, page]));
   }
@@ -3157,7 +3234,7 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
   Future<void> _addChapter(BuildContext context) async {
     final _FolderEdit? edit = await _editFolderDialog(
       context,
-      title: 'New chapter',
+      title: context.tr('New chapter'),
       initialTitle: '',
       nsfw: false,
       ai: false,
@@ -3238,11 +3315,11 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
     return showDialog<String?>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('Move to…'),
+        title: Text(context.tr('Move to…')),
         children: [
           SimpleDialogOption(
             onPressed: () => Navigator.pop(context, ''),
-            child: const Text('Comic root'),
+            child: Text(context.tr('Comic root')),
           ),
           for (final entry in flat)
             SimpleDialogOption(
@@ -3458,7 +3535,7 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
         if (moved == null) {
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('That would create a cycle')),
+              SnackBar(content: Text(context.tr('That would create a cycle'))),
             );
           }
           return;
@@ -3476,18 +3553,21 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
-          title: const Text('Parent / Children'),
+          title: Text(context.tr('Parent / Children')),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Parent comic'),
+                Text(context.tr('Parent comic')),
                 DropdownButton<String?>(
                   value: parentId,
                   isExpanded: true,
                   items: [
-                    const DropdownMenuItem(value: null, child: Text('None')),
+                    DropdownMenuItem(
+                      value: null,
+                      child: Text(context.tr('None')),
+                    ),
                     for (final CreatorComic c in all)
                       if (c.id != _comic.id &&
                           !CreatorComicsStore.wouldCycle(all, _comic.id, c.id))
@@ -3496,7 +3576,7 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
                   onChanged: (v) => setState(() => parentId = v),
                 ),
                 const SizedBox(height: 12),
-                const Text('Child comics'),
+                Text(context.tr('Child comics')),
                 for (final CreatorComic c in all)
                   if (c.id != _comic.id)
                     CheckboxListTile(
@@ -3519,11 +3599,11 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Save'),
+              child: Text(context.tr('Save')),
             ),
           ],
         ),
@@ -3537,7 +3617,7 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
     );
     if (!saved && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('That would create a cycle')),
+        SnackBar(content: Text(context.tr('That would create a cycle'))),
       );
       return;
     }
@@ -3587,34 +3667,38 @@ class _ComicPoolReaderPageState extends State<_ComicPoolReaderPage> {
         foregroundColor: Colors.white,
         title: Text('${widget.title} · ${_index + 1} / ${widget.pages.length}'),
       ),
-      body: PageView.builder(
-        controller: _controller,
-        itemCount: widget.pages.length,
-        onPageChanged: (i) => setState(() => _index = i),
-        itemBuilder: (context, i) {
-          final CreatorComicPage page = widget.pages[i];
-          return _KeepAliveComicItem(
-            key: ValueKey(
-              'comic-full-${page.host ?? ''}-${page.sourcePostId ?? page.fileName ?? page.fullUrl ?? i}',
-            ),
-            child: InteractiveViewer(
-              minScale: 1,
-              maxScale: 5,
-              child: MediaKindOverlay(
-                kind: mediaKindForNames([
-                  page.fileName,
-                  page.fullUrl,
-                  page.sampleUrl,
-                  page.imageUrl,
-                  page.previewUrl,
-                  page.postUrl,
-                ]),
-                prominentVideo: true,
-                child: Center(child: _readerImage(page)),
+      // §496: page ends above the playback bar, only
+      // while the player is open.
+      body: PlaybackBodyPadding(
+        child: PageView.builder(
+          controller: _controller,
+          itemCount: widget.pages.length,
+          onPageChanged: (i) => setState(() => _index = i),
+          itemBuilder: (context, i) {
+            final CreatorComicPage page = widget.pages[i];
+            return _KeepAliveComicItem(
+              key: ValueKey(
+                'comic-full-${page.host ?? ''}-${page.sourcePostId ?? page.fileName ?? page.fullUrl ?? i}',
               ),
-            ),
-          );
-        },
+              child: InteractiveViewer(
+                minScale: 1,
+                maxScale: 5,
+                child: MediaKindOverlay(
+                  kind: mediaKindForNames([
+                    page.fileName,
+                    page.fullUrl,
+                    page.sampleUrl,
+                    page.imageUrl,
+                    page.previewUrl,
+                    page.postUrl,
+                  ]),
+                  prominentVideo: true,
+                  child: Center(child: _readerImage(page)),
+                ),
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -3875,7 +3959,10 @@ class _ReaderError extends StatelessWidget {
             ),
             if (onRetry != null) ...[
               const SizedBox(height: 12),
-              FilledButton(onPressed: onRetry, child: const Text('Retry')),
+              FilledButton(
+                onPressed: onRetry,
+                child: Text(context.tr('Retry')),
+              ),
             ],
           ],
         ),

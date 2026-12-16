@@ -385,7 +385,7 @@ Future<void> editSectionFolder(
   final _SectionFolderEdit? edit = await showDialog<_SectionFolderEdit>(
     context: context,
     builder: (_) => _SectionFolderDialog(
-      title: 'Edit folder',
+      title: context.tr('Edit folder'),
       actionLabel: 'Save',
       initialTitle: folder.title,
       initialCover: folder.cover,
@@ -438,9 +438,9 @@ Future<_FolderDestination> _chooseFolderDestination(
       children: [
         SimpleDialogOption(
           onPressed: () => Navigator.pop(context, ''),
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.home_outlined),
-            title: Text('Root (no folder)'),
+            title: Text(context.tr('Root (no folder)')),
           ),
         ),
         for (final SectionFolder folder in folders)
@@ -458,9 +458,9 @@ Future<_FolderDestination> _chooseFolderDestination(
         if (allowNew)
           SimpleDialogOption(
             onPressed: () => Navigator.pop(context, '__new__'),
-            child: const ListTile(
+            child: ListTile(
               leading: Icon(Icons.create_new_folder_outlined),
-              title: Text('New folder…'),
+              title: Text(context.tr('New folder…')),
             ),
           ),
       ],
@@ -494,7 +494,7 @@ Future<void> moveSectionItemToFolder(
   final _FolderDestination destination = await _chooseFolderDestination(
     context,
     section: section,
-    title: 'Move to…',
+    title: context.tr('Move to…'),
   );
   if (!destination.chosen) return;
   await SectionFoldersStore.assignItems(
@@ -539,7 +539,7 @@ class SectionFolderItemMenuButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<String>(
-      tooltip: 'Organize item',
+      tooltip: context.tr('Organize item'),
       padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
       constraints: compact
           ? const BoxConstraints(minWidth: 32, minHeight: 32)
@@ -560,9 +560,9 @@ class SectionFolderItemMenuButton extends StatelessWidget {
       },
       itemBuilder: (context) => [
         if (onOpen != null)
-          const PopupMenuItem(value: 'open', child: Text('Open')),
-        const PopupMenuItem(value: 'move', child: Text('Move to…')),
-        const PopupMenuItem(value: 'remove', child: Text('Remove from folder')),
+          PopupMenuItem(value: 'open', child: Text(context.tr('Open'))),
+        PopupMenuItem(value: 'move', child: Text(context.tr('Move to…'))),
+        PopupMenuItem(value: 'remove', child: Text(context.tr('Remove from folder'))),
       ],
     );
   }
@@ -606,7 +606,7 @@ class _SectionFolderMenuButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<String>(
-      tooltip: 'Organize folder',
+      tooltip: context.tr('Organize folder'),
       padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
       constraints: compact
           ? const BoxConstraints(minWidth: 32, minHeight: 32)
@@ -624,7 +624,7 @@ class _SectionFolderMenuButton extends StatelessWidget {
                 await _chooseFolderDestination(
                   context,
                   section: folder.section,
-                  title: 'Move to…',
+                  title: context.tr('Move to…'),
                   allowNew: false,
                   excludeIds: _selfAndDescendants,
                 );
@@ -641,19 +641,19 @@ class _SectionFolderMenuButton extends StatelessWidget {
         }
       },
       itemBuilder: (context) => [
-        const PopupMenuItem(value: 'edit', child: Text('Edit folder')),
+        PopupMenuItem(value: 'edit', child: Text(context.tr('Edit folder'))),
         PopupMenuItem(
           value: 'up',
           enabled: index > 0,
-          child: const Text('Move up'),
+          child: Text(context.tr('Move up')),
         ),
         PopupMenuItem(
           value: 'down',
           enabled: index < count - 1,
-          child: const Text('Move down'),
+          child: Text(context.tr('Move down')),
         ),
-        const PopupMenuItem(value: 'move', child: Text('Move to…')),
-        const PopupMenuItem(value: 'delete', child: Text('Delete')),
+        PopupMenuItem(value: 'move', child: Text(context.tr('Move to…'))),
+        PopupMenuItem(value: 'delete', child: Text(context.tr('Delete'))),
       ],
     );
   }
@@ -709,7 +709,7 @@ class SectionFoldersStrip extends StatelessWidget {
                     const Spacer(),
                     TextButton.icon(
                       icon: const Icon(Icons.checklist_outlined),
-                      label: const Text('Select items'),
+                      label: Text(context.tr('Select items')),
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (_) => SectionFoldersPage(
@@ -722,7 +722,7 @@ class SectionFoldersStrip extends StatelessWidget {
                     ),
                     IconButton(
                       icon: const Icon(Icons.create_new_folder_outlined),
-                      tooltip: 'New folder',
+                      tooltip: context.tr('New folder'),
                       onPressed: () =>
                           createSectionFolder(context, section: section),
                     ),
@@ -741,11 +741,9 @@ class SectionFoldersStrip extends StatelessWidget {
                   ],
                 ),
                 if (folders.isEmpty)
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Text(
-                      'No folders yet. Create one, then select items '
-                      'to move into it.',
+                    child: Text(context.tr('No folders yet. Create one, then select items to move into it.'),
                     ),
                   )
                 else
@@ -984,7 +982,7 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
             _SectionFolderItem(
               id: itemId,
               folderItemId: itemId,
-              title: 'Missing item',
+              title: context.tr('Missing item'),
               subtitle: 'No longer in ${widget.label} · ID $itemId',
               icon: Icons.broken_image_outlined,
             ),
@@ -1464,6 +1462,14 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
       return null;
     }
 
+    // §467: siblings for swipe, filled once resolved posts
+    // are known (below); open closures read it at tap time.
+    List<CreatorDetailSibling> siblings = const [];
+    int siblingIndexOf(String key) {
+      final int index = siblings.indexWhere((s) => s.swipeKey == key);
+      return index < 0 ? 0 : index;
+    }
+
     _SectionFolderItem manualItem(
       ManualPublishedWork entry, {
       String? id,
@@ -1486,6 +1492,8 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
           context,
           entry: entry,
           repository: _studioRepository,
+          siblings: siblings,
+          initialIndex: siblingIndexOf(creatorManualItemKey(entry)),
         );
       },
     );
@@ -1559,6 +1567,31 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
         // tiles keep their placeholder and explain on tap.
       }
     }
+    siblings = [
+      for (final ManualPublishedWork entry in entries)
+        CreatorDetailSibling.manual(
+          entry: entry,
+          repository: _studioRepository,
+        ),
+      for (final PublishedWorkMark mark in marks)
+        if (manualFor(mark, sameKind: true) == null)
+          if (resolvedPosts[publishedPostFolderItemId(mark.host, mark.postId)]
+              case final Post post)
+            CreatorDetailSibling.source(
+              host: mark.host,
+              post: post,
+              repository: _studioRepository,
+              kind: kind,
+              mark: mark,
+              renamedTitle:
+                  renamed['${publishedHostKey(mark.host)}:${mark.postId}'],
+            )
+          else if (manualFor(mark) case final ManualPublishedWork metadata)
+            CreatorDetailSibling.manual(
+              entry: metadata,
+              repository: _studioRepository,
+            ),
+    ];
     return {
       for (final ManualPublishedWork entry in entries)
         if (entry.id != null) '${entry.id}': manualItem(entry),
@@ -1620,6 +1653,10 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                       kind: kind,
                       mark: mark,
                       repository: _studioRepository,
+                      siblings: siblings,
+                      initialIndex: siblingIndexOf(
+                        creatorSourceItemKey(mark.host, mark.postId),
+                      ),
                     );
                     return;
                   }
@@ -1644,6 +1681,10 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                       clientOverride: client,
                       renamedTitle:
                           renamed['${publishedHostKey(mark.host)}:${mark.postId}'],
+                      siblings: siblings,
+                      initialIndex: siblingIndexOf(
+                        creatorSourceItemKey(mark.host, mark.postId),
+                      ),
                     );
                   } finally {
                     client.dispose();
@@ -1656,6 +1697,10 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                     context,
                     entry: metadata,
                     repository: _studioRepository,
+                    siblings: siblings,
+                    initialIndex: siblingIndexOf(
+                      creatorManualItemKey(metadata),
+                    ),
                   );
                   return;
                 }
@@ -1887,31 +1932,31 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                     )
                   else
                     PopupMenuButton<String>(
-                      tooltip: 'Organize item',
+                      tooltip: context.tr('Organize item'),
                       onSelected: (value) => _itemAction(item, value),
                       itemBuilder: (context) => [
                         if (item.open != null)
-                          const PopupMenuItem(
+                          PopupMenuItem(
                             value: 'open',
-                            child: Text('Open'),
+                            child: Text(context.tr('Open')),
                           ),
                         PopupMenuItem(
                           value: 'up',
                           enabled: index > 0,
-                          child: const Text('Move up'),
+                          child: Text(context.tr('Move up')),
                         ),
                         PopupMenuItem(
                           value: 'down',
                           enabled: index < count - 1,
-                          child: const Text('Move down'),
+                          child: Text(context.tr('Move down')),
                         ),
-                        const PopupMenuItem(
+                        PopupMenuItem(
                           value: 'move',
-                          child: Text('Move to…'),
+                          child: Text(context.tr('Move to…')),
                         ),
-                        const PopupMenuItem(
+                        PopupMenuItem(
                           value: 'remove',
-                          child: Text('Remove'),
+                          child: Text(context.tr('Remove')),
                         ),
                       ],
                     ),
@@ -2022,12 +2067,12 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
         actions: [
           IconButton(
             icon: const Icon(Icons.create_new_folder_outlined),
-            tooltip: 'New folder',
+            tooltip: context.tr('New folder'),
             onPressed: _create,
           ),
         ],
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: FutureBuilder<List<_SectionFolderItem>>(
         future: _itemsFuture,
         builder: (context, snapshot) {
@@ -2037,15 +2082,13 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
           }
           final List<_SectionFolderItem> items = snapshot.data ?? const [];
           if (items.isEmpty) {
-            return const Center(child: Text('No items in this section yet.'));
+            return Center(child: Text(context.tr('No items in this section yet.')));
           }
           return ListView(
             children: [
-              const Padding(
+              Padding(
                 padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
-                child: Text(
-                  'Tap items to select them, then move them to a '
-                  'folder or the root.',
+                child: Text(context.tr('Tap items to select them, then move them to a folder or the root.'),
                 ),
               ),
               _grid([
@@ -2101,7 +2144,7 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
           if (widget.parentId != null)
             IconButton(
               icon: const Icon(Icons.add),
-              tooltip: 'Add items to this folder',
+              tooltip: context.tr('Add items to this folder'),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(
                   builder: (_) => SectionFoldersPage(
@@ -2115,12 +2158,12 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
             ),
           IconButton(
             icon: const Icon(Icons.create_new_folder_outlined),
-            tooltip: 'New folder',
+            tooltip: context.tr('New folder'),
             onPressed: _create,
           ),
         ],
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: ValueListenableBuilder<int>(
         valueListenable: SectionFoldersStore.version,
         builder: (context, _, _) => FutureBuilder<List<SectionFolder>>(
@@ -2137,8 +2180,8 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                 .toList();
             if (widget.parentId == null) {
               if (folders.isEmpty) {
-                return const Center(
-                  child: Text('No folders yet. Create one with + folder.'),
+                return Center(
+                  child: Text(context.tr('No folders yet. Create one with + folder.')),
                 );
               }
               return GridView.builder(
@@ -2169,19 +2212,16 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                   return const Center(child: HexagonalLoadingIndicator());
                 }
                 if (folders.isEmpty && items.isEmpty) {
-                  return const Center(
-                    child: Text(
-                      'This folder is empty. Tap + to choose items '
-                      'from the section, or create a subfolder.',
+                  return Center(
+                    child: Text(context.tr('This folder is empty. Tap + to choose items from the section, or create a subfolder.'),
                     ),
                   );
                 }
                 return ListView(
                   children: [
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
-                      child: Text(
-                        'Items',
+                      child: Text(context.tr('Items'),
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -2189,14 +2229,14 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                       ),
                     ),
                     if (itemSnapshot.hasError)
-                      const Padding(
+                      Padding(
                         padding: EdgeInsets.all(12),
-                        child: Text('Failed to load folder items.'),
+                        child: Text(context.tr('Failed to load folder items.')),
                       )
                     else if (items.isEmpty)
-                      const Padding(
+                      Padding(
                         padding: EdgeInsets.all(12),
-                        child: Text('No items assigned to this folder.'),
+                        child: Text(context.tr('No items assigned to this folder.')),
                       )
                     else
                       _grid([
@@ -2209,10 +2249,9 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                           ),
                       ]),
                     if (folders.isNotEmpty) ...[
-                      const Padding(
+                      Padding(
                         padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
-                        child: Text(
-                          'Subfolders',
+                        child: Text(context.tr('Subfolders'),
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
@@ -2404,7 +2443,7 @@ class _SectionFolderDialogState extends State<_SectionFolderDialog> {
             children: [
               TextButton.icon(
                 icon: const Icon(Icons.image_outlined),
-                label: const Text('Cover: file / URL / post'),
+                label: Text(context.tr('Cover: file / URL / post')),
                 onPressed: () async {
                   final NoteImage? picked = await showCoverImageDialog(context);
                   if (picked != null && mounted) {
@@ -2415,7 +2454,7 @@ class _SectionFolderDialogState extends State<_SectionFolderDialog> {
               if (_cover != null)
                 IconButton(
                   icon: const Icon(Icons.clear),
-                  tooltip: 'Clear cover',
+                  tooltip: context.tr('Clear cover'),
                   onPressed: () => setState(() => _cover = null),
                 ),
             ],
@@ -2431,7 +2470,7 @@ class _SectionFolderDialogState extends State<_SectionFolderDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
+        child: Text(context.tr('Cancel')),
       ),
       FilledButton(
         onPressed: () => Navigator.pop(context, (
@@ -2487,9 +2526,9 @@ Future<void> chooseImportFolder(
       children: [
         SimpleDialogOption(
           onPressed: () => Navigator.pop(context, ''),
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.home_outlined),
-            title: Text('Root (no folder)'),
+            title: Text(context.tr('Root (no folder)')),
           ),
         ),
         for (final SectionFolder folder in folders)

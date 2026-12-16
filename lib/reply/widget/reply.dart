@@ -167,7 +167,7 @@ class ReplyMenu extends StatelessWidget {
       itemBuilder: (context) => [
         if (client.identity.username == reply.creator)
           PopupMenuTile(
-            title: 'Edit',
+            title: context.tr('Edit'),
             icon: Icons.edit,
             value: () => guardWithLogin(
               context: context,
@@ -176,7 +176,7 @@ class ReplyMenu extends StatelessWidget {
             ),
           ),
         PopupMenuTile(
-          title: 'Reply',
+          title: context.tr('Reply'),
           icon: Icons.reply,
           value: () => guardWithLogin(
             context: context,
@@ -185,7 +185,7 @@ class ReplyMenu extends StatelessWidget {
           ),
         ),
         PopupMenuTile(
-          title: 'Copy ID',
+          title: context.tr('Copy ID'),
           icon: Icons.tag,
           value: () async {
             Clipboard.setData(ClipboardData(text: reply.id.toString()));
@@ -198,7 +198,7 @@ class ReplyMenu extends StatelessWidget {
           },
         ),
         PopupMenuTile(
-          title: 'Report',
+          title: context.tr('Report'),
           icon: Icons.report,
           value: () => guardWithLogin(
             context: context,

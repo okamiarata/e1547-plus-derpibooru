@@ -98,7 +98,7 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
         await chooseImportFolder(
           context,
           section: 'custom-templates',
-          label: 'Custom Templates',
+          label: context.tr('Custom Templates'),
           itemId: '$newId',
         );
       }
@@ -118,18 +118,19 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete ${template.name}?'),
-        content: const Text(
-          'This deletes the template. Works created from it keep '
-          'their price or budget — only the link is lost.',
+        content: Text(
+          context.tr(
+            'This deletes the template. Works created from it keep their price or budget — only the link is lost.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -191,29 +192,29 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
+      appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text('Custom Templates'),
+          title: Text(context.tr('Custom Templates')),
           actions: [
             SectionFoldersButton(
               section: 'custom-templates',
-              label: 'Custom Templates',
+              label: context.tr('Custom Templates'),
             ),
           ],
         ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _editTemplate(),
-        tooltip: 'Add template',
+        tooltip: context.tr('Add template'),
         child: const Icon(Icons.add),
       ),
       body: Column(
         children: [
           SectionFoldersStrip(
             section: 'custom-templates',
-            label: 'Custom Templates',
+            label: context.tr('Custom Templates'),
           ),
           Expanded(
             child: LimitedWidthLayout.builder(
@@ -226,9 +227,9 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                       return const Center(child: HexagonalLoadingIndicator());
                     }
                     if (snapshot.hasError) {
-                      return const IconMessage(
+                      return IconMessage(
                         icon: Icon(Icons.warning_amber),
-                        title: Text('Failed to load templates'),
+                        title: Text(context.tr('Failed to load templates')),
                       );
                     }
                     final List<StudioTemplate> templates = snapshot.data ?? [];
@@ -242,22 +243,22 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                               const Icon(Icons.request_page, size: 48),
                               const SizedBox(height: 16),
                               Text(
-                                'No custom requests yet',
+                                context.tr('No custom requests yet'),
                                 style: Theme.of(context).textTheme.titleLarge,
                                 textAlign: TextAlign.center,
                               ),
                               const SizedBox(height: 8),
-                              const Text(
-                                'Save a price for each kind of commission '
-                                'you offer, then start a new request or '
-                                'project from it in one tap.',
+                              Text(
+                                context.tr(
+                                  'Save a price for each kind of commission you offer, then start a new request or project from it in one tap.',
+                                ),
                                 textAlign: TextAlign.center,
                               ),
                               const SizedBox(height: 16),
                               FilledButton.icon(
                                 onPressed: () => _editTemplate(),
                                 icon: const Icon(Icons.add),
-                                label: const Text('Add one'),
+                                label: Text(context.tr('Add one')),
                               ),
                             ],
                           ),
@@ -326,7 +327,7 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                         ),
                       ),
                       PopupMenuButton<String>(
-                        tooltip: 'Template actions',
+                        tooltip: context.tr('Template actions'),
                         onSelected: (String action) async {
                           switch (action) {
                             case 'folder':
@@ -334,7 +335,7 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                                 await moveSectionItemToFolder(
                                   context,
                                   section: 'custom-templates',
-                                  label: 'Templates',
+                                  label: context.tr('Templates'),
                                   itemId: '${template.id}',
                                 );
                               }
@@ -353,25 +354,35 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                               );
                             case 'share':
                             case 'export':
+                              // §495: local reference images
+                              // resolve to their real file so
+                              // PDF/EPUB embed them (the stored
+                              // name alone never resolves).
+                              final List<String> templateImages = [
+                                for (final image in template.images)
+                                  if (image.path.isNotEmpty)
+                                    image.isLocal
+                                        ? (await _repository.localTemplateFile(
+                                                image.path,
+                                              ))?.path ??
+                                              image.path
+                                        : image.path,
+                              ];
+                              if (!context.mounted) return;
                               await Share.chooseDocument(
                                 context,
                                 export: action == 'export',
                                 title: template.name,
                                 subtitle: template.displayType,
                                 body: [
-                                  formatCurrencyAmount(
-                                    template.cost,
-                                    template.currency.code,
-                                  ),
+                                  'Cost: ${formatCurrencyAmount(template.cost, template.currency.code)}',
+                                  'Medium: ${template.medium.label}',
                                   if (template.displaySoftware.isNotEmpty)
-                                    template.displaySoftware,
-                                  for (final material in template.materials)
-                                    '${material.label}: ${formatCurrencyAmount(material.price, material.currency.code)}',
-                                ].join('\n'),
-                                imageUrls: [
-                                  for (final image in template.images)
-                                    image.path,
-                                ],
+                                    'Software: ${template.displaySoftware}',
+                                  if (template.materials.isNotEmpty)
+                                    '## Materials\n${[for (final material in template.materials) '- ${material.label}: ${formatCurrencyAmount(material.price, material.currency.code)}${material.includePrice ? '' : ' (not included in cost)'}'].join('\n')}',
+                                ].join('\n\n'),
+                                imageUrls: templateImages,
                               );
                             case 'delete':
                               _confirmDelete(template);
@@ -382,13 +393,13 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                           }
                         },
                         itemBuilder: (context) => [
-                          const PopupMenuItem(
+                          PopupMenuItem(
                             value: 'folder',
-                            child: Text('Move to…'),
+                            child: Text(context.tr('Move to…')),
                           ),
-                          const PopupMenuItem(
+                          PopupMenuItem(
                             value: 'unfolder',
-                            child: Text('Remove from folder'),
+                            child: Text(context.tr('Remove from folder')),
                           ),
                           PopupMenuItem(
                             value: 'nsfw',
@@ -402,16 +413,22 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                           ),
                           PopupMenuItem(
                             value: 'request',
-                            child: Text('Use as new Request'),
+                            child: Text(context.tr('Use as new Request')),
                           ),
                           PopupMenuItem(
                             value: 'project',
-                            child: Text('Use as new Project'),
+                            child: Text(context.tr('Use as new Project')),
                           ),
-                          Share.popupMenuItem(),
-                          Share.exportPopupMenuItem(),
-                          PopupMenuItem(value: 'edit', child: Text('Edit')),
-                          PopupMenuItem(value: 'delete', child: Text('Delete')),
+                          Share.popupMenuItem(context: context),
+                          Share.exportPopupMenuItem(context: context),
+                          PopupMenuItem(
+                            value: 'edit',
+                            child: Text(context.tr('Edit')),
+                          ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text(context.tr('Delete')),
+                          ),
                         ],
                       ),
                     ],
@@ -519,8 +536,8 @@ class _TemplateDetailDialog extends StatelessWidget {
                 _row('Software', template.displaySoftware),
               if (template.materials.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                const Text(
-                  'Materials',
+                Text(
+                  context.tr('Materials'),
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
                 for (final WorkMaterial material in template.materials)
@@ -548,7 +565,7 @@ class _TemplateDetailDialog extends StatelessWidget {
       ),
       actions: [
         if (onEdit != null)
-          TextButton(onPressed: onEdit, child: const Text('Edit')),
+          TextButton(onPressed: onEdit, child: Text(context.tr('Edit'))),
         if (onUseAsWork != null) ...[
           FilledButton.tonalIcon(
             onPressed: () {
@@ -556,7 +573,7 @@ class _TemplateDetailDialog extends StatelessWidget {
               onUseAsWork!(StudioWorkKind.request);
             },
             icon: const Icon(Icons.markunread_mailbox),
-            label: const Text('New Request'),
+            label: Text(context.tr('New Request')),
           ),
           FilledButton.tonalIcon(
             onPressed: () {
@@ -564,7 +581,7 @@ class _TemplateDetailDialog extends StatelessWidget {
               onUseAsWork!(StudioWorkKind.project);
             },
             icon: const Icon(Icons.folder),
-            label: const Text('New Project'),
+            label: Text(context.tr('New Project')),
           ),
         ],
       ],
@@ -841,9 +858,9 @@ class _TemplateDialogState extends State<_TemplateDialog> {
             children: [
               TextField(
                 controller: _nameController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Name *',
-                  hintText: 'e.g. Fullbody digital',
+                  hintText: context.tr('e.g. Fullbody digital'),
                   border: OutlineInputBorder(),
                 ),
                 onChanged: (_) {
@@ -883,20 +900,21 @@ class _TemplateDialogState extends State<_TemplateDialog> {
                 const SizedBox(height: 8),
                 TextField(
                   controller: _customTypeController,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Custom type *',
-                    hintText: 'e.g. Animated YCH',
+                    hintText: context.tr('e.g. Animated YCH'),
                     border: OutlineInputBorder(),
                   ),
                   onChanged: (_) {
                     if (_error != null) setState(() => _error = null);
                   },
                 ),
-                const Padding(
+                Padding(
                   padding: EdgeInsets.only(top: 4),
                   child: Text(
-                    'Saved as a new type — it will show up in this '
-                    'dropdown afterwards.',
+                    context.tr(
+                      'Saved as a new type — it will show up in this dropdown afterwards.',
+                    ),
                   ),
                 ),
               ],
@@ -907,9 +925,9 @@ class _TemplateDialogState extends State<_TemplateDialog> {
                   Expanded(
                     child: TextField(
                       controller: _costController,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Cost',
-                        hintText: 'Your price for this commission',
+                        hintText: context.tr('Your price for this commission'),
                         border: OutlineInputBorder(),
                       ),
                       keyboardType: const TextInputType.numberWithOptions(
@@ -951,8 +969,8 @@ class _TemplateDialogState extends State<_TemplateDialog> {
                 ],
               ),
               const SizedBox(height: 16),
-              const Text(
-                'Medium',
+              Text(
+                context.tr('Medium'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
@@ -970,9 +988,9 @@ class _TemplateDialogState extends State<_TemplateDialog> {
                 const SizedBox(height: 16),
                 DropdownButtonFormField<StudioSoftware>(
                   initialValue: _software,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Software',
-                    hintText: 'What you draw in (digital work)',
+                    hintText: context.tr('What you draw in (digital work)'),
                     border: OutlineInputBorder(),
                   ),
                   items: [
@@ -997,14 +1015,15 @@ class _TemplateDialogState extends State<_TemplateDialog> {
                 ],
               ],
               const SizedBox(height: 16),
-              const Text(
-                'Images',
+              Text(
+                context.tr('Images'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 4),
-              const Text(
-                'Visual references for this template — the first '
-                'one is the cover in the mosaic.',
+              Text(
+                context.tr(
+                  'Visual references for this template — the first one is the cover in the mosaic.',
+                ),
               ),
               const SizedBox(height: 8),
               // Attached images in a grid, never a list: the
@@ -1051,7 +1070,7 @@ class _TemplateDialogState extends State<_TemplateDialog> {
                   const SizedBox(width: 8),
                   FilledButton.tonal(
                     onPressed: _addUrl,
-                    child: const Text('Add'),
+                    child: Text(context.tr('Add')),
                   ),
                 ],
               ),
@@ -1059,7 +1078,7 @@ class _TemplateDialogState extends State<_TemplateDialog> {
               FilledButton.tonalIcon(
                 onPressed: _busy ? null : _pickFile,
                 icon: const Icon(Icons.file_open),
-                label: const Text('Pick a file'),
+                label: Text(context.tr('Pick a file')),
               ),
               if (_busy) ...[
                 const SizedBox(height: 8),
@@ -1098,9 +1117,9 @@ class _TemplateDialogState extends State<_TemplateDialog> {
         ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
-        FilledButton(onPressed: _save, child: const Text('Save')),
+        FilledButton(onPressed: _save, child: Text(context.tr('Save'))),
       ],
     );
   }

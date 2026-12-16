@@ -30,13 +30,13 @@ class GridSettingsTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      title: const Text('Quilt'),
+      title: Text(context.tr('Quilt')),
       subtitle: Text(state.description),
       leading: Icon(state.icon),
       onTap: () => showDialog(
         context: context,
         builder: (context) => SimpleDialog(
-          title: const Text('Grid'),
+          title: Text(context.tr('Grid')),
           children: [
             Column(
               mainAxisSize: MainAxisSize.min,

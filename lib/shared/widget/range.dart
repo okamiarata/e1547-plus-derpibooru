@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/l10n.dart';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -495,7 +496,7 @@ class _RangeDialogState extends State<RangeDialog> {
       actions: [
         TextButton(
           onPressed: Navigator.of(context).maybePop,
-          child: const Text('CANCEL'),
+          child: Text(context.tr('CANCEL')),
         ),
         TextButton(
           child: const Text('OK'),

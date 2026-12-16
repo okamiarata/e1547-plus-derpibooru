@@ -1164,7 +1164,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
           children: [
             SwitchListTile(
               secondary: const Icon(Icons.code),
-              title: const Text('Enable Dev Tools'),
+              title: Text(context.tr('Enable Dev Tools')),
               subtitle: Text(
                 es
                     ? 'Muestra las herramientas para crear fuentes '
@@ -1568,10 +1568,9 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                       prefixIcon: Icon(
                         devToolsFieldIcon('Sections, one per line: '),
                       ),
-                      hintText:
-                          'Artwork | https://example.com/artworks.json | '
-                          'https://example.com/artwork_detail.html?id={id} | '
-                          'https://example.com/artwork.html',
+                      hintText: context.tr(
+                        'Artwork | https://example.com/artworks.json | https://example.com/artwork_detail.html?id={id} | https://example.com/artwork.html',
+                      ),
                     ),
                   ),
                   TextField(
@@ -1787,7 +1786,7 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                           'Nombre del header del PAT',
                         ),
                         prefixIcon: Icon(devToolsFieldIcon('PAT header name')),
-                        hintText: 'Authorization',
+                        hintText: context.tr('Authorization'),
                       ),
                     ),
                     TextField(

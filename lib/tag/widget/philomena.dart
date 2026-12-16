@@ -43,8 +43,8 @@ class PhilomenaTagInfoDisplay extends StatelessWidget {
           );
         }
         if (state.isError) {
-          return const IconMessage(
-            title: Text('unable to retrieve tag info'),
+          return IconMessage(
+            title: Text(context.tr('unable to retrieve tag info')),
             icon: Icon(Icons.warning_amber_outlined),
             direction: Axis.horizontal,
           );
@@ -57,7 +57,7 @@ class PhilomenaTagInfoDisplay extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
-                  'no tag info',
+                  context.tr('no tag info'),
                   style: TextStyle(
                     color: dimTextColor(context, 0.5),
                     fontStyle: FontStyle.italic,
@@ -100,7 +100,7 @@ class _PhilomenaTagInfoBody extends StatelessWidget {
         if (info.associatedUserId != null && info.associatedUserName != null)
           _InfoRow(
             icon: Icons.person,
-            label: 'Associated user',
+            label: context.tr('Associated user'),
             child: InkWell(
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(
@@ -126,19 +126,19 @@ class _PhilomenaTagInfoBody extends StatelessWidget {
         if (info.aliasedTag != null)
           _InfoRow(
             icon: Icons.merge,
-            label: 'Aliased to',
+            label: context.tr('Aliased to'),
             child: TagCard(tag: info.aliasedTag!),
           ),
         if (info.aliases.isNotEmpty)
           _InfoRow(
             icon: Icons.copy,
-            label: 'Also known as',
+            label: context.tr('Also known as'),
             child: _TagChips(tags: info.aliases),
           ),
         if (info.impliedTags.isNotEmpty)
           _InfoRow(
             icon: Icons.subdirectory_arrow_right,
-            label: 'Implies',
+            label: context.tr('Implies'),
             child: _TagChips(tags: info.impliedTags),
           ),
       ],
@@ -184,7 +184,7 @@ class _PhilomenaTagLinks extends StatelessWidget {
             if (data.links.isNotEmpty)
               _InfoRow(
                 icon: Icons.link,
-                label: 'Associated links',
+                label: context.tr('Associated links'),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: data.links
@@ -208,7 +208,7 @@ class _PhilomenaTagLinks extends StatelessWidget {
             if (users.isNotEmpty)
               _InfoRow(
                 icon: Icons.person,
-                label: 'Associated users',
+                label: context.tr('Associated users'),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: users

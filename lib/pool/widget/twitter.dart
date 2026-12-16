@@ -111,19 +111,19 @@ class _TwitterListsPageState extends State<TwitterListsPage> {
                 textInputAction: TextInputAction.search,
                 onSubmitted: (_) => _search(),
                 decoration: InputDecoration(
-                  hintText: 'Search lists, e.g. furry artists',
+                  hintText: context.tr('Search lists, e.g. furry artists'),
                   prefixIcon: const Icon(Icons.search),
                   suffixIcon: IconButton(
                     icon: const Icon(Icons.arrow_forward),
-                    tooltip: 'Search',
+                    tooltip: context.tr('Search'),
                     onPressed: _search,
                   ),
                 ),
               ),
               Text(
-                'Twitter has no comics, so this page shows Twitter '
-                'lists instead: search for a list by name and open '
-                'it to read its timeline.',
+                context.tr(
+                  'Twitter has no comics, so this page shows Twitter lists instead: search for a list by name and open it to read its timeline.',
+                ),
                 style: TextStyle(fontSize: 12, color: dimTextColor(context)),
               ),
             ],
@@ -141,7 +141,7 @@ class _TwitterListsPageState extends State<TwitterListsPage> {
                   icon: const Icon(Icons.error_outline),
                   action: FilledButton(
                     onPressed: _search,
-                    child: const Text('Try again'),
+                    child: Text(context.tr('Try again')),
                   ),
                 )
               : _lists.isEmpty
@@ -170,20 +170,13 @@ class _TwitterListsPageState extends State<TwitterListsPage> {
                             title: Text('Failed to load more: $loadMoreError'),
                             trailing: FilledButton(
                               onPressed: _loadMore,
-                              child: const Text('Retry'),
+                              child: Text(context.tr('Retry')),
                             ),
                           );
                         }
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          child: Center(
-                            child: _loadingMore
-                                ? const CircularProgressIndicator()
-                                : FilledButton(
-                                    onPressed: _loadMore,
-                                    child: const Text('Load more'),
-                                  ),
-                          ),
+                        return AutoLoadMoreFooter(
+                          onLoadMore: _loadMore,
+                          loading: _loadingMore,
                         );
                       }
                       final TwitterList list = _lists[index];
@@ -359,7 +352,7 @@ class _TwitterListPageState extends State<TwitterListPage> {
           title: Text(list.name),
           actions: const [ContextDrawerButton()],
         ),
-        drawer: const RouterDrawer(),
+        drawer: routerDrawerFor(context),
         body: LimitedWidthLayout(
           child: TileLayout(
             child: Builder(
@@ -377,7 +370,7 @@ class _TwitterListPageState extends State<TwitterListPage> {
                     icon: const Icon(Icons.error_outline),
                     action: FilledButton(
                       onPressed: _load,
-                      child: const Text('Try again'),
+                      child: Text(context.tr('Try again')),
                     ),
                   );
                 }
@@ -387,8 +380,8 @@ class _TwitterListPageState extends State<TwitterListPage> {
                     .where((post) => filter?.filter(post) ?? true)
                     .toList();
                 if (posts.isEmpty) {
-                  return const IconMessage(
-                    title: Text('No posts in this list'),
+                  return IconMessage(
+                    title: Text(context.tr('No posts in this list')),
                     icon: Icon(Icons.list),
                   );
                 }
@@ -451,18 +444,16 @@ class _TwitterListPageState extends State<TwitterListPage> {
                                     ),
                                     FilledButton(
                                       onPressed: _loadMore,
-                                      child: const Text('Retry'),
+                                      child: Text(context.tr('Retry')),
                                     ),
                                   ],
                                 )
                               : _cursor != null
-                              ? _loadingMore
-                                    ? const CircularProgressIndicator()
-                                    : FilledButton(
-                                        onPressed: _loadMore,
-                                        child: const Text('Load more'),
-                                      )
-                              : const Text('No more posts'),
+                              ? AutoLoadMoreFooter(
+                                  onLoadMore: _loadMore,
+                                  loading: _loadingMore,
+                                )
+                              : Text(context.tr('No more posts')),
                         ),
                       ),
                     ),

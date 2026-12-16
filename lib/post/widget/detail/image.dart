@@ -121,7 +121,7 @@ class PostDetailImageActions extends StatelessWidget {
         color: Colors.black12,
         child: InkWell(
           onTap: onTap,
-          child: const Row(
+          child: Row(
             children: [
               Padding(
                 padding: EdgeInsets.symmetric(vertical: 2),
@@ -129,7 +129,7 @@ class PostDetailImageActions extends StatelessWidget {
               ),
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: 5),
-                child: Text('Open'),
+                child: Text(context.tr('Open')),
               ),
             ],
           ),

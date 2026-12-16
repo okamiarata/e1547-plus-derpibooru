@@ -5,9 +5,14 @@ import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
 class PostLoadingPage extends StatelessWidget {
-  const PostLoadingPage(this.id, {super.key});
+  const PostLoadingPage(this.id, {super.key, this.onTapImage});
 
   final int id;
+
+  /// §467: tapping the loaded image keeps the enclosing
+  /// gallery's swipe (fullscreen gallery at this post) instead
+  /// of a single-post fullscreen with no neighbours.
+  final VoidCallback? onTapImage;
 
   @override
   Widget build(BuildContext context) {
@@ -84,8 +89,9 @@ class PostLoadingPage extends StatelessWidget {
             client.posts.postLoader.forget(id);
             query.invalidate();
           },
-          onEmpty: const Text('Post not found'),
-          child: (context) => PostDetail(post: state.data!),
+          onEmpty: Text(context.tr('Post not found')),
+          child: (context) =>
+              PostDetail(post: state.data!, onTapImage: onTapImage),
         );
       },
     );
@@ -94,6 +100,90 @@ class PostLoadingPage extends StatelessWidget {
       create: (_) => PostFilter(client),
       keys: (_) => [client],
       child: page,
+    );
+  }
+}
+
+/// Fullscreen twin of [PostLoadingPage] (§467): a partial list
+/// item (FurAffinity thumb, DeviantArt/SoFurry/WildDream/
+/// Tailspace/Custom Host partial) swiped to in the fullscreen
+/// gallery fetches its full post and shows it fullscreen, so
+/// the swipe never dead-ends on a thumbnail or a detail page.
+class PostFullscreenLoadingPage extends StatelessWidget {
+  const PostFullscreenLoadingPage(this.id, {super.key});
+
+  final int id;
+
+  @override
+  Widget build(BuildContext context) {
+    final client = context.watch<Client>();
+    final query = client.posts.useGet(id: id);
+    return QueryBuilder(
+      query: query,
+      builder: (context, state) {
+        final Post? data = state.data;
+        final bool partial =
+            data != null &&
+            ((isFurAffinityHost(client.identity.host) &&
+                    isFurAffinityPartialPost(data)) ||
+                (isFursuitDbHost(client.identity.host) &&
+                    isFursuitDbPartialPost(data)) ||
+                (isTailspaceHost(client.identity.host) &&
+                    isTailspacePartialPost(data)) ||
+                (isCustomHostGalleryHost(client.identity.host) &&
+                    isCustomHostPartialPost(data)) ||
+                (isWildDreamHost(client.identity.host) &&
+                    isWildDreamPartialPost(data)) ||
+                (isSoFurryHost(client.identity.host) &&
+                    isSoFurryPartialPost(data)) ||
+                (isPixivHost(client.identity.host) &&
+                    isPixivPartialPost(data)) ||
+                (isAnthroArtHost(client.identity.host) &&
+                    isAnthroArtPartialPost(data)));
+        if (data != null &&
+            postIsProhibited(host: client.identity.host, post: data)) {
+          return const Scaffold(
+            body: Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  prohibitedContentMessage,
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          );
+        }
+        if (data == null || partial) {
+          return Scaffold(
+            body: Center(
+              child: state.isError
+                  ? Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Failed to load post: ${state.error}',
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 12),
+                          FilledButton(
+                            onPressed: () {
+                              client.posts.postLoader.forget(id);
+                              query.invalidate();
+                            },
+                            child: Text(context.tr('Retry')),
+                          ),
+                        ],
+                      ),
+                    )
+                  : const HexagonalLoadingIndicator(),
+            ),
+          );
+        }
+        return PostFullscreen(post: data);
+      },
     );
   }
 }

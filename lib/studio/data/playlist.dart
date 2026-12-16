@@ -163,6 +163,29 @@ class PlaylistItem {
   /// back to their page URL (embed/browser handling there).
   String get playableUrl => filePath.isNotEmpty ? filePath : url;
 
+  /// §495: the body for Share/Export. The model carries no
+  /// description, so the document states what it does know
+  /// — kind, source and origin — instead of exporting a
+  /// bare title; the tags travel as document tags and the
+  /// local file path never travels as text (the file itself
+  /// is offered as-is by the chooser).
+  String get exportBody => [
+    '- Type: ${mediaKind == PlaylistMediaKind.video ? 'Video' : 'Audio'}',
+    '- Source: ${switch (sourceKind) {
+      PlaylistSourceKind.gallery => 'Gallery',
+      PlaylistSourceKind.file => 'Local file',
+      PlaylistSourceKind.link => 'Link',
+      PlaylistSourceKind.radio => 'Radio',
+      PlaylistSourceKind.podcast => 'Podcast',
+      PlaylistSourceKind.streaming => 'Streaming',
+    }}',
+    if (artist.trim().isNotEmpty) '- Artist: ${artist.trim()}',
+    if (sourceHost.trim().isNotEmpty) '- Host: ${sourceHost.trim()}',
+    if (sourcePostId != null) '- Source post: #$sourcePostId',
+    if (createdAt != null)
+      '- Added: ${createdAt!.toIso8601String().split('T').first}',
+  ].join('\n');
+
   PlaylistItem copyWith({
     int? folderId,
     bool clearFolder = false,

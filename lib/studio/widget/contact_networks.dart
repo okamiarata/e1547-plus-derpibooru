@@ -232,7 +232,7 @@ Future<void> openArtistPage(BuildContext context, String url) async {
         children: [
           ListTile(
             leading: const Icon(Icons.grid_view),
-            title: const Text('Open in gallery'),
+            title: Text(context.tr('Open in gallery')),
             subtitle: Text(
               isPost
                   ? 'Opens the post in the gallery'
@@ -258,8 +258,8 @@ Future<void> openArtistPage(BuildContext context, String url) async {
           ),
           ListTile(
             leading: const Icon(Icons.open_in_new),
-            title: const Text('Open in browser'),
-            subtitle: const Text('Opens the page on the site'),
+            title: Text(context.tr('Open in browser')),
+            subtitle: Text(context.tr('Opens the page on the site')),
             onTap: () async {
               Navigator.of(context).pop();
               await _launchOrCopy(context, trimmed);
@@ -285,9 +285,8 @@ Future<void> _openPostInGallery(BuildContext context, String url) async {
     return;
   }
   ScaffoldMessenger.of(context).showSnackBar(
-    const SnackBar(
-      content: Text(
-        'Could not open that post in the gallery — opening it in the browser instead.',
+    SnackBar(
+      content: Text(context.tr('Could not open that post in the gallery — opening it in the browser instead.'),
       ),
     ),
   );
@@ -313,7 +312,7 @@ Future<void> _launchOrCopy(BuildContext context, String url) async {
     if (!context.mounted) return;
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(const SnackBar(content: Text('Link copied')));
+    ).showSnackBar(SnackBar(content: Text(context.tr('Link copied'))));
   }
 }
 
@@ -432,7 +431,7 @@ class _ArtistGalleryPageState extends State<ArtistGalleryPage> {
             appBar: TransparentAppBar(
               child: DefaultAppBar(title: Text(widget.artist)),
             ),
-            drawer: const RouterDrawer(),
+            drawer: routerDrawerFor(context),
             body: const Center(child: HexagonalLoadingIndicator()),
           );
         }
@@ -443,7 +442,7 @@ class _ArtistGalleryPageState extends State<ArtistGalleryPage> {
             ),
             // Sections keep the menu button: the drawer lives on
             // this page too.
-            drawer: const RouterDrawer(),
+            drawer: routerDrawerFor(context),
             body: Center(
               child: Padding(
                 padding: const EdgeInsets.all(32),
@@ -458,16 +457,14 @@ class _ArtistGalleryPageState extends State<ArtistGalleryPage> {
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 8),
-                    const Text(
-                      'Add that source in the gallery first, or open '
-                      'the page in the browser.',
+                    Text(context.tr('Add that source in the gallery first, or open the page in the browser.'),
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 16),
                     FilledButton.icon(
                       onPressed: () => _launchOrCopy(context, widget.pageUrl),
                       icon: const Icon(Icons.open_in_new),
-                      label: const Text('Open in browser'),
+                      label: Text(context.tr('Open in browser')),
                     ),
                   ],
                 ),

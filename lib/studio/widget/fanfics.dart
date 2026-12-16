@@ -17,6 +17,194 @@ import 'package:flutter/material.dart';
 /// the source serves them; DeviantArt/SoFurry reuse the saved
 /// Gallery session. See `data/fanfic.dart`.
 
+/// §495: the "+" Share/Export menu every fanfic surface
+/// carries (preview, search result, saved writing, chapter
+/// reader) — no ⋮ anywhere in Fanfics either.
+class FanficShareMenuButton extends StatelessWidget {
+  const FanficShareMenuButton({super.key, required this.onShareExport});
+
+  /// Called with `export: false` for Share, true for Export.
+  final Future<void> Function(bool export) onShareExport;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<String>(
+      icon: const Icon(Icons.add),
+      tooltip: context.tr('More options'),
+      onSelected: (choice) => onShareExport(choice == 'export'),
+      itemBuilder: (context) => [
+        Share.popupMenuItem(context: context),
+        Share.exportPopupMenuItem(context: context),
+      ],
+    );
+  }
+}
+
+/// §495: the complete exportable body of a remote fanfic
+/// preview — synopsis/description, rating/status/words and
+/// every chapter (its full block text when the source
+/// served it, else its reading link, never a silent gap).
+String fanficStoryExportBody(FanficStory fanfic) {
+  final List<String> meta = [
+    if (fanfic.author.isNotEmpty) 'by ${fanfic.author}',
+    fanficSourceLabel(fanfic.source),
+    if (fanfic.rating.isNotEmpty) fanfic.rating,
+    if (fanfic.status.isNotEmpty) fanfic.status,
+    if (fanfic.wordCount > 0) '${fanfic.wordCount} words',
+  ];
+  final List<String> parts = [
+    if (meta.isNotEmpty) meta.join(' · '),
+    if (fanfic.synopsis.trim().isNotEmpty) fanfic.synopsis.trim(),
+    if (fanfic.description.trim().isNotEmpty &&
+        fanfic.description.trim() != fanfic.synopsis.trim())
+      fanfic.description.trim(),
+  ];
+  for (final FanficChapterMeta chapter in fanfic.chapters) {
+    parts.add('## ${chapter.title}');
+    final String chapterBody = journalBlocksExportBody(chapter.blocks);
+    final String? chapterUrl = shareableOriginalUrl(chapter.link);
+    if (chapterBody.isNotEmpty) {
+      parts.add(chapterBody);
+    } else if (chapterUrl != null) {
+      parts.add('[Read this chapter]($chapterUrl)');
+    }
+  }
+  return parts.join('\n\n');
+}
+
+/// §495: cover + every chapter-block image of a fanfic.
+List<String> fanficStoryExportImages(
+  FanficStory fanfic,
+) => journalBlocksExportImages(
+  [for (final FanficChapterMeta chapter in fanfic.chapters) ...chapter.blocks],
+  extra: [fanfic.coverUrl],
+);
+
+/// §495: Share/Export a remote fanfic (preview, before or
+/// without importing) as a complete document.
+Future<void> shareOrExportFanficStory(
+  BuildContext context,
+  FanficStory fanfic, {
+  required bool export,
+}) => Share.chooseDocument(
+  context,
+  export: export,
+  title: fanfic.title,
+  subtitle: fanfic.author.isEmpty
+      ? fanficSourceLabel(fanfic.source)
+      : 'by ${fanfic.author}',
+  url: shareableOriginalUrl(fanfic.sourceUrl),
+  body: fanficStoryExportBody(fanfic),
+  tags: fanfic.tags,
+  imageUrls: fanficStoryExportImages(fanfic),
+);
+
+/// §495: Share/Export one fanfic search result with what
+/// the result itself carries (synopsis, tags, cover,
+/// original link); chapter text joins once the preview is
+/// fetched — the preview card shares the complete story.
+Future<void> shareOrExportFanficSearchResult(
+  BuildContext context,
+  FanficSearchResult result, {
+  required bool export,
+}) => Share.chooseDocument(
+  context,
+  export: export,
+  title: result.title,
+  subtitle: result.author.isEmpty
+      ? fanficSourceLabel(result.source)
+      : 'by ${result.author}',
+  url: shareableOriginalUrl(result.url),
+  body: [
+    [
+      fanficSourceLabel(result.source),
+      if (result.rating.isNotEmpty) result.rating,
+      if (result.wordCount > 0) '${result.wordCount} words',
+    ].join(' · '),
+    if (result.synopsis.trim().isNotEmpty) result.synopsis.trim(),
+  ].join('\n\n'),
+  tags: result.tags,
+  imageUrls: [if (result.coverUrl != null) result.coverUrl!],
+);
+
+/// §495: Share/Export one saved-writing candidate
+/// (Favourites/Bookmarks) with what the candidate carries.
+Future<void> shareOrExportWritingCandidate(
+  BuildContext context,
+  WritingGalleryCandidate candidate, {
+  required bool export,
+}) => Share.chooseDocument(
+  context,
+  export: export,
+  title: candidate.title,
+  subtitle: candidate.author.isEmpty
+      ? candidate.sourceLabel
+      : 'by ${candidate.author}',
+  url: shareableOriginalUrl(candidate.url),
+  body: [
+    candidate.sourceLabel,
+    if (candidate.author.isNotEmpty) 'by ${candidate.author}',
+  ].join('\n\n'),
+  imageUrls: [
+    if (candidate.coverUrl != null && candidate.coverUrl!.isNotEmpty)
+      candidate.coverUrl!,
+  ],
+);
+
+/// §495: cover values that are images (url/file kinds); a
+/// post-kind cover is a post link, not an image file.
+List<String> _coverExportImages(NoteImage? cover) => [
+  if (cover != null && !cover.isPost && cover.value.trim().isNotEmpty)
+    cover.value.trim(),
+];
+
+/// §495: the complete exportable body of an imported
+/// fanfic/story — synopsis, rating/status and every
+/// chapter's full blocks (or its source link when the
+/// chapter imported as metadata only).
+String characterStoryExportBody(
+  CharacterStory story,
+  List<CharacterChapter> chapters,
+) {
+  final List<String> parts = [
+    if (story.author != null && story.author!.trim().isNotEmpty)
+      'by ${story.author!.trim()}',
+    if (story.synopsis.trim().isNotEmpty) story.synopsis.trim(),
+    [
+      if (story.rating != null && story.rating!.isNotEmpty)
+        'Rating: ${story.rating}',
+      'Status: ${story.finished ? 'Finished' : 'Unfinished'}',
+      if (story.wordCount != null && story.wordCount! > 0)
+        '${story.wordCount} words',
+    ].join(' · '),
+  ];
+  for (final CharacterChapter chapter in chapters) {
+    parts.add('## ${chapter.title}');
+    final String chapterBody = journalBlocksExportBody(chapter.displayBlocks);
+    final String? chapterUrl = shareableOriginalUrl(chapter.sourceUrl);
+    if (chapterBody.isNotEmpty) {
+      parts.add(chapterBody);
+    } else if (chapterUrl != null) {
+      parts.add('[Read this chapter]($chapterUrl)');
+    }
+  }
+  return parts.join('\n\n');
+}
+
+/// §495: story cover + chapter covers + every chapter
+/// block image, deduplicated.
+List<String> characterStoryExportImages(
+  CharacterStory story,
+  List<CharacterChapter> chapters,
+) => journalBlocksExportImages(
+  [for (final CharacterChapter chapter in chapters) ...chapter.displayBlocks],
+  extra: [
+    ..._coverExportImages(story.cover),
+    for (final CharacterChapter chapter in chapters)
+      ..._coverExportImages(chapter.cover),
+  ],
+);
+
 /// The import form shared by the Feeds Fanfics tab and the
 /// Stories import dialog: paste a Fimfiction, DeviantArt or
 /// SoFurry link, fetch a preview, then import
@@ -165,7 +353,7 @@ class _FanficImportFormState extends State<FanficImportForm> {
         FilledButton.tonalIcon(
           onPressed: _busy ? null : _fetch,
           icon: const Icon(Icons.search),
-          label: const Text('Fetch preview'),
+          label: Text(context.tr('Fetch preview')),
         ),
         if (_busy) ...[
           const SizedBox(height: 16),
@@ -231,9 +419,25 @@ class FanficPreviewCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  fanfic.title,
-                  style: Theme.of(context).textTheme.titleMedium,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        fanfic.title,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    // §495: Share/Export the complete
+                    // preview story from the "+".
+                    FanficShareMenuButton(
+                      onShareExport: (export) => shareOrExportFanficStory(
+                        context,
+                        fanfic,
+                        export: export,
+                      ),
+                    ),
+                  ],
                 ),
                 if (fanfic.author.isNotEmpty) ...[
                   const SizedBox(height: 4),
@@ -381,7 +585,7 @@ class _FanficImportDialogState extends State<_FanficImportDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Import fanfic'),
+      title: Text(context.tr('Import fanfic')),
       content: SizedBox(
         width: double.maxFinite,
         child: SingleChildScrollView(
@@ -390,21 +594,21 @@ class _FanficImportDialogState extends State<_FanficImportDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SegmentedButton<_FanficImportMode>(
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: _FanficImportMode.link,
                     icon: Icon(Icons.link),
-                    label: Text('Link'),
+                    label: Text(context.tr('Link')),
                   ),
                   ButtonSegment(
                     value: _FanficImportMode.search,
                     icon: Icon(Icons.search),
-                    label: Text('Search'),
+                    label: Text(context.tr('Search')),
                   ),
                   ButtonSegment(
                     value: _FanficImportMode.saved,
                     icon: Icon(Icons.favorite),
-                    label: Text('Saved'),
+                    label: Text(context.tr('Saved')),
                   ),
                 ],
                 selected: {_mode},
@@ -437,7 +641,7 @@ class _FanficImportDialogState extends State<_FanficImportDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     );
@@ -606,7 +810,7 @@ class _FanficSavedWritingPanelState extends State<FanficSavedWritingPanel> {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Import writing'),
+        title: Text(context.tr('Import writing')),
         content: SizedBox(
           width: double.maxFinite,
           child: SingleChildScrollView(
@@ -623,7 +827,7 @@ class _FanficSavedWritingPanelState extends State<FanficSavedWritingPanel> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
         ],
       ),
@@ -639,16 +843,16 @@ class _FanficSavedWritingPanelState extends State<FanficSavedWritingPanel> {
       children: [
         if (widget.showTabs)
           SegmentedButton<FanficSavedTab>(
-            segments: const [
+            segments: [
               ButtonSegment(
                 value: FanficSavedTab.favourites,
                 icon: Icon(Icons.favorite),
-                label: Text('Favourites'),
+                label: Text(context.tr('Favourites')),
               ),
               ButtonSegment(
                 value: FanficSavedTab.bookmarks,
                 icon: Icon(Icons.bookmark),
-                label: Text('Bookmarks'),
+                label: Text(context.tr('Bookmarks')),
               ),
             ],
             selected: {_tab},
@@ -761,23 +965,36 @@ class _FanficSavedWritingPanelState extends State<FanficSavedWritingPanel> {
                     ),
                     Padding(
                       padding: const EdgeInsets.all(8),
-                      child: FilledButton.tonalIcon(
-                        onPressed: () => _import(candidate),
-                        icon: const Icon(Icons.download),
-                        label: const Text('Import'),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // §495: Share/Export from the "+".
+                          FanficShareMenuButton(
+                            onShareExport: (export) =>
+                                shareOrExportWritingCandidate(
+                                  context,
+                                  candidate,
+                                  export: export,
+                                ),
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: () => _import(candidate),
+                            icon: const Icon(Icons.download),
+                            label: Text(context.tr('Import')),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
             ),
-          if (favourites && _hasMore) ...[
-            const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: _loading ? null : () => _load(more: true),
-              child: Text(_loading ? 'Loading…' : 'Load more'),
+          if (favourites && _hasMore)
+            AutoLoadMoreFooter(
+              onLoadMore: () => _load(more: true),
+              loading: _loading,
+              error: _errors.isEmpty ? null : _errors.values.first,
             ),
-          ],
         ],
       ],
     );
@@ -861,30 +1078,28 @@ class _FanficsTabState extends State<FanficsTab> {
         context,
       ).padding.add(defaultActionListPadding),
       children: [
-        const Text(
-          'Search fanfics by title, author or tag, or paste a Fimfiction, '
-          'DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions or Furry Search '
-          'Engine link. Chapter text and tags '
-          'import when the source serves them; DeviantArt and '
-          'SoFurry reuse your saved Gallery session.',
+        Text(
+          context.tr(
+            'Search fanfics by title, author or tag, or paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions or Furry Search Engine link. Chapter text and tags import when the source serves them; DeviantArt and SoFurry reuse your saved Gallery session.',
+          ),
         ),
-        const SizedBox(height: 16),
+        SizedBox(height: 16),
         SegmentedButton<_FanficImportMode>(
-          segments: const [
+          segments: [
             ButtonSegment(
               value: _FanficImportMode.link,
               icon: Icon(Icons.link),
-              label: Text('Link'),
+              label: Text(context.tr('Link')),
             ),
             ButtonSegment(
               value: _FanficImportMode.search,
               icon: Icon(Icons.search),
-              label: Text('Search'),
+              label: Text(context.tr('Search')),
             ),
             ButtonSegment(
               value: _FanficImportMode.saved,
               icon: Icon(Icons.favorite),
-              label: Text('Saved'),
+              label: Text(context.tr('Saved')),
             ),
           ],
           selected: {_mode},
@@ -911,7 +1126,7 @@ class _FanficsTabState extends State<FanficsTab> {
           ),
         const SizedBox(height: 24),
         Text(
-          'Imported fanfics',
+          context.tr('Imported fanfics'),
           style: Theme.of(context).textTheme.titleMedium,
         ),
         const SizedBox(height: 8),
@@ -923,12 +1138,13 @@ class _FanficsTabState extends State<FanficsTab> {
             }
             final List<CharacterStory> imported = snapshot.data ?? const [];
             if (imported.isEmpty) {
-              return const Card(
+              return Card(
                 child: ListTile(
-                  title: Text('No imported fanfics yet'),
+                  title: Text(context.tr('No imported fanfics yet')),
                   subtitle: Text(
-                    'Paste a fanfic link above to import the '
-                    'first one.',
+                    context.tr(
+                      'Paste a fanfic link above to import the first one.',
+                    ),
                   ),
                 ),
               );
@@ -1080,6 +1296,12 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
   late Future<List<CharacterChapter>> _chaptersFuture = _repository
       .chaptersForStory(widget.storyId);
 
+  /// §495: the story behind the chapter, for Share/Export
+  /// metadata (author, tags, cover, original link).
+  late Future<CharacterStory?> _storyFuture = _repository.getStory(
+    widget.storyId,
+  );
+
   @override
   void initState() {
     super.initState();
@@ -1096,7 +1318,58 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
     if (!mounted) return;
     setState(() {
       _chaptersFuture = _repository.chaptersForStory(widget.storyId);
+      _storyFuture = _repository.getStory(widget.storyId);
     });
+  }
+
+  /// §495: Share/Export this chapter, or the whole story
+  /// with every chapter, as a complete document.
+  Future<void> _shareOrExport(
+    CharacterChapter chapter,
+    List<CharacterChapter> chapters, {
+    required bool export,
+    required bool wholeStory,
+  }) async {
+    final CharacterStory? story = await _storyFuture;
+    if (!mounted) return;
+    if (wholeStory && story != null) {
+      await Share.chooseDocument(
+        context,
+        export: export,
+        title: story.title,
+        subtitle: story.author,
+        url: shareableOriginalUrl(story.sourceUrl),
+        body: characterStoryExportBody(story, chapters),
+        tags: story.tags,
+        imageUrls: characterStoryExportImages(story, chapters),
+      );
+      return;
+    }
+    final String chapterBody = journalBlocksExportBody(chapter.displayBlocks);
+    await Share.chooseDocument(
+      context,
+      export: export,
+      title: chapter.title,
+      subtitle: story == null
+          ? null
+          : [
+              story.title,
+              if (story.author != null && story.author!.trim().isNotEmpty)
+                'by ${story.author!.trim()}',
+            ].join(' · '),
+      url:
+          shareableOriginalUrl(chapter.sourceUrl) ??
+          shareableOriginalUrl(story?.sourceUrl),
+      body: chapterBody.isEmpty ? null : chapterBody,
+      tags: story?.tags ?? const [],
+      imageUrls: journalBlocksExportImages(
+        chapter.displayBlocks,
+        extra: [
+          ..._coverExportImages(chapter.cover),
+          ..._coverExportImages(story?.cover),
+        ],
+      ),
+    );
   }
 
   @override
@@ -1125,7 +1398,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
                 if (chapter != null)
                   IconButton(
                     icon: const Icon(Icons.edit),
-                    tooltip: 'Edit chapter',
+                    tooltip: context.tr('Edit chapter'),
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (context) => ChapterEditorPage(
@@ -1135,6 +1408,47 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
                       ),
                     ),
                   ),
+                if (chapter != null)
+                  // §495: Share/Export in the "+" — this
+                  // chapter, or the whole story complete.
+                  PopupMenuButton<String>(
+                    icon: const Icon(Icons.add),
+                    tooltip: context.tr('More options'),
+                    onSelected: (choice) => _shareOrExport(
+                      chapter,
+                      chapters,
+                      export: choice.startsWith('export'),
+                      wholeStory: choice.endsWith('-story'),
+                    ),
+                    itemBuilder: (context) => [
+                      Share.popupMenuItem(context: context),
+                      Share.exportPopupMenuItem(context: context),
+                      PopupMenuItem<String>(
+                        value: 'share-story',
+                        child: Row(
+                          children: [
+                            const Icon(Icons.share_outlined),
+                            const SizedBox(width: 16),
+                            Flexible(
+                              child: Text(context.tr('Share whole story')),
+                            ),
+                          ],
+                        ),
+                      ),
+                      PopupMenuItem<String>(
+                        value: 'export-story',
+                        child: Row(
+                          children: [
+                            const Icon(Icons.file_download_outlined),
+                            const SizedBox(width: 16),
+                            Flexible(
+                              child: Text(context.tr('Export whole story')),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
               ],
             ),
           ),
@@ -1142,9 +1456,9 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
             ConnectionState.waiting => const Center(
               child: HexagonalLoadingIndicator(),
             ),
-            _ when chapter == null => const IconMessage(
+            _ when chapter == null => IconMessage(
               icon: Icon(Icons.warning_amber),
-              title: Text('Chapter not found'),
+              title: Text(context.tr('Chapter not found')),
             ),
             _ => LimitedWidthLayout.builder(
               builder: (context) => Column(
@@ -1166,7 +1480,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
                         ),
                         const SizedBox(height: 16),
                         if (chapter.displayBlocks.isEmpty)
-                          const Text('This chapter has no text yet.')
+                          Text(context.tr('This chapter has no text yet.'))
                         else
                           BlockListView(
                             blocks: chapter.displayBlocks,
@@ -1190,7 +1504,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
                                     () => _chapterId = chapters[index - 1].id!,
                                   ),
                             icon: const Icon(Icons.arrow_back),
-                            label: const Text('Previous'),
+                            label: Text(context.tr('Previous')),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -1202,7 +1516,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
                                     () => _chapterId = chapters[index + 1].id!,
                                   ),
                             icon: const Icon(Icons.arrow_forward),
-                            label: const Text('Next'),
+                            label: Text(context.tr('Next')),
                           ),
                         ),
                       ],
@@ -1433,12 +1747,12 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
       showDragHandle: true,
       isScrollControlled: true,
       builder: (sheetContext) => SourceMenuSheet(
-        title: 'Fanfic sources',
+        title: context.tr('Fanfic sources'),
         children: [
           SourceMenuTile(
             leading: _sourceIcon(null),
-            title: 'All sources',
-            subtitle: 'Search every fanfic source',
+            title: context.tr('All sources'),
+            subtitle: context.tr('Search every fanfic source'),
             selected: selected == null,
             onTap: () {
               Navigator.of(sheetContext).pop();
@@ -1637,7 +1951,7 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
         FilledButton.tonalIcon(
           onPressed: _busy ? null : _search,
           icon: const Icon(Icons.search),
-          label: const Text('Search'),
+          label: Text(context.tr('Search')),
         ),
         if (_busy) ...[
           const SizedBox(height: 16),
@@ -1666,13 +1980,13 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
           ],
           if (page.results.isEmpty && page.errors.isEmpty) ...[
             const SizedBox(height: 8),
-            const Card(
+            Card(
               child: ListTile(
-                title: Text('No fanfics found'),
+                title: Text(context.tr('No fanfics found')),
                 subtitle: Text(
-                  'Try another title, author, tag or source. '
-                  'WildDream keywords are verbatim and its tags '
-                  'are mostly Chinese.',
+                  context.tr(
+                    'Try another title, author, tag or source. WildDream keywords are verbatim and its tags are mostly Chinese.',
+                  ),
                 ),
               ),
             ),
@@ -1705,7 +2019,21 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: const Icon(Icons.download),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // §495: Share/Export from the "+".
+                    FanficShareMenuButton(
+                      onShareExport: (export) =>
+                          shareOrExportFanficSearchResult(
+                            context,
+                            result,
+                            export: export,
+                          ),
+                    ),
+                    const Icon(Icons.download),
+                  ],
+                ),
                 onTap: _busy ? null : () => _openResult(result),
               ),
             ),
@@ -1729,14 +2057,12 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
               ),
             ],
           ],
-          if (page.hasMore) ...[
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: _busy ? null : _loadMore,
-              icon: const Icon(Icons.expand_more),
-              label: const Text('Load more'),
+          if (page.hasMore)
+            AutoLoadMoreFooter(
+              onLoadMore: _loadMore,
+              loading: _busy,
+              error: _error,
             ),
-          ],
         ],
       ],
     );

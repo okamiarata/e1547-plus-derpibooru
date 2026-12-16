@@ -745,8 +745,12 @@ class AccountClient with Disposable {
       return;
     }
     if (isItchHost(identity.host)) {
-      // itch.io is guest-only (§440): the games listing
-      // proves the shop answers and still serves cards.
+      // §477 signed-in: own profile proves the API key.
+      final String? apiKey = itchApiKey(identity.headers);
+      if (apiKey != null) {
+        await itchApiProfile(dio, apiKey: apiKey);
+        return;
+      }
       final String html = await itchHtmlGet(dio, '$itchBaseUrl/games');
       if (itchPostsFromHtml(html).isEmpty) {
         throw const ItchException('itch.io answered with no projects.');

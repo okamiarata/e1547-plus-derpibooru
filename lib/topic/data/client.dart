@@ -15,6 +15,9 @@ class TopicClient {
       philomenaAuthQuery(identity.headers);
 
   void _throwIfBluesky() {
+    if (isItchHost(identity.host)) {
+      throw UnsupportedError('itch.io forum is the Community page in Forum.');
+    }
     if (isBlueskyHost(identity.host)) {
       throw UnsupportedError('Forums are not available on Bluesky.');
     }

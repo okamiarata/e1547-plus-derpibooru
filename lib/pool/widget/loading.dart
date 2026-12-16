@@ -29,9 +29,9 @@ class PoolLoadingPage extends StatelessWidget {
         ),
         skeleton: (context) =>
             PoolPage(pool: const PoolGhost(), orderByOldest: orderByOldest),
-        onError: const Text('Failed to load pool'),
+        onError: Text(context.tr('Failed to load pool')),
         onRetry: query.invalidate,
-        onEmpty: const Text('Pool not found'),
+        onEmpty: Text(context.tr('Pool not found')),
         child: (context) =>
             PoolPage(pool: state.data!, orderByOldest: orderByOldest),
       ),

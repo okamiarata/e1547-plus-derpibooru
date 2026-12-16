@@ -8,6 +8,9 @@ class ReplyClient {
   final Dio dio;
 
   void _throwIfBluesky() {
+    if (isItchHost(dio.options.baseUrl)) {
+      throw UnsupportedError('itch.io forum is the Community page in Forum.');
+    }
     if (isBlueskyHost(dio.options.baseUrl)) {
       throw UnsupportedError('Forums are not available on Bluesky.');
     }

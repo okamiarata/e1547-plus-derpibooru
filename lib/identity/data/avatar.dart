@@ -105,7 +105,10 @@ enum IdentitySourceKind { dev, custom }
 
 IdentitySourceKind? identitySourceKind(Identity identity) {
   if (identityIsDevToolsSource(identity)) return IdentitySourceKind.dev;
-  if (isCustomHostGalleryHost(identity.host) ||
+  // §482: Sheezy.Art is a preset reusing the HTML adapter
+  // registry; it never wears the CUSTOM label.
+  if ((isCustomHostGalleryHost(identity.host) &&
+          !isSheezyHost(identity.host)) ||
       isTailspaceHost(identity.host)) {
     return IdentitySourceKind.custom;
   }

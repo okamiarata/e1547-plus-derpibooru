@@ -287,19 +287,274 @@ Post _mergeManualOverPost(ManualPublishedWork entry, Post post) {
   );
 }
 
+/// §467: one Creator element in a swipeable sibling list —
+/// a manual entry or a marked source post, in the order the
+/// section grid showed them. Swiping in the detail (and in
+/// fullscreen) moves to the previous/next element, like
+/// Gallery posts.
+sealed class CreatorDetailSibling {
+  const CreatorDetailSibling();
+
+  const factory CreatorDetailSibling.manual({
+    required ManualPublishedWork entry,
+    required StudioRepository repository,
+    PublicationLinkResolver? linkResolver,
+  }) = _CreatorManualSibling;
+
+  const factory CreatorDetailSibling.source({
+    required String host,
+    required Post post,
+    required StudioRepository repository,
+    PublishedWorkKind? kind,
+    PublishedWorkMark? mark,
+    String? renamedTitle,
+    Client? clientOverride,
+  }) = _CreatorSourceSibling;
+
+  bool get nsfw;
+
+  /// Stable identity for finding this element in its list.
+  String get swipeKey;
+  Widget detailPage({VoidCallback? onTapImage});
+  Widget fullscreenPage();
+}
+
+class _CreatorManualSibling extends CreatorDetailSibling {
+  const _CreatorManualSibling({
+    required this.entry,
+    required this.repository,
+    this.linkResolver,
+  });
+
+  final ManualPublishedWork entry;
+  final StudioRepository repository;
+  final PublicationLinkResolver? linkResolver;
+
+  @override
+  bool get nsfw => entry.nsfw;
+
+  @override
+  String get swipeKey => creatorManualItemKey(entry);
+
+  @override
+  Widget detailPage({VoidCallback? onTapImage}) => CreatorManualDetailPage(
+    entry: entry,
+    repository: repository,
+    linkResolver: linkResolver,
+    onTapImage: onTapImage,
+  );
+
+  @override
+  Widget fullscreenPage() => CreatorManualDetailPage(
+    entry: entry,
+    repository: repository,
+    linkResolver: linkResolver,
+    fullscreenOnly: true,
+  );
+}
+
+class _CreatorSourceSibling extends CreatorDetailSibling {
+  const _CreatorSourceSibling({
+    required this.host,
+    required this.post,
+    required this.repository,
+    this.kind,
+    this.mark,
+    this.renamedTitle,
+    this.clientOverride,
+  });
+
+  final String host;
+  final Post post;
+  final StudioRepository repository;
+  final PublishedWorkKind? kind;
+  final PublishedWorkMark? mark;
+  final String? renamedTitle;
+  final Client? clientOverride;
+
+  @override
+  bool get nsfw => effectivePublishedNsfw(mark: mark, rating: post.rating);
+
+  @override
+  String get swipeKey => creatorSourceItemKey(host, post.id);
+
+  @override
+  Widget detailPage({VoidCallback? onTapImage}) => _CreatorSourceDetailPage(
+    host: host,
+    post: post,
+    kind: kind ?? mark?.kind,
+    repository: repository,
+    clientOverride: clientOverride,
+    renamedTitle: renamedTitle,
+    mark: mark,
+    onTapImage: onTapImage,
+  );
+
+  @override
+  Widget fullscreenPage() => _CreatorSourceDetailPage(
+    host: host,
+    post: post,
+    kind: kind ?? mark?.kind,
+    repository: repository,
+    clientOverride: clientOverride,
+    renamedTitle: renamedTitle,
+    mark: mark,
+    fullscreenOnly: true,
+  );
+}
+
+/// Siblings safe to swipe through (§467): with NSFW hidden,
+/// other NSFW elements never join the swipe — only the tapped
+/// element (already through its gate) stays.
+({List<CreatorDetailSibling> siblings, int index}) creatorSwipeSiblings(
+  List<CreatorDetailSibling> siblings,
+  int initialIndex,
+) {
+  if (siblings.isEmpty) return (siblings: siblings, index: 0);
+  final int initial = initialIndex.clamp(0, siblings.length - 1);
+  if (!nsfwHiddenSwitch.value) return (siblings: siblings, index: initial);
+  final List<CreatorDetailSibling> visible = [];
+  int index = 0;
+  for (int i = 0; i < siblings.length; i++) {
+    if (siblings[i].nsfw && i != initial) continue;
+    if (i == initial) index = visible.length;
+    visible.add(siblings[i]);
+  }
+  return (siblings: visible, index: index);
+}
+
+/// §467: Creator detail gallery — swipe sideways to the
+/// previous/next element of the section; tapping the image
+/// opens the fullscreen gallery at the same element and
+/// settling there syncs this gallery back.
+class CreatorDetailGallery extends StatefulWidget {
+  const CreatorDetailGallery({
+    super.key,
+    required this.siblings,
+    required this.initialIndex,
+  });
+
+  final List<CreatorDetailSibling> siblings;
+  final int initialIndex;
+
+  @override
+  State<CreatorDetailGallery> createState() => _CreatorDetailGalleryState();
+}
+
+class _CreatorDetailGalleryState extends State<CreatorDetailGallery> {
+  late final PageController _controller = PageController(
+    initialPage: widget.initialIndex.clamp(0, widget.siblings.length - 1),
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _pushFullscreen(int index) {
+    Navigator.of(context).push(
+      DismissRoute<void>(
+        builder: (_) => _CreatorFullscreenGallery(
+          siblings: widget.siblings,
+          initialIndex: index,
+          onPageSettled: _controller.jumpToPage,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GalleryButtons(
+      controller: _controller,
+      child: PageView.builder(
+        controller: _controller,
+        itemCount: widget.siblings.length,
+        itemBuilder: (context, index) => widget.siblings[index].detailPage(
+          onTapImage: () => _pushFullscreen(index),
+        ),
+      ),
+    );
+  }
+}
+
+class _CreatorFullscreenGallery extends StatefulWidget {
+  const _CreatorFullscreenGallery({
+    required this.siblings,
+    required this.initialIndex,
+    this.onPageSettled,
+  });
+
+  final List<CreatorDetailSibling> siblings;
+  final int initialIndex;
+  final ValueChanged<int>? onPageSettled;
+
+  @override
+  State<_CreatorFullscreenGallery> createState() =>
+      _CreatorFullscreenGalleryState();
+}
+
+class _CreatorFullscreenGalleryState extends State<_CreatorFullscreenGallery> {
+  late final PageController _controller = PageController(
+    initialPage: widget.initialIndex.clamp(0, widget.siblings.length - 1),
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ScaffoldFrame(
+      child: GalleryButtons(
+        controller: _controller,
+        child: NotificationListener<ScrollEndNotification>(
+          onNotification: (notification) {
+            final metrics = notification.metrics;
+            final page = metrics is PageMetrics ? metrics.page : null;
+            if (notification.depth == 0 && page != null) {
+              widget.onPageSettled?.call(page.round());
+            }
+            return false;
+          },
+          child: PageView.builder(
+            controller: _controller,
+            itemCount: widget.siblings.length,
+            itemBuilder: (context, index) =>
+                widget.siblings[index].fullscreenPage(),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 Future<void> openCreatorManualDetail(
   BuildContext context, {
   required ManualPublishedWork entry,
   required StudioRepository repository,
   PublicationLinkResolver? linkResolver,
+  List<CreatorDetailSibling>? siblings,
+  int initialIndex = 0,
 }) async {
+  final swipe = siblings == null
+      ? null
+      : creatorSwipeSiblings(siblings, initialIndex);
   await Navigator.of(context).push(
     MaterialPageRoute(
-      builder: (_) => CreatorManualDetailPage(
-        entry: entry,
-        repository: repository,
-        linkResolver: linkResolver,
-      ),
+      builder: (_) => swipe != null && swipe.siblings.length > 1
+          ? CreatorDetailGallery(
+              siblings: swipe.siblings,
+              initialIndex: swipe.index,
+            )
+          : CreatorManualDetailPage(
+              entry: entry,
+              repository: repository,
+              linkResolver: linkResolver,
+            ),
     ),
   );
 }
@@ -313,21 +568,31 @@ Future<void> openCreatorSourceDetail(
   Client? clientOverride,
   String? renamedTitle,
   PublishedWorkMark? mark,
+  List<CreatorDetailSibling>? siblings,
+  int initialIndex = 0,
 }) async {
   final StudioRepository repo =
       repository ??
       StudioRepository(database: context.read<AppStorage>().sqlite);
+  final swipe = siblings == null
+      ? null
+      : creatorSwipeSiblings(siblings, initialIndex);
   await Navigator.of(context).push(
     MaterialPageRoute(
-      builder: (_) => _CreatorSourceDetailPage(
-        host: host,
-        post: post,
-        kind: kind ?? mark?.kind,
-        repository: repo,
-        clientOverride: clientOverride,
-        renamedTitle: renamedTitle,
-        mark: mark,
-      ),
+      builder: (_) => swipe != null && swipe.siblings.length > 1
+          ? CreatorDetailGallery(
+              siblings: swipe.siblings,
+              initialIndex: swipe.index,
+            )
+          : _CreatorSourceDetailPage(
+              host: host,
+              post: post,
+              kind: kind ?? mark?.kind,
+              repository: repo,
+              clientOverride: clientOverride,
+              renamedTitle: renamedTitle,
+              mark: mark,
+            ),
     ),
   );
 }
@@ -367,11 +632,21 @@ class CreatorManualDetailPage extends StatefulWidget {
     required this.entry,
     required this.repository,
     this.linkResolver,
+    this.onTapImage,
+    this.fullscreenOnly = false,
   });
 
   final ManualPublishedWork entry;
   final StudioRepository repository;
   final PublicationLinkResolver? linkResolver;
+
+  /// §467: in the Creator gallery, tapping the image opens
+  /// the fullscreen gallery at this element.
+  final VoidCallback? onTapImage;
+
+  /// §467: render only the fullscreen media (fullscreen
+  /// gallery page), loading the element the same way.
+  final bool fullscreenOnly;
 
   @override
   State<CreatorManualDetailPage> createState() =>
@@ -597,7 +872,7 @@ class _CreatorManualDetailPageState extends State<CreatorManualDetailPage> {
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete this entry?'),
+        title: Text(context.tr('Delete this entry?')),
         content: Text(
           _entry.isLocalFile
               ? '"${_entry.title}" and its local file will be deleted.'
@@ -606,11 +881,11 @@ class _CreatorManualDetailPageState extends State<CreatorManualDetailPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -629,7 +904,7 @@ class _CreatorManualDetailPageState extends State<CreatorManualDetailPage> {
         final _LoadedManual? loaded = snapshot.data;
         if (snapshot.hasError) {
           return Scaffold(
-            appBar: AppBar(title: const Text('Creator element')),
+            appBar: AppBar(title: Text(context.tr('Creator element'))),
             body: Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
@@ -684,11 +959,19 @@ class _CreatorManualDetailPageState extends State<CreatorManualDetailPage> {
             onDelete: _confirmDelete,
           ),
         );
+        if (widget.fullscreenOnly) {
+          return _creatorFullscreenShell(
+            context,
+            post: loaded.post,
+            client: loaded.client,
+          );
+        }
         return _creatorDetailShell(
           context,
           post: loaded.post,
           data: data,
           client: loaded.client,
+          onTapImage: widget.onTapImage,
         );
       },
     );
@@ -704,6 +987,8 @@ class _CreatorSourceDetailPage extends StatefulWidget {
     this.clientOverride,
     this.renamedTitle,
     this.mark,
+    this.onTapImage,
+    this.fullscreenOnly = false,
   });
 
   final String host;
@@ -713,6 +998,8 @@ class _CreatorSourceDetailPage extends StatefulWidget {
   final Client? clientOverride;
   final String? renamedTitle;
   final PublishedWorkMark? mark;
+  final VoidCallback? onTapImage;
+  final bool fullscreenOnly;
 
   @override
   State<_CreatorSourceDetailPage> createState() =>
@@ -723,6 +1010,75 @@ class _CreatorSourceDetailPageState extends State<_CreatorSourceDetailPage> {
   late PublishedWorkKind? _kind = widget.kind;
   late PublishedWorkMark? _mark = widget.mark;
   late String? _renamedTitle = widget.renamedTitle;
+
+  /// §467: swiping to a source element whose host is not the
+  /// active Gallery account resolves that host's saved
+  /// identity client, so like/bookmark act on its own source.
+  Client? _resolvedClient;
+  Client? _ownedClient;
+  TraitsClient? _ownedTraits;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.clientOverride == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _resolveClient());
+    }
+  }
+
+  Future<void> _resolveClient() async {
+    if (!mounted) return;
+    Client? active;
+    try {
+      active = context.read<Client?>();
+    } on Object {
+      active = null;
+    }
+    if (active != null &&
+        publishedHostKey(active.identity.host) ==
+            publishedHostKey(widget.host)) {
+      return;
+    }
+    try {
+      final IdentityClient identities = context.read<IdentityClient>();
+      Identity? identity;
+      for (final Identity candidate in await identities.all()) {
+        if (publishedHostKey(candidate.host) == publishedHostKey(widget.host)) {
+          identity = candidate;
+          break;
+        }
+      }
+      if (identity == null || !mounted) return;
+      final (
+        TraitsClient traits,
+        Client client,
+      ) = await createClientForIdentity(
+        identity: identity,
+        storage: context.read<AppStorage>(),
+        factory: context.read<ClientFactory>(),
+        identities: identities,
+      );
+      if (!mounted) {
+        client.dispose();
+        traits.dispose();
+        return;
+      }
+      setState(() {
+        _ownedTraits = traits;
+        _ownedClient = client;
+        _resolvedClient = client;
+      });
+    } on Object {
+      // No identity providers / dead source: read-only.
+    }
+  }
+
+  @override
+  void dispose() {
+    _ownedClient?.dispose();
+    _ownedTraits?.dispose();
+    super.dispose();
+  }
 
   Future<void> _edit() async {
     final ({
@@ -783,7 +1139,7 @@ class _CreatorSourceDetailPageState extends State<_CreatorSourceDetailPage> {
     } on Object {
       active = null;
     }
-    final Client? client = widget.clientOverride ?? active;
+    final Client? client = widget.clientOverride ?? _resolvedClient ?? active;
     final bool matches =
         client != null &&
         publishedHostKey(client.identity.host) == publishedHostKey(widget.host);
@@ -828,7 +1184,16 @@ class _CreatorSourceDetailPageState extends State<_CreatorSourceDetailPage> {
               repository: widget.repository,
             ),
     );
-    return _creatorDetailShell(context, post: post, data: data, client: client);
+    if (widget.fullscreenOnly) {
+      return _creatorFullscreenShell(context, post: post, client: client);
+    }
+    return _creatorDetailShell(
+      context,
+      post: post,
+      data: data,
+      client: client,
+      onTapImage: widget.onTapImage,
+    );
   }
 }
 
@@ -837,6 +1202,7 @@ Widget _creatorDetailShell(
   required Post post,
   required CreatorDetailData data,
   required Client? client,
+  VoidCallback? onTapImage,
 }) {
   final int? cacheSize = context.read<ImageCacheSize?>()?.size;
   final PostFilter? filter = context.read<PostFilter?>();
@@ -848,8 +1214,28 @@ Widget _creatorDetailShell(
       client: client,
       child: CreatorDetailScope(
         data: data,
-        child: PostDetail(post: post),
+        child: PostDetail(post: post, onTapImage: onTapImage),
       ),
+    ),
+  );
+}
+
+/// §467: fullscreen media of one Creator element inside the
+/// fullscreen gallery, keeping its source client in scope.
+Widget _creatorFullscreenShell(
+  BuildContext context, {
+  required Post post,
+  required Client? client,
+}) {
+  final int? cacheSize = context.read<ImageCacheSize?>()?.size;
+  final PostFilter? filter = context.read<PostFilter?>();
+  return ImageCacheSizeProvider(
+    size: cacheSize,
+    child: PostRouteScope(
+      params: null,
+      filter: filter,
+      client: client,
+      child: PostFullscreen(post: post),
     ),
   );
 }
@@ -879,7 +1265,7 @@ showCreatorSourceEditDialog(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
-        title: const Text('Edit Creator element'),
+        title: Text(context.tr('Edit Creator element')),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -894,9 +1280,9 @@ showCreatorSourceEditDialog(
                 initialValue: selectedKind,
                 decoration: const InputDecoration(labelText: 'Category'),
                 items: [
-                  const DropdownMenuItem<PublishedWorkKind?>(
+                  DropdownMenuItem<PublishedWorkKind?>(
                     value: null,
-                    child: Text('Uncategorized'),
+                    child: Text(context.tr('Uncategorized')),
                   ),
                   if (kind != null && kind.isCustom)
                     DropdownMenuItem<PublishedWorkKind?>(
@@ -916,9 +1302,9 @@ showCreatorSourceEditDialog(
                 initialValue: selectedMedium,
                 decoration: const InputDecoration(labelText: 'Medium'),
                 items: [
-                  const DropdownMenuItem<StudioMedium?>(
+                  DropdownMenuItem<StudioMedium?>(
                     value: null,
-                    child: Text('No medium'),
+                    child: Text(context.tr('No medium')),
                   ),
                   for (final StudioMedium m in StudioMedium.values)
                     DropdownMenuItem<StudioMedium?>(
@@ -940,7 +1326,7 @@ showCreatorSourceEditDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop((
@@ -951,7 +1337,7 @@ showCreatorSourceEditDialog(
               medium: selectedMedium,
               nsfw: selectedNsfw,
             )),
-            child: const Text('Save'),
+            child: Text(context.tr('Save')),
           ),
         ],
       ),
@@ -1025,15 +1411,14 @@ class _CreatorNotesSectionState extends State<CreatorNotesSection> {
         Row(
           children: [
             Expanded(
-              child: Text(
-                'Notes',
+              child: Text(context.tr('Notes'),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
             TextButton.icon(
               onPressed: _newNote,
               icon: const Icon(Icons.add),
-              label: const Text('New note'),
+              label: Text(context.tr('New note')),
             ),
           ],
         ),
@@ -1042,9 +1427,9 @@ class _CreatorNotesSectionState extends State<CreatorNotesSection> {
           builder: (context, snapshot) {
             final List<StudioNote> notes = snapshot.data ?? const [];
             if (notes.isEmpty) {
-              return const Padding(
+              return Padding(
                 padding: EdgeInsets.symmetric(vertical: 8),
-                child: Text('No notes yet for this element.'),
+                child: Text(context.tr('No notes yet for this element.')),
               );
             }
             return GridView.builder(
@@ -1129,7 +1514,7 @@ class _CreatorFromArtistSectionState extends State<CreatorFromArtistSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('From the artist', style: Theme.of(context).textTheme.titleMedium),
+        Text(context.tr('From the artist'), style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
@@ -1146,7 +1531,7 @@ class _CreatorFromArtistSectionState extends State<CreatorFromArtistSection> {
                 _refresh();
               },
               icon: const Icon(Icons.add_photo_alternate_outlined),
-              label: const Text('Add references'),
+              label: Text(context.tr('Add references')),
             ),
             OutlinedButton.icon(
               onPressed: () async {
@@ -1159,7 +1544,7 @@ class _CreatorFromArtistSectionState extends State<CreatorFromArtistSection> {
                 _refresh();
               },
               icon: const Icon(Icons.add),
-              label: const Text('Create new'),
+              label: Text(context.tr('Create new')),
             ),
           ],
         ),
@@ -1580,7 +1965,7 @@ class _CreatorFolderRelationshipSectionState
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Parent', style: Theme.of(context).textTheme.titleMedium),
+            Text(context.tr('Parent'), style: Theme.of(context).textTheme.titleMedium),
             Card(
               clipBehavior: Clip.antiAlias,
               child: ListTile(
@@ -1599,7 +1984,7 @@ class _CreatorFolderRelationshipSectionState
             ),
             if (children.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text('Children', style: Theme.of(context).textTheme.titleMedium),
+              Text(context.tr('Children'), style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 8),
               GridView.builder(
                 shrinkWrap: true,
@@ -1812,8 +2197,7 @@ class _CreatorManualExtra extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const SizedBox(height: 16),
-                  Text(
-                    'Depicted characters',
+                  Text(context.tr('Depicted characters'),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
@@ -1864,7 +2248,7 @@ class _CreatorManualExtra extends StatelessWidget {
           ),
         if (links.isNotEmpty) ...[
           const SizedBox(height: 16),
-          Text('Published at', style: Theme.of(context).textTheme.titleMedium),
+          Text(context.tr('Published at'), style: Theme.of(context).textTheme.titleMedium),
           for (final String link in links)
             ListTile(
               contentPadding: EdgeInsets.zero,
@@ -1877,7 +2261,7 @@ class _CreatorManualExtra extends StatelessWidget {
         OutlinedButton.icon(
           onPressed: onDelete,
           icon: const Icon(Icons.delete_outline),
-          label: const Text('Delete'),
+          label: Text(context.tr('Delete')),
         ),
         const SizedBox(height: 16),
       ],

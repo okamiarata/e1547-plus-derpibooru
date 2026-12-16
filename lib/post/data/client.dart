@@ -103,6 +103,10 @@ class PostClient {
   /// pages like the Twitter/FA walks. Cleared on page 1.
   final Map<String, Set<int>> _blueskySeenIds = {};
 
+  /// §454: `user:<name>` queries that answered empty and fell
+  /// back to the artist tag, so later pages go straight there.
+  final Set<String> _artistFallbackQueries = {};
+
   /// Whether this client talks to a Philomena host (Derpibooru, Furbooru,
   /// Ponybooru, Tantabus) instead of an e621/Danbooru host.
   bool get _isPhilomena => isPhilomenaHost(identity.host);
@@ -735,11 +739,28 @@ class PostClient {
   void _throwIfItch(String action) {
     if (_isItch) {
       throw UnsupportedError(
-        '$action is not supported on itch.io: the source is '
-        'guest-only and read-only; buying stays manual on '
-        'itch.io.',
+        '$action is not supported on itch.io in the app; '
+        'buying stays manual on itch.io.',
       );
     }
+  }
+
+  Future<void> _itchSetFavorite(int postId, {required bool favorite}) {
+    final String? apiKey = itchApiKey(identity.headers);
+    if (apiKey == null) {
+      throw const ItchException(
+        'itch.io favorites need sign-in: add your username '
+        'and your own API key in Edit account. Favorites '
+        'sync as your itch.io collection titled Favorites.',
+      );
+    }
+    final int gameId = itchDecodeScreenshotPostId(postId)?.gameId ?? postId;
+    return itchSetFavorite(
+      dio,
+      apiKey: apiKey,
+      gameId: gameId,
+      favorite: favorite,
+    );
   }
 
   void _throwIfWildDream(String action) {
@@ -2387,35 +2408,58 @@ class PostClient {
     // holding the skeleton until the 20s receive timeout and
     // then failing the whole page (e621 first open: ~43s to
     // "Failed to load posts", fixed only by Try again).
-    for (int attempt = 0; attempt < 3; attempt++) {
-      try {
-        final QueryMap? effectiveQuery = nsfwHiddenSwitch.value
-            ? {...?query, 'tags': danbooruSafeOnlyTags(query?['tags'] ?? '')}
-            : query;
-        final Response response = await dio.get(
-          '/posts.json',
-          queryParameters: {
-            'page': page,
-            'limit': limit,
-            'v2': true,
-            'mode': 'extended',
-            ...?effectiveQuery,
-          }.toQuery(),
-          cancelToken: cancelToken,
-        );
-        return (response.data as List).map<Post>(E621Post.fromJson).toList();
-      } on DioException catch (error) {
-        final int? status = error.response?.statusCode;
-        final bool transient = status == null || status == 429 || status >= 500;
-        if (!transient || attempt == 2 || CancelToken.isCancel(error)) {
-          rethrow;
-        }
-        await Future<void>.delayed(
-          Duration(milliseconds: 1000 * (1 << attempt)),
-        );
-      }
+    // §454: artist uploads — `artist:<name>` is the plain
+    // artist tag here, and a `user:<name>` with no uploads
+    // (the artist is not a user on the host, e.g.
+    // junoandmaxx) falls back to that tag instead of
+    // answering No posts for every such artist.
+    String danbooruTags = danbooruArtistQuery(query?['tags'] ?? '');
+    final String? artistFallback = danbooruUserArtistFallback(danbooruTags);
+    if (artistFallback != null &&
+        _artistFallbackQueries.contains(danbooruTags)) {
+      danbooruTags = artistFallback;
     }
-    throw StateError('unreachable');
+    Future<List<Post>> fetchDanbooru(String tags) async {
+      for (int attempt = 0; attempt < 3; attempt++) {
+        try {
+          final Response response = await dio.get(
+            '/posts.json',
+            queryParameters: {
+              'page': page,
+              'limit': limit,
+              'v2': true,
+              'mode': 'extended',
+              ...?query,
+              'tags': nsfwHiddenSwitch.value
+                  ? danbooruSafeOnlyTags(tags)
+                  : tags,
+            }.toQuery(),
+            cancelToken: cancelToken,
+          );
+          return (response.data as List).map<Post>(E621Post.fromJson).toList();
+        } on DioException catch (error) {
+          final int? status = error.response?.statusCode;
+          final bool transient =
+              status == null || status == 429 || status >= 500;
+          if (!transient || attempt == 2 || CancelToken.isCancel(error)) {
+            rethrow;
+          }
+          await Future<void>.delayed(
+            Duration(milliseconds: 1000 * (1 << attempt)),
+          );
+        }
+      }
+      throw StateError('unreachable');
+    }
+
+    final List<Post> posts = await fetchDanbooru(danbooruTags);
+    if (posts.isEmpty &&
+        artistFallback != null &&
+        danbooruTags != artistFallback) {
+      _artistFallbackQueries.add(danbooruTags);
+      return fetchDanbooru(artistFallback);
+    }
+    return posts;
   }
 
   /// Philomena search: `GET /api/v1/json/search/images`.
@@ -2476,6 +2520,21 @@ class PostClient {
         final List<Post> posts = (data['images'] as List)
             .map<Post>(PhilomenaPost.fromJson)
             .toList();
+        // §454: artist uploads — `uploader:<name>` empty
+        // (artist never uploaded here) falls back to the
+        // `artist:<name>` tag instead of No posts.
+        final String? artistFallback = rawQuery
+            ? null
+            : philomenaUploaderArtistFallback(tags);
+        if (posts.isEmpty && artistFallback != null) {
+          _artistFallbackQueries.add(tags);
+          return await _searchPhilomena(
+            page: page,
+            limit: limit,
+            query: {...?query, 'tags': artistFallback},
+            cancelToken: cancelToken,
+          );
+        }
         return PhilomenaPost.applyInteractions(
           posts,
           parsePhilomenaInteractions(data['interactions']),
@@ -2942,12 +3001,14 @@ class PostClient {
       'filesize:',
       'duration:',
     };
+    // §452: a spaced subscription is one combined search
+    // (`artist:okami animated`, or a spaced tag name) and is
+    // fetched as that single query, never dropped.
     final List<String> subscribed = tags
         .map((tag) => tag.trim())
         .where(
           (tag) =>
               tag.isNotEmpty &&
-              !tag.contains(' ') &&
               !tag.contains('(') &&
               !tag.contains(',') &&
               !metaPrefixes.any(tag.toLowerCase().startsWith),
@@ -3038,6 +3099,7 @@ class PostClient {
       // merged in, since `~user:<name>` is not Danbooru syntax.
       final List<String> plain = subscribed
           .where((tag) => !tag.contains(':'))
+          .map((tag) => tag.replaceAll(' ', '_'))
           .toList();
       final List<String> colon = subscribed
           .where((tag) => tag.contains(':'))
@@ -3292,6 +3354,14 @@ class PostClient {
         );
       }
       return _searchEhentai(
+        page: page,
+        limit: limit,
+        query: {'tags': 'fav:me'},
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isItch) {
+      return _searchItch(
         page: page,
         limit: limit,
         query: {'tags': 'fav:me'},
@@ -3581,6 +3651,7 @@ class PostClient {
     if (_isBluesky) return _blueskySetLike(postId, like: true);
     if (_isDeviantArt) return _deviantArtSetFavourited(postId, true);
     if (_isBooth) return _boothSetWish(postId);
+    if (_isItch) return _itchSetFavorite(postId, favorite: true);
     if (_isWildDream) return _wildDreamSetFavorite(postId, favorite: true);
     if (_isItaku) return _itakuSetLike(postId, like: true);
     if (_isInkbunny) return _inkbunnySetFavorite(postId, favorite: true);
@@ -3638,6 +3709,7 @@ class PostClient {
     if (_isPixiv) return _pixivSetBookmark(postId, bookmark: false);
     if (_isBluesky) return _blueskySetLike(postId, like: false);
     if (_isDeviantArt) return _deviantArtSetFavourited(postId, false);
+    if (_isItch) return _itchSetFavorite(postId, favorite: false);
     if (_isWildDream) return _wildDreamSetFavorite(postId, favorite: false);
     if (_isItaku) return _itakuSetLike(postId, like: false);
     if (_isInkbunny) return _inkbunnySetFavorite(postId, favorite: false);
@@ -7164,6 +7236,44 @@ class PostClient {
   }) async {
     final ItchSearchQuery translated = itchSearchQuery(query?['tags'] ?? '');
     final int pageNumber = page ?? 1;
+    if (translated.kind == ItchQueryKind.collection ||
+        translated.kind == ItchQueryKind.favorites) {
+      final String? apiKey = itchApiKey(identity.headers);
+      if (apiKey == null) {
+        throw const ItchException(
+          'itch.io collections need sign-in: add your '
+          'username and your own API key in Edit account. '
+          'Guest browsing keeps working without it.',
+        );
+      }
+      final int collectionId =
+          translated.collectionId ??
+          (await itchFavoritesCollection(
+            dio,
+            apiKey: apiKey,
+            cancelToken: cancelToken,
+          )).id;
+      final List<Post> posts = await itchApiCollectionGames(
+        dio,
+        apiKey: apiKey,
+        collectionId: collectionId,
+        page: pageNumber,
+        markFavorited: translated.kind == ItchQueryKind.favorites,
+        cancelToken: cancelToken,
+      );
+      for (final Post post in posts) {
+        _itchPosts[post.id] = post;
+      }
+      return posts;
+    }
+    if (translated.kind == ItchQueryKind.feed &&
+        !hasItchSession(identity.headers)) {
+      throw const ItchException(
+        'itch.io follows need the website session: sign in '
+        'on itch.io in Edit account. Guest browsing keeps '
+        'working without it.',
+      );
+    }
     final String url = itchListingUrl(translated, page: pageNumber);
     final String key = itchListingUrl(translated, page: 1);
     final Set<int> seen = _itchSeenIds.putIfAbsent(key, () => {});

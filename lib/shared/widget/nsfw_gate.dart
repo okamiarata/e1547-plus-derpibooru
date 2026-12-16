@@ -82,7 +82,7 @@ class NsfwImportCheckbox extends StatelessWidget {
       contentPadding: EdgeInsets.zero,
       controlAffinity: ListTileControlAffinity.leading,
       title: const Text('NSFW'),
-      subtitle: const Text('Hide while NSFW is off.'),
+      subtitle: Text(context.tr('Hide while NSFW is off.')),
       value: value,
       onChanged: (next) => onChanged(next ?? false),
     );
@@ -108,11 +108,11 @@ Future<bool?> askNsfwImport(
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(value),
-            child: const Text('Import'),
+            child: Text(context.tr('Import')),
           ),
         ],
       ),

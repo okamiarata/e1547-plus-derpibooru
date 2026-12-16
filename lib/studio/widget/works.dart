@@ -258,7 +258,7 @@ class _WorksPageState extends State<WorksPage> {
             if (!widget.kinds.contains(StudioWorkKind.project))
               IconButton(
                 icon: const Icon(Icons.storefront_outlined),
-                tooltip: 'Commission platforms',
+                tooltip: context.tr('Commission platforms'),
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (context) => const CommissionPlatformsPage(),
@@ -275,7 +275,7 @@ class _WorksPageState extends State<WorksPage> {
         ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openEditor(),
         tooltip:
@@ -306,9 +306,11 @@ class _WorksPageState extends State<WorksPage> {
                         children: [
                           TextField(
                             controller: _searchController,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               prefixIcon: Icon(Icons.search),
-                              hintText: 'Search title, requester or tags',
+                              hintText: context.tr(
+                                'Search title, requester or tags',
+                              ),
                               border: OutlineInputBorder(),
                             ),
                             onChanged: (value) =>
@@ -319,7 +321,7 @@ class _WorksPageState extends State<WorksPage> {
                             segments: [
                               (
                                 value: null,
-                                label: 'All',
+                                label: context.tr('All'),
                                 icon: Icons.select_all,
                               ),
                               for (final StudioWorkStatus status
@@ -339,7 +341,7 @@ class _WorksPageState extends State<WorksPage> {
                             child: Row(
                               children: [
                                 ChoiceChip(
-                                  label: const Text('All media'),
+                                  label: Text(context.tr('All media')),
                                   selected: _mediumFilter == null,
                                   onSelected: (_) =>
                                       setState(() => _mediumFilter = null),
@@ -374,9 +376,9 @@ class _WorksPageState extends State<WorksPage> {
                               );
                             }
                             if (snapshot.hasError) {
-                              return const IconMessage(
+                              return IconMessage(
                                 icon: Icon(Icons.warning_amber),
-                                title: Text('Failed to load works'),
+                                title: Text(context.tr('Failed to load works')),
                               );
                             }
                             final List<StudioWork> works = _filtered(
@@ -414,7 +416,7 @@ class _WorksPageState extends State<WorksPage> {
                                         FilledButton.icon(
                                           onPressed: () => _openEditor(),
                                           icon: const Icon(Icons.add),
-                                          label: const Text('Add one'),
+                                          label: Text(context.tr('Add one')),
                                         ),
                                       ],
                                     ],
@@ -476,9 +478,11 @@ class _WorksPageState extends State<WorksPage> {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (overdue) const Chip(label: Text('Overdue')),
+                if (overdue) Chip(label: Text(context.tr('Overdue'))),
                 if (overdue) const SizedBox(width: 8),
                 Chip(label: Text(work.status.label)),
+                // §495: Share/Export the complete work.
+                WorkShareMenuButton(work: work, repository: _repository),
                 if (work.id != null)
                   SectionFolderItemMenuButton(
                     section: work.kind == StudioWorkKind.project
@@ -743,18 +747,19 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete ${work.title}?'),
-        content: const Text(
-          'This deletes the work and everything linked to it — '
-          'its references, notes and tasks. This cannot be undone.',
+        content: Text(
+          context.tr(
+            'This deletes the work and everything linked to it — its references, notes and tasks. This cannot be undone.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -775,7 +780,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: const Text('Work'),
+          title: Text(context.tr('Work')),
           actions: [
             FutureBuilder<StudioWork?>(
               future: _workFuture,
@@ -785,14 +790,36 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                 return Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    // §495: Share/Export the complete work
+                    // (references, notes, published links).
+                    IconButton(
+                      icon: const Icon(Icons.share_outlined),
+                      tooltip: context.tr('Share'),
+                      onPressed: () => shareOrExportWork(
+                        context,
+                        work,
+                        repository: _repository,
+                        export: false,
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.file_download_outlined),
+                      tooltip: context.tr('Export'),
+                      onPressed: () => shareOrExportWork(
+                        context,
+                        work,
+                        repository: _repository,
+                        export: true,
+                      ),
+                    ),
                     IconButton(
                       icon: const Icon(Icons.edit),
-                      tooltip: 'Edit work',
+                      tooltip: context.tr('Edit work'),
                       onPressed: () => _openEditor(work),
                     ),
                     IconButton(
                       icon: const Icon(Icons.delete),
-                      tooltip: 'Delete work',
+                      tooltip: context.tr('Delete work'),
                       onPressed: () => _confirmDelete(work),
                     ),
                   ],
@@ -810,10 +837,10 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
           }
           final StudioWork? work = snapshot.data;
           if (work == null) {
-            return const Center(
+            return Center(
               child: IconMessage(
                 icon: Icon(Icons.warning_amber),
-                title: Text('This work no longer exists'),
+                title: Text(context.tr('This work no longer exists')),
               ),
             );
           }
@@ -882,7 +909,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                   const SizedBox(height: 16),
                   ListTile(
                     leading: const Icon(Icons.open_in_new),
-                    title: const Text('Open on platform'),
+                    title: Text(context.tr('Open on platform')),
                     subtitle: Text(work.externalUrl),
                     contentPadding: EdgeInsets.zero,
                     onTap: () => launch(work.externalUrl),
@@ -890,8 +917,8 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                 ],
                 if (work.hasCharacter) ...[
                   const SizedBox(height: 16),
-                  const Text(
-                    'Character',
+                  Text(
+                    context.tr('Character'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
@@ -905,7 +932,9 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                         }
                         final StudioCharacter? character = snapshot.data;
                         if (character == null) {
-                          return const Text('That character no longer exists.');
+                          return Text(
+                            context.tr('That character no longer exists.'),
+                          );
                         }
                         return ListTile(
                           leading: character.mainImage == null
@@ -965,13 +994,13 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                     status: work.status.name,
                   )) ...[
                     const SizedBox(height: 8),
-                    const Chip(label: Text('Overdue')),
+                    Chip(label: Text(context.tr('Overdue'))),
                   ],
                 ],
                 if (work.tags.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  const Text(
-                    'Tags',
+                  Text(
+                    context.tr('Tags'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
@@ -986,8 +1015,8 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                 ],
                 if (work.materials.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  const Text(
-                    'Materials',
+                  Text(
+                    context.tr('Materials'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
@@ -1018,8 +1047,8 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                 ],
                 const SizedBox(height: 16),
                 const Divider(),
-                const Text(
-                  'Status',
+                Text(
+                  context.tr('Status'),
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 8),
@@ -1032,32 +1061,32 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                         onPressed: () =>
                             _setStatus(work, StudioWorkStatus.inProgress),
                         icon: const Icon(Icons.play_arrow),
-                        label: const Text('Start work'),
+                        label: Text(context.tr('Start work')),
                       ),
                     if (work.isOpen)
                       FilledButton.tonalIcon(
                         onPressed: () =>
                             _setStatus(work, StudioWorkStatus.done),
                         icon: const Icon(Icons.check),
-                        label: const Text('Mark done'),
+                        label: Text(context.tr('Mark done')),
                       ),
                     if (work.status == StudioWorkStatus.done) ...[
                       FilledButton.tonalIcon(
                         onPressed: () =>
                             _setStatus(work, StudioWorkStatus.delivered),
                         icon: const Icon(Icons.send),
-                        label: const Text('Mark delivered'),
+                        label: Text(context.tr('Mark delivered')),
                       ),
                       FilledButton.tonalIcon(
                         onPressed: () =>
                             _setStatus(work, StudioWorkStatus.published),
                         icon: const Icon(Icons.publish),
-                        label: const Text('Mark published'),
+                        label: Text(context.tr('Mark published')),
                       ),
                       FilledButton.icon(
                         onPressed: () => _openSubmit(work),
                         icon: const Icon(Icons.cloud_upload),
-                        label: const Text('Submit'),
+                        label: Text(context.tr('Submit')),
                       ),
                     ],
                     if (work.status == StudioWorkStatus.delivered ||
@@ -1066,7 +1095,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                         onPressed: () =>
                             _setStatus(work, StudioWorkStatus.done),
                         icon: const Icon(Icons.undo),
-                        label: const Text('Back to finished'),
+                        label: Text(context.tr('Back to finished')),
                       ),
                     FilledButton.tonalIcon(
                       onPressed: () => _openCalculator(work),
@@ -1086,7 +1115,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                 _publishedWorksSection(work),
                 const SizedBox(height: 16),
                 _linkedSection<StudioNote>(
-                  title: 'Notes',
+                  title: context.tr('Notes'),
                   future: _notesFuture,
                   emptyText: 'No notes linked yet.',
                   tile: (note) => NoteCard(
@@ -1140,14 +1169,14 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
         children: [
           ListTile(
             leading: const Icon(Icons.checklist),
-            title: const Text('Pick one'),
-            subtitle: const Text('Link a reference from the library'),
+            title: Text(context.tr('Pick one')),
+            subtitle: Text(context.tr('Link a reference from the library')),
             onTap: () => Navigator.of(context).pop('pick'),
           ),
           ListTile(
             leading: const Icon(Icons.add),
-            title: const Text('New'),
-            subtitle: const Text('Create a new reference for this work'),
+            title: Text(context.tr('New')),
+            subtitle: Text(context.tr('Create a new reference for this work')),
             onTap: () => Navigator.of(context).pop('new'),
           ),
         ],
@@ -1190,18 +1219,19 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Remove ${link.title}?'),
-        content: const Text(
-          'This removes the link from the work. The post itself '
-          'is not deleted.',
+        content: Text(
+          context.tr(
+            'This removes the link from the work. The post itself is not deleted.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Remove'),
+            child: Text(context.tr('Remove')),
           ),
         ],
       ),
@@ -1226,15 +1256,15 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     children: [
       Row(
         children: [
-          const Expanded(
+          Expanded(
             child: Text(
-              'References',
+              context.tr('References'),
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
           ),
           IconButton(
             icon: const Icon(Icons.add),
-            tooltip: 'Add references',
+            tooltip: context.tr('Add references'),
             onPressed: () => _addReference(work),
           ),
         ],
@@ -1244,7 +1274,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
         builder: (context, snapshot) {
           final List<StudioReference> references = snapshot.data ?? [];
           if (references.isEmpty) {
-            return const Text('No references linked yet.');
+            return Text(context.tr('No references linked yet.'));
           }
           return _DetailTileLayout(
             child: Builder(
@@ -1283,15 +1313,15 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     children: [
       Row(
         children: [
-          const Expanded(
+          Expanded(
             child: Text(
-              'Published works',
+              context.tr('Published works'),
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
           ),
           IconButton(
             icon: const Icon(Icons.add),
-            tooltip: 'Link a published work',
+            tooltip: context.tr('Link a published work'),
             onPressed: () => _addWorkLink(work),
           ),
         ],
@@ -1301,7 +1331,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
         builder: (context, snapshot) {
           final List<StudioWorkLink> links = snapshot.data ?? [];
           if (links.isEmpty && work.publishedUrls.isEmpty) {
-            return const Text('No published works linked yet.');
+            return Text(context.tr('No published works linked yet.'));
           }
           return _DetailTileLayout(
             child: Builder(
@@ -1590,7 +1620,7 @@ class _WorkReferenceTile extends StatelessWidget {
             onTap: onRetryLink,
             trailing: IconButton(
               icon: const Icon(Icons.refresh),
-              tooltip: 'Retry',
+              tooltip: context.tr('Retry'),
               onPressed: onRetryLink,
             ),
           ),
@@ -1725,7 +1755,7 @@ class _WorkLinkTileState extends State<_WorkLinkTile> {
     child: IconButton(
       icon: const Icon(Icons.delete),
       iconSize: 18,
-      tooltip: 'Remove link',
+      tooltip: context.tr('Remove link'),
       onPressed: widget.onDelete,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints.tightFor(width: 32, height: 32),
@@ -1835,7 +1865,7 @@ class _AddWorkLinkDialogState extends State<_AddWorkLinkDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Link a published work'),
+      title: Text(context.tr('Link a published work')),
       content: SizedBox(
         width: double.maxFinite,
         child: SingleChildScrollView(
@@ -1872,7 +1902,7 @@ class _AddWorkLinkDialogState extends State<_AddWorkLinkDialog> {
               TextButton.icon(
                 onPressed: () => setState(() => _showMarks = !_showMarks),
                 icon: Icon(_showMarks ? Icons.expand_less : Icons.expand_more),
-                label: const Text('Or pick a marked post'),
+                label: Text(context.tr('Or pick a marked post')),
               ),
               if (_showMarks)
                 SizedBox(
@@ -1885,8 +1915,10 @@ class _AddWorkLinkDialogState extends State<_AddWorkLinkDialog> {
                       }
                       final List<_MarkEntry> marks = snapshot.data ?? [];
                       if (marks.isEmpty) {
-                        return const Center(
-                          child: Text('No published posts marked yet.'),
+                        return Center(
+                          child: Text(
+                            context.tr('No published posts marked yet.'),
+                          ),
                         );
                       }
                       return ListView.builder(
@@ -1931,9 +1963,12 @@ class _AddWorkLinkDialogState extends State<_AddWorkLinkDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
-        FilledButton(onPressed: _addFromUrl, child: const Text('Add link')),
+        FilledButton(
+          onPressed: _addFromUrl,
+          child: Text(context.tr('Add link')),
+        ),
       ],
     );
   }
@@ -2347,8 +2382,10 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
               }
               final StudioCharacter? character = snapshot.data;
               if (character == null) {
-                return const Text(
-                  'That character no longer exists — pick another one.',
+                return Text(
+                  context.tr(
+                    'That character no longer exists — pick another one.',
+                  ),
                 );
               }
               return _characterTile(
@@ -2421,17 +2458,17 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
             FilledButton.tonalIcon(
               onPressed: _saving ? null : _pickGalleryCharacter,
               icon: const Icon(Icons.pets),
-              label: const Text('Gallery'),
+              label: Text(context.tr('Gallery')),
             ),
             FilledButton.tonalIcon(
               onPressed: _saving ? null : _pickSourceCharacter,
               icon: const Icon(Icons.search),
-              label: const Text('Search sources'),
+              label: Text(context.tr('Search sources')),
             ),
             FilledButton.tonalIcon(
               onPressed: _saving ? null : _createGalleryCharacter,
               icon: const Icon(Icons.person_add),
-              label: const Text('Create new'),
+              label: Text(context.tr('Create new')),
             ),
           ],
         ),
@@ -2454,7 +2491,7 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
       subtitle: Text(subtitle),
       trailing: IconButton(
         icon: const Icon(Icons.clear),
-        tooltip: 'Remove character',
+        tooltip: context.tr('Remove character'),
         onPressed: _saving ? null : _clearCharacter,
       ),
       contentPadding: EdgeInsets.zero,
@@ -2675,7 +2712,7 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
             ),
             IconButton(
               icon: const Icon(Icons.check),
-              tooltip: 'Save work',
+              tooltip: context.tr('Save work'),
               onPressed: _saving ? null : _save,
             ),
           ],
@@ -2699,9 +2736,11 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
             if (_templates.isNotEmpty) ...[
               DropdownButtonFormField<StudioTemplate>(
                 isExpanded: true,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Use a Custom Template',
-                  hintText: 'Pick a template to fill in this request',
+                  hintText: context.tr(
+                    'Pick a template to fill in this request',
+                  ),
                   border: OutlineInputBorder(),
                 ),
                 items: [
@@ -2721,16 +2760,20 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
                         if (value != null) _applyTemplate(value);
                       },
               ),
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(top: 4),
                 child: Text(
-                  'Fills in the type, price, currency, medium, '
-                  'software and materials from the template.',
+                  context.tr(
+                    'Fills in the type, price, currency, medium, software and materials from the template.',
+                  ),
                 ),
               ),
               const SizedBox(height: 16),
             ],
-            const Text('Kind', style: TextStyle(fontWeight: FontWeight.bold)),
+            Text(
+              context.tr('Kind'),
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 8),
             SegmentedButton<StudioWorkKind>(
               segments: [
@@ -2750,9 +2793,11 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
                 Expanded(
                   child: TextField(
                     controller: _requesterController,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Requested by',
-                      hintText: 'Who asked for it (requests and trades)',
+                      hintText: context.tr(
+                        'Who asked for it (requests and trades)',
+                      ),
                       border: OutlineInputBorder(),
                     ),
                     enabled: !_saving,
@@ -2776,7 +2821,7 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
                 const SizedBox(width: 8),
                 IconButton(
                   icon: const Icon(Icons.contacts),
-                  tooltip: 'Pick a contact',
+                  tooltip: context.tr('Pick a contact'),
                   onPressed: _saving ? null : _pickRequesterContact,
                 ),
               ],
@@ -2801,10 +2846,12 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
                         _linkedCharactersFuture = null;
                       }),
               ),
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(top: 4),
                 child: Text(
-                  'The name stays editable — changing it unlinks the contact.',
+                  context.tr(
+                    'The name stays editable — changing it unlinks the contact.',
+                  ),
                 ),
               ),
             ],
@@ -2822,13 +2869,13 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
             DropdownButtonFormField<String>(
               isExpanded: true,
               initialValue: _platformId,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Commission platform (manual/link)',
-                hintText: 'Where this request lives, if anywhere',
+                hintText: context.tr('Where this request lives, if anywhere'),
                 border: OutlineInputBorder(),
               ),
               items: [
-                const DropdownMenuItem(value: '', child: Text('None')),
+                DropdownMenuItem(value: '', child: Text(context.tr('None'))),
                 for (final CommissionPlatform platform in commissionPlatforms)
                   DropdownMenuItem(
                     value: platform.id,
@@ -2849,19 +2896,22 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
             const SizedBox(height: 8),
             TextField(
               controller: _externalUrlController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Platform link (manual)',
-                hintText: 'Paste the listing / order / profile link',
+                hintText: context.tr(
+                  'Paste the listing / order / profile link',
+                ),
                 border: OutlineInputBorder(),
               ),
               keyboardType: TextInputType.url,
               enabled: !_saving,
             ),
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 4),
               child: Text(
-                'Manual/link only: the app opens this link '
-                'externally and sends nothing to the platform.',
+                context.tr(
+                  'Manual/link only: the app opens this link externally and sends nothing to the platform.',
+                ),
               ),
             ),
             const SizedBox(height: 16),
@@ -2879,15 +2929,17 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
               labelText: 'Tags',
               autofocus: false,
             ),
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 4),
               child: Text(
-                'Separate tags with spaces; use _ inside a tag name.',
+                context.tr(
+                  'Separate tags with spaces; use _ inside a tag name.',
+                ),
               ),
             ),
             const SizedBox(height: 16),
-            const Text(
-              'Urgency',
+            Text(
+              context.tr('Urgency'),
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
@@ -2926,9 +2978,9 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
             const SizedBox(height: 16),
             TextField(
               controller: _techniqueController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Technique',
-                hintText: 'Digital illustration, watercolor, 3D…',
+                hintText: context.tr('Digital illustration, watercolor, 3D…'),
                 border: OutlineInputBorder(),
               ),
               enabled: !_saving,
@@ -2938,9 +2990,9 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
               isExpanded: true,
               key: ValueKey(_customTypes.length),
               initialValue: _typeDropdownValue,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Type',
-                hintText: 'What kind of commission is this?',
+                hintText: context.tr('What kind of commission is this?'),
                 border: OutlineInputBorder(),
               ),
               items: [
@@ -2960,18 +3012,19 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
               const SizedBox(height: 8),
               TextField(
                 controller: _customTypeController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Custom type *',
-                  hintText: 'e.g. Animated YCH',
+                  hintText: context.tr('e.g. Animated YCH'),
                   border: OutlineInputBorder(),
                 ),
                 enabled: !_saving,
               ),
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(top: 4),
                 child: Text(
-                  'Saved as a new type — it will show up in this '
-                  'dropdown afterwards.',
+                  context.tr(
+                    'Saved as a new type — it will show up in this dropdown afterwards.',
+                  ),
                 ),
               ),
             ],
@@ -2982,9 +3035,9 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
               DropdownButtonFormField<StudioSoftware>(
                 isExpanded: true,
                 initialValue: _software,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Software',
-                  hintText: 'What you draw in (digital work)',
+                  hintText: context.tr('What you draw in (digital work)'),
                   border: OutlineInputBorder(),
                 ),
                 items: [
@@ -3028,9 +3081,9 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
                   child: _kind == StudioWorkKind.project
                       ? TextField(
                           controller: _budgetController,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             labelText: 'Budget',
-                            hintText: 'Planned budget (optional)',
+                            hintText: context.tr('Planned budget (optional)'),
                             border: OutlineInputBorder(),
                           ),
                           keyboardType: const TextInputType.numberWithOptions(
@@ -3040,9 +3093,11 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
                         )
                       : TextField(
                           controller: _priceController,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             labelText: 'Price',
-                            hintText: 'Price for this request (optional)',
+                            hintText: context.tr(
+                              'Price for this request (optional)',
+                            ),
                             border: OutlineInputBorder(),
                           ),
                           keyboardType: const TextInputType.numberWithOptions(
@@ -3092,14 +3147,14 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
                   if (_dueDate != null)
                     IconButton(
                       icon: const Icon(Icons.clear),
-                      tooltip: 'Clear due date',
+                      tooltip: context.tr('Clear due date'),
                       onPressed: _saving
                           ? null
                           : () => setState(() => _dueDate = null),
                     ),
                   FilledButton.tonal(
                     onPressed: _saving ? null : _pickDueDate,
-                    child: const Text('Pick date'),
+                    child: Text(context.tr('Pick date')),
                   ),
                 ],
               ),
@@ -3167,7 +3222,7 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Pick a contact'),
+      title: Text(context.tr('Pick a contact')),
       content: SizedBox(
         width: double.maxFinite,
         height: 420,
@@ -3190,8 +3245,8 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
                     return const Center(child: CircularProgressIndicator());
                   }
                   if (snapshot.hasError) {
-                    return const Center(
-                      child: Text('Could not load the contacts.'),
+                    return Center(
+                      child: Text(context.tr('Could not load the contacts.')),
                     );
                   }
                   final String query = _query.trim().toLowerCase();
@@ -3203,10 +3258,11 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
                       )
                       .toList();
                   if (contacts.isEmpty) {
-                    return const Center(
+                    return Center(
                       child: Text(
-                        'No contacts match — add one from the Contact '
-                        'List, or close this and type any name.',
+                        context.tr(
+                          'No contacts match — add one from the Contact List, or close this and type any name.',
+                        ),
                       ),
                     );
                   }
@@ -3237,7 +3293,7 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     );
@@ -3273,7 +3329,7 @@ class _GalleryCharacterPickerDialogState
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Pick a character'),
+      title: Text(context.tr('Pick a character')),
       content: SizedBox(
         width: double.maxFinite,
         height: 420,
@@ -3296,8 +3352,8 @@ class _GalleryCharacterPickerDialogState
                     return const Center(child: CircularProgressIndicator());
                   }
                   if (snapshot.hasError) {
-                    return const Center(
-                      child: Text('Could not load the characters.'),
+                    return Center(
+                      child: Text(context.tr('Could not load the characters.')),
                     );
                   }
                   final List<StudioCharacter> characters =
@@ -3308,10 +3364,11 @@ class _GalleryCharacterPickerDialogState
                           )
                           .toList();
                   if (characters.isEmpty) {
-                    return const Center(
+                    return Center(
                       child: Text(
-                        'No characters match — add one in the Characters '
-                        'gallery first.',
+                        context.tr(
+                          'No characters match — add one in the Characters gallery first.',
+                        ),
                       ),
                     );
                   }
@@ -3343,7 +3400,7 @@ class _GalleryCharacterPickerDialogState
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     );
@@ -3401,7 +3458,7 @@ class _SourceCharacterSearchDialogState
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Search source characters'),
+      title: Text(context.tr('Search source characters')),
       content: SizedBox(
         width: double.maxFinite,
         height: 420,
@@ -3427,9 +3484,9 @@ class _SourceCharacterSearchDialogState
                 Expanded(
                   child: TextField(
                     controller: _queryController,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Character name',
-                      hintText: 'e.g. twilight sparkle',
+                      hintText: context.tr('e.g. twilight sparkle'),
                       border: OutlineInputBorder(),
                     ),
                     textInputAction: TextInputAction.search,
@@ -3439,7 +3496,7 @@ class _SourceCharacterSearchDialogState
                 const SizedBox(width: 8),
                 IconButton(
                   icon: const Icon(Icons.search),
-                  tooltip: 'Search characters',
+                  tooltip: context.tr('Search characters'),
                   onPressed: _runSearch,
                 ),
               ],
@@ -3451,9 +3508,10 @@ class _SourceCharacterSearchDialogState
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               )
             else if (_resultsFuture == null)
-              const Text(
-                'Searches Derpibooru or e621 character tags — the '
-                'work stores the tag + source, not a gallery character.',
+              Text(
+                context.tr(
+                  'Searches Derpibooru or e621 character tags — the work stores the tag + source, not a gallery character.',
+                ),
               )
             else
               Expanded(
@@ -3470,9 +3528,9 @@ class _SourceCharacterSearchDialogState
                     if (tags.isEmpty) {
                       return Center(
                         child: Text(
-                          'No character tags found for '
-                          '"${_queryController.text.trim()}" on '
-                          '${_host.label} — try the other source.',
+                          context.tr(
+                            'No character tags found for "${_queryController.text.trim()}" on ${_host.label} — try the other source.',
+                          ),
                         ),
                       );
                     }
@@ -3499,7 +3557,7 @@ class _SourceCharacterSearchDialogState
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     );

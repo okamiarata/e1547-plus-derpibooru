@@ -158,7 +158,7 @@ class PublishedSortMenuButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<PublishedSort>(
-      tooltip: 'Sort',
+      tooltip: context.tr('Sort'),
       icon: const Icon(Icons.sort),
       initialValue: sort,
       onSelected: onChanged,
@@ -671,12 +671,12 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
             ),
           IconButton(
             icon: const Icon(Icons.add),
-            tooltip: 'Add manually',
+            tooltip: context.tr('Add manually'),
             onPressed: _showAddDialog,
           ),
         ],
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       // §303 (Okami 2026-12-13, captura Commissions): Creator
       // sections were missing the FAB + that Creator Home has;
       // the appbar + alone was not enough. Same add dialog.
@@ -697,11 +697,11 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
               return const Center(child: HexagonalLoadingIndicator());
             }
             if (snapshot.hasError || !snapshot.hasData) {
-              return const Center(
+              return Center(
                 child: Padding(
                   padding: EdgeInsets.all(32),
                   child: Text(
-                    'Failed to load published works',
+                    context.tr('Failed to load published works'),
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -731,23 +731,23 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                     children: [
                       const Icon(Icons.person_off, size: 48),
                       const SizedBox(height: 16),
-                      const Text(
-                        'Sign in to see your published works',
+                      Text(
+                        context.tr('Sign in to see your published works'),
                         style: TextStyle(fontSize: 20),
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 8),
-                      const Text(
-                        'This page lists the posts you uploaded on '
-                        'your sources — it needs an account with a '
-                        'username. You can also add works by hand.',
+                      Text(
+                        context.tr(
+                          'This page lists the posts you uploaded on your sources — it needs an account with a username. You can also add works by hand.',
+                        ),
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 16),
                       FilledButton.icon(
                         onPressed: _showAddDialog,
                         icon: const Icon(Icons.add),
-                        label: const Text('Add manually'),
+                        label: Text(context.tr('Add manually')),
                       ),
                     ],
                   ),
@@ -776,7 +776,7 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                                 segments: [
                                   (
                                     value: null,
-                                    label: 'All media',
+                                    label: context.tr('All media'),
                                     icon: Icons.select_all,
                                   ),
                                   for (final StudioMedium medium
@@ -1175,8 +1175,8 @@ class _SourceSectionState extends State<_SourceSection> {
                                     query.invalidate();
                                   },
                                   icon: const Icon(Icons.add),
-                                  label: const Text(
-                                    'Reconnect FurAffinity session',
+                                  label: Text(
+                                    context.tr('Reconnect FurAffinity session'),
                                   ),
                                 ),
                               ),
@@ -1347,7 +1347,12 @@ class _PublishedGridSliver extends StatelessWidget {
             isLoading: state.isLoading,
             hasNextPage: state.hasNextPage,
           );
+    final List<Post> ordered = sorted.pages?.firstOrNull ?? loaded;
     Widget itemBuilder(context, Post post, int index) {
+      final StudioRepository repository = StudioRepository(
+        database: context.read<AppStorage>().sqlite,
+      );
+      final Client? client = context.read<Client?>();
       return ImageCacheSizeProvider(
         size: TileLayout.of(context).tileSize * 2,
         child: _PublishedSourceTile(
@@ -1360,6 +1365,20 @@ class _PublishedGridSliver extends StatelessWidget {
           onToggleNsfw: onToggleNsfw,
           onMedium: onMedium,
           onRename: onRename,
+          // §467: swipe through this source section's posts.
+          siblings: [
+            for (final Post sibling in ordered)
+              CreatorDetailSibling.source(
+                host: host,
+                post: sibling,
+                repository: repository,
+                kind: marks[sibling.id]?.kind,
+                mark: marks[sibling.id],
+                renamedTitle: titles[sibling.id],
+                clientOverride: client,
+              ),
+          ],
+          siblingIndex: index,
         ),
       );
     }
@@ -1376,12 +1395,11 @@ class _PublishedGridSliver extends StatelessWidget {
         fetchNextPage: fetchNextPage,
         builderDelegate: defaultPagedChildBuilderDelegate<Post>(
           onRetry: fetchNextPage,
-          onEmpty: const Text('No posts'),
+          onEmpty: Text(context.tr('No posts')),
           onError: Text(
-            'Failed to load posts'
-            '${state.error == null ? '' : '\n${publishedErrorText(state.error!)}'}',
+            '${context.tr('Failed to load posts')}${state.error == null ? '' : '\n${publishedErrorText(state.error!)}'}',
           ),
-          onEnd: const Text('No more posts'),
+          onEnd: Text(context.tr('No more posts')),
           itemBuilder: itemBuilder,
         ),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -1415,6 +1433,8 @@ class _PublishedSourceTile extends StatefulWidget {
     required this.onToggleNsfw,
     required this.onMedium,
     required this.onRename,
+    this.siblings,
+    this.siblingIndex = 0,
   });
 
   final String host;
@@ -1429,6 +1449,10 @@ class _PublishedSourceTile extends StatefulWidget {
   final void Function(Post post) onToggleNsfw;
   final void Function(Post post, StudioMedium? medium) onMedium;
   final void Function(Post post, String? title) onRename;
+
+  /// §467: section siblings for swipe to the next element.
+  final List<CreatorDetailSibling>? siblings;
+  final int siblingIndex;
 
   @override
   State<_PublishedSourceTile> createState() => _PublishedSourceTileState();
@@ -1513,6 +1537,8 @@ class _PublishedSourceTileState extends State<_PublishedSourceTile> {
                 mark: mark,
                 renamedTitle: widget.renamedTitle,
                 clientOverride: context.read<Client?>(),
+                siblings: widget.siblings,
+                initialIndex: widget.siblingIndex,
               ),
             ),
             Positioned(
@@ -1612,7 +1638,7 @@ class _PublishedSourceTileState extends State<_PublishedSourceTile> {
               child: Material(
                 color: Colors.black54,
                 child: PopupMenuButton<String>(
-                  tooltip: 'Organize item',
+                  tooltip: context.tr('Organize item'),
                   icon: const Icon(Icons.more_vert, color: Colors.white),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(
@@ -1669,26 +1695,78 @@ class _PublishedSourceTileState extends State<_PublishedSourceTile> {
                             itemId: _itemId,
                           );
                         }
+                      case 'share':
+                      case 'export':
+                        // §495: the post's own complete document
+                        // (post_share, §491), with the Creator
+                        // rename/category/medium/NSFW riding in
+                        // the shared copy — the source post and
+                        // its detail are untouched, and the
+                        // detail menu is not duplicated here.
+                        if (!context.mounted) return;
+                        final String creatorLine = [
+                          if (mark != null)
+                            'Creator category: ${mark.kind.label}',
+                          if (mark?.medium != null)
+                            'Medium: ${mark!.medium!.label}',
+                          if (effectivePublishedNsfw(
+                            mark: mark,
+                            rating: post.rating,
+                          ))
+                            'NSFW',
+                        ].join(' · ');
+                        await shareOrExportPost(
+                          context,
+                          post.copyWith(
+                            description: [
+                              if (widget.renamedTitle?.trim().isNotEmpty ??
+                                  false)
+                                widget.renamedTitle!.trim(),
+                              if (post.description.trim().isNotEmpty)
+                                post.description.trim(),
+                              if (creatorLine.isNotEmpty) creatorLine,
+                            ].join('\n\n'),
+                          ),
+                          export: value == 'export',
+                          shareUrl: post.sources.firstOrNull,
+                          artistName: creatorArtistName(post),
+                          host: widget.host,
+                          fallbackTitle:
+                              widget.renamedTitle ??
+                              publishedPostTitle(post, widget.host),
+                        );
                     }
                   },
                   itemBuilder: (context) => [
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'details',
-                      child: Text('Creator details / category'),
+                      child: Text(context.tr('Creator details / category')),
                     ),
-                    const PopupMenuItem(value: 'rename', child: Text('Rename')),
+                    PopupMenuItem(
+                      value: 'rename',
+                      child: Text(context.tr('Rename')),
+                    ),
+                    // §495: Share/Export beside Rename.
+                    Share.popupMenuItem(context: context),
+                    Share.exportPopupMenuItem(context: context),
                     if (_folderId != null) ...[
-                      const PopupMenuItem(value: 'up', child: Text('Move up')),
-                      const PopupMenuItem(
+                      PopupMenuItem(
+                        value: 'up',
+                        child: Text(context.tr('Move up')),
+                      ),
+                      PopupMenuItem(
                         value: 'down',
-                        child: Text('Move down'),
+                        child: Text(context.tr('Move down')),
                       ),
                     ],
-                    const PopupMenuItem(value: 'move', child: Text('Move to…')),
+                    PopupMenuItem(
+                      value: 'move',
+                      child: Text(context.tr('Move to…')),
+                    ),
                     if (_folderId != null)
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'remove',
-                        child: Text('Remove from folder'),
+                        child: Text(context.tr('Remove from folder')),
                       ),
                   ],
                 ),
@@ -1714,7 +1792,7 @@ Future<({bool saved, String? title})?> showPublishedRenameDialog(
   return showDialog<({bool saved, String? title})>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Rename'),
+      title: Text(context.tr('Rename')),
       content: TextField(
         controller: controller,
         autofocus: true,
@@ -1727,16 +1805,16 @@ Future<({bool saved, String? title})?> showPublishedRenameDialog(
           TextButton(
             onPressed: () =>
                 Navigator.of(context).pop((saved: true, title: null)),
-            child: const Text('Reset name'),
+            child: Text(context.tr('Reset name')),
           ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () =>
               Navigator.of(context).pop((saved: true, title: controller.text)),
-          child: const Text('Save'),
+          child: Text(context.tr('Save')),
         ),
       ],
     ),
@@ -1867,7 +1945,7 @@ class _MarkBadge extends StatelessWidget {
               ),
               child: _MarkMenuRow(
                 icon: publishedWorkKindIcon(null),
-                label: 'Uncategorized',
+                label: context.tr('Uncategorized'),
                 selected: mark == null,
               ),
             ),
@@ -1902,7 +1980,7 @@ class _MarkBadge extends StatelessWidget {
                 selected: mark == kind,
               ),
             ),
-          const PopupMenuItem<_MarkMenuAction>(
+          PopupMenuItem<_MarkMenuAction>(
             value: (
               kind: null,
               toggleNsfw: false,
@@ -1914,7 +1992,7 @@ class _MarkBadge extends StatelessWidget {
             ),
             child: _MarkMenuRow(
               icon: Icons.add,
-              label: 'Create new category…',
+              label: context.tr('Create new category…'),
               selected: false,
             ),
           ),
@@ -1929,9 +2007,9 @@ class _MarkBadge extends StatelessWidget {
               removeFromFolder: false,
             ),
             enabled: onMoveToFolder != null,
-            child: const _MarkMenuRow(
+            child: _MarkMenuRow(
               icon: Icons.folder_outlined,
-              label: 'Move to…',
+              label: context.tr('Move to…'),
               selected: false,
             ),
           ),
@@ -1946,9 +2024,9 @@ class _MarkBadge extends StatelessWidget {
               removeFromFolder: true,
             ),
             enabled: onRemoveFromFolder != null,
-            child: const _MarkMenuRow(
+            child: _MarkMenuRow(
               icon: Icons.folder_off_outlined,
-              label: 'Remove from folder',
+              label: context.tr('Remove from folder'),
               selected: false,
             ),
           ),
@@ -2187,6 +2265,14 @@ class _ManualSection extends StatelessWidget {
                 entry: entries[index],
                 repository: repository,
                 askFolderOnCategorize: askFolderOnCategorize,
+                siblings: [
+                  for (final ManualPublishedWork entry in entries)
+                    CreatorDetailSibling.manual(
+                      entry: entry,
+                      repository: repository,
+                    ),
+                ],
+                siblingIndex: index,
               ),
               childCount: entries.length,
             ),
@@ -2246,6 +2332,8 @@ class ManualPublishedTile extends StatefulWidget {
     required this.repository,
     this.linkResolver,
     this.askFolderOnCategorize = false,
+    this.siblings,
+    this.siblingIndex = 0,
   });
 
   final ManualPublishedWork entry;
@@ -2260,6 +2348,10 @@ class ManualPublishedTile extends StatefulWidget {
   /// The cached link resolver, injected by tests; the shared
   /// [resolvePublicationLink] is used when none is given.
   final PublicationLinkResolver? linkResolver;
+
+  /// §467: section siblings for swipe to the next element.
+  final List<CreatorDetailSibling>? siblings;
+  final int siblingIndex;
 
   @override
   State<ManualPublishedTile> createState() => _ManualPublishedTileState();
@@ -2371,6 +2463,8 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
       entry: widget.entry,
       repository: widget.repository,
       linkResolver: widget.linkResolver,
+      siblings: widget.siblings,
+      initialIndex: widget.siblingIndex,
     );
   }
 
@@ -2395,7 +2489,7 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete this entry?'),
+        title: Text(context.tr('Delete this entry?')),
         content: Text(
           entry.isLocalFile
               ? '"${entry.title}" and its local file will be deleted.'
@@ -2404,11 +2498,11 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -2584,7 +2678,7 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
             child: Material(
               color: Colors.black54,
               child: PopupMenuButton<String>(
-                tooltip: 'Organize item',
+                tooltip: context.tr('Organize item'),
                 icon: const Icon(Icons.more_vert, color: Colors.white),
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -2631,26 +2725,52 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
                         section: publishedFolderSection(entry.kind),
                         itemId: '${entry.id}',
                       );
+                    case 'share':
+                    case 'export':
+                      // §495: the complete manual element (local
+                      // file as-is, kind/medium/requester,
+                      // depicted characters, published links) —
+                      // more than its Creator-detail post
+                      // document carries.
+                      if (!context.mounted) return;
+                      await shareOrExportManualWork(
+                        context,
+                        entry,
+                        repository: widget.repository,
+                        export: value == 'export',
+                      );
                   }
                 },
                 itemBuilder: (context) => [
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'details',
-                    child: Text('Creator details / category'),
+                    child: Text(context.tr('Creator details / category')),
                   ),
-                  const PopupMenuItem(value: 'rename', child: Text('Rename')),
+                  PopupMenuItem(
+                    value: 'rename',
+                    child: Text(context.tr('Rename')),
+                  ),
+                  // §495: Share/Export beside Rename.
+                  Share.popupMenuItem(context: context),
+                  Share.exportPopupMenuItem(context: context),
                   if (_folderId != null) ...[
-                    const PopupMenuItem(value: 'up', child: Text('Move up')),
-                    const PopupMenuItem(
+                    PopupMenuItem(
+                      value: 'up',
+                      child: Text(context.tr('Move up')),
+                    ),
+                    PopupMenuItem(
                       value: 'down',
-                      child: Text('Move down'),
+                      child: Text(context.tr('Move down')),
                     ),
                   ],
-                  const PopupMenuItem(value: 'move', child: Text('Move to…')),
+                  PopupMenuItem(
+                    value: 'move',
+                    child: Text(context.tr('Move to…')),
+                  ),
                   if (_folderId != null)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'remove',
-                      child: Text('Remove from folder'),
+                      child: Text(context.tr('Remove from folder')),
                     ),
                 ],
               ),
@@ -2664,13 +2784,13 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
             children: [
               _TileCircleButton(
                 icon: Icons.delete,
-                tooltip: 'Delete',
+                tooltip: context.tr('Delete'),
                 onTap: () => _confirmDelete(context),
               ),
               const SizedBox(width: 4),
               _TileCircleButton(
                 icon: Icons.edit,
-                tooltip: 'Edit',
+                tooltip: context.tr('Edit'),
                 onTap: _edit,
               ),
             ],
@@ -3020,7 +3140,7 @@ class _AddManualDialogState extends State<AddManualDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add manually'),
+      title: Text(context.tr('Add manually')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -3031,13 +3151,13 @@ class _AddManualDialogState extends State<AddManualDialog> {
                 value: _kind,
                 onChanged: (value) => setState(() => _kind = value),
               ),
-              const SizedBox(height: 16),
+              SizedBox(height: 16),
             ],
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: SegmentedButton<String>(
                 segments: widget.multimedia
-                    ? const [
+                    ? [
                         ButtonSegment(value: 'music', label: Text('Audio')),
                         ButtonSegment(value: 'video', label: Text('Video')),
                         ButtonSegment(value: 'radio', label: Text('Radio')),
@@ -3047,11 +3167,20 @@ class _AddManualDialogState extends State<AddManualDialog> {
                           label: Text('Streaming'),
                         ),
                       ]
-                    : const [
-                        ButtonSegment(value: 'image', label: Text('Image')),
+                    : [
+                        ButtonSegment(
+                          value: 'image',
+                          label: Text(context.tr('Image')),
+                        ),
                         ButtonSegment(value: 'video', label: Text('Video')),
-                        ButtonSegment(value: 'music', label: Text('Music')),
-                        ButtonSegment(value: 'writing', label: Text('Writing')),
+                        ButtonSegment(
+                          value: 'music',
+                          label: Text(context.tr('Music')),
+                        ),
+                        ButtonSegment(
+                          value: 'writing',
+                          label: Text(context.tr('Writing')),
+                        ),
                       ],
                 selected: {_contentType},
                 onSelectionChanged: (selection) =>
@@ -3075,7 +3204,9 @@ class _AddManualDialogState extends State<AddManualDialog> {
               ),
             CheckboxListTile(
               title: const Text('NSFW'),
-              subtitle: const Text('Hide this work when NSFW works are hidden'),
+              subtitle: Text(
+                context.tr('Hide this work when NSFW works are hidden'),
+              ),
               value: _nsfw,
               onChanged: (value) => setState(() => _nsfw = value ?? false),
               controlAffinity: ListTileControlAffinity.leading,
@@ -3095,7 +3226,7 @@ class _AddManualDialogState extends State<AddManualDialog> {
               keyboardType: TextInputType.url,
             ),
             const SizedBox(height: 16),
-            const Text('…or pick a file from this device.'),
+            Text(context.tr('…or pick a file from this device.')),
             if (_busy) ...[
               const SizedBox(height: 16),
               const LinearProgressIndicator(),
@@ -3106,16 +3237,16 @@ class _AddManualDialogState extends State<AddManualDialog> {
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         TextButton.icon(
           onPressed: _busy ? null : _pickFile,
           icon: const Icon(Icons.file_open),
-          label: const Text('Pick a file'),
+          label: Text(context.tr('Pick a file')),
         ),
         FilledButton(
           onPressed: _busy ? null : _addFromUrl,
-          child: const Text('Add'),
+          child: Text(context.tr('Add')),
         ),
       ],
     );

@@ -51,10 +51,11 @@ Future<bool> writeComment({
   if (isPhilomenaHost(client.host) &&
       !hasPhilomenaWebSession(client.identity.headers)) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
+      SnackBar(
         content: Text(
-          'Posting a comment needs a website session: open this account, '
-          'tap Edit, then "Website session", and sign in on the website.',
+          context.tr(
+            'Posting a comment needs a website session: open this account, tap Edit, then "Website session", and sign in on the website.',
+          ),
         ),
       ),
     );
@@ -86,9 +87,9 @@ Future<bool> writeComment({
             }
             sent = true;
             messenger.showSnackBar(
-              const SnackBar(
+              SnackBar(
                 duration: Duration(seconds: 1),
-                content: Text('Comment sent!'),
+                content: Text(context.tr('Comment sent!')),
               ),
             );
           }

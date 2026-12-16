@@ -283,53 +283,72 @@ class _AdaptiveScaffoldState extends State<AdaptiveScaffold> {
               ),
             ];
 
-            return _AdaptiveScaffoldBody(
-              appBar: widget.appBar,
-              body: Row(children: bodyChildren),
-              floatingActionButton: isSkeleton(context)
-                  ? null
-                  : widget.floatingActionButton,
-              floatingActionButtonLocation: _InsetFabLocation(
-                widget.floatingActionButtonLocation ??
-                    Handedness.of(context).floatingActionButtonLocation,
-                // §375: mirrored (RTL) layout puts the inline
-                // drawer on the right, end drawer on the left.
-                left:
-                    (Directionality.of(context) == TextDirection.rtl
-                        ? inlineEndDrawer != null && showInlineEndDrawer
-                        : inlineDrawer != null && showInlineDrawer)
-                    ? drawerWidth
-                    : 0,
-                right:
-                    (Directionality.of(context) == TextDirection.rtl
-                        ? inlineDrawer != null && showInlineDrawer
-                        : inlineEndDrawer != null && showInlineEndDrawer)
-                    ? drawerWidth
-                    : 0,
+            // §496: while the playback bar overlays the
+            // bottom, the body ends just above it (bar
+            // height + gap), so every scrollable — even
+            // ones with explicit padding that ignore
+            // MediaQuery — can slide its last rows clear
+            // above the bar instead of ending hidden
+            // underneath it (Sources in the detail). The
+            // FAB likewise sits just above the bar.
+            return PlaybackBottomInsetBuilder(
+              builder: (context, playbackInset) => _AdaptiveScaffoldBody(
+                appBar: widget.appBar,
+                body: Padding(
+                  padding: EdgeInsets.only(bottom: playbackInset),
+                  child: Row(children: bodyChildren),
+                ),
+                floatingActionButton: isSkeleton(context)
+                    ? null
+                    : widget.floatingActionButton,
+                floatingActionButtonLocation: _InsetFabLocation(
+                  widget.floatingActionButtonLocation ??
+                      Handedness.of(context).floatingActionButtonLocation,
+                  // §375: mirrored (RTL) layout puts the inline
+                  // drawer on the right, end drawer on the left.
+                  left:
+                      (Directionality.of(context) == TextDirection.rtl
+                          ? inlineEndDrawer != null && showInlineEndDrawer
+                          : inlineDrawer != null && showInlineDrawer)
+                      ? drawerWidth
+                      : 0,
+                  right:
+                      (Directionality.of(context) == TextDirection.rtl
+                          ? inlineDrawer != null && showInlineDrawer
+                          : inlineEndDrawer != null && showInlineEndDrawer)
+                      ? drawerWidth
+                      : 0,
+                  // §496: just above the playback bar (the
+                  // Scaffold FAB margin is the gap).
+                  bottom: playbackInset <= 0
+                      ? 0
+                      : playbackInset - playbackBarGap,
+                ),
+                floatingActionButtonAnimator:
+                    widget.floatingActionButtonAnimator,
+                persistentFooterButtons: widget.persistentFooterButtons,
+                drawer: effectiveDrawer,
+                drawerAction: drawerAction,
+                onDrawerChanged: widget.onDrawerChanged,
+                endDrawer: effectiveEndDrawer,
+                endDrawerAction: endDrawerAction,
+                onEndDrawerChanged: widget.onEndDrawerChanged,
+                bottomNavigationBar: widget.bottomNavigationBar,
+                bottomSheet: widget.bottomSheet,
+                backgroundColor: widget.backgroundColor,
+                resizeToAvoidBottomInset: widget.resizeToAvoidBottomInset,
+                primary: widget.primary,
+                drawerDragStartBehavior: widget.drawerDragStartBehavior,
+                extendBody: widget.extendBody,
+                extendBodyBehindAppBar: widget.extendBodyBehindAppBar,
+                drawerScrimColor: widget.drawerScrimColor,
+                drawerEdgeDragWidth: widget.drawerEdgeDragWidth,
+                drawerEnableOpenDragGesture:
+                    widget.drawerEnableOpenDragGesture && !collapsedMenu,
+                endDrawerEnableOpenDragGesture:
+                    widget.endDrawerEnableOpenDragGesture,
+                restorationId: widget.restorationId,
               ),
-              floatingActionButtonAnimator: widget.floatingActionButtonAnimator,
-              persistentFooterButtons: widget.persistentFooterButtons,
-              drawer: effectiveDrawer,
-              drawerAction: drawerAction,
-              onDrawerChanged: widget.onDrawerChanged,
-              endDrawer: effectiveEndDrawer,
-              endDrawerAction: endDrawerAction,
-              onEndDrawerChanged: widget.onEndDrawerChanged,
-              bottomNavigationBar: widget.bottomNavigationBar,
-              bottomSheet: widget.bottomSheet,
-              backgroundColor: widget.backgroundColor,
-              resizeToAvoidBottomInset: widget.resizeToAvoidBottomInset,
-              primary: widget.primary,
-              drawerDragStartBehavior: widget.drawerDragStartBehavior,
-              extendBody: widget.extendBody,
-              extendBodyBehindAppBar: widget.extendBodyBehindAppBar,
-              drawerScrimColor: widget.drawerScrimColor,
-              drawerEdgeDragWidth: widget.drawerEdgeDragWidth,
-              drawerEnableOpenDragGesture:
-                  widget.drawerEnableOpenDragGesture && !collapsedMenu,
-              endDrawerEnableOpenDragGesture:
-                  widget.endDrawerEnableOpenDragGesture,
-              restorationId: widget.restorationId,
             );
           },
         ),
@@ -565,11 +584,16 @@ class _InsetFabLocation extends FloatingActionButtonLocation {
     this.location, {
     required this.left,
     required this.right,
+    this.bottom = 0,
   });
 
   final FloatingActionButtonLocation location;
   final double left;
   final double right;
+
+  /// §496: playback-bar height + gap; the FAB rests
+  /// just above the bar instead of behind it.
+  final double bottom;
 
   @override
   Offset getOffset(ScaffoldPrelayoutGeometry scaffoldGeometry) {
@@ -590,7 +614,7 @@ class _InsetFabLocation extends FloatingActionButtonLocation {
         textDirection: scaffoldGeometry.textDirection,
       ),
     );
-    return offset.translate(left, 0);
+    return offset.translate(left, -bottom);
   }
 
   @override
@@ -598,10 +622,11 @@ class _InsetFabLocation extends FloatingActionButtonLocation {
       other is _InsetFabLocation &&
       other.location == location &&
       other.left == left &&
-      other.right == right;
+      other.right == right &&
+      other.bottom == bottom;
 
   @override
-  int get hashCode => Object.hash(location, left, right);
+  int get hashCode => Object.hash(location, left, right, bottom);
 
   @override
   String toString() => '$location inset by ($left, $right)';

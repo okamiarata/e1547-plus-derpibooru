@@ -43,7 +43,7 @@ class DescriptionDisplay extends StatelessWidget {
           FilledButton.icon(
             onPressed: creator.onEdit,
             icon: const Icon(Icons.edit),
-            label: const Text('Edit'),
+            label: Text(context.tr('Edit')),
           ),
           const SizedBox(height: 8),
         ] else if (!synthetic &&
@@ -268,7 +268,7 @@ class _ReadableTextActionsState extends State<_ReadableTextActions> {
         FilledButton.icon(
           onPressed: _read,
           icon: const Icon(Icons.menu_book),
-          label: const Text('Read'),
+          label: Text(context.tr('Read')),
         ),
         FutureBuilder<CharacterStory?>(
           future: _importedFuture,
@@ -280,7 +280,7 @@ class _ReadableTextActionsState extends State<_ReadableTextActions> {
               child: FilledButton.tonalIcon(
                 onPressed: () => _openImported(Navigator.of(context), storyId),
                 icon: const Icon(Icons.open_in_new),
-                label: const Text('Open'),
+                label: Text(context.tr('Open')),
               ),
             );
           },
@@ -367,7 +367,7 @@ class _ExportCharacterActionsState extends State<_ExportCharacterActions> {
         FilledButton.icon(
           onPressed: _export,
           icon: const Icon(Icons.person_add),
-          label: const Text('Export character'),
+          label: Text(context.tr('Export character')),
         ),
         FutureBuilder<StudioCharacter?>(
           future: _importedFuture,
@@ -384,7 +384,7 @@ class _ExportCharacterActionsState extends State<_ExportCharacterActions> {
                   ),
                 ),
                 icon: const Icon(Icons.open_in_new),
-                label: const Text('Open'),
+                label: Text(context.tr('Open')),
               ),
             );
           },
@@ -480,9 +480,9 @@ class _SaveToMultimediaActionsState extends State<_SaveToMultimediaActions> {
       ),
     );
     if (added && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Saved to Multimedia')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('Saved to Multimedia'))),
+      );
       _refresh();
     }
   }
@@ -516,7 +516,7 @@ class _SaveToMultimediaActionsState extends State<_SaveToMultimediaActions> {
           icon: Icon(
             video ? Icons.video_library_outlined : Icons.library_music,
           ),
-          label: const Text('Save to Multimedia'),
+          label: Text(context.tr('Save to Multimedia')),
         );
       },
     );

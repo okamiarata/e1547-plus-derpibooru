@@ -74,7 +74,7 @@ class _OnboardingPagerState extends State<_OnboardingPager> {
                         padding: const EdgeInsets.all(8),
                         child: TextButton(
                           onPressed: skip,
-                          child: const Text('Skip'),
+                          child: Text(context.tr('Skip')),
                         ),
                       ),
                     ),
@@ -109,13 +109,13 @@ class _OnboardingPagerState extends State<_OnboardingPager> {
                         if (page > 0)
                           TextButton(
                             onPressed: back,
-                            child: const Text('Back'),
+                            child: Text(context.tr('Back')),
                           ),
                         const Spacer(),
                         if (!isLast)
                           ElevatedButton(
                             onPressed: next,
-                            child: const Text('Next'),
+                            child: Text(context.tr('Next')),
                           ),
                       ],
                     ),

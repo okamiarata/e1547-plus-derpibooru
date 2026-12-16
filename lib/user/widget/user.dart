@@ -58,7 +58,7 @@ class UserPage extends StatelessWidget {
         create: (_) => PostFilter(client),
         keys: (_) => [client],
         child: Scaffold(
-          drawer: const RouterDrawer(),
+          drawer: routerDrawerFor(context),
           body: LimitedWidthLayout(
             child: Builder(
               builder: (context) => CustomScrollView(
@@ -88,13 +88,13 @@ class UserPage extends StatelessWidget {
                                 children: [
                                   const SizedBox(height: 8),
                                   UserPostRow(
-                                    title: 'Uploads',
+                                    title: context.tr('Uploads'),
                                     count: stats?.postUploadCount,
                                     params: uploads,
                                     onAll: () => open(uploads),
                                   ),
                                   UserPostRow(
-                                    title: 'Favorites',
+                                    title: context.tr('Favorites'),
                                     count: stats?.favoriteCount,
                                     params: favorites,
                                     onAll: () => open(favorites),
@@ -339,12 +339,12 @@ class _UserProfileActions extends StatelessWidget {
       onSelected: (value) => value(),
       itemBuilder: (context) => [
         PopupMenuTile(
-          title: 'Browse',
+          title: context.tr('Browse'),
           icon: Icons.open_in_browser,
           value: () async => launch(profileUrl),
         ),
         PopupMenuTile(
-          title: 'Copy URL',
+          title: context.tr('Copy URL'),
           icon: Icons.link,
           value: () async {
             await Clipboard.setData(ClipboardData(text: profileUrl));
@@ -358,8 +358,58 @@ class _UserProfileActions extends StatelessWidget {
             }
           },
         ),
+        // §495: artist profiles share/export complete:
+        // bio, commission info, stats, avatar and the
+        // original profile link.
         PopupMenuTile(
-          title: 'Report',
+          title: context.tr('Share'),
+          icon: Icons.share_outlined,
+          value: () => Share.chooseDocument(
+            context,
+            title: userDisplayName(user),
+            subtitle: '@${user.name}',
+            body: [
+              if (user.about?.bio?.trim().isNotEmpty ?? false)
+                user.about!.bio!.trim(),
+              if (user.about?.comission?.trim().isNotEmpty ?? false)
+                user.about!.comission!.trim(),
+              if (user.stats?.postUploadCount != null)
+                '- Uploads: ${user.stats!.postUploadCount}',
+              if (user.stats?.favoriteCount != null)
+                '- Favourites: ${user.stats!.favoriteCount}',
+              if (user.stats?.createdAt != null)
+                '- Joined: ${user.stats!.createdAt!.toIso8601String()}',
+            ].join('\n\n'),
+            imageUrls: [?user.avatarUrl],
+            url: profileUrl,
+          ),
+        ),
+        PopupMenuTile(
+          title: context.tr('Export'),
+          icon: Icons.file_download_outlined,
+          value: () => Share.chooseDocument(
+            context,
+            export: true,
+            title: userDisplayName(user),
+            subtitle: '@${user.name}',
+            body: [
+              if (user.about?.bio?.trim().isNotEmpty ?? false)
+                user.about!.bio!.trim(),
+              if (user.about?.comission?.trim().isNotEmpty ?? false)
+                user.about!.comission!.trim(),
+              if (user.stats?.postUploadCount != null)
+                '- Uploads: ${user.stats!.postUploadCount}',
+              if (user.stats?.favoriteCount != null)
+                '- Favourites: ${user.stats!.favoriteCount}',
+              if (user.stats?.createdAt != null)
+                '- Joined: ${user.stats!.createdAt!.toIso8601String()}',
+            ].join('\n\n'),
+            imageUrls: [?user.avatarUrl],
+            url: profileUrl,
+          ),
+        ),
+        PopupMenuTile(
+          title: context.tr('Report'),
           icon: Icons.report,
           value: () => guardWithLogin(
             context: context,
@@ -480,7 +530,7 @@ class UserInfo extends StatelessWidget {
                       ),
                     ),
                     icon: const Icon(Icons.person_add_alt),
-                    label: const Text('Send to Contacts'),
+                    label: Text(context.tr('Send to Contacts')),
                   ),
                 ],
               ),
@@ -488,9 +538,9 @@ class UserInfo extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
               child: Text(
-                'Follow syncs with the source; Subscribe is '
-                'only in FluffyHoofs (New Submissions / '
-                'Timeline).',
+                context.tr(
+                  'Follow syncs with the source; Subscribe is only in FluffyHoofs (New Submissions / Timeline).',
+                ),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
@@ -498,9 +548,9 @@ class UserInfo extends StatelessWidget {
               Card(
                 child: ExpandablePanel(
                   controller: Expandables.of(context, 'about'),
-                  header: const ListTile(
+                  header: ListTile(
                     leading: Icon(Icons.person),
-                    title: Text('About'),
+                    title: Text(context.tr('About')),
                   ),
                   collapsed: const SizedBox.shrink(),
                   expanded: Padding(
@@ -517,9 +567,9 @@ class UserInfo extends StatelessWidget {
               Card(
                 child: ExpandablePanel(
                   controller: Expandables.of(context, 'comission'),
-                  header: const ListTile(
+                  header: ListTile(
                     leading: Icon(Icons.attach_money),
-                    title: Text('Comission'),
+                    title: Text(context.tr('Comission')),
                   ),
                   collapsed: const SizedBox.shrink(),
                   expanded: Padding(
@@ -832,7 +882,7 @@ class _ArtistFollowButtonState extends State<ArtistFollowButton> {
         children: [
           button,
           IconButton(
-            tooltip: 'Follow privately on SoFurry',
+            tooltip: context.tr('Follow privately on SoFurry'),
             constraints: widget.compact
                 ? const BoxConstraints.tightFor(width: 28, height: 44)
                 : null,

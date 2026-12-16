@@ -24,7 +24,7 @@ class WelcomeStep extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: Text(
-              'A sophisticated booru browser.',
+              context.tr('A sophisticated booru browser.'),
               style: Theme.of(context).textTheme.bodyLarge,
               textAlign: TextAlign.center,
             ),
@@ -49,13 +49,13 @@ class ThemeStep extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Text(
-              'Pick a look',
+              context.tr('Pick a look'),
               style: Theme.of(context).textTheme.headlineSmall,
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 12),
             Text(
-              'Try one on. You can always change your mind later.',
+              context.tr('Try one on. You can always change your mind later.'),
               style: Theme.of(context).textTheme.bodyLarge,
               textAlign: TextAlign.center,
             ),
@@ -151,7 +151,7 @@ class LoginStep extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Connect an account',
+              context.tr('Connect an account'),
               style: Theme.of(context).textTheme.headlineSmall,
               textAlign: TextAlign.center,
             ),

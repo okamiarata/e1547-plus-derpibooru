@@ -32,8 +32,10 @@ class FeedFavoritesPage extends StatelessWidget {
   const FeedFavoritesPage({super.key});
 
   @override
-  Widget build(BuildContext context) =>
-      const _FeedMarksPage(title: 'Favorites', mode: _FeedMarksMode.favorites);
+  Widget build(BuildContext context) => _FeedMarksPage(
+    title: context.tr('Favorites'),
+    mode: _FeedMarksMode.favorites,
+  );
 }
 
 /// The Feeds History page (`/feeds/history`): all feed items
@@ -44,8 +46,8 @@ class FeedWatchLaterPage extends StatelessWidget {
   const FeedWatchLaterPage({super.key});
 
   @override
-  Widget build(BuildContext context) => const _FeedMarksPage(
-    title: 'Watch Later',
+  Widget build(BuildContext context) => _FeedMarksPage(
+    title: context.tr('Watch Later'),
     mode: _FeedMarksMode.watchLater,
   );
 }
@@ -54,8 +56,10 @@ class FeedHistoryPage extends StatelessWidget {
   const FeedHistoryPage({super.key});
 
   @override
-  Widget build(BuildContext context) =>
-      const _FeedMarksPage(title: 'History', mode: _FeedMarksMode.history);
+  Widget build(BuildContext context) => _FeedMarksPage(
+    title: context.tr('History'),
+    mode: _FeedMarksMode.history,
+  );
 }
 
 /// The Feeds Saved page (`/feeds/saved`): all downloaded feed
@@ -69,7 +73,7 @@ class FeedSavedPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      const _FeedMarksPage(title: 'Saved', mode: _FeedMarksMode.saved);
+      _FeedMarksPage(title: context.tr('Saved'), mode: _FeedMarksMode.saved);
 }
 
 /// One saved mark as a Card, shared by the saved sections and
@@ -230,7 +234,10 @@ class _FeedMarksPageState extends State<_FeedMarksPage> {
           (mark) =>
               !mark.key.startsWith('story:') &&
               !mark.key.startsWith('character:') &&
-              !mark.key.startsWith('lore:'),
+              !mark.key.startsWith('lore:') &&
+              // §485: NSFW marks (journals included) hide
+              // while the NSFW switch is off.
+              !(nsfwHiddenSwitch.value && mark.nsfw),
         )
         .toList();
   }
@@ -244,7 +251,7 @@ class _FeedMarksPageState extends State<_FeedMarksPage> {
       // The drawer is what opens the menu (and the mode switcher
       // lives in it): without it the hamburger button never shows
       // on this first route and the menu is unreachable.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => ValueListenableBuilder<int>(
           valueListenable: StudioRepository.version,
@@ -255,9 +262,9 @@ class _FeedMarksPageState extends State<_FeedMarksPage> {
                 return const Center(child: HexagonalLoadingIndicator());
               }
               if (snapshot.hasError) {
-                return const IconMessage(
+                return IconMessage(
                   icon: Icon(Icons.warning_amber),
-                  title: Text('Failed to load the saved items'),
+                  title: Text(context.tr('Failed to load the saved items')),
                 );
               }
               final List<FeedMark> marks = snapshot.data ?? const [];
@@ -287,7 +294,7 @@ class _FeedMarksPageState extends State<_FeedMarksPage> {
         spacing: 8,
         children: [
           ChoiceChip(
-            label: const Text('Favorites'),
+            label: Text(context.tr('Favorites')),
             selected: !_watchLaterOnly,
             onSelected: (_) {
               if (_watchLaterOnly) {
@@ -299,7 +306,7 @@ class _FeedMarksPageState extends State<_FeedMarksPage> {
             },
           ),
           ChoiceChip(
-            label: const Text('Watch Later'),
+            label: Text(context.tr('Watch Later')),
             selected: _watchLaterOnly,
             onSelected: (_) {
               if (!_watchLaterOnly) {
@@ -408,14 +415,14 @@ class _JournalMarkCardState extends State<_JournalMarkCard> {
       future: _noteFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Card(
+          return Card(
             child: Padding(
               padding: EdgeInsets.all(12),
               child: Row(
                 children: [
                   Icon(Icons.note),
                   SizedBox(width: 12),
-                  Text('Loading journal…'),
+                  Text(context.tr('Loading journal…')),
                 ],
               ),
             ),
@@ -445,7 +452,7 @@ class _JournalMarkCardState extends State<_JournalMarkCard> {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  const Text('This journal was deleted.'),
+                  Text(context.tr('This journal was deleted.')),
                 ],
               ),
             ),

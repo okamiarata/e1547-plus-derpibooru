@@ -693,12 +693,12 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
         actions: [
           IconButton(
             icon: const Icon(Icons.check),
-            tooltip: 'Save',
+            tooltip: context.tr('Save'),
             onPressed: _saving ? null : _save,
           ),
         ],
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         // A SingleChildScrollView, not a ListView: the form's
         // fields must all be built, even below the fold — a
@@ -715,7 +715,7 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Center(child: preview),
-                const SizedBox(height: 16),
+                SizedBox(height: 16),
                 CreatorCategoryDropdown(
                   value: _kind,
                   outlined: true,
@@ -726,16 +726,16 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                     }
                   }),
                 ),
-                const SizedBox(height: 16),
+                SizedBox(height: 16),
                 // §143: every Creator section accepts image,
                 // video, music and writing, with a hover cover
                 // configurable or detected from the source.
                 SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'image', label: Text('Image')),
+                  segments: [
+                    ButtonSegment(value: 'image', label: Text(context.tr('Image'))),
                     ButtonSegment(value: 'video', label: Text('Video')),
-                    ButtonSegment(value: 'music', label: Text('Music')),
-                    ButtonSegment(value: 'writing', label: Text('Writing')),
+                    ButtonSegment(value: 'music', label: Text(context.tr('Music'))),
+                    ButtonSegment(value: 'writing', label: Text(context.tr('Writing'))),
                   ],
                   selected: {_contentType},
                   onSelectionChanged: (selection) =>
@@ -774,7 +774,7 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                           }
                         },
                   icon: const Icon(Icons.auto_awesome),
-                  label: const Text('Detect cover from source'),
+                  label: Text(context.tr('Detect cover from source')),
                 ),
                 const SizedBox(height: 16),
                 DropdownButtonFormField<StudioMedium?>(
@@ -797,8 +797,7 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                 ),
                 CheckboxListTile(
                   title: const Text('NSFW'),
-                  subtitle: const Text(
-                    'Hide this work when NSFW works are hidden',
+                  subtitle: Text(context.tr('Hide this work when NSFW works are hidden'),
                   ),
                   value: _nsfw,
                   onChanged: (value) => setState(() => _nsfw = value ?? false),
@@ -818,8 +817,8 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                     border: const OutlineInputBorder(),
                   ),
                   items: [
-                    const DropdownMenuItem<String?>(
-                      child: Text('Not in a folder'),
+                    DropdownMenuItem<String?>(
+                      child: Text(context.tr('Not in a folder')),
                     ),
                     for (final SectionFolder folder in _sectionFolders)
                       DropdownMenuItem<String?>(
@@ -842,8 +841,8 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                       border: OutlineInputBorder(),
                     ),
                     items: [
-                      const DropdownMenuItem<String?>(
-                        child: Text('Not in a comic'),
+                      DropdownMenuItem<String?>(
+                        child: Text(context.tr('Not in a comic')),
                       ),
                       for (final ManualComicLinkOption option in _comicOptions)
                         DropdownMenuItem<String?>(
@@ -918,7 +917,7 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                 ),
                 const SizedBox(height: 8),
                 ListTile(
-                  title: const Text('Upload date'),
+                  title: Text(context.tr('Upload date')),
                   subtitle: Text(formatManualUploadDate(_uploadDate)),
                   trailing: const Icon(Icons.calendar_today),
                   contentPadding: EdgeInsets.zero,
@@ -926,8 +925,7 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                 ),
                 if (showRequester) ...[
                   const SizedBox(height: 8),
-                  const Text(
-                    'Requested by',
+                  Text(context.tr('Requested by'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
@@ -936,9 +934,9 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                       Expanded(
                         child: TextField(
                           controller: _requesterController,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             labelText: 'Requester name',
-                            hintText: 'Type a name, or pick a contact',
+                            hintText: context.tr('Type a name, or pick a contact'),
                             border: OutlineInputBorder(),
                           ),
                           onChanged: (_) {
@@ -957,22 +955,19 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                       OutlinedButton.icon(
                         onPressed: _pickRequesterContact,
                         icon: const Icon(Icons.person),
-                        label: const Text('Pick a contact'),
+                        label: Text(context.tr('Pick a contact')),
                       ),
                     ],
                   ),
                 ],
                 if (showDepicted) ...[
                   const SizedBox(height: 24),
-                  const Text(
-                    'Depicted characters',
+                  Text(context.tr('Depicted characters'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
                   if (_depicted.isEmpty)
-                    const Text(
-                      'No characters yet — add one from your saved '
-                      'characters, or create a new one.',
+                    Text(context.tr('No characters yet — add one from your saved characters, or create a new one.'),
                     ),
                   for (final DepictedCharacter character in _depicted)
                     ListTile(
@@ -1004,20 +999,19 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                       OutlinedButton.icon(
                         onPressed: _addFromSaved,
                         icon: const Icon(Icons.search),
-                        label: const Text('Add from saved'),
+                        label: Text(context.tr('Add from saved')),
                       ),
                       const SizedBox(width: 8),
                       OutlinedButton.icon(
                         onPressed: _createDepicted,
                         icon: const Icon(Icons.add),
-                        label: const Text('Create new'),
+                        label: Text(context.tr('Create new')),
                       ),
                     ],
                   ),
                 ],
                 const SizedBox(height: 24),
-                const Text(
-                  'Publication links',
+                Text(context.tr('Publication links'),
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 8),
@@ -1041,7 +1035,7 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                     ),
                     trailing: IconButton(
                       icon: const Icon(Icons.remove_circle_outline),
-                      tooltip: 'Remove link',
+                      tooltip: context.tr('Remove link'),
                       onPressed: () => setState(
                         () => _links = _links
                             .where((item) => item != link)
@@ -1068,7 +1062,7 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                     OutlinedButton.icon(
                       onPressed: _saving ? null : _addLink,
                       icon: const Icon(Icons.add_link),
-                      label: const Text('Add link'),
+                      label: Text(context.tr('Add link')),
                     ),
                   ],
                 ),
@@ -1239,7 +1233,7 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Pick a contact'),
+      title: Text(context.tr('Pick a contact')),
       content: SizedBox(
         width: double.maxFinite,
         height: 420,
@@ -1262,8 +1256,8 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
                     return const Center(child: CircularProgressIndicator());
                   }
                   if (snapshot.hasError) {
-                    return const Center(
-                      child: Text('Could not load the contacts.'),
+                    return Center(
+                      child: Text(context.tr('Could not load the contacts.')),
                     );
                   }
                   final String query = _query.trim().toLowerCase();
@@ -1275,10 +1269,8 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
                       )
                       .toList();
                   if (contacts.isEmpty) {
-                    return const Center(
-                      child: Text(
-                        'No contacts match — add one from the Contact '
-                        'List, or close this and type any name.',
+                    return Center(
+                      child: Text(context.tr('No contacts match — add one from the Contact List, or close this and type any name.'),
                       ),
                     );
                   }
@@ -1309,7 +1301,7 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     );
@@ -1344,7 +1336,7 @@ class _SavedDepictedPickerDialogState
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add from saved'),
+      title: Text(context.tr('Add from saved')),
       content: SizedBox(
         width: double.maxFinite,
         height: 420,
@@ -1370,8 +1362,8 @@ class _SavedDepictedPickerDialogState
                     return const Center(child: CircularProgressIndicator());
                   }
                   if (snapshot.hasError) {
-                    return const Center(
-                      child: Text('Could not load the characters.'),
+                    return Center(
+                      child: Text(context.tr('Could not load the characters.')),
                     );
                   }
                   final List<DepictedCharacter> characters =
@@ -1383,10 +1375,8 @@ class _SavedDepictedPickerDialogState
                           )
                           .toList();
                   if (characters.isEmpty) {
-                    return const Center(
-                      child: Text(
-                        'No saved characters match — create a new one '
-                        'instead.',
+                    return Center(
+                      child: Text(context.tr('No saved characters match — create a new one instead.'),
                       ),
                     );
                   }
@@ -1419,7 +1409,7 @@ class _SavedDepictedPickerDialogState
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     );
@@ -1679,7 +1669,7 @@ class _CreateDepictedDialogState extends State<_CreateDepictedDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('New character'),
+      title: Text(context.tr('New character')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1695,15 +1685,14 @@ class _CreateDepictedDialogState extends State<_CreateDepictedDialog> {
             const SizedBox(height: 16),
             TextField(
               controller: _franchiseController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Franchise',
-                hintText: 'e.g. My Little Pony',
+                hintText: context.tr('e.g. My Little Pony'),
                 border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 16),
-            const Text(
-              'Image *',
+            Text(context.tr('Image *'),
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
@@ -1732,7 +1721,7 @@ class _CreateDepictedDialogState extends State<_CreateDepictedDialog> {
                 const SizedBox(width: 8),
                 OutlinedButton(
                   onPressed: _busy ? null : _addImageUrl,
-                  child: const Text('Add'),
+                  child: Text(context.tr('Add')),
                 ),
               ],
             ),
@@ -1740,12 +1729,11 @@ class _CreateDepictedDialogState extends State<_CreateDepictedDialog> {
             OutlinedButton.icon(
               onPressed: _busy ? null : _pickImageFile,
               icon: const Icon(Icons.file_open),
-              label: const Text('Pick a file'),
+              label: Text(context.tr('Pick a file')),
             ),
             if (widget.showOwnerPicker) ...[
               const SizedBox(height: 16),
-              const Text(
-                'Owner',
+              Text(context.tr('Owner'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
@@ -1776,11 +1764,11 @@ class _CreateDepictedDialogState extends State<_CreateDepictedDialog> {
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: _busy ? null : _save,
-          child: const Text('Save'),
+          child: Text(context.tr('Save')),
         ),
       ],
     );

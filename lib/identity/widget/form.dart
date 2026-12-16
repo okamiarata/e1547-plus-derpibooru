@@ -243,7 +243,6 @@ class _AccountFormState extends State<AccountForm> {
             isYerfHost(hostController.text) ||
             isAnthroArtHost(hostController.text) ||
             isFursuitDbHost(hostController.text) ||
-            isItchHost(hostController.text) ||
             isFurPicHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
@@ -453,7 +452,7 @@ class _AccountFormState extends State<AccountForm> {
             alignment: Alignment.centerLeft,
             child: TextButton(
               onPressed: () => launch(apiKeysUrl),
-              child: const Text('Where do I find my API key?'),
+              child: Text(context.tr('Where do I find my API key?')),
             ),
           );
         }
@@ -462,7 +461,7 @@ class _AccountFormState extends State<AccountForm> {
             alignment: Alignment.centerLeft,
             child: TextButton(
               onPressed: () => launch(registrationUrl),
-              child: const Text('Don\'t have an account? Sign up here'),
+              child: Text(context.tr('Don\'t have an account? Sign up here')),
             ),
           );
         }
@@ -506,7 +505,7 @@ class _AccountFormState extends State<AccountForm> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Text(
-              'The site is where your posts and account live.',
+              context.tr('The site is where your posts and account live.'),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -579,7 +578,7 @@ class _AccountFormState extends State<AccountForm> {
                     margin: const EdgeInsets.only(top: 12),
                     child: ListTile(
                       leading: const Icon(Icons.language),
-                      title: const Text('Custom host detected'),
+                      title: Text(context.tr('Custom host detected')),
                       subtitle: Text(
                         'Sign-in: $method. Custom hosts are '
                         'added manually only; no preset or '
@@ -623,8 +622,8 @@ class _AccountFormState extends State<AccountForm> {
                       contentPadding: EdgeInsets.zero,
                       controlAffinity: ListTileControlAffinity.leading,
                       title: const Text('NSFW'),
-                      subtitle: const Text(
-                        'Mark this subreddit as adult content.',
+                      subtitle: Text(
+                        context.tr('Mark this subreddit as adult content.'),
                       ),
                       value: subredditNsfw,
                       onChanged: (value) =>
@@ -662,7 +661,6 @@ class _AccountFormState extends State<AccountForm> {
                         !isYerfHost(hostController.text) &&
                         !isAnthroArtHost(hostController.text) &&
                         !isFursuitDbHost(hostController.text) &&
-                        !isItchHost(hostController.text) &&
                         !isFurPicHost(hostController.text),
                     onChanged: (value) => setState(() {
                       withAuth = value;
@@ -682,12 +680,12 @@ class _AccountFormState extends State<AccountForm> {
                         listenable: hostController,
                         builder: (context, _) {
                           if (isDeviantArtHost(hostController.text)) {
-                            return const Padding(
+                            return Padding(
                               padding: EdgeInsets.symmetric(horizontal: 12),
                               child: Text(
-                                'Sign-in opens DeviantArt inside '
-                                'the app (OAuth). No password is '
-                                'entered in the app.',
+                                context.tr(
+                                  'Sign-in opens DeviantArt inside the app (OAuth). No password is entered in the app.',
+                                ),
                               ),
                             );
                           }
@@ -696,12 +694,12 @@ class _AccountFormState extends State<AccountForm> {
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                const Padding(
+                                Padding(
                                   padding: EdgeInsets.symmetric(horizontal: 12),
                                   child: Text(
-                                    'OAuth opens SoFurry inside the '
-                                    'app. No handle or Personal '
-                                    'Access Token is used in this mode.',
+                                    context.tr(
+                                      'OAuth opens SoFurry inside the app. No handle or Personal Access Token is used in this mode.',
+                                    ),
                                   ),
                                 ),
                                 SoFurryClientSecretFormField(
@@ -787,6 +785,11 @@ class _AccountFormState extends State<AccountForm> {
                                       'key below is your own from '
                                       'weasyl.com/control/apikeys; '
                                       'no password is entered here.'
+                                : isItchHost(hostController.text)
+                                ? 'Your itch.io username. The API '
+                                      'key below is your own from '
+                                      'itch.io account settings; '
+                                      'no password is entered here.'
                                 : null,
                             optional:
                                 isRule34Host(hostController.text) || _komgaMode,
@@ -827,12 +830,19 @@ class _AccountFormState extends State<AccountForm> {
                             inkbunny: isInkbunnyHost(hostController.text),
                             weasyl: isWeasylHost(hostController.text),
                             e621Like: isDanbooruUploadHost(hostController.text),
-                            customLabel: _jsonSpec == null
+                            customLabel: isItchHost(hostController.text)
+                                ? 'itch.io API key'
+                                : _jsonSpec == null
                                 ? null
                                 : _jsonSpec!.authPat && !_jsonSpec!.authApiKey
                                 ? 'Personal Access Token'
                                 : 'API key',
-                            customHelper: _jsonSpec == null
+                            customHelper: isItchHost(hostController.text)
+                                ? 'Your own API key from itch.io '
+                                      'account settings, stored '
+                                      'only on this device. Never '
+                                      'your account password.'
+                                : _jsonSpec == null
                                 ? null
                                 : 'Your own ${_jsonSpec!.authPat && !_jsonSpec!.authApiKey ? 'Personal Access Token' : 'API key'} '
                                       'for ${_jsonSpec!.name}, stored '
@@ -971,13 +981,15 @@ class _SourcePresetPicker extends StatelessWidget {
                     '${sourceDefaultClassLabel(preset.host)}',
                   ),
                 ),
-              const DropdownMenuItem<Object>(
+              DropdownMenuItem<Object>(
                 value: _komgaHost,
-                child: Text('Komga (self-hosted) · General · Mixed'),
+                child: Text(
+                  context.tr('Komga (self-hosted) · General · Mixed'),
+                ),
               ),
-              const DropdownMenuItem<Object>(
+              DropdownMenuItem<Object>(
                 value: _customHost,
-                child: Text('Custom host...'),
+                child: Text(context.tr('Custom host...')),
               ),
             ],
             onChanged: (value) {
@@ -1027,14 +1039,14 @@ class _PhilomenaAddInfoCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Two steps to connect',
+                    context.tr('Two steps to connect'),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '1. Sign in below with your username and API key.\n'
-                    '2. Right after adding, sign in on the website to '
-                    'connect your web session — likes and votes need it.',
+                    context.tr(
+                      '1. Sign in below with your username and API key.\n2. Right after adding, sign in on the website to connect your web session — likes and votes need it.',
+                    ),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -1072,14 +1084,14 @@ class _FurAffinityAddInfoCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Sign in on the website to connect',
+                    context.tr('Sign in on the website to connect'),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'FurAffinity has no API key: right after adding, '
-                    'sign in on the website to connect your session. '
-                    'Without it, nothing loads at all.',
+                    context.tr(
+                      'FurAffinity has no API key: right after adding, sign in on the website to connect your session. Without it, nothing loads at all.',
+                    ),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -1116,18 +1128,14 @@ class _BlueskyAddInfoCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Guest or sign in — your choice',
+                    context.tr('Guest or sign in — your choice'),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'As guest you can read profiles, author feeds, '
-                    'public feeds and threads. Signing in with an '
-                    'app password (Bluesky Settings → App '
-                    'passwords, never your main password) unlocks '
-                    'hashtag/text search, your timeline and likes. '
-                    'Post ratings come from content labels and are '
-                    'approximate.',
+                    context.tr(
+                      'As guest you can read profiles, author feeds, public feeds and threads. Signing in with an app password (Bluesky Settings → App passwords, never your main password) unlocks hashtag/text search, your timeline and likes. Post ratings come from content labels and are approximate.',
+                    ),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -1165,19 +1173,14 @@ class _DeviantArtAddInfoCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Guest or sign in — your choice',
+                    context.tr('Guest or sign in — your choice'),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'As guest you can browse galleries and search '
-                    '(RSS). Signing in opens DeviantArt inside '
-                    'the app (OAuth, no password in the app) and '
-                    'unlocks your collections and favourites, '
-                    'your watched feed, faving, and mature '
-                    'content as your account allows. Uploading '
-                    'asks for one extra permission later, in '
-                    'Edit account.',
+                    context.tr(
+                      'As guest you can browse galleries and search (RSS). Signing in opens DeviantArt inside the app (OAuth, no password in the app) and unlocks your collections and favourites, your watched feed, faving, and mature content as your account allows. Uploading asks for one extra permission later, in Edit account.',
+                    ),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -1214,21 +1217,14 @@ class _SoFurryAddInfoCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Guest or sign in — your choice',
+                    context.tr('Guest or sign in — your choice'),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Choose one mode: PAT, OAuth or Guest. '
-                    'Guest browses the global home, searches by '
-                    'text, and opens authors (user:<handle>), '
-                    'their likes (fav:<handle>), folders and '
-                    'submissions, including Writing. PAT '
-                    '(SoFurry Settings → Personal Access Tokens, '
-                    'never your main password) and OAuth (inside '
-                    'the app, optional local client secret) add '
-                    'your own gallery, likes and folders. Adult '
-                    'content is hidden from guests.',
+                    context.tr(
+                      'Choose one mode: PAT, OAuth or Guest. Guest browses the global home, searches by text, and opens authors (user:<handle>), their likes (fav:<handle>), folders and submissions, including Writing. PAT (SoFurry Settings → Personal Access Tokens, never your main password) and OAuth (inside the app, optional local client secret) add your own gallery, likes and folders. Adult content is hidden from guests.',
+                    ),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -1263,16 +1259,14 @@ class _PixivAddInfoCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Guest or sign in — your choice',
+                    context.tr('Guest or sign in — your choice'),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'As guest you can browse public works and the '
-                    'daily ranking. Signing in connects your '
-                    'website session right after adding (Pixiv has '
-                    'no API key) and unlocks R18 works and '
-                    'bookmarks.',
+                    context.tr(
+                      'As guest you can browse public works and the daily ranking. Signing in connects your website session right after adding (Pixiv has no API key) and unlocks R18 works and bookmarks.',
+                    ),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -1431,18 +1425,14 @@ class _RedditAddInfoCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Guest or sign in — your choice',
+              context.tr('Guest or sign in — your choice'),
               style: Theme.of(context).textTheme.titleSmall,
             ),
             const SizedBox(height: 4),
             Text(
-              'Reddit is read-only through old.reddit.com JSON. '
-              'As guest you can browse where Reddit serves guest '
-              'JSON; signing in connects your website session '
-              'right after adding (Reddit has no API key) for '
-              'connections where guest reading is blocked. '
-              'Choose the home subreddit below; search r/<name> '
-              'for another one. Votes and saves stay unavailable.',
+              context.tr(
+                'Reddit is read-only through old.reddit.com JSON. As guest you can browse where Reddit serves guest JSON; signing in connects your website session right after adding (Reddit has no API key) for connections where guest reading is blocked. Choose the home subreddit below; search r/<name> for another one. Votes and saves stay unavailable.',
+              ),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
@@ -1457,15 +1447,15 @@ class _BoothAddInfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Card(
+    return Card(
       margin: EdgeInsets.only(top: 12),
       child: ListTile(
         leading: Icon(Icons.storefront),
         title: Text('BOOTH'),
         subtitle: Text(
-          'Guest shop gallery: no account or sign-in. '
-          'Search items, or user:<shop> for a creator shop. '
-          'Prices in yen; buying stays manual on BOOTH.',
+          context.tr(
+            'Guest shop gallery: no account or sign-in. Search items, or user:<shop> for a creator shop. Prices in yen; buying stays manual on BOOTH.',
+          ),
         ),
       ),
     );
@@ -1477,16 +1467,15 @@ class _ItchAddInfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Card(
+    return Card(
       margin: EdgeInsets.only(top: 12),
       child: ListTile(
         leading: Icon(Icons.storefront),
         title: Text('itch.io'),
         subtitle: Text(
-          'Guest shop gallery: no account or sign-in. '
-          'Search projects, tag:<tag>, category:comics or '
-          'user:<creator> for a creator shop. Buying and '
-          'downloading stay manual on itch.io.',
+          context.tr(
+            'Shop gallery. Guest searches projects (tag:<tag>, category:comics, user:<creator>). Sign in with your username and your own API key to sync collections and favorites (your Favorites collection); connect the website session after adding for follows/feed. Buying and downloading stay manual on itch.io.',
+          ),
         ),
       ),
     );
@@ -1503,16 +1492,9 @@ class _WildDreamAddInfoCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Text(
-          'WildDream Art: browse the newest works, search by '
-          'keyword/tag (mostly Chinese tags, glossed in '
-          'Spanish on post chips) and open artist galleries. '
-          'Guest is complete; signing in (username only, then '
-          'the website session right after adding — no '
-          'password or API key in the app) unlocks favorites '
-          'and the heart. Guest reads try www.wilddream.net '
-          'first and fall back to its static mirror when www '
-          'walls the connection; the session only ever '
-          'travels to www.',
+          context.tr(
+            'WildDream Art: browse the newest works, search by keyword/tag (mostly Chinese tags, glossed in Spanish on post chips) and open artist galleries. Guest is complete; signing in (username only, then the website session right after adding — no password or API key in the app) unlocks favorites and the heart. Guest reads try www.wilddream.net first and fall back to its static mirror when www walls the connection; the session only ever travels to www.',
+          ),
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
@@ -1530,10 +1512,9 @@ class _AnthroArtAddInfoCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Text(
-          'anthro.art is guest-only and read-only in the app: '
-          'browse and search Everyone+Teen posts, with no '
-          'account, API key, favorites or votes. Adult posts '
-          'are hidden from guests by the site itself.',
+          context.tr(
+            'anthro.art is guest-only and read-only in the app: browse and search Everyone+Teen posts, with no account, API key, favorites or votes. Adult posts are hidden from guests by the site itself.',
+          ),
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
@@ -1551,14 +1532,9 @@ class _InkbunnyAddInfoCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Text(
-          'Browse, keyword search, artists and pools '
-          'through the official API as guest, or sign in '
-          'with your username and your own API key (enable '
-          'API Access in Inkbunny account settings — never '
-          'your account password) for Post Updates and your '
-          'favourites. Follow/Follows/favorites also use a '
-          'website session you save manually in Edit '
-          'account. NSFW filtering is local.',
+          context.tr(
+            'Browse, keyword search, artists and pools through the official API as guest, or sign in with your username and your own API key (enable API Access in Inkbunny account settings — never your account password) for Post Updates and your favourites. Follow/Follows/favorites also use a website session you save manually in Edit account. NSFW filtering is local.',
+          ),
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
@@ -1571,19 +1547,15 @@ class _WeasylAddInfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Card(
+    return Card(
       margin: EdgeInsets.only(top: 12),
       child: ListTile(
         leading: Icon(Icons.pets),
         title: Text('Weasyl'),
         subtitle: Text(
-          'Official API: guest sees the frontpage and public '
-          'artist galleries. Sign in with your username and '
-          'your own API key (weasyl.com/control/apikeys) for '
-          'your rating settings and favorites. Search reads '
-          'the public web search and enriches each result '
-          'through the API; as guest it may only see general '
-          'ratings. No password is entered in the app.',
+          context.tr(
+            'Official API: guest sees the frontpage and public artist galleries. Sign in with your username and your own API key (weasyl.com/control/apikeys) for your rating settings and favorites. Search reads the public web search and enriches each result through the API; as guest it may only see general ratings. No password is entered in the app.',
+          ),
         ),
       ),
     );
@@ -1600,15 +1572,9 @@ class _KomgaAddInfoCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Text(
-          'Komga is your own comics/manga/eBook server: '
-          'enter its URL (port/subpath included) and your '
-          'own API key from Komga → Account → API keys. No '
-          'password and no guest mode. Series open as pools, '
-          'books as posts with their pages in the reader, '
-          'authors are selectable, and read progress syncs '
-          'with your server. Komga has no like, so none is '
-          'shown. HTTPS is required outside your local '
-          'network.',
+          context.tr(
+            'Komga is your own comics/manga/eBook server: enter its URL (port/subpath included) and your own API key from Komga → Account → API keys. No password and no guest mode. Series open as pools, books as posts with their pages in the reader, authors are selectable, and read progress syncs with your server. Komga has no like, so none is shown. HTTPS is required outside your local network.',
+          ),
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
@@ -1626,14 +1592,9 @@ class _ItakuAddInfoCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Text(
-          'Itaku guest reads public content: tag search, '
-          'artist galleries, text posts and gallery sections '
-          'as pools through its JSON. Sign in with your '
-          'username to connect the website session after '
-          'adding (no password or API key in the app) for '
-          'account/mature content the site gates behind '
-          'login. Reading stays read-only and NSFW filtering '
-          'is local.',
+          context.tr(
+            'Itaku guest reads public content: tag search, artist galleries, text posts and gallery sections as pools through its JSON. Sign in with your username to connect the website session after adding (no password or API key in the app) for account/mature content the site gates behind login. Reading stays read-only and NSFW filtering is local.',
+          ),
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
@@ -1651,18 +1612,9 @@ class _Rule34AddInfoCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Text(
-          'Rule34 (r34-react) is read-only tag search over '
-          'rule34.xxx, with no guest mode: the official API '
-          'needs your own credentials and r34-react guest '
-          'browsing runs through its own backend, which '
-          'FluffyHoofs will not borrow. Sign in on '
-          'rule34.xxx Account options right after adding '
-          'and tap the lit check to save your user_id and '
-          'api_key. Or paste the whole '
-          '&api_key=...&user_id=... line into the API key '
-          'field instead. Use exactly one key per account. '
-          'The key stays on this device and is sent only to '
-          'api.rule34.xxx; cookies only to rule34.xxx.',
+          context.tr(
+            'Rule34 (r34-react) is read-only tag search over rule34.xxx, with no guest mode: the official API needs your own credentials and r34-react guest browsing runs through its own backend, which FluffyHoofs will not borrow. Sign in on rule34.xxx Account options right after adding and tap the lit check to save your user_id and api_key. Or paste the whole &api_key=...&user_id=... line into the API key field instead. Use exactly one key per account. The key stays on this device and is sent only to api.rule34.xxx; cookies only to rule34.xxx.',
+          ),
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
@@ -1680,10 +1632,9 @@ class _FursuitDbAddInfoCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Text(
-          'db.fursuit.me is guest-only and read-only in the '
-          'app: browse and search fursuits (multi-photo suits '
-          'open as parent + child photos), with no account, '
-          'API key, favorites or votes.',
+          context.tr(
+            'db.fursuit.me is guest-only and read-only in the app: browse and search fursuits (multi-photo suits open as parent + child photos), with no account, API key, favorites or votes.',
+          ),
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
@@ -1696,16 +1647,13 @@ class _TailspaceAddInfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Card(
+    return Card(
       child: Padding(
         padding: EdgeInsets.all(12),
         child: Text(
-          'Custom Host only: Tailspace is not a preset or a '
-          'recommended source. Adding it is your decision and '
-          'responsibility. Guest reads public comics and posts; '
-          'Sign in connects the website session after adding '
-          'for your personal feed and saved comics. No password '
-          'or API key is entered in the app.',
+          context.tr(
+            'Custom Host only: Tailspace is not a preset or a recommended source. Adding it is your decision and responsibility. Guest reads public comics and posts; Sign in connects the website session after adding for your personal feed and saved comics. No password or API key is entered in the app.',
+          ),
         ),
       ),
     );
@@ -1717,15 +1665,13 @@ class _FurPicAddInfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Card(
+    return Card(
       child: Padding(
         padding: EdgeInsets.all(12),
         child: Text(
-          'Custom Host only: FurPic is not a preset or a '
-          'recommended source. Adding it is your decision and '
-          'responsibility, including checking its current '
-          'terms. It is guest-only and read-only in the app: '
-          'browse drawings and photos, no account.',
+          context.tr(
+            'Custom Host only: FurPic is not a preset or a recommended source. Adding it is your decision and responsibility, including checking its current terms. It is guest-only and read-only in the app: browse drawings and photos, no account.',
+          ),
         ),
       ),
     );

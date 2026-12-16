@@ -35,13 +35,13 @@ class LogsDrawer extends StatelessWidget {
     final LogLevel? recording = this.recording;
     final ValueSetter<bool>? onVerbose = this.onVerbose;
     return ContextDrawer(
-      title: const Text('Logs'),
+      title: Text(context.tr('Logs')),
       children: [
-        const Padding(
+        Padding(
           padding: EdgeInsets.only(left: 12),
           child: SectionHeader(
             indent: SectionHeader.listTileIndent,
-            title: 'Levels',
+            title: context.tr('Levels'),
           ),
         ),
         for (final LogLevel level in LogLevel.values)
@@ -59,18 +59,18 @@ class LogsDrawer extends StatelessWidget {
               ),
             ),
         if (recording != null && onVerbose != null) ...[
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(left: 12),
             child: SectionHeader(
               indent: SectionHeader.listTileIndent,
-              title: 'Recording',
+              title: context.tr('Recording'),
             ),
           ),
           Padding(
             padding: const EdgeInsets.only(left: 16),
             child: SwitchListTile(
               secondary: const Icon(Icons.data_object),
-              title: const Text('Verbose'),
+              title: Text(context.tr('Verbose')),
               subtitle: Text(
                 verbose
                     ? 'all levels recorded'

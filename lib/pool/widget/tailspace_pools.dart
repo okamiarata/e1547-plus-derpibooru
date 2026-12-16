@@ -45,9 +45,12 @@ Pool tailspacePoolFromPost(Post post) {
 /// Tailspace browse/artist translation; results are comics
 /// and detected collections, never pages.
 class TailspacePoolsPage extends StatefulWidget {
-  const TailspacePoolsPage({super.key, this.initialQuery = ''});
+  const TailspacePoolsPage({super.key, this.initialQuery = '', this.header});
 
   final String initialQuery;
+
+  /// §450: Pools/My Pools tab row under the header.
+  final Widget? header;
 
   @override
   State<TailspacePoolsPage> createState() => _TailspacePoolsPageState();
@@ -61,6 +64,7 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
   List<TailspaceCollectionPool> _collections = const [];
   bool _loading = true;
   String? _error;
+  bool _hasMore = false;
   int _page = 1;
 
   @override
@@ -112,6 +116,7 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
           .toList();
       if (!mounted) return;
       setState(() {
+        _hasMore = allPosts.isNotEmpty;
         _posts = reset ? posts : [..._posts, ...posts];
         // The search read may have detected collections on
         // the artist page; they belong in Pools too.
@@ -199,9 +204,10 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const DefaultAppBar(title: Text('Pools')),
+      appBar: DefaultAppBar(title: Text(context.tr('Pools'))),
       body: Column(
         children: [
+          if (widget.header != null) widget.header!,
           Padding(
             padding: const EdgeInsets.all(12),
             child: Row(
@@ -218,7 +224,7 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
                 ),
                 IconButton(
                   icon: const Icon(Icons.search),
-                  tooltip: 'Search',
+                  tooltip: context.tr('Search'),
                   onPressed: () => _load(reset: true),
                 ),
               ],
@@ -227,10 +233,10 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
           Expanded(
             child: _loading && _posts.isEmpty
                 ? const Center(child: HexagonalLoadingIndicator())
-                : _error != null
+                : _error != null && _posts.isEmpty && _collections.isEmpty
                 ? Center(child: Text(_error!))
                 : _posts.isEmpty && _collections.isEmpty
-                ? const Center(child: Text('No pools found'))
+                ? Center(child: Text(context.tr('No pools found')))
                 : GridView.builder(
                     padding: const EdgeInsets.all(12),
                     gridDelegate: customGridDelegate(
@@ -238,7 +244,10 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
                       aspectRatio: 0.72,
                       spacing: 12,
                     ),
-                    itemCount: _collections.length + _posts.length + 1,
+                    itemCount:
+                        _collections.length +
+                        _posts.length +
+                        ((_hasMore || _error != null) ? 1 : 0),
                     itemBuilder: (context, index) {
                       if (index < _collections.length) {
                         return _collectionCard(_collections[index]);
@@ -246,14 +255,14 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
                       index -= _collections.length;
                       if (index == _posts.length) {
                         return Center(
-                          child: TextButton(
-                            onPressed: _loading
-                                ? null
-                                : () {
-                                    _page++;
-                                    _load();
-                                  },
-                            child: const Text('Load more'),
+                          child: AutoLoadMoreFooter(
+                            onLoadMore: () {
+                              _page++;
+                              _load();
+                            },
+                            loading: _loading,
+                            error: _error,
+                            onRetry: _load,
                           ),
                         );
                       }
@@ -381,7 +390,7 @@ class TailspacePoolReaderPage extends StatelessWidget {
                   const PoolReaderMenuButton(),
                   IconButton(
                     icon: const Icon(Icons.info_outline),
-                    tooltip: 'About',
+                    tooltip: context.tr('About'),
                     onPressed: () => showSyntheticPoolAbout(
                       context: context,
                       title: pool.name,
@@ -406,7 +415,7 @@ class TailspacePoolReaderPage extends StatelessWidget {
                     ListTile(
                       leading: const Icon(Icons.person),
                       title: Text(pool.description),
-                      subtitle: const Text('Artist pools'),
+                      subtitle: Text(context.tr('Artist pools')),
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (context) => TailspacePoolsPage(
@@ -466,7 +475,7 @@ class TailspaceCollectionPoolPage extends StatelessWidget {
                   const PoolReaderMenuButton(),
                   IconButton(
                     icon: const Icon(Icons.info_outline),
-                    tooltip: 'About',
+                    tooltip: context.tr('About'),
                     onPressed: () => showSyntheticPoolAbout(
                       context: context,
                       title: pool.title,
@@ -487,7 +496,7 @@ class TailspaceCollectionPoolPage extends StatelessWidget {
                   ListTile(
                     leading: const Icon(Icons.person),
                     title: Text(pool.artist),
-                    subtitle: const Text('Artist pools'),
+                    subtitle: Text(context.tr('Artist pools')),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (context) => preserveClientRoute(
@@ -739,18 +748,25 @@ class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
           'Loading pool… ${_posts.length} page'
           '${_posts.length == 1 ? '' : 's'} loaded. Requests are '
           'paced for the source, so a long pool can take a while.';
-      actions.add(TextButton(onPressed: _stop, child: const Text('Stop')));
+      actions.add(
+        TextButton(onPressed: _stop, child: Text(context.tr('Stop'))),
+      );
     } else if (_error != null) {
       text =
           'Could not load this pool: $_error '
           '(${_posts.length} pages loaded so far.)';
-      actions.add(TextButton(onPressed: _load, child: const Text('Try again')));
+      actions.add(
+        TextButton(onPressed: _load, child: Text(context.tr('Try again'))),
+      );
     } else if (_paused || _stopped) {
       text =
           'Pool load ${_paused ? 'paused' : 'stopped'}: '
           '${_posts.length} pages loaded so far.';
       actions.add(
-        TextButton(onPressed: _load, child: const Text('Continue loading')),
+        TextButton(
+          onPressed: _load,
+          child: Text(context.tr('Continue loading')),
+        ),
       );
     } else {
       return const SizedBox.shrink();
@@ -789,7 +805,7 @@ class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
           ComicViewModeMenuButton(mode: _mode, onChanged: _setMode),
           IconButton(
             icon: const Icon(Icons.info_outline),
-            tooltip: 'About',
+            tooltip: context.tr('About'),
             onPressed: () => showSyntheticPoolAbout(
               context: context,
               title: widget.title,

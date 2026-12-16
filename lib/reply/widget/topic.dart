@@ -41,7 +41,7 @@ class TopicRepliesPage extends StatelessWidget {
                 const ContextDrawerButton(),
               ],
             ),
-            drawer: const RouterDrawer(),
+            drawer: routerDrawerFor(context),
             endDrawer: const ReplyListDrawer(),
             floatingActionButton: client.hasLogin && !topic.locked
                 ? ReplyCreateFab(topicId: topic.id)

@@ -150,8 +150,8 @@ class TagListActions extends StatelessWidget {
                                     ? const Icon(Icons.notifications_active)
                                     : const Icon(Icons.notifications_none),
                                 label: notifying
-                                    ? const Text('Mute')
-                                    : const Text('Notify'),
+                                    ? Text(context.tr('Mute'))
+                                    : Text(context.tr('Notify')),
                                 onTap: () async {
                                   if (!hasFollow) return;
                                   await client.follows.update(
@@ -188,7 +188,7 @@ class TagListActions extends StatelessWidget {
                             ActionButton(
                               color: Colors.white,
                               icon: const Icon(Icons.menu_book),
-                              label: const Text('Watch in wiki'),
+                              label: Text(context.tr('Watch in wiki')),
                               onTap: () => openTagWikiPage(context, tag: tag),
                             ),
                           // Pool/comic/series tags: send the
@@ -290,8 +290,8 @@ class TagListActions extends StatelessWidget {
                             child: const Icon(Icons.check),
                           ),
                           label: denied
-                              ? const Text('Unblock')
-                              : const Text('Block'),
+                              ? Text(context.tr('Unblock'))
+                              : Text(context.tr('Block')),
                           onTap: () async {
                             // Hard prohibited category (Okami,
                             // 2026-12-12): this tag is already
@@ -349,7 +349,7 @@ class TagListActions extends StatelessWidget {
                       ActionButton(
                         color: Colors.white,
                         icon: const Icon(Icons.pets),
-                        label: const Text('Characters'),
+                        label: Text(context.tr('Characters')),
                         onTap: () => showAddTagToCharacterDialog(
                           context,
                           tag: tag,
@@ -359,7 +359,7 @@ class TagListActions extends StatelessWidget {
                       ActionButton(
                         color: Colors.white,
                         icon: const Icon(Icons.person_add),
-                        label: const Text('Contact'),
+                        label: Text(context.tr('Contact')),
                         onTap: () => showAddTagToContactDialog(
                           context,
                           tag: tag,
@@ -390,7 +390,7 @@ class RemoveTagAction extends StatelessWidget {
     return ActionButton(
       color: Colors.white,
       icon: const Icon(Icons.search_off),
-      label: const Text('Remove'),
+      label: Text(context.tr('Remove')),
       onTap: () {
         Navigator.of(context).maybePop();
         controller.removeTag(tag);
@@ -411,7 +411,7 @@ class AddTagAction extends StatelessWidget {
     return ActionButton(
       color: Colors.white,
       icon: const Icon(Icons.zoom_in),
-      label: const Text('Add'),
+      label: Text(context.tr('Add')),
       onTap: () {
         Navigator.of(context).maybePop();
         controller.addTag(tag);
@@ -432,7 +432,7 @@ class SubtractTagAction extends StatelessWidget {
     return ActionButton(
       color: Colors.white,
       icon: const Icon(Icons.zoom_out),
-      label: const Text('Subtract'),
+      label: Text(context.tr('Subtract')),
       onTap: () {
         Navigator.of(context).maybePop();
         controller.subtractTag(tag);

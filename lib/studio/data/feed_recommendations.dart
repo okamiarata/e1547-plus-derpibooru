@@ -232,6 +232,52 @@ const List<FeedRecommendation> recommendedFeeds = [
     category: FeedCategory.music,
     description: 'The Audio Portal weekly top 5 tracks.',
   ),
+  // §479 (Okami 2026-12-15): itch.io in Feeds. Every
+  // browse URL has a hidden .xml RSS variant (itch.io
+  // blog: add ".xml" to most URLs); project devlogs use
+  // devlog.rss. User/tag/project cards are resolvers
+  // below.
+  FeedRecommendation(
+    name: 'itch.io Newest Games',
+    topic: FeedTopic.commissionsShop,
+    url: 'https://itch.io/games/newest.xml',
+    category: FeedCategory.games,
+    description: 'The newest games published on itch.io.',
+    note: 'Hidden .xml RSS of the browse page.',
+  ),
+  FeedRecommendation(
+    name: 'itch.io Featured Games',
+    topic: FeedTopic.commissionsShop,
+    url: 'https://itch.io/games/featured.xml',
+    category: FeedCategory.games,
+    description: 'Featured games on itch.io.',
+    note: 'Hidden .xml RSS of the browse page.',
+  ),
+  FeedRecommendation(
+    name: 'itch.io Newest Tools',
+    topic: FeedTopic.commissionsShop,
+    url: 'https://itch.io/tools/newest.xml',
+    category: FeedCategory.projects,
+    description: 'The newest tools published on itch.io.',
+    note: 'Hidden .xml RSS of the browse page.',
+  ),
+  FeedRecommendation(
+    name: 'itch.io Newest Comics',
+    topic: FeedTopic.commissionsShop,
+    url: 'https://itch.io/comics/newest.xml',
+    category: FeedCategory.general,
+    description: 'The newest comics published on itch.io.',
+    note: 'Hidden .xml RSS of the browse page.',
+  ),
+  // §481 (Okami 2026-12-15): itch.io devlogs in Feeds.
+  FeedRecommendation(
+    name: 'itch.io Devlogs',
+    topic: FeedTopic.commissionsShop,
+    url: 'https://itch.io/devlogs.xml',
+    category: FeedCategory.projects,
+    description: 'The most recent devlog posts across itch.io.',
+    note: 'Hidden .xml RSS of the devlogs page.',
+  ),
 ];
 
 /// What kind of input a resolver card asks for, and how the
@@ -247,6 +293,10 @@ enum FeedResolverKind {
   soundCloud,
   reddit,
   pinterest,
+  itchUser,
+  itchTag,
+  itchProject,
+  itchDevlogs,
 }
 
 /// A recommendation that needs one input before subscribing:
@@ -313,6 +363,14 @@ class FeedResolverRecommendation {
         return Future.value(redditFeedUrl(input));
       case FeedResolverKind.pinterest:
         return Future.value(pinterestFeedUrl(input));
+      case FeedResolverKind.itchUser:
+        return Future.value(itchUserFeedUrl(input));
+      case FeedResolverKind.itchTag:
+        return Future.value(itchTagFeedUrl(input));
+      case FeedResolverKind.itchProject:
+        return Future.value(itchProjectFeedUrl(input));
+      case FeedResolverKind.itchDevlogs:
+        return Future.value(itchDevlogsFeedUrl(input));
     }
   }
 }
@@ -405,6 +463,49 @@ const List<FeedResolverRecommendation> feedResolverRecommendations = [
         'Public boards only. Pinterest does not document this '
         'RSS: latest ~25 pins, small thumbnails, and it may '
         'stop working.',
+  ),
+  // §479 itch.io by user / tag / project.
+  FeedResolverRecommendation(
+    kind: FeedResolverKind.itchUser,
+    name: 'itch.io user',
+    category: FeedCategory.games,
+    description:
+        'New projects from an itch.io creator, through '
+        'the hidden .xml RSS of their profile.',
+    inputLabel: 'Username or creator link',
+    inputHint: 'creator or https://creator.itch.io',
+    note: 'Hidden RSS — if it answers empty, use the project devlog card.',
+  ),
+  FeedResolverRecommendation(
+    kind: FeedResolverKind.itchTag,
+    name: 'itch.io tag',
+    category: FeedCategory.games,
+    description:
+        'New itch.io games with a tag, through the '
+        'hidden .xml RSS of the tag browse page.',
+    inputLabel: 'Tag',
+    inputHint: 'furry',
+  ),
+  FeedResolverRecommendation(
+    kind: FeedResolverKind.itchProject,
+    name: 'itch.io project devlog',
+    category: FeedCategory.games,
+    description:
+        'Devlog posts of one itch.io project, through '
+        'its devlog.rss feed.',
+    inputLabel: 'Project link or creator/project',
+    inputHint: 'https://creator.itch.io/project',
+  ),
+  FeedResolverRecommendation(
+    kind: FeedResolverKind.itchDevlogs,
+    name: 'itch.io devlogs by classification',
+    category: FeedCategory.projects,
+    description:
+        'Recent itch.io devlogs of one classification '
+        '(games, tools, comics, books…), or all of them.',
+    inputLabel: 'Classification (empty = all)',
+    inputHint: 'games',
+    note: 'Hidden .xml RSS of the devlogs page.',
   ),
 ];
 
@@ -682,4 +783,102 @@ String? pinterestFeedUrl(String input) {
   }
   if (reserved.contains(board.toLowerCase())) return null;
   return 'https://www.pinterest.com/${encode(user)}/${encode(board)}.rss';
+}
+
+/// §479 itch.io user feed: username, creator subdomain
+/// link or profile link → profile .xml RSS.
+String? itchUserFeedUrl(String input) {
+  String trimmed = input.trim().replaceAll(RegExp(r'^@+'), '');
+  if (trimmed.isEmpty) return null;
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+    final String host = uri.host.toLowerCase();
+    if (host.endsWith('.itch.io')) {
+      trimmed = host.substring(0, host.length - '.itch.io'.length);
+    } else if (host == 'itch.io') {
+      final List<String> segments = uri.pathSegments
+          .where((segment) => segment.isNotEmpty)
+          .toList();
+      if (segments.length < 2 || segments.first != 'profile') return null;
+      trimmed = segments[1];
+    } else {
+      return null;
+    }
+  } else {
+    trimmed = trimmed.split('/').first.split('.').first;
+  }
+  final String user = trimmed.trim().toLowerCase();
+  if (!RegExp(r'^[a-z0-9][a-z0-9_-]*$').hasMatch(user)) return null;
+  return 'https://itch.io/profile/$user.xml';
+}
+
+/// §479 itch.io tag feed: a tag (optionally
+/// `comics/tag` for another classification) → browse
+/// .xml RSS.
+String? itchTagFeedUrl(String input) {
+  String trimmed = input.trim().toLowerCase();
+  if (trimmed.startsWith('tag:')) trimmed = trimmed.substring(4).trim();
+  if (trimmed.isEmpty) return null;
+  String classification = 'games';
+  if (trimmed.contains('/')) {
+    final List<String> parts = trimmed.split('/');
+    if (parts.length != 2) return null;
+    classification = parts[0].trim();
+    trimmed = parts[1].trim();
+  }
+  final String slug = trimmed
+      .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+      .replaceAll(RegExp(r'^-+|-+$'), '');
+  if (slug.isEmpty || !RegExp(r'^[a-z0-9-]+$').hasMatch(classification)) {
+    return null;
+  }
+  return 'https://itch.io/$classification/tag-$slug.xml';
+}
+
+/// §479 itch.io project devlog feed: project link,
+/// devlog link or `creator/project` → devlog.rss.
+String? itchProjectFeedUrl(String input) {
+  final String trimmed = input.trim();
+  if (trimmed.isEmpty) return null;
+  if (trimmed.endsWith('/devlog.rss')) return trimmed;
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+    final String host = uri.host.toLowerCase();
+    if (!host.endsWith('.itch.io')) return null;
+    final List<String> segments = uri.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    if (segments.isEmpty) return null;
+    return 'https://$host/${segments.first}/devlog.rss';
+  }
+  final List<String> parts = trimmed
+      .split('/')
+      .where((part) => part.trim().isNotEmpty)
+      .toList();
+  if (parts.length != 2) return null;
+  final String creator = parts[0].trim().toLowerCase();
+  final String project = parts[1].trim().toLowerCase();
+  if (!RegExp(r'^[a-z0-9][a-z0-9_-]*$').hasMatch(creator) ||
+      !RegExp(r'^[a-z0-9][a-z0-9_-]*$').hasMatch(project)) {
+    return null;
+  }
+  return 'https://$creator.itch.io/$project/devlog.rss';
+}
+
+/// §481 itch.io devlogs feed: empty/all → every recent
+/// devlog; a classification (games, tools, comics,
+/// books, physical-games…) → its most-recent devlogs.
+String? itchDevlogsFeedUrl(String input) {
+  String trimmed = input.trim().toLowerCase();
+  if (trimmed.isEmpty || trimmed == 'all' || trimmed == 'devlogs') {
+    return 'https://itch.io/devlogs.xml';
+  }
+  if (trimmed.startsWith('https://itch.io/devlogs')) {
+    return trimmed.endsWith('.xml') ? trimmed : '$trimmed.xml';
+  }
+  trimmed = trimmed
+      .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+      .replaceAll(RegExp(r'^-+|-+$'), '');
+  if (trimmed.isEmpty) return null;
+  return 'https://itch.io/devlogs/most-recent/$trimmed.xml';
 }

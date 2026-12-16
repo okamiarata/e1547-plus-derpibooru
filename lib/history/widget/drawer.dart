@@ -17,7 +17,7 @@ class HistoryEnableTile extends StatelessWidget {
       builder: (context, countSnapshot) => ValueListenableBuilder(
         valueListenable: client.traits,
         builder: (context, traits, child) => SwitchListTile(
-          title: const Text('Enabled'),
+          title: Text(context.tr('Enabled')),
           subtitle: Text('${countSnapshot.data ?? 0} pages visited'),
           secondary: const Icon(Icons.history),
           value: traits.writeHistory ?? true,
@@ -36,27 +36,29 @@ class HistoryClearTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
     return ListTile(
-      title: const Text('Clear history'),
-      subtitle: const Text('Delete all entries'),
+      title: Text(context.tr('Clear history')),
+      subtitle: Text(context.tr('Delete all entries')),
       leading: const Icon(Icons.clear_all),
       onTap: () => showDialog(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Clear history?'),
-          content: const Text(
-            'All history entries will be permanently deleted. This action cannot be undone.',
+          title: Text(context.tr('Clear history?')),
+          content: Text(
+            context.tr(
+              'All history entries will be permanently deleted. This action cannot be undone.',
+            ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             TextButton(
               onPressed: () {
                 Navigator.of(context).pop();
                 client.histories.useClear().mutate();
               },
-              child: const Text('Clear'),
+              child: Text(context.tr('Clear')),
             ),
           ],
         ),
@@ -83,7 +85,7 @@ class HistoryLimitTile extends StatelessWidget {
             showDialog(
               context: context,
               builder: (context) => AlertDialog(
-                title: const Text('History limit'),
+                title: Text(context.tr('History limit')),
                 content: Text(
                   'Enabling history limit means all history entries beyond ${NumberFormat.compact().format(trimAmount)} '
                   'and all entries older than ${trimAge.inDays ~/ 30} months are automatically deleted.',
@@ -91,7 +93,7 @@ class HistoryLimitTile extends StatelessWidget {
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.of(context).maybePop(),
-                    child: const Text('CANCEL'),
+                    child: Text(context.tr('CANCEL')),
                   ),
                   TextButton(
                     onPressed: () {
@@ -116,13 +118,13 @@ class HistoryLimitTile extends StatelessWidget {
               ? Icons.hourglass_bottom
               : Icons.hourglass_empty,
         ),
-        title: const Text('Limit history'),
+        title: Text(context.tr('Limit history')),
         subtitle: (traits.trimHistory ?? false)
             ? Text(
                 'Limited to newer than ${trimAge.inDays ~/ 30} months or '
                 'less than ${NumberFormat.compact().format(trimAmount)} entries.',
               )
-            : const Text('history is infinite'),
+            : Text(context.tr('history is infinite')),
       ),
     );
   }
@@ -137,11 +139,11 @@ class HistoryCategoryFilterTile extends StatelessWidget {
       builder: (context, controller, _) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(left: 12),
             child: SectionHeader(
               indent: SectionHeader.listTileIndent,
-              title: 'Entries',
+              title: context.tr('Entries'),
             ),
           ),
           for (final filter in HistoryCategory.values)
@@ -181,11 +183,11 @@ class HistoryTypeFilterTile extends StatelessWidget {
       builder: (context, controller, _) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(left: 12),
             child: SectionHeader(
               indent: SectionHeader.listTileIndent,
-              title: 'Type',
+              title: context.tr('Type'),
             ),
           ),
           for (final filter in HistoryType.values)

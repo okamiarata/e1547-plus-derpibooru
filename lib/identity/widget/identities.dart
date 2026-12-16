@@ -75,19 +75,21 @@ class IdentitiesPage extends StatelessWidget {
                       ),
                       if (!identityIsGuest(identity))
                         PopupMenuTile(
-                          title: 'Refresh profile image',
+                          title: context.tr('Refresh profile image'),
                           icon: Icons.refresh,
                           value: () => IdentityAvatarRefresh.ensure(context, [
                             identity,
                           ], force: true),
                         ),
                       PopupMenuTile(
-                        title: 'Add shortcut to home screen / desktop',
+                        title: context.tr(
+                          'Add shortcut to home screen / desktop',
+                        ),
                         icon: Icons.add_to_home_screen,
                         value: () => createSourceShortcut(context, identity),
                       ),
                       PopupMenuTile(
-                        title: 'Edit',
+                        title: context.tr('Edit'),
                         icon: Icons.edit,
                         value: () => Navigator.of(context).push(
                           MaterialPageRoute(
@@ -115,25 +117,27 @@ class IdentitiesPage extends StatelessWidget {
                           ai: true,
                           marked: !sourceAiChecked(identity.host),
                         ),
-                        child: const Text('AI'),
+                        child: Text(context.tr('AI')),
                       ),
                       PopupMenuTile(
-                        title: 'Remove',
+                        title: context.tr('Remove'),
                         icon: Icons.delete,
                         value: () => showDialog(
                           context: context,
                           builder: (context) => AlertDialog(
-                            title: const Text('Remove account?'),
-                            content: const Text(
-                              'All its data will be permanently removed, including history and follows.',
+                            title: Text(context.tr('Remove account?')),
+                            content: Text(
+                              context.tr(
+                                'All its data will be permanently removed, including history and follows.',
+                              ),
                             ),
                             actions: [
                               TextButton(
                                 onPressed: Navigator.of(context).maybePop,
-                                child: const Text('CANCEL'),
+                                child: Text(context.tr('CANCEL')),
                               ),
                               ElevatedButton(
-                                child: const Text('REMOVE'),
+                                child: Text(context.tr('REMOVE')),
                                 onPressed: () {
                                   Navigator.of(context).maybePop();
                                   final storage = context.read<AppStorage>();
@@ -218,9 +222,9 @@ class IdentitiesPage extends StatelessWidget {
                     if (identities == null)
                       const Center(child: HexagonalLoadingIndicator())
                     else if (snapshot.hasError)
-                      const IconMessage(
+                      IconMessage(
                         icon: Icon(Icons.warning_amber),
-                        title: Text('Failed to load identities'),
+                        title: Text(context.tr('Failed to load identities')),
                       )
                     else
                       form(context, identities),
@@ -287,7 +291,7 @@ class AccountsCategoryList extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
               child: Text(
-                'Accounts',
+                context.tr('Accounts'),
                 style: Theme.of(context).textTheme.titleLarge,
               ),
             ),
@@ -295,7 +299,7 @@ class AccountsCategoryList extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 20, 16, 2),
                 child: Text(
-                  'Pinned',
+                  context.tr('Pinned'),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),

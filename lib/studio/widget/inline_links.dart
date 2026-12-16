@@ -1,5 +1,8 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/traits/traits.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/gestures.dart';
@@ -319,6 +322,44 @@ class _MediaLinkPreview extends StatelessWidget {
   }
 }
 
+/// §495: the client for the saved identity on [host] when it
+/// is not the active one, so a post resolved from a link
+/// (Fluffle/FuzzySearch result, journal link) likes/bookmarks
+/// on its exact source, never the currently selected one.
+/// Null when the active client already is that identity or
+/// none is saved.
+Future<Client?> exactSourceClientOverride(
+  BuildContext context,
+  String host,
+) async {
+  try {
+    final IdentityClient identities = context.read<IdentityClient>();
+    final List<Identity> all = await identities.all();
+    Identity? match;
+    for (final Identity e in all) {
+      final String h = Uri.tryParse(e.host)?.host ?? e.host;
+      final String bare = h.startsWith('www.') ? h.substring(4) : h;
+      if (bare != host) continue;
+      if (match == null || (e.username != null && match.username == null)) {
+        match = e;
+      }
+    }
+    if (!context.mounted) return null;
+    if (match != null && match.id != context.read<Client?>()?.identity.id) {
+      return context.read<ClientFactory>().create(
+        ClientConfig(
+          identity: match,
+          traits: context.read<TraitsClient>().notifier,
+          storage: context.read<AppStorage>(),
+        ),
+      );
+    }
+  } on Object {
+    // No saved identity: caller decides honestly.
+  }
+  return null;
+}
+
 /// Opens a hyperlink inside the app whenever FluffyHoofs knows
 /// the destination: Gallery posts, e621/Philomena tag wikis,
 /// MediaWiki articles, Urban Dictionary terms, getfursu.it
@@ -350,7 +391,11 @@ Future<void> openInlineLink(
     return;
   }
   if (isDirectImageUrl(trimmed)) {
-    await openMediaViewer(context, imageUrl: trimmed, title: 'Image');
+    await openMediaViewer(
+      context,
+      imageUrl: trimmed,
+      title: context.tr('Image'),
+    );
     return;
   }
   if (isDirectVideoUrl(trimmed) || isYouTubeUrl(trimmed)) {
@@ -430,7 +475,16 @@ Future<void> openInlineLink(
     );
     if (!context.mounted) return;
     if (resolution is PublicationLinkResolved) {
-      pushResolvedPostDetail(context, resolution.post);
+      final Client? override = await exactSourceClientOverride(
+        context,
+        resolution.host,
+      );
+      if (!context.mounted) return;
+      pushResolvedPostDetail(
+        context,
+        resolution.post,
+        clientOverride: override,
+      );
       return;
     }
     if (parseBoothLink(trimmed)?.kind == 'item') {

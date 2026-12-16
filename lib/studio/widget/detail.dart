@@ -9,6 +9,275 @@ import 'package:e1547/tag/tag.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+/// §495: one character as a complete shareable document —
+/// the same shape [Share.chooseDocument] takes, built purely
+/// so it is testable without the page.
+typedef CharacterDocument = ({
+  String title,
+  String? subtitle,
+  String body,
+  List<String> tags,
+  List<String> imageUrls,
+  String? url,
+});
+
+/// §495: the complete character document for Share/Export:
+/// every profile field the detail page shows (description,
+/// appearance, personality, history, likes/dislikes,
+/// inventory, voice, stories/lore/wishes/values/skills,
+/// gender/sexuality/pronouns, adopt terms, credits, linked
+/// items, books, extra/roleplay/NSFW blocks), its tags and
+/// links, and every image (gallery + reference sheet + block
+/// images) as the document gallery. [relationships] and
+/// [stories] are the loaded relation/story lines the caller
+/// fetched; [localImagePaths] maps a local image file name to
+/// its resolved absolute path so PDF/EPUB can embed it (an
+/// unresolved local image keeps its file name, never drops).
+/// NSFW fields travel only when [includeNsfw] — the caller
+/// passes the global NSFW switch, like the detail column.
+CharacterDocument characterDocument(
+  StudioCharacter character, {
+  bool includeNsfw = true,
+  List<String> relationships = const [],
+  List<String> stories = const [],
+  Map<String, String> localImagePaths = const {},
+}) {
+  final List<String> parts = [];
+  void section(String title, String body) {
+    if (body.trim().isEmpty) return;
+    parts.add('## $title\n\n${body.trim()}');
+  }
+
+  void lines(String title, List<String> values) {
+    final List<String> kept = [
+      for (final String value in values)
+        if (value.trim().isNotEmpty) value.trim(),
+    ];
+    if (kept.isEmpty) return;
+    parts.add('## $title\n\n${kept.join('\n')}');
+  }
+
+  String blocks(List<JournalBlock> value) =>
+      StudioNote(title: '', blocks: value).exportBody;
+
+  lines('Details', [
+    'Type: ${character.type.label}',
+    if (character.species.isNotEmpty) 'Species: ${character.species}',
+    if (character.franchise != null && character.franchise!.isNotEmpty)
+      'Franchise: ${character.franchise}',
+    if (character.sourceKind != null && character.sourceKind!.isNotEmpty)
+      'Source: ${character.sourceKind}',
+    if (character.nicknames.isNotEmpty)
+      'Nicknames: ${character.nicknames.join(', ')}',
+    if (character.pronouns.isNotEmpty) 'Pronouns: ${character.pronouns}',
+    if (character.genderIdentity.trim().isNotEmpty)
+      'Gender identity: ${character.genderIdentity.trim()}',
+    if (character.sexuality.trim().isNotEmpty)
+      'Sexuality: ${character.sexuality.trim()}',
+    'Profile source: ${CharacterSource.of(character).label}',
+    if (character.tagSource != null && character.tagSource!.isNotEmpty)
+      'Tags from: ${character.tagSource}',
+  ]);
+  section('Description', character.description);
+  section('Appearance', character.appearance);
+  section('Personality', character.personality);
+  section('History / timeline', character.historyTimeline);
+  section('Likes / dislikes', character.likesDislikes);
+  section('Inventory', character.inventory);
+  section('Voice', character.voice);
+  section('Stories', character.stories);
+  section('Lore', character.lore);
+  section('Wishes', character.wishes);
+  section('Values', character.values);
+  section('Skills', character.skills);
+  lines('Relationships', relationships);
+  lines('Stories / Fanfics', stories);
+  if (character.isAdoptOrFandomSpecies) {
+    lines('Adopt / Fandom Species', [
+      if (character.creatorArtist.isNotEmpty)
+        'Creator artist: ${character.creatorArtist}',
+      if (character.creatorArtistUrl.isNotEmpty)
+        'Creator artist link: ${Share.sanitizeUrl(character.creatorArtistUrl)}',
+      if (character.speciesUrl.isNotEmpty)
+        'Species link: ${Share.sanitizeUrl(character.speciesUrl)}',
+    ]);
+    section('Terms of use', character.adoptTerms);
+  }
+  section('Credits / gallery links', character.creditsLinks);
+  lines('Linked', [
+    for (final CharacterLinkedItem item in character.linkedItems)
+      [
+        item.kind,
+        if (item.title.isNotEmpty) item.title,
+        item.ref.startsWith('http') ? Share.sanitizeUrl(item.ref) : item.ref,
+        if (item.source.isNotEmpty) '(${item.source})',
+      ].join(': '),
+  ]);
+  lines('Books (EPUB / PDF)', [
+    for (final CharacterBookAttachment book in character.bookAttachments)
+      '${book.kind.toUpperCase()}: '
+          '${book.title.isEmpty ? book.file : book.title}',
+  ]);
+  section('Extra information', blocks(character.infoBlocks));
+  if (character.roleplayEnabled ||
+      character.roleplaySkills.isNotEmpty ||
+      character.roleplayBlocks.isNotEmpty) {
+    lines('Roleplay', [
+      if (character.roleplaySystem.isNotEmpty)
+        'System: ${character.roleplaySystem}',
+      if (character.roleplayCurrency.isNotEmpty)
+        'Currency / money: ${character.roleplayCurrency}',
+      for (final RoleplaySkill skill in character.roleplaySkills)
+        [
+          skill.dice.isEmpty ? skill.name : '${skill.name} (${skill.dice})',
+          if (skill.description.isNotEmpty) skill.description,
+          if (skill.use.isNotEmpty) 'Use: ${skill.use}',
+        ].join(' — '),
+    ]);
+    section('Enemies', character.roleplayEnemies);
+    section('Allies', character.roleplayAllies);
+    section('Missions', character.roleplayMissions);
+    section('Roleplay notes', blocks(character.roleplayBlocks));
+  }
+  if (includeNsfw && character.isNsfw) {
+    section('NSFW fetishes', character.nsfwFetishes);
+    section('Genitals', character.nsfwGenitals);
+    section('Lewd skills', character.nsfwLewdSkills);
+    section('Allowed', character.nsfwAllowed);
+    section('Not allowed', character.nsfwNotAllowed);
+    section('NSFW notes', blocks(character.nsfwBlocks));
+  }
+  lines('Links', [
+    if (character.tagLink != null && character.tagLink!.isNotEmpty)
+      Share.sanitizeUrl(character.tagLink!),
+    if (character.creatorArtistUrl.isNotEmpty)
+      Share.sanitizeUrl(character.creatorArtistUrl),
+    if (character.speciesUrl.isNotEmpty)
+      Share.sanitizeUrl(character.speciesUrl),
+  ]);
+
+  String resolve(CharacterImage image) =>
+      image.isLocal ? (localImagePaths[image.path] ?? image.path) : image.path;
+  final List<String> images = {
+    for (final CharacterImage image in character.images) resolve(image),
+    if (character.referenceSheet != null) resolve(character.referenceSheet!),
+    ...StudioNote(title: '', blocks: character.infoBlocks).exportImages,
+    ...StudioNote(title: '', blocks: character.roleplayBlocks).exportImages,
+    if (includeNsfw && character.isNsfw)
+      ...StudioNote(title: '', blocks: character.nsfwBlocks).exportImages,
+  }.where((image) => image.trim().isNotEmpty).toList();
+
+  final String subtitle = [
+    character.type.label,
+    if (character.species.isNotEmpty) character.species,
+    if (character.franchise != null && character.franchise!.isNotEmpty)
+      character.franchise!,
+  ].join(' • ');
+  final String? tagLink = character.tagLink;
+  return (
+    title: character.name,
+    subtitle: subtitle.isEmpty ? null : subtitle,
+    body: parts.join('\n\n'),
+    tags: character.tags,
+    imageUrls: images,
+    url: tagLink != null && tagLink.startsWith('http')
+        ? Share.sanitizeUrl(tagLink)
+        : null,
+  );
+}
+
+/// §495: Share/Export one character through the shared
+/// document chooser, resolving its relationships, linked
+/// stories and local image files first so the document is
+/// complete wherever it is opened from (detail or Home).
+/// The NSFW fields follow the global NSFW switch, exactly
+/// like the detail page's NSFW column.
+Future<void> shareOrExportCharacter(
+  BuildContext context,
+  StudioCharacter character,
+  CharacterRepository repository, {
+  required bool export,
+}) async {
+  final bool includeNsfw = !context.read<Settings>().hideNsfwPublished.value;
+  final List<String> relationships = character.id == null
+      ? const []
+      : [
+          for (final (StudioCharacter, String) entry
+              in await repository.relatedCharacters(character.id!))
+            '${entry.$1.name} — ${entry.$2}',
+        ];
+  final List<String> stories = character.id == null
+      ? const []
+      : [
+          for (final CharacterStory story
+              in await repository.storiesForCharacter(character.id!))
+            [
+              '${story.kind.label}: ${story.title}',
+              if (story.synopsis.isNotEmpty) story.synopsis,
+              if (story.sourceUrl != null && story.sourceUrl!.isNotEmpty)
+                Share.sanitizeUrl(story.sourceUrl!),
+            ].join(' — '),
+        ];
+  final Map<String, String> localPaths = {};
+  for (final CharacterImage image in [
+    ...character.images,
+    if (character.referenceSheet != null) character.referenceSheet!,
+  ]) {
+    if (!image.isLocal || localPaths.containsKey(image.path)) continue;
+    final file = await repository.localImageFile(image.path);
+    if (file != null) localPaths[image.path] = file.path;
+  }
+  if (!context.mounted) return;
+  final CharacterDocument document = characterDocument(
+    character,
+    includeNsfw: includeNsfw,
+    relationships: relationships,
+    stories: stories,
+    localImagePaths: localPaths,
+  );
+  await Share.chooseDocument(
+    context,
+    export: export,
+    title: document.title,
+    subtitle: document.subtitle,
+    body: document.body.isEmpty ? null : document.body,
+    tags: document.tags,
+    imageUrls: document.imageUrls,
+    url: document.url,
+  );
+}
+
+/// §495: the "+" Share/Export menu of one character, shared
+/// by the detail page and the Fiction Home tiles.
+class CharacterShareExportMenu extends StatelessWidget {
+  const CharacterShareExportMenu({
+    super.key,
+    required this.character,
+    required this.repository,
+  });
+
+  final StudioCharacter character;
+  final CharacterRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<String>(
+      icon: const Icon(Icons.add),
+      tooltip: context.tr('More options'),
+      onSelected: (choice) => shareOrExportCharacter(
+        context,
+        character,
+        repository,
+        export: choice == 'export',
+      ),
+      itemBuilder: (context) => [
+        Share.popupMenuItem(context: context),
+        Share.exportPopupMenuItem(context: context),
+      ],
+    );
+  }
+}
+
 /// The detail page of one character: all of its images, its tags and
 /// its full profile (stories, lore, wishes, values, skills, gender
 /// identity, sexuality, pronouns) and the publication its tags were
@@ -131,18 +400,19 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete ${character.name}?'),
-        content: const Text(
-          'This deletes the character and its local images. '
-          'This cannot be undone.',
+        content: Text(
+          context.tr(
+            'This deletes the character and its local images. This cannot be undone.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -235,15 +505,20 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
               title: Text(character?.name ?? 'Character'),
               actions: [
                 if (character != null)
+                  CharacterShareExportMenu(
+                    character: character,
+                    repository: _repository,
+                  ),
+                if (character != null)
                   IconButton(
                     icon: const Icon(Icons.edit),
-                    tooltip: 'Edit character',
+                    tooltip: context.tr('Edit character'),
                     onPressed: () => _openEditor(character),
                   ),
                 if (character != null)
                   IconButton(
                     icon: const Icon(Icons.delete),
-                    tooltip: 'Delete character',
+                    tooltip: context.tr('Delete character'),
                     onPressed: () => _confirmDelete(character),
                   ),
               ],
@@ -253,13 +528,13 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
             ConnectionState.waiting => const Center(
               child: HexagonalLoadingIndicator(),
             ),
-            _ when snapshot.hasError => const IconMessage(
+            _ when snapshot.hasError => IconMessage(
               icon: Icon(Icons.warning_amber),
-              title: Text('Failed to load character'),
+              title: Text(context.tr('Failed to load character')),
             ),
-            _ when character == null => const IconMessage(
+            _ when character == null => IconMessage(
               icon: Icon(Icons.warning_amber),
-              title: Text('Character not found'),
+              title: Text(context.tr('Character not found')),
             ),
             _ => _body(character),
           },
@@ -402,10 +677,10 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                 const SizedBox(height: 16),
                 SegmentedButton<String>(
                   segments: [
-                    const ButtonSegment(
+                    ButtonSegment(
                       value: 'profile',
                       icon: Icon(Icons.person),
-                      label: Text('Profile'),
+                      label: Text(context.tr('Profile')),
                     ),
                     if (character.roleplayEnabled)
                       const ButtonSegment(
@@ -434,8 +709,8 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Text(
-                            'Adopt / Fandom Species',
+                          Text(
+                            context.tr('Adopt / Fandom Species'),
                             style: TextStyle(fontWeight: FontWeight.bold),
                           ),
                           if (character.creatorArtist.isNotEmpty) ...[
@@ -448,7 +723,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                               onPressed: () =>
                                   launch(character.creatorArtistUrl),
                               icon: const Icon(Icons.open_in_new),
-                              label: const Text('Creator artist link'),
+                              label: Text(context.tr('Creator artist link')),
                             ),
                           ],
                           if (character.speciesUrl.isNotEmpty) ...[
@@ -456,13 +731,13 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                             OutlinedButton.icon(
                               onPressed: () => launch(character.speciesUrl),
                               icon: const Icon(Icons.open_in_new),
-                              label: const Text('Species link'),
+                              label: Text(context.tr('Species link')),
                             ),
                           ],
                           if (character.adoptTerms.isNotEmpty) ...[
                             const SizedBox(height: 12),
-                            const Text(
-                              'Terms of use',
+                            Text(
+                              context.tr('Terms of use'),
                               style: TextStyle(fontWeight: FontWeight.bold),
                             ),
                             const SizedBox(height: 4),
@@ -475,8 +750,8 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                 ],
                 if (character.referenceSheet != null) ...[
                   const SizedBox(height: 16),
-                  const Text(
-                    'Reference Sheet',
+                  Text(
+                    context.tr('Reference Sheet'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
@@ -490,8 +765,8 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                   ),
                 ],
                 if (character.tags.isNotEmpty) ...[
-                  const Text(
-                    'Tags',
+                  Text(
+                    context.tr('Tags'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
@@ -537,16 +812,16 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                 const SizedBox(height: 16),
                 Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Relationships',
+                        context.tr('Relationships'),
                         style: TextStyle(fontWeight: FontWeight.bold),
                       ),
                     ),
                     FilledButton.tonalIcon(
                       onPressed: () => _addRelationship(character),
                       icon: const Icon(Icons.add),
-                      label: const Text('Add relationship'),
+                      label: Text(context.tr('Add relationship')),
                     ),
                   ],
                 ),
@@ -560,7 +835,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                     final List<(StudioCharacter, String)> related =
                         snapshot.data ?? const [];
                     if (related.isEmpty) {
-                      return const Text('No relationships yet.');
+                      return Text(context.tr('No relationships yet.'));
                     }
                     return Column(
                       children: [
@@ -582,7 +857,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                               subtitle: Text(entry.$2),
                               trailing: IconButton(
                                 icon: const Icon(Icons.close),
-                                tooltip: 'Remove relationship',
+                                tooltip: context.tr('Remove relationship'),
                                 onPressed: () =>
                                     _removeRelationship(character, entry.$1),
                               ),
@@ -606,8 +881,8 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                 _richSection('Skills', character.skills),
                 if (character.genderIdentity.trim().isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  const Text(
-                    'Gender identity',
+                  Text(
+                    context.tr('Gender identity'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 4),
@@ -626,8 +901,8 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                 ],
                 if (character.sexuality.trim().isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  const Text(
-                    'Sexuality',
+                  Text(
+                    context.tr('Sexuality'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 4),
@@ -653,8 +928,8 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Text(
-                            'Linked publication',
+                          Text(
+                            context.tr('Linked publication'),
                             style: TextStyle(fontWeight: FontWeight.bold),
                           ),
                           const SizedBox(height: 4),
@@ -672,7 +947,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                               FilledButton.tonalIcon(
                                 onPressed: () => launch(character.tagLink!),
                                 icon: const Icon(Icons.open_in_new),
-                                label: const Text('View'),
+                                label: Text(context.tr('View')),
                               ),
                               const SizedBox(width: 8),
                               FilledButton.tonalIcon(
@@ -720,8 +995,8 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                         ],
                         if (character.roleplaySkills.isNotEmpty) ...[
                           const SizedBox(height: 12),
-                          const Text(
-                            'Skills',
+                          Text(
+                            context.tr('Skills'),
                             style: TextStyle(fontWeight: FontWeight.bold),
                           ),
                           for (final RoleplaySkill skill
@@ -742,24 +1017,24 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                         ],
                         if (character.roleplayEnemies.isNotEmpty) ...[
                           const SizedBox(height: 12),
-                          const Text(
-                            'Enemies',
+                          Text(
+                            context.tr('Enemies'),
                             style: TextStyle(fontWeight: FontWeight.bold),
                           ),
                           Text(character.roleplayEnemies),
                         ],
                         if (character.roleplayAllies.isNotEmpty) ...[
                           const SizedBox(height: 12),
-                          const Text(
-                            'Allies',
+                          Text(
+                            context.tr('Allies'),
                             style: TextStyle(fontWeight: FontWeight.bold),
                           ),
                           Text(character.roleplayAllies),
                         ],
                         if (character.roleplayMissions.isNotEmpty) ...[
                           const SizedBox(height: 12),
-                          const Text(
-                            'Missions',
+                          Text(
+                            context.tr('Missions'),
                             style: TextStyle(fontWeight: FontWeight.bold),
                           ),
                           Text(character.roleplayMissions),
@@ -833,7 +1108,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                                 ),
                               ),
                               icon: const Icon(Icons.favorite),
-                              label: const Text('Kink compatibility'),
+                              label: Text(context.tr('Kink compatibility')),
                             ),
                             if (character.nsfwFetishes.isNotEmpty)
                               _KinkTagGroups(
@@ -841,16 +1116,16 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                               ),
                             if (character.nsfwGenitals.isNotEmpty) ...[
                               const SizedBox(height: 12),
-                              const Text(
-                                'Genitals',
+                              Text(
+                                context.tr('Genitals'),
                                 style: TextStyle(fontWeight: FontWeight.bold),
                               ),
                               Text(character.nsfwGenitals),
                             ],
                             if (character.nsfwLewdSkills.isNotEmpty) ...[
                               const SizedBox(height: 12),
-                              const Text(
-                                'Lewd skills',
+                              Text(
+                                context.tr('Lewd skills'),
                                 style: TextStyle(fontWeight: FontWeight.bold),
                               ),
                               Text(character.nsfwLewdSkills),
@@ -887,8 +1162,8 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
               if (column == 'profile') ...[
                 if (character.infoBlocks.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  const Text(
-                    'Extra information',
+                  Text(
+                    context.tr('Extra information'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   BlockListView(blocks: character.infoBlocks, shrinkWrap: true),
@@ -900,14 +1175,15 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Text(
-                          'Books (EPUB / PDF)',
+                        Text(
+                          context.tr('Books (EPUB / PDF)'),
                           style: TextStyle(fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 4),
-                        const Text(
-                          'EPUB imports its content into lore; PDF is '
-                          'only attached and opens in the external viewer.',
+                        Text(
+                          context.tr(
+                            'EPUB imports its content into lore; PDF is only attached and opens in the external viewer.',
+                          ),
                         ),
                         for (final CharacterBookAttachment book
                             in character.bookAttachments) ...[
@@ -941,7 +1217,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                             if (done && mounted) _refresh();
                           },
                           icon: const Icon(Icons.book),
-                          label: const Text('Import EPUB / PDF'),
+                          label: Text(context.tr('Import EPUB / PDF')),
                         ),
                       ],
                     ),
@@ -954,15 +1230,15 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Text(
-                          'Profile sync',
+                        Text(
+                          context.tr('Profile sync'),
                           style: TextStyle(fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 4),
-                        const Text(
-                          'Import safe profile fields from an F-List profile '
-                          'link, a public D&D Beyond sheet or a shared Kiln sheet — '
-                          'preview first.',
+                        Text(
+                          context.tr(
+                            'Import safe profile fields from an F-List profile link, a public D&D Beyond sheet or a shared Kiln sheet — preview first.',
+                          ),
                         ),
                         if (_syncMessage != null) ...[
                           const SizedBox(height: 8),
@@ -1012,16 +1288,16 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
-                'Linked',
+                context.tr('Linked'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
             FilledButton.tonalIcon(
               onPressed: () => _addLinked(character),
               icon: const Icon(Icons.add_link),
-              label: const Text('Link'),
+              label: Text(context.tr('Link')),
             ),
           ],
         ),
@@ -1050,9 +1326,10 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
             if (wikis.isEmpty &&
                 works.isEmpty &&
                 character.linkedItems.isEmpty) {
-              return const Text(
-                'No wikis, files, posts, pools, comics or Creator '
-                'works linked yet.',
+              return Text(
+                context.tr(
+                  'No wikis, files, posts, pools, comics or Creator works linked yet.',
+                ),
               );
             }
             Widget tile(
@@ -1226,7 +1503,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
     final String? choice = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('Link to character'),
+        title: Text(context.tr('Link to character')),
         children: [
           for (final (String value, IconData icon, String label) in const [
             ('wiki', Icons.menu_book, 'Wiki (existing, create or import)'),
@@ -1265,7 +1542,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
     final Object? picked = await showDialog<Object>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Link wiki'),
+        title: Text(context.tr('Link wiki')),
         content: SizedBox(
           width: double.maxFinite,
           child: ListView(
@@ -1273,21 +1550,23 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
             children: [
               ListTile(
                 leading: const Icon(Icons.create),
-                title: const Text('Create wiki entry'),
+                title: Text(context.tr('Create wiki entry')),
                 onTap: () => Navigator.of(context).pop('create'),
               ),
               ListTile(
                 leading: const Icon(Icons.download),
-                title: const Text('Import new wiki'),
-                subtitle: const Text(
-                  'Search the Feeds / Gallery wikis or paste a link',
+                title: Text(context.tr('Import new wiki')),
+                subtitle: Text(
+                  context.tr(
+                    'Search the Feeds / Gallery wikis or paste a link',
+                  ),
                 ),
                 onTap: () => Navigator.of(context).pop('import'),
               ),
               ListTile(
                 leading: const Icon(Icons.link),
-                title: const Text('Add wiki link'),
-                subtitle: const Text('Title and URL of an external wiki'),
+                title: Text(context.tr('Add wiki link')),
+                subtitle: Text(context.tr('Title and URL of an external wiki')),
                 onTap: () => Navigator.of(context).pop('link'),
               ),
               const Divider(),
@@ -1399,18 +1678,18 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
             TextButton.icon(
               onPressed: () => Navigator.of(context).pop('search'),
               icon: const Icon(Icons.search),
-              label: const Text('Search by character tag'),
+              label: Text(context.tr('Search by character tag')),
             ),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Link'),
+            child: Text(context.tr('Link')),
           ),
         ],
       ),
@@ -1467,7 +1746,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Link comic'),
+          title: Text(context.tr('Link comic')),
           content: SizedBox(
             width: double.maxFinite,
             child: ListView(
@@ -1475,13 +1754,13 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
               children: [
                 ListTile(
                   leading: const Icon(Icons.create),
-                  title: const Text('Create / import comic'),
+                  title: Text(context.tr('Create / import comic')),
                   onTap: () => Navigator.of(context).pop('create'),
                 ),
                 TextField(
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     prefixIcon: Icon(Icons.search),
-                    hintText: 'Search comics',
+                    hintText: context.tr('Search comics'),
                     border: OutlineInputBorder(),
                   ),
                   onChanged: (value) =>
@@ -1527,7 +1806,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
     final int? picked = await showDialog<int>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Link Creator work'),
+        title: Text(context.tr('Link Creator work')),
         content: SizedBox(
           width: double.maxFinite,
           child: ListView(
@@ -1535,13 +1814,13 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
             children: [
               ListTile(
                 leading: const Icon(Icons.create),
-                title: const Text('Create Creator work'),
-                subtitle: const Text('Linked to this character'),
+                title: Text(context.tr('Create Creator work')),
+                subtitle: Text(context.tr('Linked to this character')),
                 onTap: () => Navigator.of(context).pop(-1),
               ),
               const Divider(),
               if (works.isEmpty)
-                const ListTile(title: Text('No Creator works yet.'))
+                ListTile(title: Text(context.tr('No Creator works yet.')))
               else
                 for (final StudioWork work in works)
                   ListTile(
@@ -1612,13 +1891,13 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
               ListTile(
                 leading: const Icon(Icons.search),
                 title: Text(media ? 'Search fanfic' : 'Search story'),
-                subtitle: const Text('By title, author or tag'),
+                subtitle: Text(context.tr('By title, author or tag')),
                 onTap: () => Navigator.of(context).pop('search'),
               ),
               ListTile(
                 leading: const Icon(Icons.download),
                 title: Text(media ? 'Import fanfic' : 'Import story'),
-                subtitle: const Text('From a link'),
+                subtitle: Text(context.tr('From a link')),
                 onTap: () => Navigator.of(context).pop('import'),
               ),
               const Divider(),
@@ -1644,7 +1923,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
         ],
       ),

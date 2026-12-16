@@ -46,9 +46,9 @@ Future<bool> writeReply({
             }
             sent = true;
             messenger.showSnackBar(
-              const SnackBar(
+              SnackBar(
                 duration: Duration(seconds: 1),
-                content: Text('Reply sent!'),
+                content: Text(context.tr('Reply sent!')),
               ),
             );
           }

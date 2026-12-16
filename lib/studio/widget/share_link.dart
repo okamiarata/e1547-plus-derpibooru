@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/l10n.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/studio/studio.dart';
@@ -34,7 +35,7 @@ Future<void> showSharedLinkOptions(
           TextButton.icon(
             onPressed: () => Navigator.of(context).pop(true),
             icon: const Icon(Icons.help_outline),
-            label: const Text('How to use?'),
+            label: Text(context.tr('How to use?')),
           ),
         ],
       ),
@@ -61,9 +62,9 @@ Future<void> showSharedLinkOptions(
           ),
         SimpleDialogOption(
           onPressed: () => Navigator.of(context).pop('stories'),
-          child: const ListTile(
+          child: ListTile(
             leading: Icon(Icons.menu_book),
-            title: Text('Importar a Stories'),
+            title: Text(context.tr('Importar a Stories')),
           ),
         ),
         SimpleDialogOption(

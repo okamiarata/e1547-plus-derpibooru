@@ -49,8 +49,8 @@ class PostImageOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     if (post.file == null) {
       if (post.isDeleted) {
-        return const IconMessage(
-          title: Text('Post was deleted'),
+        return IconMessage(
+          title: Text(context.tr('Post was deleted')),
           icon: Icon(_postDeletedIcon),
         );
       }
@@ -67,7 +67,7 @@ class PostImageOverlay extends StatelessWidget {
           return builder(context);
         }
         return IconMessage(
-          title: const Text('Post is unavailable'),
+          title: Text(context.tr('Post is unavailable')),
           icon: Icon(_postUnavailableIcon(context)),
         );
       }
@@ -75,8 +75,8 @@ class PostImageOverlay extends StatelessWidget {
 
     PostFilter? filter = context.watch<PostFilter?>();
     if ((filter?.denies(post) ?? false) && !post.isFavorited) {
-      return const IconMessage(
-        title: Text('Post is blacklisted'),
+      return IconMessage(
+        title: Text(context.tr('Post is blacklisted')),
         icon: Icon(Icons.block),
       );
     }

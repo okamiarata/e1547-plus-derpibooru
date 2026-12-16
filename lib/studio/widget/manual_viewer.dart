@@ -89,7 +89,7 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete this entry?'),
+        title: Text(context.tr('Delete this entry?')),
         content: Text(
           _entry.isLocalFile
               ? '"${_entry.title}" and its local file will be deleted.'
@@ -98,11 +98,11 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -175,19 +175,41 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
         title: Text(entry.title.isEmpty ? 'Untitled' : entry.title),
         showIdentitySwitcher: false,
         actions: [
+          // §495: Share/Export the complete manual element
+          // (local file as-is, tags, published links).
+          IconButton(
+            icon: const Icon(Icons.share_outlined),
+            tooltip: context.tr('Share'),
+            onPressed: () => shareOrExportManualWork(
+              context,
+              entry,
+              repository: widget.repository,
+              export: false,
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.file_download_outlined),
+            tooltip: context.tr('Export'),
+            onPressed: () => shareOrExportManualWork(
+              context,
+              entry,
+              repository: widget.repository,
+              export: true,
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.edit),
-            tooltip: 'Edit',
+            tooltip: context.tr('Edit'),
             onPressed: _edit,
           ),
           IconButton(
             icon: const Icon(Icons.delete),
-            tooltip: 'Delete',
+            tooltip: context.tr('Delete'),
             onPressed: _confirmDelete,
           ),
         ],
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         // A SingleChildScrollView, not a ListView: the bottom
         // Edit / Delete buttons must be built even below the
@@ -304,8 +326,8 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const SizedBox(height: 24),
-                      const Text(
-                        'Depicted characters',
+                      Text(
+                        context.tr('Depicted characters'),
                         style: TextStyle(fontWeight: FontWeight.bold),
                       ),
                       const SizedBox(height: 12),
@@ -357,15 +379,15 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
               if (entry.url.isNotEmpty ||
                   entry.publicationLinks.isNotEmpty) ...[
                 const SizedBox(height: 24),
-                const Text(
-                  'Published at',
+                Text(
+                  context.tr('Published at'),
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 8),
                 if (entry.url.isNotEmpty)
                   _ManualLinkRow(
                     url: entry.url,
-                    label: 'Original post',
+                    label: context.tr('Original post'),
                     linkResolver: widget.linkResolver,
                   ),
                 for (final String url in entry.publicationLinks)
@@ -379,7 +401,7 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
                     child: FilledButton.icon(
                       onPressed: _edit,
                       icon: const Icon(Icons.edit),
-                      label: const Text('Edit'),
+                      label: Text(context.tr('Edit')),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -387,7 +409,7 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
                     child: OutlinedButton.icon(
                       onPressed: _confirmDelete,
                       icon: const Icon(Icons.delete),
-                      label: const Text('Delete'),
+                      label: Text(context.tr('Delete')),
                     ),
                   ),
                 ],

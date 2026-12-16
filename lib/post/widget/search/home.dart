@@ -16,11 +16,11 @@ class HomePage extends StatelessWidget {
   Widget build(BuildContext context) {
     if (context.watch<Settings>().noSourceSelected.value) {
       return Scaffold(
-        appBar: const DefaultAppBar(title: Text('Gallery')),
-        drawer: const RouterDrawer(),
+        appBar: DefaultAppBar(title: Text(context.tr('Gallery'))),
+        drawer: routerDrawerFor(context),
         body: SourceEmptyState(
           icon: Icons.source,
-          title: 'No source selected',
+          title: context.tr('No source selected'),
           message:
               'Add a source to browse posts here. '
               'Nothing is selected until you choose one.',
@@ -78,9 +78,9 @@ class HomePage extends StatelessWidget {
                         ),
                       ),
                       floatingActionButton: const PostsPageFab(),
-                      drawer: const RouterDrawer(),
+                      drawer: routerDrawerFor(context),
                       endDrawer: ContextDrawer(
-                        title: const Text('Posts'),
+                        title: Text(context.tr('Posts')),
                         children: [
                           const DrawerDenySwitch(),
                           DrawerTagCounter(

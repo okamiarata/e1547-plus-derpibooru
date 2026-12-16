@@ -57,19 +57,25 @@ class _UnfinishedPageState extends State<UnfinishedPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
+      appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text('Unfinished'),
+          title: Text(context.tr('Unfinished')),
           actions: [
-            SectionFoldersButton(section: 'unfinished', label: 'Unfinished'),
+            SectionFoldersButton(
+              section: 'unfinished',
+              label: context.tr('Unfinished'),
+            ),
           ],
         ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: Column(
         children: [
-          SectionFoldersStrip(section: 'unfinished', label: 'Unfinished'),
+          SectionFoldersStrip(
+            section: 'unfinished',
+            label: context.tr('Unfinished'),
+          ),
           Expanded(
             child: LimitedWidthLayout.builder(
               builder: (context) => ValueListenableBuilder<int>(
@@ -81,16 +87,18 @@ class _UnfinishedPageState extends State<UnfinishedPage> {
                       return const Center(child: HexagonalLoadingIndicator());
                     }
                     if (snapshot.hasError) {
-                      return const IconMessage(
+                      return IconMessage(
                         icon: Icon(Icons.warning_amber),
-                        title: Text('Failed to load unfinished works'),
+                        title: Text(
+                          context.tr('Failed to load unfinished works'),
+                        ),
                       );
                     }
                     final List<StudioWork> works = unfinishedWorks(
                       snapshot.data ?? [],
                     );
                     if (works.isEmpty) {
-                      return const Center(
+                      return Center(
                         child: Padding(
                           padding: EdgeInsets.all(32),
                           child: Column(
@@ -99,14 +107,15 @@ class _UnfinishedPageState extends State<UnfinishedPage> {
                               Icon(Icons.pending_actions, size: 48),
                               SizedBox(height: 16),
                               Text(
-                                'Nothing unfinished',
+                                context.tr('Nothing unfinished'),
                                 style: TextStyle(fontSize: 20),
                                 textAlign: TextAlign.center,
                               ),
                               SizedBox(height: 8),
                               Text(
-                                'Every request and project is done, '
-                                'delivered or published.',
+                                context.tr(
+                                  'Every request and project is done, delivered or published.',
+                                ),
                                 textAlign: TextAlign.center,
                               ),
                             ],
@@ -152,10 +161,12 @@ class _UnfinishedPageState extends State<UnfinishedPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Chip(label: Text(work.status.label)),
+            // §495: Share/Export the complete work.
+            WorkShareMenuButton(work: work, repository: _repository),
             if (work.id != null)
               SectionFolderItemMenuButton(
                 section: 'unfinished',
-                label: 'Unfinished',
+                label: context.tr('Unfinished'),
                 itemId: '${work.id}',
                 compact: true,
               ),

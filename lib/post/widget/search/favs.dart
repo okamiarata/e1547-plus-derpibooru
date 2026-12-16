@@ -15,11 +15,13 @@ class FavPage extends StatelessWidget {
     final client = context.watch<Client>();
     return RouterDrawerEntry<FavPage>(
       child: client.identity.username == null
-          ? const AdaptiveScaffold(
-              appBar: DefaultAppBar(title: Text('Favorites')),
+          ? AdaptiveScaffold(
+              appBar: DefaultAppBar(title: Text(context.tr('Favorites'))),
               body: IconMessage(
                 icon: Icon(Icons.person_search),
-                title: Text('Favorites are unavailable for anonymous users'),
+                title: Text(
+                  context.tr('Favorites are unavailable for anonymous users'),
+                ),
               ),
             )
           : FilterControllerProvider<PostFilter, Post>(
@@ -41,9 +43,9 @@ class FavPage extends StatelessWidget {
                             child: PostPageAppBar(),
                           ),
                           floatingActionButton: const PostsPageFab(),
-                          drawer: const RouterDrawer(),
+                          drawer: routerDrawerFor(context),
                           endDrawer: ContextDrawer(
-                            title: const Text('Posts'),
+                            title: Text(context.tr('Posts')),
                             children: [
                               const FavoriteOrderSwitch(),
                               const Divider(),
@@ -101,7 +103,7 @@ class FavoriteOrderSwitch extends StatelessWidget {
     final addedOrder = order == null || order == 'fav';
     return SwitchListTile(
       secondary: const Icon(Icons.sort),
-      title: const Text('Favorite order'),
+      title: Text(context.tr('Favorite order')),
       subtitle: Text(addedOrder ? 'added order' : 'id order'),
       value: addedOrder,
       onChanged: (value) {
@@ -195,21 +197,19 @@ class _PixivFavouriteTagsBarState extends State<PixivFavouriteTagsBar> {
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
       child: Row(
         children: [
-          ChoiceChip(
-            showCheckmark: true,
-            avatar: const Icon(Icons.favorite, size: 16),
-            label: const Text('All favourites'),
+          CenteredChoiceChip(
+            icon: Icons.favorite,
+            iconSize: 16,
+            label: context.tr('All favourites'),
             selected: selected == null,
             onSelected: (_) => _select(null),
           ),
           for (final PixivFavouriteTag tag in _tags) ...[
             const SizedBox(width: 8),
-            ChoiceChip(
-              showCheckmark: true,
-              avatar: Icon(tag.private ? Icons.lock : Icons.sell, size: 16),
-              label: Text(
-                tag.count > 0 ? '${tag.tag} (${tag.count})' : tag.tag,
-              ),
+            CenteredChoiceChip(
+              icon: tag.private ? Icons.lock : Icons.sell,
+              iconSize: 16,
+              label: tag.count > 0 ? '${tag.tag} (${tag.count})' : tag.tag,
               selected: selected == tag.token,
               onSelected: (_) => _select(tag.token),
             ),

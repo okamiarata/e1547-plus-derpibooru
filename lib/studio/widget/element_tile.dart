@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/l10n.dart';
 import 'package:flutter/material.dart';
 
 /// §414: the unified element tile, Creator-style, for Homes
@@ -165,7 +166,7 @@ class ElementTile extends StatelessWidget {
                           height: 36,
                         ),
                         icon: const Icon(Icons.more_vert, color: Colors.white),
-                        tooltip: 'Options',
+                        tooltip: context.tr('Options'),
                         onPressed: onMenu,
                       ),
                   ],

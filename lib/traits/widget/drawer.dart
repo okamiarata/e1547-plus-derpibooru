@@ -103,7 +103,7 @@ class DrawerDenySwitchBody extends StatelessWidget {
     return Column(
       children: [
         SwitchListTile(
-          title: const Text('Blacklist'),
+          title: Text(context.tr('Blacklist')),
           subtitle: denying && blockedCount > 0
               ? TweenAnimationBuilder<int>(
                   tween: IntTween(begin: 0, end: blockedCount),

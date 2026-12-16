@@ -3,6 +3,9 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/custom_category.dart';
+import 'package:e1547/studio/data/feed.dart';
+import 'package:e1547/studio/data/feed_recommendations.dart';
+import 'package:e1547/studio/data/feed_repository.dart';
 import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/studio/data/manual_published.dart';
 import 'package:e1547/studio/data/playlist.dart';
@@ -12,6 +15,7 @@ import 'package:e1547/studio/data/studio_repository.dart';
 import 'package:e1547/studio/widget/creator_comics.dart';
 import 'package:e1547/studio/widget/custom_category.dart';
 import 'package:e1547/studio/widget/playlist.dart';
+import 'package:e1547/studio/widget/save_to_resources.dart';
 import 'package:e1547/studio/widget/section_folders.dart';
 import 'package:e1547/studio/widget/task5.dart';
 import 'package:flutter/material.dart';
@@ -67,7 +71,7 @@ class PostDetailActions extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           backgroundColor: Theme.of(context).cardColor,
           foregroundColor: Theme.of(context).iconTheme.color,
-          tooltip: 'Bookmark locally',
+          tooltip: context.tr('Bookmark locally'),
           onPressed: () {},
           child: LocalBookmarkButton(post: post),
         ),
@@ -103,7 +107,7 @@ class PostDetailQuickSave extends StatelessWidget {
     clipBehavior: Clip.antiAlias,
     backgroundColor: Theme.of(context).cardColor,
     foregroundColor: Theme.of(context).iconTheme.color,
-    tooltip: 'Save post',
+    tooltip: context.tr('Save post'),
     onPressed: () => _showMenu(context),
     child: const Icon(Icons.add),
   );
@@ -154,7 +158,7 @@ class PostDetailQuickSave extends StatelessWidget {
           url: url,
           title: title,
         ),
-        title: 'Save to References',
+        title: context.tr('Save to References'),
         icon: Icons.bookmark_add_outlined,
       ),
       const PopupMenuDivider(),
@@ -211,7 +215,7 @@ class PostDetailQuickSave extends StatelessWidget {
             kind: PublishedWorkKind.custom(created),
           );
         },
-        title: 'Create new Creator category…',
+        title: context.tr('Create new Creator category…'),
         icon: Icons.add,
       ),
       for (final (String scope, String section) in const [
@@ -226,11 +230,54 @@ class PostDetailQuickSave extends StatelessWidget {
             title: title,
             scope: scope,
           ),
-          title: 'Save to Comics',
+          title: context.tr('Save to Comics'),
           subtitle: section,
           icon: Icons.auto_stories,
         ),
       const PopupMenuDivider(),
+      // §478: itch.io projects catalogue into Resources,
+      // choosing kind + category.
+      if (isItchHost(host))
+        _menuItem(
+          value: () async {
+            final int? saved = await showSaveItchToResources(
+              context,
+              items: [(post: post, title: title, url: url)],
+            );
+            if (saved != null && context.mounted) {
+              _snack(context, 'Saved to Resources');
+            }
+          },
+          title: context.tr('Save to Resources'),
+          icon: Icons.inventory_2_outlined,
+        ),
+      if (isItchHost(host))
+        _menuItem(
+          value: () async {
+            final String? feedUrl = itchProjectFeedUrl(url);
+            if (feedUrl == null) return;
+            final FeedRepository feeds = FeedRepository(
+              database: context.read<AppStorage>().sqlite,
+            );
+            if (await feeds.hasUrl(feedUrl)) {
+              if (context.mounted) {
+                _snack(context, 'Devlog already in Feeds');
+              }
+              return;
+            }
+            await feeds.insert(
+              FeedSubscription(
+                url: feedUrl,
+                title: '$title devlog',
+                category: FeedCategory.games,
+                nsfw: post.rating != Rating.s,
+              ),
+            );
+            if (context.mounted) _snack(context, 'Devlog added to Feeds');
+          },
+          title: context.tr('Follow devlog in Feeds'),
+          icon: Icons.rss_feed,
+        ),
       _menuItem(
         value: () => showAddToWishlistServices(
           context,
@@ -242,7 +289,7 @@ class PostDetailQuickSave extends StatelessWidget {
           sourceHost: host,
           sourcePostId: post.id,
         ),
-        title: 'Add to Wishlist/Services',
+        title: context.tr('Add to Wishlist/Services'),
         icon: Icons.favorite_border,
       ),
       if (post.type == PostType.audio || post.type == PostType.video)
@@ -270,7 +317,7 @@ class PostDetailQuickSave extends StatelessWidget {
               _snack(context, 'Added to Playlist');
             }
           },
-          title: 'Add to Playlist',
+          title: context.tr('Add to Playlist'),
           icon: Icons.queue_music,
         ),
       // §289 Komga: read progress is the real write (no
@@ -279,18 +326,18 @@ class PostDetailQuickSave extends StatelessWidget {
           komgaRefForId(post.id) != null) ...[
         _menuItem(
           value: () => _komgaMarkRead(context, completed: true),
-          title: 'Mark read on Komga',
+          title: context.tr('Mark read on Komga'),
           icon: Icons.done_all,
         ),
         _menuItem(
           value: () => _komgaMarkRead(context, completed: false),
-          title: 'Mark unread on Komga',
+          title: context.tr('Mark unread on Komga'),
           icon: Icons.remove_done,
         ),
       ],
       _menuItem(
         value: () => _copyUrl(context, url),
-        title: 'Copy link',
+        title: context.tr('Copy link'),
         icon: Icons.link,
       ),
     ];
@@ -396,7 +443,7 @@ class PostDetailQuickSave extends StatelessWidget {
         await chooseImportFolder(
           context,
           section: 'references',
-          label: 'References',
+          label: context.tr('References'),
           itemId: '${existing.id}',
           moveExisting: true,
         );
@@ -417,7 +464,7 @@ class PostDetailQuickSave extends StatelessWidget {
     await chooseImportFolder(
       context,
       section: 'references',
-      label: 'References',
+      label: context.tr('References'),
       itemId: '$referenceId',
     );
     if (context.mounted) _snack(context, 'Saved to References');

@@ -126,28 +126,19 @@ class _HistoryTileDropdown extends StatelessWidget {
           ),
         if (entry.subtitle != null)
           PopupMenuTile(
-            title: 'Description',
+            title: context.tr('Description'),
             icon: Icons.description,
             value: () => showHistoryPrompt(context: context, entry: entry),
           ),
+        // §491: format chooser, never straight to .txt.
         PopupMenuTile(
-          title: 'Share',
+          title: context.tr('Share'),
           icon: Icons.share,
-          value: () => Share.text(
+          value: () => Share.chooseDocument(
             context,
-            canonicalHostedPostUrl(
-              host: client.identity.host,
-              path: entry.link,
-            ),
-          ),
-        ),
-        PopupMenuTile(
-          title: 'Export',
-          icon: Icons.file_download_outlined,
-          value: () => Share.content(
-            context,
-            export: true,
             title: entry.title ?? 'History',
+            body: entry.subtitle,
+            imageUrls: entry.thumbnails,
             url: canonicalHostedPostUrl(
               host: client.identity.host,
               path: entry.link,
@@ -155,7 +146,22 @@ class _HistoryTileDropdown extends StatelessWidget {
           ),
         ),
         PopupMenuTile(
-          title: 'Delete',
+          title: context.tr('Export'),
+          icon: Icons.file_download_outlined,
+          value: () => Share.chooseDocument(
+            context,
+            export: true,
+            title: entry.title ?? 'History',
+            body: entry.subtitle,
+            imageUrls: entry.thumbnails,
+            url: canonicalHostedPostUrl(
+              host: client.identity.host,
+              path: entry.link,
+            ),
+          ),
+        ),
+        PopupMenuTile(
+          title: context.tr('Delete'),
           icon: Icons.delete,
           value: () => client.histories.useRemove().mutate([entry.id]),
         ),

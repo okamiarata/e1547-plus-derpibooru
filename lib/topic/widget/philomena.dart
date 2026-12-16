@@ -20,11 +20,11 @@ class PhilomenaForumsPage extends StatelessWidget {
     final client = context.watch<Client>();
     final query = client.topics.usePhilomenaForums();
     return AdaptiveScaffold(
-      appBar: const DefaultAppBar(
-        title: Text('Forums'),
+      appBar: DefaultAppBar(
+        title: Text(context.tr('Forums')),
         actions: [ContextDrawerButton()],
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout(
         child: QueryBuilder(
           query: query,
@@ -33,8 +33,8 @@ class PhilomenaForumsPage extends StatelessWidget {
             isError: state.isError,
             isEmpty: state.data == null || state.data!.isEmpty,
             onRetry: query.invalidate,
-            onError: const Text('Failed to load forums'),
-            onEmpty: const Text('No forums'),
+            onError: Text(context.tr('Failed to load forums')),
+            onEmpty: Text(context.tr('No forums')),
             child: (context) => PullToRefresh(
               onRefresh: query.invalidate,
               child: ListView(
@@ -127,7 +127,7 @@ class PhilomenaForumTopicsPage extends StatelessWidget {
         title: Text(forum.name),
         actions: const [ContextDrawerButton()],
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout(
         child: PullToRefresh(
           onRefresh: query.invalidate,
@@ -158,8 +158,8 @@ class PhilomenaForumTopicsPage extends StatelessWidget {
                                     ),
                                   ),
                                 ),
-                            onEmpty: const Text('No topics'),
-                            onError: const Text('Failed to load topics'),
+                            onEmpty: Text(context.tr('No topics')),
+                            onError: Text(context.tr('Failed to load topics')),
                           ),
                         ),
                   ),
@@ -296,7 +296,7 @@ class PhilomenaForumTopicPage extends StatelessWidget {
         title: Text(topic.title),
         actions: const [ContextDrawerButton()],
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout(
         child: PullToRefresh(
           onRefresh: query.invalidate,
@@ -319,8 +319,8 @@ class PhilomenaForumTopicPage extends StatelessWidget {
                             onRetry: query.getNextPage,
                             itemBuilder: (context, post, index) =>
                                 PhilomenaForumPostTile(post: post),
-                            onEmpty: const Text('No posts'),
-                            onError: const Text('Failed to load posts'),
+                            onEmpty: Text(context.tr('No posts')),
+                            onError: Text(context.tr('Failed to load posts')),
                           ),
                         ),
                   ),

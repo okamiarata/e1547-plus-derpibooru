@@ -267,7 +267,7 @@ class CommentMenu extends StatelessWidget {
         if (!isPhilomenaHost(client.host) &&
             client.identity.username == comment.creatorName)
           PopupMenuTile(
-            title: 'Edit',
+            title: context.tr('Edit'),
             icon: Icons.edit,
             value: () => guardWithLogin(
               context: context,
@@ -276,7 +276,7 @@ class CommentMenu extends StatelessWidget {
             ),
           ),
         PopupMenuTile(
-          title: 'Reply',
+          title: context.tr('Reply'),
           icon: Icons.reply,
           value: () => guardWithLogin(
             context: context,
@@ -284,8 +284,34 @@ class CommentMenu extends StatelessWidget {
             error: 'You must be logged in to reply to comments!',
           ),
         ),
+        // §495: comments share/export like every other
+        // content: full body, author, date and score in
+        // link/Markdown/PDF/EPUB, never a bare .txt.
         PopupMenuTile(
-          title: 'Copy ID',
+          title: context.tr('Share'),
+          icon: Icons.share_outlined,
+          value: () => Share.chooseDocument(
+            context,
+            title: 'Comment by ${comment.creatorName}',
+            subtitle: comment.createdAt.toIso8601String(),
+            body: '${comment.body}\n\n- Score: ${comment.score}',
+            imageUrls: [?comment.avatarUrl],
+          ),
+        ),
+        PopupMenuTile(
+          title: context.tr('Export'),
+          icon: Icons.file_download_outlined,
+          value: () => Share.chooseDocument(
+            context,
+            export: true,
+            title: 'Comment by ${comment.creatorName}',
+            subtitle: comment.createdAt.toIso8601String(),
+            body: '${comment.body}\n\n- Score: ${comment.score}',
+            imageUrls: [?comment.avatarUrl],
+          ),
+        ),
+        PopupMenuTile(
+          title: context.tr('Copy ID'),
           icon: Icons.tag,
           value: () async {
             Clipboard.setData(ClipboardData(text: comment.id.toString()));
@@ -301,7 +327,7 @@ class CommentMenu extends StatelessWidget {
         // exist on Philomena hosts.
         if (!isPhilomenaHost(client.host))
           PopupMenuTile(
-            title: 'Report',
+            title: context.tr('Report'),
             icon: Icons.report,
             value: () => guardWithLogin(
               context: context,

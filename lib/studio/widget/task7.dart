@@ -87,10 +87,10 @@ class _CommissionPlatformsPageState extends State<CommissionPlatformsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Commission platforms')),
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(title: Text(context.tr('Commission platforms'))),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => FutureBuilder<List<StudioWork>>(
           future: _worksFuture,
@@ -106,15 +106,10 @@ class _CommissionPlatformsPageState extends State<CommissionPlatformsPage> {
                 context,
               ).padding.add(defaultActionListPadding),
               children: [
-                const Card(
+                Card(
                   child: Padding(
                     padding: EdgeInsets.all(16),
-                    child: Text(
-                      'Manual/link only: open a platform, do the '
-                      'request, bid, message, payment, acceptance '
-                      'and delivery there yourself, then track it '
-                      'here as a normal Request with its link. '
-                      'The app sends nothing to these platforms.',
+                    child: Text(context.tr('Manual/link only: open a platform, do the request, bid, message, payment, acceptance and delivery there yourself, then track it here as a normal Request with its link. The app sends nothing to these platforms.'),
                     ),
                   ),
                 ),
@@ -168,18 +163,18 @@ class _CommissionPlatformsPageState extends State<CommissionPlatformsPage> {
                 FilledButton.tonalIcon(
                   onPressed: () => launch(platform.url),
                   icon: const Icon(Icons.open_in_new),
-                  label: const Text('Open site'),
+                  label: Text(context.tr('Open site')),
                 ),
                 FilledButton.tonalIcon(
                   onPressed: () => _addRequest(platform),
                   icon: const Icon(Icons.add),
-                  label: const Text('Add manual request'),
+                  label: Text(context.tr('Add manual request')),
                 ),
                 if (count > 0)
                   OutlinedButton.icon(
                     onPressed: () => _viewRequests(platform),
                     icon: const Icon(Icons.list),
-                    label: const Text('View requests'),
+                    label: Text(context.tr('View requests')),
                   ),
               ],
             ),

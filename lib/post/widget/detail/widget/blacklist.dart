@@ -17,9 +17,12 @@ class DenylistTagDisplay extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Padding(
+        Padding(
           padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-          child: Text('Blacklisted', style: TextStyle(fontSize: 16)),
+          child: Text(
+            context.tr('Blacklisted'),
+            style: TextStyle(fontSize: 16),
+          ),
         ),
         ...deniers.map(
           (e) => Column(

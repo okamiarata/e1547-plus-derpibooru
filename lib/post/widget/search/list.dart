@@ -131,7 +131,7 @@ class PostList extends StatelessWidget {
                               await query.invalidate();
                             },
                             icon: const Icon(Icons.add),
-                            label: const Text('Reconnect BOOTH session'),
+                            label: Text(context.tr('Reconnect BOOTH session')),
                           ),
                         ],
                       ),
@@ -221,7 +221,7 @@ class _BlueskySignInBanner extends StatelessWidget {
                 );
                 if (context.mounted) await onSignedIn();
               },
-              child: const Text('Sign in'),
+              child: Text(context.tr('Sign in')),
             ),
           ],
         ),
@@ -264,10 +264,10 @@ class _FurAffinityChallengeBanner extends StatelessWidget {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Your sign-in is still there, but the browser check it '
-              'came with expired. Sign in on the website again to '
-              'refresh it.',
+            Text(
+              context.tr(
+                'Your sign-in is still there, but the browser check it came with expired. Sign in on the website again to refresh it.',
+              ),
             ),
             if (diagnostic != null) ...[
               const SizedBox(height: 8),
@@ -287,7 +287,7 @@ class _FurAffinityChallengeBanner extends StatelessWidget {
                 );
                 if (context.mounted) await onSignedIn();
               },
-              child: const Text('Sign in again'),
+              child: Text(context.tr('Sign in again')),
             ),
           ],
         ),
@@ -324,9 +324,10 @@ class _NitterChallengeBanner extends StatelessWidget {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Solve it in the browser view; the app keeps the '
-              'cookie for this instance and retries the search.',
+            Text(
+              context.tr(
+                'Solve it in the browser view; the app keeps the cookie for this instance and retries the search.',
+              ),
             ),
             const SizedBox(height: 12),
             FilledButton(
@@ -357,7 +358,7 @@ class _NitterChallengeBanner extends StatelessWidget {
                 }
                 if (context.mounted) await onResolved();
               },
-              child: const Text('Solve bot check'),
+              child: Text(context.tr('Solve bot check')),
             ),
           ],
         ),
@@ -385,7 +386,7 @@ class _FurTrackActionBanner extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'FurTrack needs approval/API access',
+              context.tr('FurTrack needs approval/API access'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -400,7 +401,7 @@ class _FurTrackActionBanner extends StatelessWidget {
                     Uri.parse('https://www.furtrack.com/'),
                     mode: urls.LaunchMode.externalApplication,
                   ),
-                  child: const Text('Open FurTrack'),
+                  child: Text(context.tr('Open FurTrack')),
                 ),
                 OutlinedButton(
                   onPressed: () async {
@@ -414,14 +415,14 @@ class _FurTrackActionBanner extends StatelessWidget {
                     );
                     if (context.mounted) await onChanged();
                   },
-                  child: const Text('Add website session'),
+                  child: Text(context.tr('Add website session')),
                 ),
                 OutlinedButton(
                   onPressed: () => urls.launchUrl(
                     Uri.parse('https://www.furtrack.com/faq'),
                     mode: urls.LaunchMode.externalApplication,
                   ),
-                  child: const Text('API / FAQ'),
+                  child: Text(context.tr('API / FAQ')),
                 ),
               ],
             ),
@@ -512,16 +513,16 @@ class PostGridSliver extends StatelessWidget {
       ItemWidgetBuilder<Post> itemBuilder,
     ) => defaultPagedChildBuilderDelegate<Post>(
       onRetry: fetchNextPage,
-      onEmpty: const Text('No posts'),
+      onEmpty: Text(context.tr('No posts')),
       // FurTrack already shows its approval/API action
       // banner above; no duplicate generic failure below.
-      onError: const Text('Failed to load posts'),
+      onError: Text(context.tr('Failed to load posts')),
       hideError:
           isFurTrackHost(context.read<IdentityClient>().identity.host) ||
           _readablePostError(state.error) != null ||
           state.error is PixivChallengeException ||
           state.error is FurAffinityChallengeException,
-      onEnd: const Text('No more posts'),
+      onEnd: Text(context.tr('No more posts')),
       itemBuilder: itemBuilder,
     );
 
@@ -588,14 +589,14 @@ class PostComicSliver extends StatelessWidget {
         fetchNextPage: fetchNextPage,
         builderDelegate: defaultPagedChildBuilderDelegate<Post>(
           onRetry: fetchNextPage,
-          onEmpty: const Text('No posts'),
-          onError: const Text('Failed to load posts'),
+          onEmpty: Text(context.tr('No posts')),
+          onError: Text(context.tr('Failed to load posts')),
           hideError:
               isFurTrackHost(context.read<IdentityClient>().identity.host) ||
               _readablePostError(state.error) != null ||
               state.error is PixivChallengeException ||
               state.error is FurAffinityChallengeException,
-          onEnd: const Text('No more posts'),
+          onEnd: Text(context.tr('No more posts')),
           itemBuilder: (context, item, index) => Padding(
             padding:
                 LimitedWidthLayout.maybeOf(context)?.padding ?? EdgeInsets.zero,
@@ -637,7 +638,7 @@ class PostLateralSliver extends StatelessWidget {
         child: Center(
           child: state.isLoading
               ? const HexagonalLoadingIndicator()
-              : const Text('No posts'),
+              : Text(context.tr('No posts')),
         ),
       );
     }
@@ -736,13 +737,13 @@ class PostTimelineSliver extends StatelessWidget {
         builderDelegate: defaultPagedChildBuilderDelegate<Post>(
           onRetry: fetchNextPage,
           onEmpty: Text(emptyText),
-          onError: const Text('Failed to load posts'),
+          onError: Text(context.tr('Failed to load posts')),
           hideError:
               isFurTrackHost(context.read<IdentityClient>().identity.host) ||
               _readablePostError(state.error) != null ||
               state.error is PixivChallengeException ||
               state.error is FurAffinityChallengeException,
-          onEnd: const Text('No more posts'),
+          onEnd: Text(context.tr('No more posts')),
           itemBuilder: (context, item, index) => Padding(
             padding:
                 LimitedWidthLayout.maybeOf(context)?.padding ?? EdgeInsets.zero,

@@ -66,16 +66,14 @@ extension FollowQuerying on FollowClient {
 
       for (final follow in follows) {
         // Subscriptions are the source's own search query: a
-        // plain tag or `user:`/`uploader:`/`artist:<name>`
+        // plain tag, `user:`/`uploader:`/`artist:<name>`
         // (§224 — dropping colon queries emptied the Timeline
-        // on every source but Danbooru). Multi-word and
-        // parenthesised forms (F-List kink expressions) are
-        // not single searches and stay out.
+        // on every source but Danbooru) or a combined
+        // artist+tags query (§452). Parenthesised forms
+        // (F-List kink expressions) are not single searches
+        // and stay out.
         final String tags = follow.tags.trim();
-        if (tags.isNotEmpty &&
-            !tags.contains(' ') &&
-            !tags.contains('(') &&
-            !tags.contains(',')) {
+        if (tags.isNotEmpty && !tags.contains('(') && !tags.contains(',')) {
           result[follow.type]?.add(tags);
         }
       }

@@ -23,8 +23,11 @@ class SourcesEditDisplay extends StatelessWidget {
       children: [
         Row(
           children: [
-            const Expanded(
-              child: Text('Sources', style: TextStyle(fontSize: 16)),
+            Expanded(
+              child: Text(
+                context.tr('Sources'),
+                style: TextStyle(fontSize: 16),
+              ),
             ),
             IconButton(
               onPressed: (enabled ?? true)
@@ -77,7 +80,7 @@ class SourcesEditDisplay extends StatelessWidget {
                           .toList(),
                     )
                   : Text(
-                      'No sources',
+                      context.tr('No sources'),
                       style: TextStyle(
                         color: dimTextColor(context),
                         fontStyle: FontStyle.italic,

@@ -1,3 +1,4 @@
+import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
@@ -78,7 +79,9 @@ class _PostFullscreenGalleryState extends State<PostFullscreenGallery>
                   builderDelegate: defaultPagedChildBuilderDelegate(
                     onRetry: query.getNextPage,
                     itemBuilder: (context, item, index) =>
-                        PostFullscreen(post: item),
+                        postNeedsDetailFetch(context.read<Client>(), item)
+                        ? PostFullscreenLoadingPage(item.id)
+                        : PostFullscreen(post: item),
                   ),
                 ),
               ),

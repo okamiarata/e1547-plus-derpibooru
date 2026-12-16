@@ -31,24 +31,24 @@ class TasksPage extends StatelessWidget {
                   actionBuilder: (context, layoutData) =>
                       taskBulkActions(controller, layoutData),
                   child: DefaultAppBar(
-                    title: const Text('Tasks'),
+                    title: Text(context.tr('Tasks')),
                     actions: [
                       if (hasActive)
                         IconButton(
-                          tooltip: 'cancel all',
+                          tooltip: context.tr('cancel all'),
                           icon: const Icon(Icons.block),
                           onPressed: controller.cancelAll,
                         ),
                       if (hasDone)
                         IconButton(
-                          tooltip: 'clear done',
+                          tooltip: context.tr('clear done'),
                           icon: const Icon(Icons.delete_sweep),
                           onPressed: controller.clearDone,
                         ),
                     ],
                   ),
                 ),
-                drawer: const RouterDrawer(),
+                drawer: routerDrawerFor(context),
                 body: const CustomScrollView(
                   primary: true,
                   slivers: [SliverTasksList()],

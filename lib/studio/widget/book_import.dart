@@ -107,7 +107,7 @@ Future<int?> importBookToStories(BuildContext context) async {
     final bool? nsfw = await askNsfwImport(
       context,
       suggested: nsfwSuggested(tags: book?.tags ?? const []),
-      title: 'Import book',
+      title: context.tr('Import book'),
     );
     if (nsfw == null || !context.mounted) return null;
     final String stored = await storeBookFile(picked.bytes, picked.name);
@@ -171,7 +171,7 @@ Future<int?> importBookToCharacters(
     final bool? nsfw = await askNsfwImport(
       context,
       suggested: nsfwSuggested(tags: parsed?.tags ?? const []),
-      title: 'Import book',
+      title: context.tr('Import book'),
     );
     if (nsfw == null || !context.mounted) return null;
     final String stored = await storeBookFile(picked.bytes, picked.name);
@@ -323,7 +323,7 @@ Future<bool> attachBookToCharacter(
     final bool? nsfw = await askNsfwImport(
       context,
       suggested: character.isNsfw,
-      title: 'Attach book',
+      title: context.tr('Attach book'),
     );
     if (nsfw == null || !context.mounted) return false;
     final String stored = await storeBookFile(picked.bytes, picked.name);
@@ -386,7 +386,7 @@ Future<int?> importBookToLore(BuildContext context) async {
     final bool? nsfw = await askNsfwImport(
       context,
       suggested: nsfwSuggested(tags: book?.tags ?? const []),
-      title: 'Import book to Lore',
+      title: context.tr('Import book to Lore'),
     );
     if (nsfw == null || !context.mounted) return null;
     final String stored = await storeBookFile(picked.bytes, picked.name);

@@ -28,9 +28,9 @@ class CommentLoadingPage extends StatelessWidget {
         ),
         skeleton: (context) =>
             PostCommentsPage(postId: const CommentGhost().postId),
-        onError: const Text('Failed to load comment'),
+        onError: Text(context.tr('Failed to load comment')),
         onRetry: query.invalidate,
-        onEmpty: const Text('Comment not found'),
+        onEmpty: Text(context.tr('Comment not found')),
         child: (context) => PostCommentsPage(postId: state.data!.postId),
       ),
     );

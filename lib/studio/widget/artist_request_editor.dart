@@ -206,9 +206,9 @@ class _ArtistRequestDialogState extends State<_ArtistRequestDialog> {
             children: [
               TextField(
                 controller: _descriptionController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Description *',
-                  hintText: 'What did you ask the artist for?',
+                  hintText: context.tr('What did you ask the artist for?'),
                   border: OutlineInputBorder(),
                 ),
                 maxLines: 3,
@@ -265,12 +265,12 @@ class _ArtistRequestDialogState extends State<_ArtistRequestDialog> {
                         );
                       }
                     },
-                    child: const Text('Pick a date'),
+                    child: Text(context.tr('Pick a date')),
                   ),
                   if (_agreedDate != null)
                     IconButton(
                       icon: const Icon(Icons.close),
-                      tooltip: 'Clear the agreed date',
+                      tooltip: context.tr('Clear the agreed date'),
                       onPressed: () => setState(() => _agreedDate = null),
                     ),
                 ],
@@ -278,12 +278,11 @@ class _ArtistRequestDialogState extends State<_ArtistRequestDialog> {
               const SizedBox(height: 12),
               TagInput(controller: _tagsController, labelText: 'Tags'),
               const SizedBox(height: 16),
-              Text(
-                'References',
+              Text(context.tr('References'),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 4),
-              const Text('Post links you sent with the request.'),
+              Text(context.tr('Post links you sent with the request.')),
               const SizedBox(height: 8),
               for (final String reference in _references)
                 Card(
@@ -294,7 +293,7 @@ class _ArtistRequestDialogState extends State<_ArtistRequestDialog> {
                     title: Text(reference, maxLines: 1),
                     trailing: IconButton(
                       icon: const Icon(Icons.close),
-                      tooltip: 'Remove reference',
+                      tooltip: context.tr('Remove reference'),
                       onPressed: () =>
                           setState(() => _references.remove(reference)),
                     ),
@@ -331,17 +330,16 @@ class _ArtistRequestDialogState extends State<_ArtistRequestDialog> {
                         _error = null;
                       });
                     },
-                    child: const Text('Add'),
+                    child: Text(context.tr('Add')),
                   ),
                 ],
               ),
               const SizedBox(height: 16),
-              Text(
-                'Characters',
+              Text(context.tr('Characters'),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 4),
-              const Text('Characters from your request to the artist.'),
+              Text(context.tr('Characters from your request to the artist.')),
               const SizedBox(height: 8),
               for (final int id in _characterIds)
                 FutureBuilder<StudioCharacter?>(
@@ -366,7 +364,7 @@ class _ArtistRequestDialogState extends State<_ArtistRequestDialog> {
                             : Text(characterPickerSubtitle(character)),
                         trailing: IconButton(
                           icon: const Icon(Icons.close),
-                          tooltip: 'Remove character',
+                          tooltip: context.tr('Remove character'),
                           onPressed: () =>
                               setState(() => _characterIds.remove(id)),
                         ),
@@ -387,12 +385,11 @@ class _ArtistRequestDialogState extends State<_ArtistRequestDialog> {
                   }
                 },
                 icon: const Icon(Icons.add),
-                label: const Text('Add characters'),
+                label: Text(context.tr('Add characters')),
               ),
               if (_status == ArtistRequestStatus.delivered) ...[
                 const SizedBox(height: 16),
-                Text(
-                  'Delivered work',
+                Text(context.tr('Delivered work'),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 8),
@@ -454,7 +451,7 @@ class _ArtistRequestDialogState extends State<_ArtistRequestDialog> {
                 FilledButton.tonalIcon(
                   onPressed: _busy ? null : _pickDeliveredFile,
                   icon: const Icon(Icons.file_open),
-                  label: const Text('Pick delivered file'),
+                  label: Text(context.tr('Pick delivered file')),
                 ),
               ],
               if (_busy) ...[
@@ -485,9 +482,9 @@ class _ArtistRequestDialogState extends State<_ArtistRequestDialog> {
         ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
-        FilledButton(onPressed: _save, child: const Text('Save')),
+        FilledButton(onPressed: _save, child: Text(context.tr('Save'))),
       ],
     );
   }
@@ -507,7 +504,7 @@ Future<List<int>?> _showRequestCharacterPickerDialog(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setDialogState) => AlertDialog(
-        title: const Text('Characters for the request'),
+        title: Text(context.tr('Characters for the request')),
         content: FutureBuilder<List<StudioCharacter>>(
           future: repository.all(),
           builder: (context, snapshot) {
@@ -520,11 +517,9 @@ Future<List<int>?> _showRequestCharacterPickerDialog(
             }
             final List<StudioCharacter> characters = snapshot.data ?? const [];
             if (characters.isEmpty) {
-              return const SizedBox(
+              return SizedBox(
                 width: 280,
-                child: Text(
-                  'No characters in the gallery yet. Add one in '
-                  'Characters first.',
+                child: Text(context.tr('No characters in the gallery yet. Add one in Characters first.'),
                 ),
               );
             }
@@ -561,11 +556,11 @@ Future<List<int>?> _showRequestCharacterPickerDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(selected.toList()),
-            child: const Text('Done'),
+            child: Text(context.tr('Done')),
           ),
         ],
       ),
@@ -720,7 +715,7 @@ class ArtistRequestCard extends StatelessWidget {
                   ),
                 ),
                 PopupMenuButton<String>(
-                  tooltip: 'Artist request actions',
+                  tooltip: context.tr('Artist request actions'),
                   onSelected: (String action) async {
                     switch (action) {
                       case 'edit':
@@ -734,9 +729,9 @@ class ArtistRequestCard extends StatelessWidget {
                         await _confirmDelete(context);
                     }
                   },
-                  itemBuilder: (context) => const [
-                    PopupMenuItem(value: 'edit', child: Text('Edit')),
-                    PopupMenuItem(value: 'delete', child: Text('Delete')),
+                  itemBuilder: (context) => [
+                    PopupMenuItem(value: 'edit', child: Text(context.tr('Edit'))),
+                    PopupMenuItem(value: 'delete', child: Text(context.tr('Delete'))),
                   ],
                 ),
               ],
@@ -749,7 +744,7 @@ class ArtistRequestCard extends StatelessWidget {
                 Chip(label: Text(request.status.label)),
                 if (overdue)
                   Chip(
-                    label: const Text('Overdue'),
+                    label: Text(context.tr('Overdue')),
                     backgroundColor: Theme.of(
                       context,
                     ).colorScheme.errorContainer,
@@ -781,7 +776,7 @@ class ArtistRequestCard extends StatelessWidget {
             ],
             if (request.references.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text('References', style: Theme.of(context).textTheme.titleSmall),
+              Text(context.tr('References'), style: Theme.of(context).textTheme.titleSmall),
               const SizedBox(height: 4),
               _referencesGrid(context),
             ],
@@ -789,7 +784,7 @@ class ArtistRequestCard extends StatelessWidget {
                 (request.deliveredLink != null ||
                     request.deliveredFile != null)) ...[
               const SizedBox(height: 8),
-              Text('Delivered', style: Theme.of(context).textTheme.titleSmall),
+              Text(context.tr('Delivered'), style: Theme.of(context).textTheme.titleSmall),
               const SizedBox(height: 4),
               _deliveredGrid(context),
             ],
@@ -898,9 +893,9 @@ class ArtistRequestCard extends StatelessWidget {
   Widget _deliveredGrid(BuildContext context) {
     final List<({String label, bool isFile, String value})> items = [
       if (request.deliveredLink != null)
-        (label: 'Link', isFile: false, value: request.deliveredLink!),
+        (label: context.tr('Link'), isFile: false, value: request.deliveredLink!),
       if (request.deliveredFile != null)
-        (label: 'File', isFile: true, value: request.deliveredFile!),
+        (label: context.tr('File'), isFile: true, value: request.deliveredFile!),
     ];
     return GridView.builder(
       shrinkWrap: true,
@@ -992,7 +987,7 @@ class ArtistRequestCard extends StatelessWidget {
     } on Object catch (_) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open that link.')),
+        SnackBar(content: Text(context.tr('Could not open that link.'))),
       );
     }
   }
@@ -1001,19 +996,17 @@ class ArtistRequestCard extends StatelessWidget {
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete this request?'),
-        content: const Text(
-          'This deletes the outgoing request to the artist. It never '
-          'touched the main Requests list.',
+        title: Text(context.tr('Delete this request?')),
+        content: Text(context.tr('This deletes the outgoing request to the artist. It never touched the main Requests list.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),

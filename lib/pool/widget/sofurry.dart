@@ -89,8 +89,8 @@ class _SoFurryFoldersPageState extends State<SoFurryFoldersPage> {
   /// Scan sources in order: likes pages, then own gallery.
   List<({String label, int page, bool gallery})> get _sources => [
     for (int page = 1; page <= widget.maxLikesPages; page++)
-      (label: 'likes', page: page, gallery: false),
-    (label: 'gallery', page: 1, gallery: true),
+      (label: context.tr('likes'), page: page, gallery: false),
+    (label: context.tr('gallery'), page: 1, gallery: true),
   ];
 
   @override
@@ -378,21 +378,21 @@ class _SoFurryFoldersPageState extends State<SoFurryFoldersPage> {
   Widget _statusBar() {
     final List<Widget> actions = [
       if (_scanning)
-        TextButton(onPressed: _stopScan, child: const Text('Stop'))
+        TextButton(onPressed: _stopScan, child: Text(context.tr('Stop')))
       else if (_scanError != null)
         TextButton(
           onPressed: () => _startScan(),
-          child: const Text('Try again'),
+          child: Text(context.tr('Try again')),
         )
       else if (_paused || _stopped)
         TextButton(
           onPressed: () => _startScan(),
-          child: const Text('Continue scanning'),
+          child: Text(context.tr('Continue scanning')),
         )
       else if (_scanComplete && _username != null)
         TextButton(
           onPressed: () => _startScan(restart: true),
-          child: const Text('Scan again'),
+          child: Text(context.tr('Scan again')),
         ),
     ];
     return Padding(
@@ -444,37 +444,32 @@ class _SoFurryFoldersPageState extends State<SoFurryFoldersPage> {
               padding: defaultActionListPadding,
               children: [
                 if (username == null)
-                  const ListTile(
+                  ListTile(
                     leading: Icon(Icons.folder_outlined),
-                    title: Text('SoFurry folders are pools'),
+                    title: Text(context.tr('SoFurry folders are pools')),
                     subtitle: Text(
-                      'Your folders need SoFurry sign-in (Personal '
-                      'Access Token or OAuth) — connect your '
-                      'account in Edit account. As a guest you can '
-                      'still browse/search and open any author '
-                      'with user:<handle>, their likes with '
-                      'fav:<handle> and a folder with '
-                      'folder:<handle>/<folder-id>. Pools '
-                      'detected on posts you open appear below.',
+                      context.tr(
+                        'Your folders need SoFurry sign-in (Personal Access Token or OAuth) — connect your account in Edit account. As a guest you can still browse/search and open any author with user:<handle>, their likes with fav:<handle> and a folder with folder:<handle>/<folder-id>. Pools detected on posts you open appear below.',
+                      ),
                     ),
                   )
                 else ...[
                   ListTile(
                     leading: const Icon(Icons.favorite),
-                    title: const Text('My likes'),
-                    subtitle: const Text('Submissions you liked'),
+                    title: Text(context.tr('My likes')),
+                    subtitle: Text(context.tr('Submissions you liked')),
                     onTap: () => _openSearch('fav:$username'),
                   ),
                   ListTile(
                     leading: const Icon(Icons.photo_library_outlined),
-                    title: const Text('My gallery'),
+                    title: Text(context.tr('My gallery')),
                     subtitle: Text('user:$username'),
                     onTap: () => _openSearch('user:$username'),
                   ),
                 ],
-                const ListTile(
+                ListTile(
                   title: Text(
-                    'Folders',
+                    context.tr('Folders'),
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -688,7 +683,7 @@ class _SoFurryFolderPoolPageState extends State<SoFurryFolderPoolPage> {
           ComicViewModeMenuButton(mode: _mode, onChanged: _setMode),
           IconButton(
             icon: const Icon(Icons.info_outline),
-            tooltip: 'About',
+            tooltip: context.tr('About'),
             onPressed: () => showSyntheticPoolAbout(
               context: context,
               title: _folder.title,
@@ -711,14 +706,15 @@ class _SoFurryFolderPoolPageState extends State<SoFurryFolderPoolPage> {
                   Padding(
                     padding: const EdgeInsets.all(24),
                     child: Text(
-                      'Could not load this SoFurry folder pool: '
-                      '$_error',
+                      context.tr(
+                        'Could not load this SoFurry folder pool: $_error',
+                      ),
                       textAlign: TextAlign.center,
                     ),
                   ),
                   FilledButton.tonal(
                     onPressed: _load,
-                    child: const Text('Retry'),
+                    child: Text(context.tr('Retry')),
                   ),
                 ],
               ),
@@ -731,7 +727,7 @@ class _SoFurryFolderPoolPageState extends State<SoFurryFolderPoolPage> {
                 const Divider(height: 1),
                 Expanded(
                   child: posts.isEmpty
-                      ? const Center(child: Text('This folder is empty.'))
+                      ? Center(child: Text(context.tr('This folder is empty.')))
                       : Column(
                           children: [
                             Expanded(

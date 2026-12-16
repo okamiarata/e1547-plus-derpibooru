@@ -98,7 +98,7 @@ class _LogFileListState extends State<LogFileList> {
             keyOf: (file) => file.path,
             child: Scaffold(
               appBar: LogFileSelectionAppBar(
-                child: const DefaultAppBar(title: Text('Log Files')),
+                child: DefaultAppBar(title: Text(context.tr('Log Files'))),
                 onDelete: (files) async {
                   await Future.wait(files.map((e) => File(e.path).delete()));
                   if (!context.mounted) return;
@@ -108,18 +108,18 @@ class _LogFileListState extends State<LogFileList> {
               body: Builder(
                 builder: (context) {
                   if (snapshot.hasError) {
-                    return const IconMessage(
+                    return IconMessage(
                       icon: Icon(Icons.warning_amber),
-                      title: Text('Failed to load log files!'),
+                      title: Text(context.tr('Failed to load log files!')),
                     );
                   }
                   if (files == null) {
                     return const Center(child: HexagonalLoadingIndicator());
                   }
                   if (files.isEmpty) {
-                    return const IconMessage(
+                    return IconMessage(
                       icon: Icon(Icons.close),
-                      title: Text('No log files available!'),
+                      title: Text(context.tr('No log files available!')),
                     );
                   }
                   return GridView.custom(
@@ -148,7 +148,7 @@ class _LogFileListState extends State<LogFileList> {
                                 Padding(
                                   padding: const EdgeInsets.all(16),
                                   child: Text(
-                                    'Live\n',
+                                    context.tr('Live\n'),
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: Theme.of(
@@ -363,8 +363,8 @@ class _LogPageState extends State<LogPage> {
                                   item: item,
                                   child: LogEntryTile(item: item),
                                 ),
-                            onEmpty: const Text('No logs'),
-                            onError: const Text('Failed to read the log'),
+                            onEmpty: Text(context.tr('No logs')),
+                            onError: Text(context.tr('Failed to read the log')),
                           ),
                     ),
                   ),

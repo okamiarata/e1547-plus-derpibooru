@@ -48,18 +48,17 @@ class _StudioHistoryPageState extends State<StudioHistoryPage> {
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Clear history?'),
-        content: const Text(
-          'This deletes the whole activity log. This cannot be undone.',
+        title: Text(context.tr('Clear history?')),
+        content: Text(context.tr('This deletes the whole activity log. This cannot be undone.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Clear'),
+            child: Text(context.tr('Clear')),
           ),
         ],
       ),
@@ -75,18 +74,18 @@ class _StudioHistoryPageState extends State<StudioHistoryPage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: const Text('History'),
+          title: Text(context.tr('History')),
           actions: [
             IconButton(
               icon: const Icon(Icons.delete_sweep),
-              tooltip: 'Clear history',
+              tooltip: context.tr('Clear history'),
               onPressed: _confirmClear,
             ),
           ],
         ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => ValueListenableBuilder<int>(
           valueListenable: StudioRepository.version,
@@ -97,14 +96,14 @@ class _StudioHistoryPageState extends State<StudioHistoryPage> {
                 return const Center(child: HexagonalLoadingIndicator());
               }
               if (snapshot.hasError) {
-                return const IconMessage(
+                return IconMessage(
                   icon: Icon(Icons.warning_amber),
-                  title: Text('Failed to load history'),
+                  title: Text(context.tr('Failed to load history')),
                 );
               }
               final List<StudioActivity> activity = snapshot.data ?? [];
               if (activity.isEmpty) {
-                return const Center(
+                return Center(
                   child: Padding(
                     padding: EdgeInsets.all(32),
                     child: Column(
@@ -112,16 +111,12 @@ class _StudioHistoryPageState extends State<StudioHistoryPage> {
                       children: [
                         Icon(Icons.history, size: 48),
                         SizedBox(height: 16),
-                        Text(
-                          'No changes yet',
+                        Text(context.tr('No changes yet'),
                           style: TextStyle(fontSize: 20),
                           textAlign: TextAlign.center,
                         ),
                         SizedBox(height: 8),
-                        Text(
-                          'Changes in the creator sections — adding a '
-                          'request, finishing a project, marking a '
-                          'published post — will show up here.',
+                        Text(context.tr('Changes in the creator sections — adding a request, finishing a project, marking a published post — will show up here.'),
                           textAlign: TextAlign.center,
                         ),
                       ],

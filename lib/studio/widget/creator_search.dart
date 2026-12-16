@@ -100,13 +100,13 @@ class _CreatorSearchPageState extends State<CreatorSearchPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Search')),
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(title: Text(context.tr('Search'))),
       ),
       // The drawer is what opens the menu (and the mode switcher
       // lives in it): without it the hamburger button never shows
       // on this first route and the menu is unreachable.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => Column(
           children: [
@@ -116,9 +116,9 @@ class _CreatorSearchPageState extends State<CreatorSearchPage> {
               ).padding.add(defaultActionListPadding),
               child: TextField(
                 controller: _searchController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   prefixIcon: Icon(Icons.search),
-                  hintText: 'Search works, references, notes and materials',
+                  hintText: context.tr('Search works, references, notes and materials'),
                   border: OutlineInputBorder(),
                 ),
                 onChanged: (value) => setState(() => _query = value),
@@ -134,9 +134,9 @@ class _CreatorSearchPageState extends State<CreatorSearchPage> {
                       return const Center(child: HexagonalLoadingIndicator());
                     }
                     if (snapshot.hasError) {
-                      return const IconMessage(
+                      return IconMessage(
                         icon: Icon(Icons.warning_amber),
-                        title: Text('Failed to load the studio'),
+                        title: Text(context.tr('Failed to load the studio')),
                       );
                     }
                     final _CreatorSearchData data =
@@ -148,7 +148,7 @@ class _CreatorSearchPageState extends State<CreatorSearchPage> {
                           materials: [],
                         );
                     if (_query.trim().isEmpty) {
-                      return const Center(
+                      return Center(
                         child: Padding(
                           padding: EdgeInsets.all(32),
                           child: Column(
@@ -156,16 +156,12 @@ class _CreatorSearchPageState extends State<CreatorSearchPage> {
                             children: [
                               Icon(Icons.search, size: 48),
                               SizedBox(height: 16),
-                              Text(
-                                'Search your studio',
+                              Text(context.tr('Search your studio'),
                                 style: TextStyle(fontSize: 20),
                                 textAlign: TextAlign.center,
                               ),
                               SizedBox(height: 8),
-                              Text(
-                                'Requests, projects, references, notes and '
-                                'materials — local only, nothing is sent to '
-                                'any source.',
+                              Text(context.tr('Requests, projects, references, notes and materials — local only, nothing is sent to any source.'),
                                 textAlign: TextAlign.center,
                               ),
                             ],
@@ -215,15 +211,12 @@ class _CreatorSearchPageState extends State<CreatorSearchPage> {
                             children: [
                               const Icon(Icons.search_off, size: 48),
                               const SizedBox(height: 16),
-                              const Text(
-                                'No matches',
+                              Text(context.tr('No matches'),
                                 style: TextStyle(fontSize: 20),
                                 textAlign: TextAlign.center,
                               ),
                               const SizedBox(height: 8),
-                              Text(
-                                'Nothing in the studio matches '
-                                '"${_query.trim()}".',
+                              Text(context.tr('Nothing in the studio matches "${_query.trim()}".'),
                                 textAlign: TextAlign.center,
                               ),
                             ],

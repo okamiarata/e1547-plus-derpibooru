@@ -205,7 +205,7 @@ class _StoriesPageState extends State<StoriesPage> {
         await chooseImportFolder(
           context,
           section: 'stories',
-          label: 'Stories',
+          label: context.tr('Stories'),
           itemId: '$storyId',
         );
       }
@@ -223,7 +223,7 @@ class _StoriesPageState extends State<StoriesPage> {
     await chooseImportFolder(
       context,
       section: 'stories',
-      label: 'Stories',
+      label: context.tr('Stories'),
       itemId: '$storyId',
     );
     if (!mounted) return;
@@ -238,45 +238,51 @@ class _StoriesPageState extends State<StoriesPage> {
     final String? choice = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('Add to Stories'),
+        title: Text(context.tr('Add to Stories')),
         children: [
           SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop('write'),
-            child: const ListTile(
+            child: ListTile(
               leading: Icon(Icons.edit_note),
-              title: Text('Write a story'),
-              subtitle: Text('Story or fan fic, chapter by chapter'),
+              title: Text(context.tr('Write a story')),
+              subtitle: Text(
+                context.tr('Story or fan fic, chapter by chapter'),
+              ),
             ),
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop('import'),
-            child: const ListTile(
+            child: ListTile(
               leading: Icon(Icons.download),
-              title: Text('Import a fanfic'),
+              title: Text(context.tr('Import a fanfic')),
               subtitle: Text(
-                'Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions or FSE link',
+                context.tr(
+                  'Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, MLP Fictions or FSE link',
+                ),
               ),
             ),
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop('saved'),
-            child: const ListTile(
+            child: ListTile(
               leading: Icon(Icons.favorite),
-              title: Text('Import from Favourites / Bookmarks'),
+              title: Text(context.tr('Import from Favourites / Bookmarks')),
               subtitle: Text(
-                'Writing liked or bookmarked on DeviantArt, '
-                'SoFurry, FurAffinity, Pixiv or WildDream',
+                context.tr(
+                  'Writing liked or bookmarked on DeviantArt, SoFurry, FurAffinity, Pixiv or WildDream',
+                ),
               ),
             ),
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop('book'),
-            child: const ListTile(
+            child: ListTile(
               leading: Icon(Icons.book),
-              title: Text('Import EPUB / PDF'),
+              title: Text(context.tr('Import EPUB / PDF')),
               subtitle: Text(
-                'EPUB imports its content; PDF stays attached '
-                'and opens externally',
+                context.tr(
+                  'EPUB imports its content; PDF stays attached and opens externally',
+                ),
               ),
             ),
           ),
@@ -322,23 +328,26 @@ class _StoriesPageState extends State<StoriesPage> {
             'watchLater' => 'Watch Later',
             _ => 'Stories / Fanfics',
           }),
-          actions: const [
-            SectionFoldersButton(section: 'stories', label: 'Stories'),
+          actions: [
+            SectionFoldersButton(
+              section: 'stories',
+              label: context.tr('Stories'),
+            ),
             CharactersSourcesButton(),
           ],
         ),
       ),
       // Sections keep the menu button: the drawer lives on this
       // page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       floatingActionButton: FloatingActionButton(
         onPressed: _showAddMenu,
-        tooltip: 'Add story or import fanfic',
+        tooltip: context.tr('Add story or import fanfic'),
         child: const Icon(Icons.add),
       ),
       body: Column(
         children: [
-          SectionFoldersStrip(section: 'stories', label: 'Stories'),
+          SectionFoldersStrip(section: 'stories', label: context.tr('Stories')),
           Expanded(
             child: LimitedWidthLayout.builder(
               builder: (context) {
@@ -353,23 +362,25 @@ class _StoriesPageState extends State<StoriesPage> {
                         children: [
                           TextField(
                             controller: _searchController,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               prefixIcon: Icon(Icons.search),
-                              hintText: 'Search title, author or tag',
+                              hintText: context.tr(
+                                'Search title, author or tag',
+                              ),
                               border: OutlineInputBorder(),
                             ),
                             onChanged: (value) =>
                                 setState(() => _query = value),
                           ),
-                          const SizedBox(height: 8),
+                          SizedBox(height: 8),
                           // §150: All/Local/Imported segmented on
                           // its own row; status/rating/mark chips
                           // below keep the normal style.
                           CategorySegmentedButton<_StorySourceFilter>(
-                            segments: const [
+                            segments: [
                               (
                                 value: _StorySourceFilter.all,
-                                label: 'All',
+                                label: context.tr('All'),
                                 icon: Icons.select_all,
                               ),
                               (
@@ -379,7 +390,7 @@ class _StoriesPageState extends State<StoriesPage> {
                               ),
                               (
                                 value: _StorySourceFilter.imported,
-                                label: 'Imported',
+                                label: context.tr('Imported'),
                                 icon: Icons.download_outlined,
                               ),
                             ],
@@ -508,9 +519,11 @@ class _StoriesPageState extends State<StoriesPage> {
                                   );
                                 }
                                 if (snapshot.hasError) {
-                                  return const IconMessage(
+                                  return IconMessage(
                                     icon: Icon(Icons.warning_amber),
-                                    title: Text('Failed to load stories'),
+                                    title: Text(
+                                      context.tr('Failed to load stories'),
+                                    ),
                                   );
                                 }
                                 final List<_StoryTileData> all =
@@ -590,7 +603,7 @@ class _StoriesPageState extends State<StoriesPage> {
                                             FilledButton.icon(
                                               onPressed: _showAddMenu,
                                               icon: const Icon(Icons.add),
-                                              label: const Text('Add'),
+                                              label: Text(context.tr('Add')),
                                             ),
                                           ],
                                         ],
@@ -605,7 +618,7 @@ class _StoriesPageState extends State<StoriesPage> {
                                   children: [
                                     if (comics.isNotEmpty) ...[
                                       Text(
-                                        'Comics',
+                                        context.tr('Comics'),
                                         style: Theme.of(
                                           context,
                                         ).textTheme.titleMedium,
@@ -795,7 +808,7 @@ class _StoryCardState extends State<StoryCard> {
         ),
         PopupMenuButton<String>(
           icon: const Icon(Icons.add),
-          tooltip: 'More options',
+          tooltip: context.tr('More options'),
           onSelected: (choice) async {
             switch (choice) {
               case 'watch_later':
@@ -816,7 +829,7 @@ class _StoryCardState extends State<StoryCard> {
                   await moveSectionItemToFolder(
                     context,
                     section: 'stories',
-                    label: 'Stories',
+                    label: context.tr('Stories'),
                     itemId: '${widget.story.id}',
                   );
                 }
@@ -909,30 +922,30 @@ class _StoryCardState extends State<StoryCard> {
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-            const PopupMenuItem<String>(
+            PopupMenuItem<String>(
               value: 'folder',
               child: ListTile(
                 leading: Icon(Icons.folder_outlined),
-                title: Text('Move to…'),
+                title: Text(context.tr('Move to…')),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-            const PopupMenuItem<String>(
+            PopupMenuItem<String>(
               value: 'unfolder',
               child: ListTile(
                 leading: Icon(Icons.folder_off_outlined),
-                title: Text('Remove from folder'),
+                title: Text(context.tr('Remove from folder')),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-            Share.popupMenuItem(),
-            Share.exportPopupMenuItem(),
+            Share.popupMenuItem(context: context),
+            Share.exportPopupMenuItem(context: context),
             if (widget.story.sourceUrl != null)
-              const PopupMenuItem<String>(
+              PopupMenuItem<String>(
                 value: 'browser',
                 child: ListTile(
                   leading: Icon(Icons.open_in_browser),
-                  title: Text('Open in browser'),
+                  title: Text(context.tr('Open in browser')),
                   contentPadding: EdgeInsets.zero,
                 ),
               ),
@@ -980,9 +993,9 @@ class _StoryCardState extends State<StoryCard> {
                         ),
                       ),
                       if (story.finished)
-                        const Chip(label: Text('Finished'))
+                        Chip(label: Text(context.tr('Finished')))
                       else
-                        const Chip(label: Text('Unfinished')),
+                        Chip(label: Text(context.tr('Unfinished'))),
                       const SizedBox(width: 8),
                       Chip(label: Text(story.kind.label)),
                       if (story.nsfw) ...[
@@ -1133,18 +1146,19 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete "${story.title}"?'),
-        content: const Text(
-          'This deletes the story, its chapters and its cast. '
-          'This cannot be undone.',
+        content: Text(
+          context.tr(
+            'This deletes the story, its chapters and its cast. This cannot be undone.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -1178,15 +1192,15 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete "${chapter.title}"?'),
-        content: const Text('This cannot be undone.'),
+        content: Text(context.tr('This cannot be undone.')),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -1215,23 +1229,26 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
     final int? picked = await showDialog<int>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Add to cast'),
+        title: Text(context.tr('Add to cast')),
         content: SizedBox(
           width: double.maxFinite,
           child: available.isEmpty
-              ? const Text(
-                  'No characters yet — add one in the Characters gallery first.',
+              ? Text(
+                  context.tr(
+                    'No characters yet — add one in the Characters gallery first.',
+                  ),
                 )
               : Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (story != null && story.isFanfic)
-                      const Padding(
+                      Padding(
                         padding: EdgeInsets.only(bottom: 8),
                         child: Text(
-                          'A fan fic — mainstream characters can join '
-                          'the cast too.',
+                          context.tr(
+                            'A fan fic — mainstream characters can join the cast too.',
+                          ),
                         ),
                       ),
                     Flexible(
@@ -1267,7 +1284,7 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Close'),
+            child: Text(context.tr('Close')),
           ),
         ],
       ),
@@ -1291,13 +1308,13 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                 if (story != null)
                   IconButton(
                     icon: const Icon(Icons.edit),
-                    tooltip: 'Edit story',
+                    tooltip: context.tr('Edit story'),
                     onPressed: () => _editStory(story),
                   ),
                 if (story != null)
                   IconButton(
                     icon: const Icon(Icons.delete),
-                    tooltip: 'Delete story',
+                    tooltip: context.tr('Delete story'),
                     onPressed: () => _confirmDelete(story),
                   ),
               ],
@@ -1307,13 +1324,13 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
             ConnectionState.waiting => const Center(
               child: HexagonalLoadingIndicator(),
             ),
-            _ when snapshot.hasError => const IconMessage(
+            _ when snapshot.hasError => IconMessage(
               icon: Icon(Icons.warning_amber),
-              title: Text('Failed to load story'),
+              title: Text(context.tr('Failed to load story')),
             ),
-            _ when story == null => const IconMessage(
+            _ when story == null => IconMessage(
               icon: Icon(Icons.warning_amber),
-              title: Text('Story not found'),
+              title: Text(context.tr('Story not found')),
             ),
             _ => _body(story),
           },
@@ -1369,7 +1386,7 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                     onPressed: () =>
                         updateFanficWithFeedback(context, _repository, story),
                     icon: const Icon(Icons.refresh),
-                    label: const Text('Update fanfic'),
+                    label: Text(context.tr('Update fanfic')),
                   ),
                 if (story.sourceUrl != null &&
                     (story.source == epubSource || story.source == pdfSource))
@@ -1412,9 +1429,9 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
           const SizedBox(height: 24),
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
-                  'Chapters',
+                  context.tr('Chapters'),
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
@@ -1426,14 +1443,14 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                     story,
                   ),
                   icon: const Icon(Icons.download),
-                  label: const Text('Download EPUB'),
+                  label: Text(context.tr('Download EPUB')),
                 ),
                 const SizedBox(width: 8),
               ],
               FilledButton.tonalIcon(
                 onPressed: () => _openChapterEditor(),
                 icon: const Icon(Icons.add),
-                label: const Text('Add chapter'),
+                label: Text(context.tr('Add chapter')),
               ),
             ],
           ),
@@ -1446,10 +1463,12 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
               }
               final List<CharacterChapter> chapters = snapshot.data ?? [];
               if (chapters.isEmpty) {
-                return const Card(
+                return Card(
                   child: ListTile(
-                    title: Text('No chapters yet'),
-                    subtitle: Text('Add the first chapter to start writing.'),
+                    title: Text(context.tr('No chapters yet')),
+                    subtitle: Text(
+                      context.tr('Add the first chapter to start writing.'),
+                    ),
                   ),
                 );
               }
@@ -1483,7 +1502,7 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                           children: [
                             IconButton(
                               icon: const Icon(Icons.arrow_upward),
-                              tooltip: 'Move up',
+                              tooltip: context.tr('Move up'),
                               onPressed: chapters.indexOf(chapter) == 0
                                   ? null
                                   : () => _repository.moveChapter(
@@ -1493,7 +1512,7 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                             ),
                             IconButton(
                               icon: const Icon(Icons.arrow_downward),
-                              tooltip: 'Move down',
+                              tooltip: context.tr('Move down'),
                               onPressed:
                                   chapters.indexOf(chapter) ==
                                       chapters.length - 1
@@ -1504,7 +1523,7 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                                     ),
                             ),
                             PopupMenuButton<String>(
-                              tooltip: 'Chapter actions',
+                              tooltip: context.tr('Chapter actions'),
                               onSelected: (action) {
                                 switch (action) {
                                   case 'read':
@@ -1515,18 +1534,18 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                                     _confirmDeleteChapter(chapter);
                                 }
                               },
-                              itemBuilder: (context) => const [
+                              itemBuilder: (context) => [
                                 PopupMenuItem(
                                   value: 'read',
-                                  child: Text('Read'),
+                                  child: Text(context.tr('Read')),
                                 ),
                                 PopupMenuItem(
                                   value: 'edit',
-                                  child: Text('Edit'),
+                                  child: Text(context.tr('Edit')),
                                 ),
                                 PopupMenuItem(
                                   value: 'delete',
-                                  child: Text('Delete'),
+                                  child: Text(context.tr('Delete')),
                                 ),
                               ],
                             ),
@@ -1542,16 +1561,16 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
           const SizedBox(height: 24),
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
-                  'Cast',
+                  context.tr('Cast'),
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
               FilledButton.tonalIcon(
                 onPressed: _addToCast,
                 icon: const Icon(Icons.add),
-                label: const Text('Add to cast'),
+                label: Text(context.tr('Add to cast')),
               ),
             ],
           ),
@@ -1564,11 +1583,13 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
               }
               final List<StudioCharacter> cast = snapshot.data ?? [];
               if (cast.isEmpty) {
-                return const Card(
+                return Card(
                   child: ListTile(
-                    title: Text('No cast yet'),
+                    title: Text(context.tr('No cast yet')),
                     subtitle: Text(
-                      'Pick the characters that appear in this story.',
+                      context.tr(
+                        'Pick the characters that appear in this story.',
+                      ),
                     ),
                   ),
                 );
@@ -1669,7 +1690,10 @@ Future<CharacterStory?> showStoryEditDialog(
                 onChanged: (value) => setDialogState(() => category = value),
               ),
               const SizedBox(height: 16),
-              const Text('Kind', style: TextStyle(fontWeight: FontWeight.bold)),
+              Text(
+                context.tr('Kind'),
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
               const SizedBox(height: 8),
               SegmentedButton<CharacterStoryKind>(
                 segments: [
@@ -1682,12 +1706,14 @@ Future<CharacterStory?> showStoryEditDialog(
                     setDialogState(() => kind = value.single),
               ),
               if (kind == CharacterStoryKind.fanfic)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.only(top: 8),
-                  child: Text('A fan fic can cast mainstream characters too.'),
+                  child: Text(
+                    context.tr('A fan fic can cast mainstream characters too.'),
+                  ),
                 ),
               SwitchListTile(
-                title: const Text('Finished'),
+                title: Text(context.tr('Finished')),
                 value: finished,
                 onChanged: (value) => setDialogState(() => finished = value),
               ),
@@ -1702,7 +1728,7 @@ Future<CharacterStory?> showStoryEditDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () {
@@ -1749,7 +1775,7 @@ Future<CharacterStory?> showStoryEditDialog(
                 ),
               );
             },
-            child: const Text('Save'),
+            child: Text(context.tr('Save')),
           ),
         ],
       ),
@@ -1871,7 +1897,7 @@ class _ChapterEditorPageState extends State<ChapterEditorPage> {
           actions: [
             IconButton(
               icon: const Icon(Icons.check),
-              tooltip: 'Save chapter',
+              tooltip: context.tr('Save chapter'),
               onPressed: _saving ? null : _save,
             ),
           ],

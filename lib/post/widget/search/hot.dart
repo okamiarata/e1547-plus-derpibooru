@@ -208,7 +208,7 @@ class _HotWindowBarState extends State<HotWindowBar> {
             color: theme.colorScheme.primary,
           ),
           const SizedBox(width: 8),
-          Text('Hot window', style: labelStyle),
+          Text(context.tr('Hot window'), style: labelStyle),
           const SizedBox(width: 12),
           SizedBox(
             width: 64,
@@ -258,10 +258,10 @@ class _HotWindowBarState extends State<HotWindowBar> {
             ),
           ),
           const SizedBox(width: 4),
-          Text('ago', style: labelStyle),
+          Text(context.tr('ago'), style: labelStyle),
           IconButton(
             icon: const Icon(Icons.check),
-            tooltip: 'Apply hot window',
+            tooltip: context.tr('Apply hot window'),
             visualDensity: VisualDensity.compact,
             onPressed: _commit,
           ),

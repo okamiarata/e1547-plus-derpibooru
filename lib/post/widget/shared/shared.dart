@@ -4,6 +4,7 @@ export 'frame.dart';
 export 'hidden.dart';
 export 'image.dart';
 export 'overlay.dart';
+export 'post_share.dart';
 export 'route.dart';
 export 'search.dart';
 export 'ugoira.dart';

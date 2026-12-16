@@ -39,8 +39,8 @@ class SliverCommentList extends StatelessWidget {
             builderDelegate: defaultPagedChildBuilderDelegate(
               onRetry: query.getNextPage,
               itemBuilder: (context, item, index) => CommentTile(comment: item),
-              onEmpty: const Text('No comments'),
-              onError: const Text('Failed to load comments'),
+              onEmpty: Text(context.tr('No comments')),
+              onError: Text(context.tr('Failed to load comments')),
             ),
           ),
     ),

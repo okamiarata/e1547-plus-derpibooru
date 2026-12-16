@@ -58,10 +58,10 @@ class _HowToUsePageState extends State<HowToUsePage> {
       builder: (context, language, child) {
         final bool es = settings.normalizedInterfaceLanguage == 'es';
         return Scaffold(
-          appBar: const DefaultAppBar(title: Text('How to use?')),
+          appBar: DefaultAppBar(title: Text(context.tr('How to use?'))),
           // Sections keep the menu button: the drawer lives on
           // this page, in every mode.
-          drawer: const RouterDrawer(),
+          drawer: routerDrawerFor(context),
           body: LimitedWidthLayout.builder(
             // §266: a column (not a lazy list) so every
             // section exists for the Dev Tools deep link.

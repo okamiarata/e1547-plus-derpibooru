@@ -30,8 +30,8 @@ Future<void> showPoolPrompt({
         padding: const EdgeInsets.all(16),
         child: pool.description.isNotEmpty
             ? DText(pool.description)
-            : const Text(
-                'no description',
+            : Text(
+                context.tr('no description'),
                 style: TextStyle(fontStyle: FontStyle.italic),
               ),
       ),
@@ -43,6 +43,66 @@ Future<void> showPoolPrompt({
     ],
   ),
 );
+
+/// §495: a pool exports whole, not as a bare .txt of its
+/// name: every page in order with its image and link, plus
+/// description and the original pool link, in the
+/// link/Markdown/PDF/EPUB chooser.
+Future<void> shareOrExportPool(
+  BuildContext context, {
+  required String title,
+  String? subtitle,
+  String description = '',
+  String? url,
+  String? cover,
+  required Future<List<Post>> Function() loadPages,
+  bool export = false,
+}) async {
+  List<Post> pages = const [];
+  try {
+    pages = await loadPages();
+  } on Object {
+    pages = const [];
+  }
+  if (!context.mounted) return;
+  final Client client = context.read<Client>();
+  await Share.chooseDocument(
+    context,
+    export: export,
+    title: title,
+    subtitle: subtitle,
+    body: [
+      if (description.trim().isNotEmpty) description.trim(),
+      if (pages.isNotEmpty) '## Pages (${pages.length})',
+      for (int i = 0; i < pages.length; i++)
+        '${i + 1}. Post #${pages[i].id}'
+            '${pages[i].description.trim().isEmpty ? '' : ' — ${pages[i].description.trim()}'}'
+            '\n${client.withHost('/posts/${pages[i].id}')}',
+    ].join('\n\n'),
+    // §495: the cover first (the first page's image when
+    // the caller passed none), then every page image,
+    // deduplicated; a video/audio file never poses as an
+    // image when it has no preview/sample.
+    imageUrls: {
+      ?cover,
+      for (final Post page in pages)
+        if ((page.sample ?? page.preview) != null)
+          (page.sample ?? page.preview)!
+        else if (page.file != null &&
+            const [
+              'jpg',
+              'jpeg',
+              'png',
+              'gif',
+              'webp',
+              'bmp',
+              'avif',
+            ].contains(page.ext.toLowerCase()))
+          page.file!,
+    }.toList(),
+    url: url,
+  );
+}
 
 class PoolActions extends StatelessWidget {
   const PoolActions({super.key, required this.pool});
@@ -58,18 +118,51 @@ class PoolActions extends StatelessWidget {
         children: [
           ActionButton(
             icon: const Icon(Icons.share),
-            label: const Text('share'),
-            onTap: () async =>
-                Share.text(context, context.read<Client>().withHost(pool.link)),
+            label: Text(context.tr('share')),
+            onTap: () => shareOrExportPool(
+              context,
+              title: tagToName(pool.name),
+              description: pool.description,
+              url: context.read<Client>().withHost(pool.link),
+              // §495: pages in pool order, not API order.
+              loadPages: () async {
+                final List<Post> posts = await context
+                    .read<Client>()
+                    .posts
+                    .byIds(ids: pool.postIds);
+                final Map<int, Post> byId = {
+                  for (final Post post in posts) post.id: post,
+                };
+                return [
+                  for (final int id in pool.postIds)
+                    if (byId[id] != null) byId[id]!,
+                ];
+              },
+            ),
           ),
           ActionButton(
             icon: const Icon(Icons.file_download_outlined),
-            label: const Text('export'),
-            onTap: () async => Share.content(
+            label: Text(context.tr('export')),
+            onTap: () => shareOrExportPool(
               context,
               export: true,
-              title: pool.name,
+              title: tagToName(pool.name),
+              description: pool.description,
               url: context.read<Client>().withHost(pool.link),
+              // §495: pages in pool order, not API order.
+              loadPages: () async {
+                final List<Post> posts = await context
+                    .read<Client>()
+                    .posts
+                    .byIds(ids: pool.postIds);
+                final Map<int, Post> byId = {
+                  for (final Post post in posts) post.id: post,
+                };
+                return [
+                  for (final int id in pool.postIds)
+                    if (byId[id] != null) byId[id]!,
+                ];
+              },
             ),
           ),
           TagListActions(tag: 'pool:${pool.id}', showComicsActions: false),
@@ -227,20 +320,41 @@ Future<void> showSyntheticPoolAbout({
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (shareUrl != null) ...[
+            // §495: share/export even without a public URL.
+            ...[
               ActionButton(
                 icon: const Icon(Icons.share),
-                label: const Text('share'),
-                onTap: () async => Share.text(context, shareUrl),
+                label: Text(context.tr('share')),
+                onTap: () => shareOrExportPool(
+                  context,
+                  title: title,
+                  subtitle: artist,
+                  description: description,
+                  cover: cover,
+                  url: shareUrl,
+                  loadPages: () async =>
+                      pages ??
+                      (followTag != null
+                          ? fetchPoolTagPosts(context.read<Client>(), followTag)
+                          : const <Post>[]),
+                ),
               ),
               ActionButton(
                 icon: const Icon(Icons.file_download_outlined),
-                label: const Text('export'),
-                onTap: () async => Share.content(
+                label: Text(context.tr('export')),
+                onTap: () => shareOrExportPool(
                   context,
                   export: true,
                   title: title,
+                  subtitle: artist,
+                  description: description,
+                  cover: cover,
                   url: shareUrl,
+                  loadPages: () async =>
+                      pages ??
+                      (followTag != null
+                          ? fetchPoolTagPosts(context.read<Client>(), followTag)
+                          : const <Post>[]),
                 ),
               ),
             ],

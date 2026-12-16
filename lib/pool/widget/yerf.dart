@@ -65,9 +65,9 @@ class _YerfPoolsPageState extends State<YerfPoolsPage> {
           padding: defaultActionListPadding,
           child: TextField(
             controller: _controller,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               prefixIcon: Icon(Icons.search),
-              hintText: 'Search artists',
+              hintText: context.tr('Search artists'),
               border: OutlineInputBorder(),
             ),
             onChanged: (value) => setState(() => _query = value),
@@ -89,7 +89,7 @@ class _YerfPoolsPageState extends State<YerfPoolsPage> {
                   icon: const Icon(Icons.warning_amber),
                   action: FilledButton(
                     onPressed: _reload,
-                    child: const Text('Try again'),
+                    child: Text(context.tr('Try again')),
                   ),
                 );
               }
@@ -103,8 +103,8 @@ class _YerfPoolsPageState extends State<YerfPoolsPage> {
                     artist,
               ];
               if (artists.isEmpty) {
-                return const IconMessage(
-                  title: Text('No artists match'),
+                return IconMessage(
+                  title: Text(context.tr('No artists match')),
                   icon: Icon(Icons.search_off),
                 );
               }
@@ -335,7 +335,7 @@ class _YerfArtistPoolPageState extends State<YerfArtistPoolPage> {
           ComicViewModeMenuButton(mode: _mode, onChanged: _setMode),
           IconButton(
             icon: const Icon(Icons.info_outline),
-            tooltip: 'About',
+            tooltip: context.tr('About'),
             onPressed: () => showSyntheticPoolAbout(
               context: context,
               title: _pool.name,
@@ -364,7 +364,7 @@ class _YerfArtistPoolPageState extends State<YerfArtistPoolPage> {
                   ),
                   FilledButton.tonal(
                     onPressed: _load,
-                    child: const Text('Retry'),
+                    child: Text(context.tr('Retry')),
                   ),
                 ],
               ),
@@ -396,7 +396,9 @@ class _YerfArtistPoolPageState extends State<YerfArtistPoolPage> {
                 const Divider(height: 1),
                 Expanded(
                   child: posts.isEmpty
-                      ? const Center(child: Text('This artist has no posts.'))
+                      ? Center(
+                          child: Text(context.tr('This artist has no posts.')),
+                        )
                       : Column(
                           children: [
                             Expanded(

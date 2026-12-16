@@ -28,57 +28,46 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
   // (they are local, not the source's pools).
   bool _myPools = false;
 
-  Widget _myPoolsSwitch() {
-    return Material(
-      child: Padding(
+  void _onTabChanged(int tab) => setState(() {
+    _myPools = tab == 2;
+    _galleries = tab == 1;
+  });
+
+  /// §450: Pools / Galleries / My Pools in ONE segmented
+  /// row under the header (never above the app bar, where
+  /// it rendered inside the status bar).
+  Widget _tabSwitch({bool showGalleries = false}) => PoolsTabSwitch(
+    galleries: _galleries,
+    myPools: _myPools,
+    showGalleries: showGalleries,
+    onTabChanged: _onTabChanged,
+  );
+
+  Widget _withTabSwitch(Widget body, {bool showGalleries = false}) => Column(
+    children: [
+      Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-        child: ValueListenableBuilder<int>(
-          valueListenable: LocalPools.instance.version,
-          builder: (context, _, _) {
-            final int count = LocalPools.instance.all().length;
-            return SegmentedButton<bool>(
-              expandedInsets: EdgeInsets.zero,
-              segments: [
-                const ButtonSegment(
-                  value: false,
-                  icon: Icon(Icons.collections),
-                  label: Text('Pools'),
-                ),
-                ButtonSegment(
-                  value: true,
-                  icon: const Icon(Icons.folder_special_outlined),
-                  label: Text(count == 0 ? 'My Pools' : 'My Pools ($count)'),
-                ),
-              ],
-              selected: {_myPools},
-              onSelectionChanged: (selected) =>
-                  setState(() => _myPools = selected.first),
-            );
-          },
-        ),
+        child: _tabSwitch(showGalleries: showGalleries),
       ),
-    );
-  }
+      Expanded(child: body),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
     LocalPools.instance.load();
-    return Column(
-      children: [
-        _myPoolsSwitch(),
-        Expanded(
-          child: _myPools
-              ? AdaptiveScaffold(
-                  appBar: const DefaultAppBar(
-                    title: Text('Pools'),
-                    actions: [ContextDrawerButton()],
-                  ),
-                  drawer: const RouterDrawer(),
-                  body: LimitedWidthLayout(child: const MyLocalPoolsView()),
-                )
-              : _buildSourcePools(context),
-        ),
-      ],
+    if (!_myPools) return _buildSourcePools(context);
+    final bool showGalleries = isPhilomenaHost(context.watch<Client>().host);
+    return AdaptiveScaffold(
+      appBar: DefaultAppBar(
+        title: Text(context.tr('Pools')),
+        actions: [ContextDrawerButton()],
+      ),
+      drawer: routerDrawerFor(context),
+      body: _withTabSwitch(
+        LimitedWidthLayout(child: const MyLocalPoolsView()),
+        showGalleries: showGalleries,
+      ),
     );
   }
 
@@ -97,7 +86,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       floatingActionButton: galleries
           ? const GalleriesPageFab()
           : const PoolsPageFab(),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       endDrawer: ContextDrawer(
         title: Text(title),
         children: [
@@ -116,12 +105,14 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       // instead (saved feeds signed in, popular feeds as guest),
       // like Twitter lists.
       return AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Text('Pools'),
+        appBar: DefaultAppBar(
+          title: Text(context.tr('Pools')),
           actions: [ContextDrawerButton()],
         ),
-        drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(child: const BlueskyFeedsPage()),
+        drawer: routerDrawerFor(context),
+        body: _withTabSwitch(
+          LimitedWidthLayout(child: const BlueskyFeedsPage()),
+        ),
       );
     }
     if (isDeviantArtHost(client.host)) {
@@ -129,42 +120,56 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       // account's collections and gallery folders instead
       // (guest sees the honest sign-in message).
       return AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Text('Pools'),
+        appBar: DefaultAppBar(
+          title: Text(context.tr('Pools')),
           actions: [ContextDrawerButton()],
         ),
-        drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(child: const DeviantArtCollectionsPage()),
+        drawer: routerDrawerFor(context),
+        body: _withTabSwitch(
+          LimitedWidthLayout(child: const DeviantArtCollectionsPage()),
+        ),
       );
     }
     if (isYerfHost(client.host)) {
       // Yerf has no pools: each artist's posts are a
       // synthetic pool (Okami, 2026-12-09).
       return AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Text('Pools'),
+        appBar: DefaultAppBar(
+          title: Text(context.tr('Pools')),
           actions: [ContextDrawerButton()],
         ),
-        drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(
-          child: YerfPoolsPage(initialQuery: widget.search?.name ?? ''),
+        drawer: routerDrawerFor(context),
+        body: _withTabSwitch(
+          LimitedWidthLayout(
+            child: YerfPoolsPage(initialQuery: widget.search?.name ?? ''),
+          ),
         ),
       );
     }
     if (isTailspaceHost(client.host)) {
-      return TailspacePoolsPage(initialQuery: widget.search?.name ?? '');
+      return TailspacePoolsPage(
+        initialQuery: widget.search?.name ?? '',
+        header: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          child: _tabSwitch(),
+        ),
+      );
     }
     if (isPixivHost(client.host)) {
       // Pixiv Collections are synthetic pools: the Pools page
       // is the Collections index (/collections).
       return AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Text('Pools'),
+        appBar: DefaultAppBar(
+          title: Text(context.tr('Pools')),
           actions: [ContextDrawerButton()],
         ),
-        drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(
-          child: PixivCollectionsPage(initialQuery: widget.search?.name ?? ''),
+        drawer: routerDrawerFor(context),
+        body: _withTabSwitch(
+          LimitedWidthLayout(
+            child: PixivCollectionsPage(
+              initialQuery: widget.search?.name ?? '',
+            ),
+          ),
         ),
       );
     }
@@ -173,15 +178,17 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       // pools: list them (from favorites) instead of a
       // dead-end message.
       return AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Text('Pools'),
+        appBar: DefaultAppBar(
+          title: Text(context.tr('Pools')),
           actions: [ContextDrawerButton()],
         ),
-        drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(
-          child: FurAffinityPoolsPage(
-            key: ValueKey(
-              '${client.identity.host}|${client.identity.username}',
+        drawer: routerDrawerFor(context),
+        body: _withTabSwitch(
+          LimitedWidthLayout(
+            child: FurAffinityPoolsPage(
+              key: ValueKey(
+                '${client.identity.host}|${client.identity.username}',
+              ),
             ),
           ),
         ),
@@ -190,13 +197,15 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
     if (isWildDreamHost(client.host)) {
       // WildDream Collection (Comic) folders are its pools.
       return AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Text('Pools'),
+        appBar: DefaultAppBar(
+          title: Text(context.tr('Pools')),
           actions: [ContextDrawerButton()],
         ),
-        drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(
-          child: WildDreamPoolsPage(initialQuery: widget.search?.name ?? ''),
+        drawer: routerDrawerFor(context),
+        body: _withTabSwitch(
+          LimitedWidthLayout(
+            child: WildDreamPoolsPage(initialQuery: widget.search?.name ?? ''),
+          ),
         ),
       );
     }
@@ -205,13 +214,15 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       // character are that character's pool (Okami,
       // 2026-12-11, e.g. Nick's images).
       return AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Text('Pools'),
+        appBar: DefaultAppBar(
+          title: Text(context.tr('Pools')),
           actions: [ContextDrawerButton()],
         ),
-        drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(
-          child: FListPoolsPage(initialQuery: widget.search?.name ?? ''),
+        drawer: routerDrawerFor(context),
+        body: _withTabSwitch(
+          LimitedWidthLayout(
+            child: FListPoolsPage(initialQuery: widget.search?.name ?? ''),
+          ),
         ),
       );
     }
@@ -220,12 +231,14 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       // page lists the account's own folders (guest sees the
       // honest sign-in/search message).
       return AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Text('Pools'),
+        appBar: DefaultAppBar(
+          title: Text(context.tr('Pools')),
           actions: [ContextDrawerButton()],
         ),
-        drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(child: const SoFurryFoldersPage()),
+        drawer: routerDrawerFor(context),
+        body: _withTabSwitch(
+          LimitedWidthLayout(child: const SoFurryFoldersPage()),
+        ),
       );
     }
     // Sources without pools say so honestly instead of running a
@@ -246,27 +259,24 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         ? 'BOOTH pools are multi-image items: open one in '
               'the gallery and its images are the pool. '
               'Creator shops are in the gallery (user:<shop>).'
-        : isItchHost(client.host)
-        ? 'itch.io pools are project screenshots: open a '
-              'project in the gallery and its screenshots '
-              'are the pool. Creators are in the gallery '
-              '(user:<creator>).'
         : isAnthroArtHost(client.host)
         ? 'anthro.art has no pools in the app. Comic pages are '
               'ordinary posts in the gallery.'
         : null;
     if (noPoolsMessage != null) {
       return AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Text('Pools'),
+        appBar: DefaultAppBar(
+          title: Text(context.tr('Pools')),
           actions: [ContextDrawerButton()],
         ),
-        drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(noPoolsMessage, textAlign: TextAlign.center),
+        drawer: routerDrawerFor(context),
+        body: _withTabSwitch(
+          LimitedWidthLayout(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(noPoolsMessage, textAlign: TextAlign.center),
+              ),
             ),
           ),
         ),
@@ -277,12 +287,14 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       // instead (see TWITTER.md and TwitterListsPage) — no pool
       // query, galleries switch, or pool search sheet applies.
       return AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Text('Pools'),
+        appBar: DefaultAppBar(
+          title: Text(context.tr('Pools')),
           actions: [ContextDrawerButton()],
         ),
-        drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(child: const TwitterListsPage()),
+        drawer: routerDrawerFor(context),
+        body: _withTabSwitch(
+          LimitedWidthLayout(child: const TwitterListsPage()),
+        ),
       );
     }
     return ChangeNotifierProvider(
@@ -309,7 +321,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
                               .whereType<Post>()
                               .toList();
                       return _scaffold(
-                        title: 'Galleries',
+                        title: context.tr('Galleries'),
                         galleries: true,
                         thumbnails: thumbnails,
                         error: state.error,
@@ -317,8 +329,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
                           state: state,
                           query: query,
                           galleries: _galleries,
-                          onGalleriesChanged: (value) =>
-                              setState(() => _galleries = value),
+                          onTabChanged: _onTabChanged,
                         ),
                       );
                     },
@@ -337,7 +348,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
                               .whereType<Post>()
                               .toList();
                       return _scaffold(
-                        title: 'Pools',
+                        title: context.tr('Pools'),
                         galleries: false,
                         thumbnails: thumbnails,
                         error: state.error,
@@ -345,8 +356,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
                           state: state,
                           query: query,
                           galleries: _galleries,
-                          onGalleriesChanged: (value) =>
-                              setState(() => _galleries = value),
+                          onTabChanged: _onTabChanged,
                         ),
                       );
                     },
@@ -358,6 +368,64 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
   }
 }
 
+/// §450: Pools / Galleries / My Pools as one segmented
+/// row under the header. My Pools (local pools from a
+/// Gallery selection, §425) sits beside Pools/Galleries
+/// instead of above the app bar in the status bar.
+class PoolsTabSwitch extends StatelessWidget {
+  const PoolsTabSwitch({
+    super.key,
+    required this.galleries,
+    required this.myPools,
+    required this.showGalleries,
+    required this.onTabChanged,
+  });
+
+  final bool galleries;
+  final bool myPools;
+  final bool showGalleries;
+
+  /// 0 Pools, 1 Galleries, 2 My Pools.
+  final ValueChanged<int> onTabChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: LocalPools.instance.version,
+      builder: (context, _, _) {
+        final int count = LocalPools.instance.all().length;
+        return SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<int>(
+            showSelectedIcon: false,
+            expandedInsets: EdgeInsets.zero,
+            segments: [
+              ButtonSegment(
+                value: 0,
+                icon: Icon(Icons.collections),
+                label: Text(context.tr('Pools')),
+              ),
+              if (showGalleries)
+                ButtonSegment(
+                  value: 1,
+                  icon: Icon(Icons.photo_library_outlined),
+                  label: Text(context.tr('Galleries')),
+                ),
+              ButtonSegment(
+                value: 2,
+                icon: const Icon(Icons.folder_special_outlined),
+                label: Text('My Pools${count == 0 ? '' : ' ($count)'}'),
+              ),
+            ],
+            selected: {myPools ? 2 : (galleries ? 1 : 0)},
+            onSelectionChanged: (selected) => onTabChanged(selected.first),
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// Header above the pools grid: the Pools/Galleries switch (Philomena
 /// hosts only) and the sort order as visible chips, instead of buried
 /// in the filter sheet ("Sort by").
@@ -365,11 +433,13 @@ class PoolsPageHeader extends StatelessWidget {
   const PoolsPageHeader({
     super.key,
     required this.galleries,
-    required this.onGalleriesChanged,
+    required this.onTabChanged,
   });
 
   final bool galleries;
-  final ValueChanged<bool> onGalleriesChanged;
+
+  /// 0 Pools, 1 Galleries, 2 My Pools (§450).
+  final ValueChanged<int> onTabChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -380,16 +450,12 @@ class PoolsPageHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 8,
       children: [
-        if (isPhilomena)
-          SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: false, label: Text('Pools')),
-              ButtonSegment(value: true, label: Text('Galleries')),
-            ],
-            selected: {galleries},
-            onSelectionChanged: (selected) =>
-                onGalleriesChanged(selected.first),
-          ),
+        PoolsTabSwitch(
+          galleries: galleries,
+          myPools: false,
+          showGalleries: isPhilomena,
+          onTabChanged: onTabChanged,
+        ),
         if (!galleries)
           Wrap(
             spacing: 8,
@@ -424,13 +490,13 @@ class PoolGrid extends StatelessWidget {
     required this.state,
     required this.query,
     required this.galleries,
-    required this.onGalleriesChanged,
+    required this.onTabChanged,
   });
 
   final InfiniteQueryStatus<List<Pool>, int> state;
   final InfiniteQuery<List<int>, int> query;
   final bool galleries;
-  final ValueChanged<bool> onGalleriesChanged;
+  final ValueChanged<int> onTabChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -444,7 +510,7 @@ class PoolGrid extends StatelessWidget {
             sliver: SliverToBoxAdapter(
               child: PoolsPageHeader(
                 galleries: galleries,
-                onGalleriesChanged: onGalleriesChanged,
+                onTabChanged: onTabChanged,
               ),
             ),
           ),
@@ -492,8 +558,8 @@ class PoolGrid extends StatelessWidget {
                               ),
                             ),
                           ),
-                      onEmpty: const Text('No pools'),
-                      onError: const Text('Failed to load pools'),
+                      onEmpty: Text(context.tr('No pools')),
+                      onError: Text(context.tr('Failed to load pools')),
                     ),
                   ),
             ),
@@ -510,13 +576,13 @@ class GalleryGrid extends StatelessWidget {
     required this.state,
     required this.query,
     required this.galleries,
-    required this.onGalleriesChanged,
+    required this.onTabChanged,
   });
 
   final InfiniteQueryStatus<List<PhilomenaGallery>, int> state;
   final InfiniteQuery<List<int>, int> query;
   final bool galleries;
-  final ValueChanged<bool> onGalleriesChanged;
+  final ValueChanged<int> onTabChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -530,7 +596,7 @@ class GalleryGrid extends StatelessWidget {
             sliver: SliverToBoxAdapter(
               child: PoolsPageHeader(
                 galleries: galleries,
-                onGalleriesChanged: onGalleriesChanged,
+                onTabChanged: onTabChanged,
               ),
             ),
           ),
@@ -576,8 +642,8 @@ class GalleryGrid extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                          onEmpty: const Text('No galleries'),
-                          onError: const Text('Failed to load galleries'),
+                          onEmpty: Text(context.tr('No galleries')),
+                          onError: Text(context.tr('Failed to load galleries')),
                         ),
                   ),
             ),
@@ -971,21 +1037,21 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
   Widget _statusBar(BuildContext context) {
     final List<Widget> actions = [
       if (_loading)
-        TextButton(onPressed: _stopScan, child: const Text('Stop'))
+        TextButton(onPressed: _stopScan, child: Text(context.tr('Stop')))
       else if (_error != null)
         TextButton(
           onPressed: () => _startScan(),
-          child: const Text('Try again'),
+          child: Text(context.tr('Try again')),
         )
       else if (_paused || _stopped)
         TextButton(
           onPressed: () => _startScan(),
-          child: const Text('Continue scanning'),
+          child: Text(context.tr('Continue scanning')),
         )
       else if (_complete)
         TextButton(
           onPressed: () => _startScan(restart: true),
-          child: const Text('Scan again'),
+          child: Text(context.tr('Scan again')),
         ),
     ];
     return Padding(
@@ -1312,7 +1378,7 @@ class _FurAffinityFolderPoolPageState extends State<FurAffinityFolderPoolPage> {
           ComicViewModeMenuButton(mode: _mode, onChanged: _setMode),
           IconButton(
             icon: const Icon(Icons.info_outline),
-            tooltip: 'About',
+            tooltip: context.tr('About'),
             onPressed: () => showSyntheticPoolAbout(
               context: context,
               title: _folder.title,
@@ -1335,14 +1401,15 @@ class _FurAffinityFolderPoolPageState extends State<FurAffinityFolderPoolPage> {
                   Padding(
                     padding: const EdgeInsets.all(24),
                     child: Text(
-                      'Could not load this FurAffinity folder pool: '
-                      '$_error',
+                      context.tr(
+                        'Could not load this FurAffinity folder pool: $_error',
+                      ),
                       textAlign: TextAlign.center,
                     ),
                   ),
                   FilledButton.tonal(
                     onPressed: _load,
-                    child: const Text('Retry'),
+                    child: Text(context.tr('Retry')),
                   ),
                 ],
               ),
@@ -1355,7 +1422,7 @@ class _FurAffinityFolderPoolPageState extends State<FurAffinityFolderPoolPage> {
                 const Divider(height: 1),
                 Expanded(
                   child: posts.isEmpty
-                      ? const Center(child: Text('This folder is empty.'))
+                      ? Center(child: Text(context.tr('This folder is empty.')))
                       : Column(
                           children: [
                             Expanded(

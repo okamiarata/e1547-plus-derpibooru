@@ -29,7 +29,7 @@ class WikiPage extends StatelessWidget {
         ),
         children: [DText(wiki.body)],
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
     );
   }
 }

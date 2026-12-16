@@ -2,6 +2,7 @@ export 'connector.dart';
 export 'drawer.dart';
 export 'fab.dart';
 export 'flist_groups.dart';
+export 'itch_forum.dart';
 export 'list.dart';
 export 'loading.dart';
 export 'philomena.dart';

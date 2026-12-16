@@ -88,10 +88,8 @@ class _CreatorTimelinePageState extends State<CreatorTimelinePage> {
     // §217: linked tasks finish only when the work is Published.
     if (!task.isEvent && task.linkedWorkId != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'This task follows its linked request/project: it '
-            'is finished only when that work is Published',
+        SnackBar(
+          content: Text(context.tr('This task follows its linked request/project: it is finished only when that work is Published'),
           ),
         ),
       );
@@ -100,9 +98,8 @@ class _CreatorTimelinePageState extends State<CreatorTimelinePage> {
     // §203: unchecked activities block finishing.
     if (done && !task.canFinish) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Check every activity before marking this task finished',
+        SnackBar(
+          content: Text(context.tr('Check every activity before marking this task finished'),
           ),
         ),
       );
@@ -115,11 +112,11 @@ class _CreatorTimelinePageState extends State<CreatorTimelinePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Timeline')),
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(title: Text(context.tr('Timeline'))),
       ),
       // Sections keep the menu button: the drawer lives on this page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => FutureBuilder<_CreatorTimelineData>(
           future: _dataFuture,
@@ -127,16 +124,16 @@ class _CreatorTimelinePageState extends State<CreatorTimelinePage> {
             final _CreatorTimelineData? data = snapshot.data;
             if (data == null) {
               if (snapshot.hasError) {
-                return const IconMessage(
+                return IconMessage(
                   icon: Icon(Icons.warning_amber),
-                  title: Text('Failed to load timeline'),
+                  title: Text(context.tr('Failed to load timeline')),
                 );
               }
               return const Center(child: HexagonalLoadingIndicator());
             }
             final List<StudioTask> remindersDue = data.remindersDue;
             if (data.activity.isEmpty && remindersDue.isEmpty) {
-              return const Center(
+              return Center(
                 child: Padding(
                   padding: EdgeInsets.all(32),
                   child: Column(
@@ -144,17 +141,12 @@ class _CreatorTimelinePageState extends State<CreatorTimelinePage> {
                     children: [
                       Icon(Icons.feed, size: 48),
                       SizedBox(height: 16),
-                      Text(
-                        'No changes yet',
+                      Text(context.tr('No changes yet'),
                         style: TextStyle(fontSize: 20),
                         textAlign: TextAlign.center,
                       ),
                       SizedBox(height: 8),
-                      Text(
-                        'Changes in the creator sections — adding a '
-                        'request, editing a reference, finishing a '
-                        'project — and due task reminders will show '
-                        'up here.',
+                      Text(context.tr('Changes in the creator sections — adding a request, editing a reference, finishing a project — and due task reminders will show up here.'),
                         textAlign: TextAlign.center,
                       ),
                     ],
@@ -171,18 +163,16 @@ class _CreatorTimelinePageState extends State<CreatorTimelinePage> {
                   _remindersCard(context, remindersDue),
                   const SizedBox(height: 24),
                 ],
-                Text(
-                  'Recent changes',
+                Text(context.tr('Recent changes'),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 8),
                 if (data.activity.isEmpty)
-                  const Card(
+                  Card(
                     child: ListTile(
                       leading: Icon(Icons.history),
-                      title: Text('No changes yet'),
-                      subtitle: Text(
-                        'Changes in the creator sections will show up here.',
+                      title: Text(context.tr('No changes yet')),
+                      subtitle: Text(context.tr('Changes in the creator sections will show up here.'),
                       ),
                     ),
                   )
@@ -209,8 +199,7 @@ class _CreatorTimelinePageState extends State<CreatorTimelinePage> {
               children: [
                 const Icon(Icons.notifications_active),
                 const SizedBox(width: 8),
-                Text(
-                  'Reminders due',
+                Text(context.tr('Reminders due'),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ],
@@ -303,11 +292,11 @@ class _CharactersTimelinePageState extends State<CharactersTimelinePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Timeline')),
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(title: Text(context.tr('Timeline'))),
       ),
       // Sections keep the menu button: the drawer lives on this page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => FutureBuilder<List<StudioActivity>>(
           future: _entriesFuture,
@@ -315,15 +304,15 @@ class _CharactersTimelinePageState extends State<CharactersTimelinePage> {
             final List<StudioActivity>? entries = snapshot.data;
             if (entries == null) {
               if (snapshot.hasError) {
-                return const IconMessage(
+                return IconMessage(
                   icon: Icon(Icons.warning_amber),
-                  title: Text('Failed to load timeline'),
+                  title: Text(context.tr('Failed to load timeline')),
                 );
               }
               return const Center(child: HexagonalLoadingIndicator());
             }
             if (entries.isEmpty) {
-              return const Center(
+              return Center(
                 child: Padding(
                   padding: EdgeInsets.all(32),
                   child: Column(
@@ -331,16 +320,12 @@ class _CharactersTimelinePageState extends State<CharactersTimelinePage> {
                     children: [
                       Icon(Icons.feed, size: 48),
                       SizedBox(height: 16),
-                      Text(
-                        'No changes yet',
+                      Text(context.tr('No changes yet'),
                         style: TextStyle(fontSize: 20),
                         textAlign: TextAlign.center,
                       ),
                       SizedBox(height: 8),
-                      Text(
-                        'Changes to your characters, stories and '
-                        'lore — creating, editing, importing or '
-                        'syncing updates — will show up here.',
+                      Text(context.tr('Changes to your characters, stories and lore — creating, editing, importing or syncing updates — will show up here.'),
                         textAlign: TextAlign.center,
                       ),
                     ],
@@ -353,8 +338,7 @@ class _CharactersTimelinePageState extends State<CharactersTimelinePage> {
                 context,
               ).padding.add(defaultActionListPadding),
               children: [
-                Text(
-                  'Recent changes',
+                Text(context.tr('Recent changes'),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 8),

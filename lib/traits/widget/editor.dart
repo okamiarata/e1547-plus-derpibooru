@@ -10,7 +10,7 @@ class DenyListEditor extends StatelessWidget {
   Widget build(BuildContext context) {
     final client = context.read<Client>();
     return TextEditor(
-      title: const Text('Blacklist'),
+      title: Text(context.tr('Blacklist')),
       actions: [
         IconButton(
           icon: const Icon(Icons.help_outline),

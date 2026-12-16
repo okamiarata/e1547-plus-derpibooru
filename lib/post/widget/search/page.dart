@@ -58,9 +58,9 @@ class PostsPage extends StatelessWidget {
                             context.watch<PostParamsController>().canSearch
                             ? const PostsPageFab()
                             : null,
-                        drawer: const RouterDrawer(),
+                        drawer: routerDrawerFor(context),
                         endDrawer: ContextDrawer(
-                          title: const Text('Posts'),
+                          title: Text(context.tr('Posts')),
                           children: [
                             ...drawerActions,
                             if (drawerActions.isNotEmpty) const Divider(),
@@ -147,17 +147,11 @@ class GalleryContentTypeBar extends StatelessWidget {
           GalleryContentType type,
           IconData icon,
           String label,
-        ) => ChoiceChip(
-          avatar: Icon(icon, size: mobile ? 16 : 18),
-          label: Text(
-            mobile && type == GalleryContentType.web ? 'Web' : label,
-            maxLines: 1,
-            style: mobile ? const TextStyle(fontSize: 12) : null,
-          ),
-          labelPadding: mobile
-              ? const EdgeInsets.only(left: 4, right: 2)
-              : null,
-          padding: mobile ? const EdgeInsets.symmetric(horizontal: 8) : null,
+        ) => CenteredChoiceChip(
+          icon: icon,
+          iconSize: mobile ? 16 : 18,
+          label: mobile && type == GalleryContentType.web ? 'Web' : label,
+          labelStyle: mobile ? const TextStyle(fontSize: 12) : null,
           selected: controller.value == type,
           onSelected: (_) {
             controller.value = type;

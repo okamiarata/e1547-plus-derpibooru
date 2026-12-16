@@ -22,7 +22,7 @@ class AboutPage extends StatelessWidget {
       ),
       // Sections keep the menu button: the drawer lives on this page.
       // (The leading stays the close button; the drawer opens by edge swipe.)
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => PullToRefresh(
           onRefresh: () async {
@@ -79,9 +79,9 @@ class _DevOptionEnablerState extends State<DevOptionEnabler> {
         if (taps == 7) {
           messenger.clearSnackBars();
           messenger.showSnackBar(
-            const SnackBar(
+            SnackBar(
               duration: Duration(seconds: 2),
-              content: Text('You are now a developer!'),
+              content: Text(context.tr('You are now a developer!')),
             ),
           );
           context.read<Settings>().showDev.value = true;
@@ -121,7 +121,9 @@ class AboutLogo extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 12, left: 32, right: 32),
               child: Text(
-                'Fork of e1547 project with more fun, enjoy it and support the original project',
+                context.tr(
+                  'Fork of e1547 project with more fun, enjoy it and support the original project',
+                ),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 14,
@@ -148,9 +150,11 @@ class AboutExperimental extends StatelessWidget {
             FontAwesomeIcons.triangleExclamation,
             color: Theme.of(context).colorScheme.error,
           ),
-          title: const Text('Experimental platform'),
-          subtitle: const Text(
-            'This platform is not supported. Expect bugs and missing features.',
+          title: Text(context.tr('Experimental platform')),
+          subtitle: Text(
+            context.tr(
+              'This platform is not supported. Expect bugs and missing features.',
+            ),
           ),
         ),
         const Divider(),
@@ -184,7 +188,7 @@ class AboutVersion extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'A newer version is available: ',
+                  context.tr('A newer version is available: '),
                   style: TextStyle(color: dimTextColor(context, 0.5)),
                 ),
                 ...versions
@@ -208,9 +212,12 @@ class AboutVersion extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: Navigator.of(context).maybePop,
-            child: const Text('CANCEL'),
+            child: Text(context.tr('CANCEL')),
           ),
-          TextButton(onPressed: openGithub, child: const Text('DOWNLOAD')),
+          TextButton(
+            onPressed: openGithub,
+            child: Text(context.tr('DOWNLOAD')),
+          ),
         ],
       );
     }
@@ -246,7 +253,7 @@ class AboutVersion extends StatelessWidget {
             children: [
               ListTile(
                 leading: icon,
-                title: const Text('Version'),
+                title: Text(context.tr('Version')),
                 subtitle: Text(message),
                 onTap: onTap,
               ),
@@ -420,7 +427,7 @@ class AboutUsedSources extends StatelessWidget {
     final Color accent = Theme.of(context).colorScheme.primary;
     return ExpansionTile(
       leading: const FaIcon(FontAwesomeIcons.codeBranch),
-      title: const Text('Used Sources'),
+      title: Text(context.tr('Used Sources')),
       children: [
         for (final UsedSource source in usedSources) ...[
           ListTile(
@@ -439,7 +446,7 @@ class AboutUsedSources extends StatelessWidget {
           if (source.website != null)
             ListTile(
               leading: const FaIcon(FontAwesomeIcons.house),
-              title: const Text('Website'),
+              title: Text(context.tr('Website')),
               subtitle: Text(source.website!),
               onTap: () => launch('https://${source.website}'),
             ),

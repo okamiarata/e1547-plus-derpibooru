@@ -27,6 +27,10 @@ enum CustomHostSourceId {
   furTrack,
   eHentai,
   exHentai,
+  // §482: Sheezy.Art is an official preset (Okami), not a
+  // Custom Host; it reuses this HTML adapter machinery
+  // because the site publishes no reader API.
+  sheezy,
   // §261: a JSON gallery the user declared in Dev Tools.
   userJson,
 }
@@ -156,6 +160,20 @@ const List<CustomHostSource> customHostGallerySources = [
     websiteSession: true,
     defaultRating: 'e',
   ),
+  // §482 Sheezy.Art preset: guest browse/search/artist/
+  // detail HTML; optional website session unlocks the
+  // account's own rating view (explicit needs the site's
+  // age verification). Read-only: no like/follow writes
+  // are guessed without a HAR.
+  CustomHostSource(
+    id: CustomHostSourceId.sheezy,
+    name: 'Sheezy.Art',
+    host: 'sheezy.art',
+    baseUrl: 'https://sheezy.art',
+    signInMethod: 'Website session (optional)',
+    websiteSession: true,
+    defaultRating: 'q',
+  ),
   CustomHostSource(
     id: CustomHostSourceId.furTrack,
     name: 'FurTrack',
@@ -242,6 +260,11 @@ bool isCustomHostWebsiteSessionHost(String input) =>
 
 bool isFurTrackHost(String input) =>
     customHostGallerySourceForHost(input)?.id == CustomHostSourceId.furTrack;
+
+/// §482: Sheezy.Art preset host (adapter registry above,
+/// but never labelled CUSTOM and never gated behind the
+/// Custom Hosts switch).
+bool isSheezyHost(String input) => bareCustomHostName(input) == 'sheezy.art';
 
 /// Every read-only Custom Host gallery, including the two that
 /// already had dedicated adapters (Tailspace and FurPic).
@@ -367,7 +390,11 @@ const Set<String> _reservedUsernames = {
   'login',
   'logout',
   'messages',
+  'news',
   'notifications',
+  'persona',
+  'rules',
+  'staff',
   'orders',
   'portfolio',
   'privacy',
@@ -407,6 +434,9 @@ String customHostProfileUrl(CustomHostSource source, String username) {
     CustomHostSourceId.furForge => '${source.baseUrl}/store/$encoded',
     CustomHostSourceId.furTrack =>
       '${source.baseUrl}/user/$encoded/photography',
+    // §482: profile at /<username>; uploads read through
+    // the site search (@username) in the search plan.
+    CustomHostSourceId.sheezy => '${source.baseUrl}/$encoded',
     CustomHostSourceId.eHentai ||
     CustomHostSourceId.exHentai => '${source.baseUrl}/uploader/$encoded',
     // §261: one artist, declared in the spec; their uploads
@@ -421,6 +451,9 @@ String customHostBrowseUrl(CustomHostSource source) => switch (source.id) {
   CustomHostSourceId.commissionsGg =>
     '${source.baseUrl}/commissions/illustrations',
   CustomHostSourceId.furForge => '${source.baseUrl}/listings/',
+  // §482: newest first through the site's own search.
+  CustomHostSourceId.sheezy =>
+    '${source.baseUrl}/browse?q=${Uri.encodeQueryComponent('>date')}',
   _ => '${source.baseUrl}/',
 };
 
@@ -604,6 +637,42 @@ CustomHostLink? parseCustomHostLink(String link) {
           url: canonical,
           searchTags: tags,
         );
+      }
+      return null;
+    case CustomHostSourceId.sheezy:
+      // §482: /<user>/gallery/<slug> artwork,
+      // /<user>/persona/<persona>/gallery/<slug> persona
+      // artwork, /<user> profile, /browse?q= search.
+      if (segments.isNotEmpty && segments.first == 'browse') {
+        final String q = (uri.queryParameters['q'] ?? '').trim();
+        final List<String> terms = [
+          for (final String token in q.split(RegExp(r'\s+')))
+            if (token.startsWith('#') && token.length > 1)
+              customHostNormalizeTag(token.substring(1))
+            else if (token.startsWith('@') && token.length > 1)
+              'user:${token.substring(1).split('\$').first}',
+        ].where((term) => term.isNotEmpty).toList();
+        return CustomHostLink(
+          source: source,
+          kind: 'search',
+          url: canonical,
+          searchTags: terms.join(' '),
+        );
+      }
+      if (segments.isEmpty || !_isUsername(segments.first)) return null;
+      final String username = segments.first;
+      if (segments.length == 1) return user(username);
+      if (segments.length == 3 && segments[1] == 'gallery') {
+        return post(canonical, username: username);
+      }
+      if (segments.length == 5 &&
+          segments[1] == 'persona' &&
+          segments[3] == 'gallery') {
+        return post(canonical, username: username);
+      }
+      if (segments.length == 2 &&
+          const {'gallery', 'journal', 'friends'}.contains(segments[1])) {
+        return user(username);
       }
       return null;
     case CustomHostSourceId.eHentai || CustomHostSourceId.exHentai:
@@ -837,6 +906,40 @@ CustomHostSearchPlan customHostSearchPlan(
 
   String url;
   final List<String> localTerms = [...local];
+  if (source.id == CustomHostSourceId.sheezy) {
+    // §482: the site's own search syntax (wiki): #tag,
+    // @username, !rating, >sort, <type>. Plain words are
+    // tags there; quoted text search is not invented.
+    final List<String> terms = [
+      for (final String term in plain)
+        '#${customHostNormalizeTag(term).replaceAll('_', '-')}',
+      if (artist != null) '@$artist',
+      if (category != null) '<${category.replaceAll('_', '')}>',
+      if (rating != null)
+        switch (rating) {
+          's' => '!general',
+          'q' => '!mature',
+          _ => '!explicit',
+        },
+      switch (sort) {
+        'score' || 'likes' => '>likes',
+        'views' => '>views',
+        'hot' || 'trending' => '>trending',
+        'old' || 'created_asc' => '<date',
+        _ => '>date',
+      },
+    ].where((term) => term.length > 1).toList();
+    return CustomHostSearchPlan(
+      url:
+          '${source.baseUrl}/browse'
+          '?q=${Uri.encodeQueryComponent(terms.join(' '))}',
+      artist: artist,
+      rating: rating,
+      sort: sort,
+      category: category,
+      queryText: plain.join(' '),
+    );
+  }
   if (source.id == CustomHostSourceId.furTrack) {
     final List<String> parts = [
       for (final String term in plain) _furTrackIndexPart('', term),

@@ -55,9 +55,9 @@ Future<bool> showTask6ImportDialog(
             TextField(
               controller: controller,
               maxLines: 10,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 border: OutlineInputBorder(),
-                hintText: 'Paste the list here',
+                hintText: context.tr('Paste the list here'),
               ),
             ),
           ],
@@ -66,7 +66,7 @@ Future<bool> showTask6ImportDialog(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () async {
@@ -77,7 +77,7 @@ Future<bool> showTask6ImportDialog(
             ).showSnackBar(SnackBar(content: Text(message)));
             Navigator.of(context).pop(true);
           },
-          child: const Text('Import'),
+          child: Text(context.tr('Import')),
         ),
       ],
     ),
@@ -165,21 +165,17 @@ class _AttachmentSectionState extends State<AttachmentSection> {
       final bool? go = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Attach file'),
-          content: const Text(
-            'On this device the file will be copied into the '
-            'app (studio_attachments) so it stays available. '
-            'The copy uses app storage; your original file is '
-            'not changed or deleted.',
+          title: Text(context.tr('Attach file')),
+          content: Text(context.tr('On this device the file will be copied into the app (studio_attachments) so it stays available. The copy uses app storage; your original file is not changed or deleted.'),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Pick file'),
+              child: Text(context.tr('Pick file')),
             ),
           ],
         ),
@@ -208,8 +204,8 @@ class _AttachmentSectionState extends State<AttachmentSection> {
     if (mode == AttachmentMode.linked) {
       if (picked.path == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('That file has no path to link. Try another file.'),
+          SnackBar(
+            content: Text(context.tr('That file has no path to link. Try another file.')),
           ),
         );
         return null;
@@ -234,9 +230,8 @@ class _AttachmentSectionState extends State<AttachmentSection> {
     } else {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'That file could not be read. Try another file or another app.',
+          SnackBar(
+            content: Text(context.tr('That file could not be read. Try another file or another app.'),
             ),
           ),
         );
@@ -301,11 +296,11 @@ class _AttachmentSectionState extends State<AttachmentSection> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Remove'),
+            child: Text(context.tr('Remove')),
           ),
         ],
       ),
@@ -318,8 +313,8 @@ class _AttachmentSectionState extends State<AttachmentSection> {
   Future<void> _open(StudioAttachment attachment) async {
     if (!attachment.exists) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('This file is missing — relink or remove it.'),
+        SnackBar(
+          content: Text(context.tr('This file is missing — relink or remove it.')),
         ),
       );
       return;
@@ -525,7 +520,7 @@ class _AttachmentSectionState extends State<AttachmentSection> {
                     ),
                   ),
                   PopupMenuButton<String>(
-                    tooltip: 'Attachment actions',
+                    tooltip: context.tr('Attachment actions'),
                     onSelected: (action) {
                       switch (action) {
                         case 'open':
@@ -536,10 +531,10 @@ class _AttachmentSectionState extends State<AttachmentSection> {
                           _remove(a);
                       }
                     },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(value: 'open', child: Text('Open')),
-                      PopupMenuItem(value: 'relink', child: Text('Relink…')),
-                      PopupMenuItem(value: 'remove', child: Text('Remove')),
+                    itemBuilder: (context) => [
+                      PopupMenuItem(value: 'open', child: Text(context.tr('Open'))),
+                      PopupMenuItem(value: 'relink', child: Text(context.tr('Relink…'))),
+                      PopupMenuItem(value: 'remove', child: Text(context.tr('Remove'))),
                     ],
                   ),
                 ],
@@ -565,16 +560,15 @@ class _AttachmentSectionState extends State<AttachmentSection> {
       children: [
         Row(
           children: [
-            const Expanded(
-              child: Text(
-                'Attached files',
+            Expanded(
+              child: Text(context.tr('Attached files'),
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
             FilledButton.tonalIcon(
               onPressed: _attach,
               icon: const Icon(Icons.attach_file),
-              label: const Text('Attach file'),
+              label: Text(context.tr('Attach file')),
             ),
           ],
         ),
@@ -584,7 +578,7 @@ class _AttachmentSectionState extends State<AttachmentSection> {
           builder: (context, snapshot) {
             final List<StudioAttachment> items = snapshot.data ?? const [];
             if (items.isEmpty) {
-              return const Text('No files attached yet.');
+              return Text(context.tr('No files attached yet.'));
             }
             // §282 (Okami 2026-12-13): attachments are content,
             // not a list — grid tiles with a real preview
@@ -667,7 +661,7 @@ class _ResourcesPageState extends State<ResourcesPage> {
   Future<void> _import() async {
     await showTask6ImportDialog(
       context,
-      title: 'Import resources',
+      title: context.tr('Import resources'),
       hint:
           'Paste a JSON list (title/name, url, kind/type: app, '
           'game, download, extension, mod; category, tags, '
@@ -697,22 +691,22 @@ class _ResourcesPageState extends State<ResourcesPage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: const Text('Resources'),
+          title: Text(context.tr('Resources')),
           actions: [
             IconButton(
               icon: const Icon(Icons.playlist_add),
-              tooltip: 'Import list',
+              tooltip: context.tr('Import list'),
               onPressed: _import,
             ),
             IconButton(
               icon: const Icon(Icons.add),
-              tooltip: 'Add a resource',
+              tooltip: context.tr('Add a resource'),
               onPressed: () => _edit(null),
             ),
           ],
         ),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => FutureBuilder<List<StudioResource>>(
           future: _future,
@@ -721,9 +715,9 @@ class _ResourcesPageState extends State<ResourcesPage> {
               return const Center(child: HexagonalLoadingIndicator());
             }
             if (snapshot.hasError) {
-              return const IconMessage(
+              return IconMessage(
                 icon: Icon(Icons.warning_amber),
-                title: Text('Failed to load the resources'),
+                title: Text(context.tr('Failed to load the resources')),
               );
             }
             final List<StudioResource> all = (snapshot.data ?? const [])
@@ -745,10 +739,10 @@ class _ResourcesPageState extends State<ResourcesPage> {
                 children: [
                   TextField(
                     controller: _search,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       prefixIcon: Icon(Icons.search),
                       labelText: 'Search resources',
-                      hintText: 'Title, tag, platform, author…',
+                      hintText: context.tr('Title, tag, platform, author…'),
                       border: OutlineInputBorder(),
                     ),
                     onChanged: (_) => setState(() {}),
@@ -756,7 +750,7 @@ class _ResourcesPageState extends State<ResourcesPage> {
                   const SizedBox(height: 8),
                   CategorySegmentedButton<ResourceKind?>(
                     segments: [
-                      (value: null, label: 'All', icon: Icons.select_all),
+                      (value: null, label: context.tr('All'), icon: Icons.select_all),
                       for (final ResourceKind kind in ResourceKind.values)
                         (
                           value: kind,
@@ -785,17 +779,14 @@ class _ResourcesPageState extends State<ResourcesPage> {
                                     style: const TextStyle(fontSize: 20),
                                   ),
                                   const SizedBox(height: 8),
-                                  const Text(
-                                    'Catalogue apps, games, download '
-                                    'pages, extensions and mods — by '
-                                    'hand or importing a list.',
+                                  Text(context.tr('Catalogue apps, games, download pages, extensions and mods — by hand or importing a list.'),
                                     textAlign: TextAlign.center,
                                   ),
                                   const SizedBox(height: 16),
                                   FilledButton.icon(
                                     onPressed: () => _edit(null),
                                     icon: const Icon(Icons.add),
-                                    label: const Text('Add a resource'),
+                                    label: Text(context.tr('Add a resource')),
                                   ),
                                 ],
                               ),
@@ -937,19 +928,16 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete "${_resource.title}"?'),
-        content: const Text(
-          'The catalogue entry is deleted. Attached files keep '
-          'their rows until removed from a detail page; '
-          'originals are never deleted.',
+        content: Text(context.tr('The catalogue entry is deleted. Attached files keep their rows until removed from a detail page; originals are never deleted.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -980,17 +968,17 @@ class _ResourceDetailPageState extends State<ResourceDetailPage> {
             if (r.url.isNotEmpty)
               IconButton(
                 icon: const Icon(Icons.open_in_new),
-                tooltip: 'Open',
+                tooltip: context.tr('Open'),
                 onPressed: () => launch(r.url),
               ),
             IconButton(
               icon: const Icon(Icons.edit),
-              tooltip: 'Edit resource',
+              tooltip: context.tr('Edit resource'),
               onPressed: _edit,
             ),
             IconButton(
               icon: const Icon(Icons.delete),
-              tooltip: 'Delete resource',
+              tooltip: context.tr('Delete resource'),
               onPressed: _delete,
             ),
           ],
@@ -1220,9 +1208,9 @@ class _ResourceEditDialogState extends State<_ResourceEditDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
-        FilledButton(onPressed: _save, child: const Text('Save')),
+        FilledButton(onPressed: _save, child: Text(context.tr('Save'))),
       ],
     );
   }

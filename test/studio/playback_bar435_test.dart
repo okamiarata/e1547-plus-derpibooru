@@ -41,7 +41,7 @@ void main() {
         id: 435,
         title: 'A Song',
         mediaKind: PlaylistMediaKind.audio,
-        sourceKind: PlaylistSourceKind.link,
+        sourceKind: PlaylistSourceKind.podcast,
         artist: 'An Artist',
         url: 'https://example.net/song.mp3',
         thumbnailUrl: 'https://example.net/cover.jpg',

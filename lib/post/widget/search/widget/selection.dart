@@ -13,6 +13,7 @@ import 'package:e1547/studio/data/reference.dart';
 import 'package:e1547/studio/data/studio_repository.dart';
 import 'package:e1547/studio/widget/creator_comics.dart';
 import 'package:e1547/studio/widget/custom_category.dart';
+import 'package:e1547/studio/widget/save_to_resources.dart';
 import 'package:e1547/studio/widget/section_folders.dart';
 import 'package:e1547/studio/widget/task5.dart';
 import 'package:flutter/material.dart';
@@ -168,7 +169,7 @@ class PostSelectionQuickSave extends StatelessWidget {
 
     return PopupMenuButton<Future<void> Function()>(
       icon: const Icon(Icons.add),
-      tooltip: 'Save selected',
+      tooltip: context.tr('Save selected'),
       onSelected: (action) => action(),
       itemBuilder: (context) => [
         item('Save to References', Icons.bookmark_add_outlined, () async {
@@ -283,6 +284,19 @@ class PostSelectionQuickSave extends StatelessWidget {
                 ) ??
                 false;
             await done(added ? 'Saved to Comics' : 'Already in Comics');
+          }),
+        // §478: itch.io selection catalogues into
+        // Resources, choosing kind + category once.
+        if (isItchHost(host))
+          item('Save to Resources', Icons.inventory_2_outlined, () async {
+            final int? saved = await showSaveItchToResources(
+              context,
+              items: [
+                for (final Post post in posts)
+                  (post: post, title: title(post), url: url(post)),
+              ],
+            );
+            if (saved != null) await done('Saved $saved to Resources');
           }),
         if (posts.length == 1)
           item('Add to Wishlist/Services', Icons.favorite_border, () async {

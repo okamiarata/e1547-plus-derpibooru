@@ -111,8 +111,8 @@ class _TagsEditDisplayState extends State<TagsEditDisplay> {
         children: [
           Row(
             children: [
-              const Expanded(
-                child: Text('Tags', style: TextStyle(fontSize: 16)),
+              Expanded(
+                child: Text(context.tr('Tags'), style: TextStyle(fontSize: 16)),
               ),
               IconButton(
                 onPressed: widget.enabled == false
@@ -146,7 +146,7 @@ class _TagsEditDisplayState extends State<TagsEditDisplay> {
                           .toList(),
                     )
                   : Text(
-                      'No tags',
+                      context.tr('No tags'),
                       style: TextStyle(
                         color: dimTextColor(context),
                         fontStyle: FontStyle.italic,
@@ -156,9 +156,9 @@ class _TagsEditDisplayState extends State<TagsEditDisplay> {
           ] else ...[
             TagInput(
               controller: widget.controller,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 border: OutlineInputBorder(),
-                hintText: 'space separated tags',
+                hintText: context.tr('space separated tags'),
               ),
               readOnly: widget.enabled == false,
               autofocus: false,
@@ -190,23 +190,23 @@ class TagPreviewCard extends StatelessWidget {
     final theme = Theme.of(context);
     if (tag.id == null) {
       return Text(
-        'new',
+        context.tr('new'),
         style: TextStyle(fontSize: 10, color: theme.colorScheme.primary),
       );
     } else if (tag.category == TagCategory.invalid.id) {
       return Text(
-        'invalid',
+        context.tr('invalid'),
         style: TextStyle(fontSize: 10, color: theme.colorScheme.error),
       );
     } else if (tag.postCount == 0) {
       return Text(
-        'empty',
+        context.tr('empty'),
         style: TextStyle(fontSize: 10, color: theme.colorScheme.tertiary),
       );
     } else if (tag.postCount == 1 && tag.category == TagCategory.general.id) {
       // Underused general tag
       return Text(
-        'underused',
+        context.tr('underused'),
         style: TextStyle(fontSize: 10, color: theme.colorScheme.secondary),
       );
     }

@@ -64,6 +64,21 @@ class Settings extends NotifiedSettings {
     initialValue: false,
   );
 
+  /// §468: last named section route, restored on reopen
+  /// after a clean close (see last_screen.dart).
+  late final ValueNotifier<String> lastScreenRoute = createSetting<String>(
+    key: 'lastScreenRoute',
+    initialValue: '',
+  );
+
+  /// §468: false while a session runs; true only when it
+  /// backgrounds/detaches normally. An error close or crash
+  /// leaves it false, so the next launch starts Home.
+  late final ValueNotifier<bool> sessionEndedCleanly = createSetting<bool>(
+    key: 'sessionEndedCleanly',
+    initialValue: true,
+  );
+
   late final ValueNotifier<AppTheme> theme = createEnumSetting(
     key: 'theme',
     initialValue: AppTheme.values.first,
@@ -437,9 +452,12 @@ class Settings extends NotifiedSettings {
     key: 'downloadPath',
     initialValue: null,
   );
+  // §496 (Okami 2026-12-15): Multimedia plays unmuted
+  // by default; muting stays a choice in Settings / the
+  // volume button, never the starting state.
   late final ValueNotifier<bool> muteVideos = createSetting<bool>(
     key: 'muteVideos',
-    initialValue: true,
+    initialValue: false,
   );
   late final ValueNotifier<VideoResolution> videoResolution = createEnumSetting(
     key: 'videoResolution',

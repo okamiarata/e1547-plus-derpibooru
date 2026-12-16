@@ -357,15 +357,11 @@ void defaultPushPostDetail(BuildContext context, Post post) {
   final params = context.read<PostParamsController?>();
   final filter = context.read<PostFilter?>();
   final Client? client = context.read<Client?>();
-  // FurAffinity list items carry only the thumb: opening the detail
-  // must fetch the full submission first (full file, real size,
-  // tags, fav state), so push the loading page instead of the
-  // gallery. Swiping between submissions does not work for
-  // FurAffinity in v1 (see FURAFFINITY.md).
-  if (isFurAffinityHost(context.read<Client>().host)) {
-    pushPostLoadingPage(context, post.id);
-    return;
-  }
+  // §467: every Gallery source opens the swipeable detail
+  // gallery. Partial list items (FurAffinity carries only the
+  // thumb) fetch their full detail inside their page of the
+  // gallery (PostLoadingPage), so swiping to the previous/next
+  // post works there too instead of a single-post route.
   Navigator.of(context).push(
     DismissRoute<void>(
       builder: (context) => ImageCacheSizeProvider(
@@ -618,12 +614,16 @@ class PostFeedTile extends StatelessWidget {
             LocalBookmarkButton(post: post),
             IconButton(
               icon: const Icon(Icons.share),
-              onPressed: () => Share.text(
+              // §491: same format chooser as the detail.
+              onPressed: () => shareOrExportPostSummary(
                 context,
-                postPageUrl(
+                post,
+                export: false,
+                shareUrl: postPageUrl(
                   post: post,
                   host: context.read<Client>().identity.host,
                 ),
+                host: context.read<Client>().identity.host,
               ),
             ),
           ],
@@ -637,10 +637,40 @@ class PostFeedTile extends StatelessWidget {
         iconSize: 18,
         onSelected: (value) => value(),
         itemBuilder: (context) => [
+          // §491: Share/Export with the format chooser,
+          // like the detail menu.
+          PopupMenuTile(
+            value: () async => shareOrExportPostSummary(
+              context,
+              post,
+              export: false,
+              shareUrl: postPageUrl(
+                post: post,
+                host: context.read<Client>().identity.host,
+              ),
+              host: context.read<Client>().identity.host,
+            ),
+            title: context.tr('Share'),
+            icon: Icons.share,
+          ),
+          PopupMenuTile(
+            value: () async => shareOrExportPostSummary(
+              context,
+              post,
+              export: true,
+              shareUrl: postPageUrl(
+                post: post,
+                host: context.read<Client>().identity.host,
+              ),
+              host: context.read<Client>().identity.host,
+            ),
+            title: context.tr('Export'),
+            icon: Icons.file_download_outlined,
+          ),
           if (post.file != null)
             PopupMenuTile(
               value: () => postDownloadingNotification(context, {post}),
-              title: 'Download',
+              title: context.tr('Download'),
               icon: Icons.file_download,
             ),
           PopupMenuTile(
@@ -668,7 +698,7 @@ class PostFeedTile extends StatelessWidget {
                 host: context.read<Client>().identity.host,
               ),
             ),
-            title: 'Browse',
+            title: context.tr('Browse'),
             icon: Icons.open_in_browser,
           ),
           PopupMenuTile(
@@ -687,7 +717,7 @@ class PostFeedTile extends StatelessWidget {
                 );
               }
             },
-            title: 'Copy URL',
+            title: context.tr('Copy URL'),
             icon: Icons.link,
           ),
         ],

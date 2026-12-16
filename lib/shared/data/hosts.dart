@@ -106,6 +106,7 @@ const Set<String> faviconHosts = {
   'wordpress.com',
   'wikimedia.org',
   'anthro.art',
+  'sheezy.art',
   'wilddream.net',
   'db.fursuit.me',
   // Agreed Custom Hosts (compatibility only, not presets):

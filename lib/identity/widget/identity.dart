@@ -250,6 +250,11 @@ class IdentityPage extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: InkbunnyWebSessionSection(identity: editedIdentity),
                   ),
+                if (editedIdentity != null && isItchHost(editedIdentity.host))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: ItchWebSessionSection(identity: editedIdentity),
+                  ),
                 if (editedIdentity != null && isItakuHost(editedIdentity.host))
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),

@@ -4,6 +4,7 @@ import 'package:e1547/app/data/drawer_mode.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/data/desktop.dart';
+import 'package:e1547/shared/data/l10n.dart';
 import 'package:e1547/shared/data/nsfw_switch.dart';
 import 'package:e1547/shared/widget/skeletons.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +21,121 @@ import 'package:provider/provider.dart';
 /// for the drawer, §386) instead of covering the menu's
 /// bottom rows; playback continues underneath.
 final ValueNotifier<int> modalMenuCount = ValueNotifier<int>(0);
+
+/// §453: fullscreen hides the menu too. While a fullscreen
+/// frame is hidden (immersive, tap to show), the collapsed
+/// rail steps aside completely and the content takes the
+/// full width; tapping the fullscreen content shows the
+/// frame — and the menu — again. Counted, so nested
+/// fullscreen pages cannot unhide each other.
+final ValueNotifier<int> fullscreenMenuHiddenCount = ValueNotifier<int>(0);
+
+/// §496 (Okami 2026-12-15): measured height of the
+/// app-shell playback bar while it is on screen (0 when
+/// nothing plays). The bar overlays the Navigator, so
+/// scrollable content needs this much extra bottom
+/// padding to scroll its last rows (Sources in the post
+/// detail) clear above the bar instead of ending hidden
+/// underneath it, and floating buttons sit just above
+/// the bar. Bodies end just above the bar, so content
+/// slides until it is above the player and no part
+/// stays covered. The bar reports its real height
+/// (title row + seek row + safe area) through
+/// [PlaybackBarHeightReporter]; a fixed guess was the
+/// §495 bug (80dp reserved, ~135dp bar).
+final ValueNotifier<double> playbackBarHeight = ValueNotifier<double>(0);
+
+/// Gap kept between the top of the playback bar and the
+/// content/buttons resting above it.
+const double playbackBarGap = 16;
+
+/// Bottom padding scrollable content needs so its end
+/// rests [playbackBarGap] above the playback bar.
+double get playbackBottomInset =>
+    playbackBarHeight.value <= 0 ? 0 : playbackBarHeight.value + playbackBarGap;
+
+/// Rebuilds [builder] with the current
+/// [playbackBottomInset] whenever the bar appears,
+/// changes height or stops.
+class PlaybackBottomInsetBuilder extends StatelessWidget {
+  const PlaybackBottomInsetBuilder({super.key, required this.builder});
+
+  final Widget Function(BuildContext context, double inset) builder;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<double>(
+    valueListenable: playbackBarHeight,
+    builder: (context, _, _) => builder(context, playbackBottomInset),
+  );
+}
+
+/// Wraps [child] (the playback bar itself) and reports
+/// its laid-out height into [playbackBarHeight]. Hiding
+/// temporarily (menu/modal above the player, §441) does
+/// not reset the inset, so the page behind does not jump;
+/// stopping playback resets it explicitly.
+class PlaybackBarHeightReporter extends StatefulWidget {
+  const PlaybackBarHeightReporter({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<PlaybackBarHeightReporter> createState() =>
+      _PlaybackBarHeightReporterState();
+}
+
+class _PlaybackBarHeightReporterState extends State<PlaybackBarHeightReporter> {
+  void _report() {
+    if (!mounted) return;
+    final double height = context.size?.height ?? 0;
+    if (height > 0 && (playbackBarHeight.value - height).abs() > 0.5) {
+      playbackBarHeight.value = height;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _report());
+    return widget.child;
+  }
+}
+
+/// Ends a plain-Scaffold body just above the playback
+/// bar (comic/pool readers, §496): the last page can
+/// scroll/slide fully clear above the player instead of
+/// ending covered underneath it. Zero padding while no
+/// player is open.
+class PlaybackBodyPadding extends StatelessWidget {
+  const PlaybackBodyPadding({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => PlaybackBottomInsetBuilder(
+    builder: (context, inset) => Padding(
+      padding: EdgeInsets.only(bottom: inset),
+      child: child,
+    ),
+  );
+}
+
+/// Pads a floating button up so it rests just above the
+/// playback bar (plain Scaffolds that do not go through
+/// AdaptiveScaffold). The Scaffold's own FAB margin is
+/// the gap, so only the bar height is added.
+class PlaybackFabPadding extends StatelessWidget {
+  const PlaybackFabPadding({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => PlaybackBottomInsetBuilder(
+    builder: (context, inset) => Padding(
+      padding: EdgeInsets.only(bottom: inset <= 0 ? 0 : inset - playbackBarGap),
+      child: child,
+    ),
+  );
+}
 
 class ModalMenuObserver extends NavigatorObserver {
   final Set<Route<dynamic>> _open = {};
@@ -245,7 +361,11 @@ class RouterDrawerController extends ChangeNotifier {
 /// destination path selects itself, Home selects Home, and an
 /// unnamed pushed page (detail, editor) keeps its section.
 class DrawerSelectionObserver extends NavigatorObserver {
-  DrawerSelectionObserver();
+  DrawerSelectionObserver({this.onDestinationRoute});
+
+  /// §468: called with the exact destination route now on
+  /// top, so the last screen can be stored for restore.
+  final ValueChanged<String>? onDestinationRoute;
 
   void _sync(Route<dynamic>? route) {
     final BuildContext? context = navigator?.context;
@@ -257,6 +377,7 @@ class DrawerSelectionObserver extends NavigatorObserver {
     if (name == null) return;
     if (controller.destinations.any((d) => d.path == name)) {
       controller.setDrawerSelectionPath(name);
+      onDestinationRoute?.call(name);
     }
   }
 
@@ -312,7 +433,7 @@ List<Widget> _expandedMenuChildren(
       alignment: AlignmentDirectional.centerStart,
       child: IconButton(
         icon: const Icon(Icons.menu_open),
-        tooltip: 'Close menu',
+        tooltip: context.tr('Close menu'),
         onPressed: close,
       ),
     ),
@@ -359,7 +480,7 @@ List<Widget> _expandedMenuChildren(
       ListTile(
         enabled: destination.enabled?.call(context) ?? true,
         selected: destination.path == controller.drawerSelection,
-        title: Text(destination.name),
+        title: Text(context.tr(destination.name)),
         leading: destination.icon,
         onTap: () {
           close();
@@ -466,18 +587,19 @@ Future<void> showSplitViewPicker(
             child: ListView(
               shrinkWrap: true,
               children: [
-                const ListTile(
+                ListTile(
                   leading: Icon(Icons.view_column_outlined),
-                  title: Text('Split view'),
+                  title: Text(context.tr('Split view')),
                   subtitle: Text(
-                    'Second panel: another mode, or the same '
-                    'mode on another source',
+                    context.tr(
+                      'Second panel: another mode, or the same mode on another source',
+                    ),
                   ),
                 ),
                 if (settings.splitViewEnabled.value)
                   ListTile(
                     leading: const Icon(Icons.close),
-                    title: const Text('Close split view'),
+                    title: Text(context.tr('Close split view')),
                     onTap: () {
                       settings.splitViewEnabled.value = false;
                       Navigator.of(sheetContext).pop();
@@ -488,7 +610,7 @@ Future<void> showSplitViewPicker(
                 for (final DrawerMode mode in settings.enabledDrawerModes)
                   ListTile(
                     leading: Icon(mode.icon),
-                    title: Text(mode.label),
+                    title: Text(context.tr(mode.label)),
                     subtitle: Text(
                       mode == primaryMode
                           ? 'Same mode, another source'
@@ -511,16 +633,16 @@ Future<void> showSplitViewPicker(
                   ),
                 if (showSources) ...[
                   const Divider(),
-                  const ListTile(
+                  ListTile(
                     leading: Icon(Icons.swap_horiz),
-                    title: Text('Source for second panel'),
+                    title: Text(context.tr('Source for second panel')),
                   ),
                   FutureBuilder<List<Identity>>(
                     future: identities.all(),
                     builder: (context, snapshot) {
                       if (snapshot.hasError) {
                         return ListTile(
-                          title: const Text('Failed to load sources'),
+                          title: Text(context.tr('Failed to load sources')),
                           subtitle: Text('${snapshot.error}'),
                         );
                       }
@@ -532,11 +654,12 @@ Future<void> showSplitViewPicker(
                         );
                       }
                       if (sources.length < 2) {
-                        return const ListTile(
-                          title: Text('No other source yet'),
+                        return ListTile(
+                          title: Text(context.tr('No other source yet')),
                           subtitle: Text(
-                            'Add another account / source first, '
-                            'then open it in the second panel',
+                            context.tr(
+                              'Add another account / source first, then open it in the second panel',
+                            ),
                           ),
                         );
                       }
@@ -547,7 +670,7 @@ Future<void> showSplitViewPicker(
                             IdentityTile(
                               identity: identity,
                               trailing: identity.id == settings.identity.value
-                                  ? const Text('Current source')
+                                  ? Text(context.tr('Current source'))
                                   : settings.splitViewIdentity.value ==
                                         identity.id
                                   ? const Icon(Icons.check)
@@ -568,6 +691,20 @@ Future<void> showSplitViewPicker(
       },
     ),
   );
+}
+
+/// §459: the Scaffold drawer for a page. In collapsed
+/// mode the rail already carries the hamburger, so the
+/// page gets NO drawer: a plain AppBar would otherwise
+/// imply its own hamburger beside the rail's (duplicated
+/// hamburger, Okami 2026-12-15). Expanded preference keeps
+/// the normal drawer; the split-view secondary panel
+/// keeps its drawer too (its app bar owns that menu).
+Widget? routerDrawerFor(BuildContext context) {
+  final bool secondary =
+      DrawerModeScope.maybeOf(context)?.isSecondaryPanel ?? false;
+  if (drawerCollapsedSwitch.value && !secondary) return null;
+  return const RouterDrawer();
 }
 
 class RouterDrawer extends StatelessWidget {
@@ -763,7 +900,7 @@ class RouterDrawerRail extends StatelessWidget {
       final bool enabled = destination.enabled?.call(context) ?? true;
       children.add(
         Tooltip(
-          message: destination.name,
+          message: context.tr(destination.name),
           child: IconButton(
             icon: IconTheme(
               data: IconTheme.of(context).copyWith(
@@ -926,6 +1063,7 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
     super.initState();
     drawerExpandedSwitch.addListener(_sync);
     drawerCollapsedSwitch.addListener(_sync);
+    fullscreenMenuHiddenCount.addListener(_sync);
   }
 
   void _setExpandedFromHover(bool expanded) {
@@ -981,6 +1119,7 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
     _hoverTimer?.cancel();
     drawerExpandedSwitch.removeListener(_sync);
     drawerCollapsedSwitch.removeListener(_sync);
+    fullscreenMenuHiddenCount.removeListener(_sync);
     _animation.dispose();
     super.dispose();
   }
@@ -988,8 +1127,22 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
   @override
   Widget build(BuildContext context) {
     final MediaQueryData media = MediaQuery.of(context);
-    final bool collapsed = drawerCollapsedSwitch.value;
+    // §453: fullscreen frame hidden = menu hidden, content
+    // full width; tap in fullscreen brings both back.
+    final bool collapsed =
+        drawerCollapsedSwitch.value && fullscreenMenuHiddenCount.value == 0;
     final double railWidth = RouterDrawerRail.widthForSize(media.size);
+    // §455: landscape phones carry the notch/cutout inset
+    // on the SIDE. The menu's SafeArea ate the whole 48dp
+    // rail (inset >= rail width), so the collapsed menu
+    // vanished in landscape and only a sliver of the
+    // profile thumbnail showed at the edge (Okami). The
+    // rail reserves inset + railWidth; the SafeArea then
+    // leaves the full rail visible beside the cutout.
+    final double startInset = Directionality.of(context) == TextDirection.ltr
+        ? media.viewPadding.left
+        : media.viewPadding.right;
+    final double effectiveRailWidth = railWidth + startInset;
     // §374: grow to the ORIGINAL menu size (theme drawer
     // width, 304 by default), shrink back to the rail.
     final double fullWidth = RouterDrawerRail.fullWidthForSize(
@@ -1005,16 +1158,18 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
             constraints.hasBoundedWidth && constraints.hasBoundedHeight
             ? constraints.biggest
             : media.size;
-        final double panelFullWidth = RouterDrawerRail.fullWidthForSize(
-          panelSize,
-          originalWidth: fullWidth,
-        );
+        final double panelFullWidth =
+            RouterDrawerRail.fullWidthForSize(
+              panelSize,
+              originalWidth: fullWidth,
+            ) +
+            startInset;
         return AnimatedBuilder(
           animation: _curve,
           builder: (context, _) {
             final double t = _curve.value;
             final double menuWidth = collapsed
-                ? railWidth + (panelFullWidth - railWidth) * t
+                ? effectiveRailWidth + (panelFullWidth - effectiveRailWidth) * t
                 : 0;
             final Widget menuForm = _OneMenu(
               navigatorKey: widget.navigatorKey,
@@ -1048,62 +1203,70 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
             // content; it never pushes or squashes it, so the
             // content keeps its rail-scaled layout untouched
             // while the menu opens and closes above it.
-            return Stack(
-              children: [
-                Positioned.fill(
-                  child: Padding(
-                    padding: EdgeInsetsDirectional.only(
-                      start: collapsed ? railWidth : 0,
+            // §469: the whole shell (content + playback bar
+            // riding over it) gets the Navigator scope: the
+            // bar lives above the Navigator, and without the
+            // scope tapping its song name navigated from a
+            // context with no Navigator and did nothing.
+            return MenuNavigatorScope(
+              navigatorKey: widget.navigatorKey,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: Padding(
+                      padding: EdgeInsetsDirectional.only(
+                        start: collapsed ? effectiveRailWidth : 0,
+                      ),
+                      // §394: on desktop, dropping a mode icon
+                      // dragged out of the menu onto the content
+                      // activates split view with that mode.
+                      child: _SplitDropTarget(
+                        child: collapsed
+                            // §391: collapsed mode keeps the normal
+                            // content layout, scaled down beside the
+                            // rail; normal mode is untouched.
+                            ? CollapsedContentScale(
+                                screenSize: panelSize,
+                                railWidth: effectiveRailWidth,
+                                menuWidth: effectiveRailWidth,
+                                expansion: 0,
+                                child: widget.child,
+                              )
+                            : widget.child,
+                      ),
                     ),
-                    // §394: on desktop, dropping a mode icon
-                    // dragged out of the menu onto the content
-                    // activates split view with that mode.
-                    child: _SplitDropTarget(
-                      child: collapsed
-                          // §391: collapsed mode keeps the normal
-                          // content layout, scaled down beside the
-                          // rail; normal mode is untouched.
-                          ? CollapsedContentScale(
-                              screenSize: panelSize,
-                              railWidth: railWidth,
-                              menuWidth: railWidth,
-                              expansion: 0,
-                              child: widget.child,
+                  ),
+                  // §418: tapping outside the unrolled menu
+                  // rolls it back to the rail, like tapping
+                  // outside a normal drawer closes it.
+                  if (collapsed && t > 0)
+                    PositionedDirectional(
+                      start: menuWidth,
+                      top: 0,
+                      bottom: 0,
+                      end: 0,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => drawerExpandedSwitch.value = false,
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  if (collapsed)
+                    PositionedDirectional(
+                      start: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: menuWidth,
+                      child: Theme.of(context).isDesktop
+                          ? MouseRegion(
+                              onEnter: (_) => _onHoverEnter(),
+                              onExit: (_) => _onHoverExit(),
+                              child: menu,
                             )
-                          : widget.child,
+                          : menu,
                     ),
-                  ),
-                ),
-                // §418: tapping outside the unrolled menu
-                // rolls it back to the rail, like tapping
-                // outside a normal drawer closes it.
-                if (collapsed && t > 0)
-                  PositionedDirectional(
-                    start: menuWidth,
-                    top: 0,
-                    bottom: 0,
-                    end: 0,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => drawerExpandedSwitch.value = false,
-                      child: const SizedBox.expand(),
-                    ),
-                  ),
-                if (collapsed)
-                  PositionedDirectional(
-                    start: 0,
-                    top: 0,
-                    bottom: 0,
-                    width: menuWidth,
-                    child: Theme.of(context).isDesktop
-                        ? MouseRegion(
-                            onEnter: (_) => _onHoverEnter(),
-                            onExit: (_) => _onHoverExit(),
-                            child: menu,
-                          )
-                        : menu,
-                  ),
-              ],
+                ],
+              ),
             );
           },
         );
@@ -1560,7 +1723,7 @@ class _OneMenu extends StatelessWidget {
                           height: rowHeight,
                           child: Center(
                             child: Tooltip(
-                              message: mode.label,
+                              message: context.tr(mode.label),
                               child: IconButton(
                                 icon: Icon(
                                   mode == current
@@ -1676,7 +1839,7 @@ class _OneMenu extends StatelessWidget {
                           child: Transform.translate(
                             offset: Offset((1 - t) * -8, 0),
                             child: Text(
-                              destination.name,
+                              context.tr(destination.name),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.titleMedium?.copyWith(
@@ -1694,7 +1857,9 @@ class _OneMenu extends StatelessWidget {
         ),
       );
       children.add(
-        expanded ? row : Tooltip(message: destination.name, child: row),
+        expanded
+            ? row
+            : Tooltip(message: context.tr(destination.name), child: row),
       );
     }
     return MenuNavigatorScope(

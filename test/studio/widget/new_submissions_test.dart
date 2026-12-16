@@ -248,7 +248,9 @@ void main() {
       );
     });
 
-    displayTest('a spaced tag is rejected with an error', (tester) async {
+    displayTest('a spaced artist+tags subscription is accepted', (
+      tester,
+    ) async {
       await seedSource('https://derpibooru.org');
       await tester.pumpWidget(wrap(const TagSubscriptionsManagePage()));
       await env.settle(tester);
@@ -256,12 +258,16 @@ void main() {
       await tester.tap(find.text('derpibooru.org'));
       await env.settle(tester);
 
-      await tester.enterText(find.byType(TextField), 'two words');
+      // §452: combined artist+tags, one subscription.
+      await tester.enterText(find.byType(TextField), 'artist:okami animated');
       await tester.tap(find.text('Subscribe'));
-      await tester.pump();
+      await env.settle(tester);
 
-      expect(find.text('Use a single tag, no spaces.'), findsOneWidget);
-      expect((await tags.all()).map((s) => s.tag), ['wolf']);
+      expect(find.text('Use a single tag, no spaces.'), findsNothing);
+      expect(
+        (await tags.all()).map((s) => s.tag),
+        containsAll(<String>['wolf', 'artist:okami animated']),
+      );
     });
   });
 

@@ -66,6 +66,47 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+        // §471 system playback notification: Flutter sends
+        // update/clear, notification controls come back as
+        // "action" calls on the same channel.
+        val mediaChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "fluffyhoof/media_notification",
+        )
+        PlaybackNotificationService.flutterChannel = mediaChannel
+        mediaChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "update" -> {
+                    val args = call.arguments as? Map<*, *>
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(
+                            android.Manifest.permission.POST_NOTIFICATIONS,
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        requestPermissions(
+                            arrayOf(
+                                android.Manifest.permission.POST_NOTIFICATIONS,
+                            ),
+                            471,
+                        )
+                    }
+                    PlaybackNotificationService.update(
+                        this,
+                        title = args?.get("title") as? String ?: "",
+                        artist = args?.get("artist") as? String ?: "",
+                        playing = args?.get("playing") as? Boolean ?: false,
+                        hasQueue = args?.get("hasQueue") as? Boolean ?: false,
+                        artwork = args?.get("artwork") as? String ?: "",
+                    )
+                    result.success(true)
+                }
+                "clear" -> {
+                    PlaybackNotificationService.clear(this)
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
         // §365 embedded cover / video frame fallback.
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,

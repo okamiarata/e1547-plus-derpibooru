@@ -27,7 +27,7 @@ Future<LocalPool?> createLocalPoolFromSelection(
       duration: const Duration(seconds: 6),
       content: Text('Pool created: ${pool.title}'),
       action: SnackBarAction(
-        label: 'View',
+        label: context.tr('View'),
         onPressed: () => navigator.push(
           MaterialPageRoute(
             builder: (context) =>
@@ -52,7 +52,7 @@ Future<LocalPool?> showCreateLocalPoolDialog(
   final bool? confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Create local pool'),
+      title: Text(context.tr('Create local pool')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -66,9 +66,9 @@ Future<LocalPool?> showCreateLocalPoolDialog(
             controller: title,
             autofocus: true,
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: 'Pool title',
-              hintText: 'My pool',
+              hintText: context.tr('My pool'),
             ),
             onSubmitted: (_) => Navigator.of(context).pop(true),
           ),
@@ -85,11 +85,11 @@ Future<LocalPool?> showCreateLocalPoolDialog(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('Create pool'),
+          child: Text(context.tr('Create pool')),
         ),
       ],
     ),
@@ -111,7 +111,7 @@ Future<void> _renameLocalPool(BuildContext context, LocalPool pool) async {
   final bool? confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Edit local pool'),
+      title: Text(context.tr('Edit local pool')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -132,11 +132,11 @@ Future<void> _renameLocalPool(BuildContext context, LocalPool pool) async {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('Save'),
+          child: Text(context.tr('Save')),
         ),
       ],
     ),
@@ -154,7 +154,7 @@ Future<bool> _deleteLocalPool(BuildContext context, LocalPool pool) async {
   final bool? confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Delete local pool?'),
+      title: Text(context.tr('Delete local pool?')),
       content: Text(
         '“${pool.title}” is removed from My Pools. '
         'The posts stay on their source.',
@@ -162,11 +162,11 @@ Future<bool> _deleteLocalPool(BuildContext context, LocalPool pool) async {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('Delete'),
+          child: Text(context.tr('Delete')),
         ),
       ],
     ),
@@ -177,7 +177,7 @@ Future<bool> _deleteLocalPool(BuildContext context, LocalPool pool) async {
 }
 
 class _LocalPoolMenu extends StatelessWidget {
-  const _LocalPoolMenu({required this.pool, this.onDeleted});
+  _LocalPoolMenu({required this.pool, this.onDeleted});
 
   final LocalPool pool;
   final VoidCallback? onDeleted;
@@ -185,17 +185,29 @@ class _LocalPoolMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<String>(
-      tooltip: 'Pool options',
+      tooltip: context.tr('Pool options'),
       onSelected: (value) async {
         if (value == 'edit') {
           await _renameLocalPool(context, pool);
         } else if (value == 'delete') {
           if (await _deleteLocalPool(context, pool)) onDeleted?.call();
+        } else if (value == 'share' || value == 'export') {
+          // §495: local pools export whole too, pages and
+          // images included, never a bare .txt.
+          await shareOrExportPool(
+            context,
+            export: value == 'export',
+            title: pool.title,
+            description: pool.description,
+            loadPages: () async => pool.posts,
+          );
         }
       },
-      itemBuilder: (context) => const [
-        PopupMenuItem(value: 'edit', child: Text('Edit')),
-        PopupMenuItem(value: 'delete', child: Text('Delete')),
+      itemBuilder: (context) => [
+        Share.popupMenuItem(context: context),
+        Share.exportPopupMenuItem(context: context),
+        PopupMenuItem(value: 'edit', child: Text(context.tr('Edit'))),
+        PopupMenuItem(value: 'delete', child: Text(context.tr('Delete'))),
       ],
     );
   }
@@ -228,14 +240,13 @@ class _MyLocalPoolsViewState extends State<MyLocalPoolsView> {
             nsfwHidden: nsfwHidden,
           );
           if (pools.isEmpty) {
-            return const Center(
+            return Center(
               child: Padding(
                 padding: EdgeInsets.all(24),
                 child: Text(
-                  'No local pools yet.\n\n'
-                  'In Gallery, select several posts, tap + '
-                  'and choose Create local pool. It appears '
-                  'here, in Pools · My Pools.',
+                  context.tr(
+                    'No local pools yet.\n\nIn Gallery, select several posts, tap + and choose Create local pool. It appears here, in Pools · My Pools.',
+                  ),
                   textAlign: TextAlign.center,
                 ),
               ),
@@ -365,9 +376,11 @@ class _LocalPoolPageState extends State<LocalPoolPage> {
         builder: (context, nsfwHidden, _) {
           final LocalPool? pool = LocalPools.instance.byId(widget.poolId);
           if (pool == null) {
-            return const Scaffold(
-              appBar: DefaultAppBar(title: Text('My Pools')),
-              body: Center(child: Text('This local pool no longer exists.')),
+            return Scaffold(
+              appBar: DefaultAppBar(title: Text(context.tr('My Pools'))),
+              body: Center(
+                child: Text(context.tr('This local pool no longer exists.')),
+              ),
             );
           }
           final List<Post> posts = pool.visiblePosts(nsfwHidden: nsfwHidden);
@@ -398,12 +411,13 @@ class _LocalPoolPageState extends State<LocalPoolPage> {
                 ),
                 Expanded(
                   child: posts.isEmpty
-                      ? const Center(
+                      ? Center(
                           child: Padding(
                             padding: EdgeInsets.all(24),
                             child: Text(
-                              'Nothing to show here with the '
-                              'current NSFW switch.',
+                              context.tr(
+                                'Nothing to show here with the current NSFW switch.',
+                              ),
                               textAlign: TextAlign.center,
                             ),
                           ),

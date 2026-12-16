@@ -56,15 +56,15 @@ class _FollowsSubscriptionsPageState extends State<FollowsSubscriptionsPage> {
                 keyOf: (follow) => follow.id,
                 child: PromptActions(
                   child: AdaptiveScaffold(
-                    appBar: const FollowSelectionAppBar(
+                    appBar: FollowSelectionAppBar(
                       child: DefaultAppBar(
-                        title: Text('Subscriptions'),
+                        title: Text(context.tr('Subscriptions')),
                         actions: [ContextDrawerButton()],
                       ),
                     ),
-                    drawer: const RouterDrawer(),
-                    endDrawer: const ContextDrawer(
-                      title: Text('Subscriptions'),
+                    drawer: routerDrawerFor(context),
+                    endDrawer: ContextDrawer(
+                      title: Text(context.tr('Subscriptions')),
                       children: [
                         FollowEditingTile(),
                         Divider(),
@@ -164,9 +164,9 @@ class _FollowsSubscriptionsPageState extends State<FollowsSubscriptionsPage> {
                               return Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  const Padding(
+                                  Padding(
                                     padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-                                    child: Text('Subscribed pools'),
+                                    child: Text(context.tr('Subscribed pools')),
                                   ),
                                   for (final PoolSubscriptionRecord r
                                       in records)
@@ -182,7 +182,9 @@ class _FollowsSubscriptionsPageState extends State<FollowsSubscriptionsPage> {
                                       ),
                                       trailing: IconButton(
                                         icon: const Icon(Icons.delete),
-                                        tooltip: 'Remove pool subscription',
+                                        tooltip: context.tr(
+                                          'Remove pool subscription',
+                                        ),
                                         onPressed: () => ContentMarks.instance
                                             .removePoolSubscription(
                                               host: r.host,
@@ -210,8 +212,12 @@ class _FollowsSubscriptionsPageState extends State<FollowsSubscriptionsPage> {
                                         )
                                         .toList();
                                 if (state.error != null && items.isEmpty) {
-                                  return const Center(
-                                    child: Text('Failed to load subscriptions'),
+                                  return Center(
+                                    child: Text(
+                                      context.tr(
+                                        'Failed to load subscriptions',
+                                      ),
+                                    ),
                                   );
                                 }
                                 if (items.isEmpty &&
@@ -247,9 +253,10 @@ class _FollowsSubscriptionsPageState extends State<FollowsSubscriptionsPage> {
                                         (state.paging.hasNextPage ? 1 : 0),
                                     itemBuilder: (context, index) {
                                       if (index >= items.length) {
-                                        return TextButton(
-                                          onPressed: query.getNextPage,
-                                          child: const Text('Load more'),
+                                        return AutoLoadMoreFooter(
+                                          onLoadMore: query.getNextPage,
+                                          loading: state.paging.isLoading,
+                                          error: state.paging.error,
                                         );
                                       }
                                       return FollowTile(follow: items[index]);

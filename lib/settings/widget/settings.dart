@@ -21,9 +21,9 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Consumer<Settings>(
       builder: (context, settings, child) => Scaffold(
-        appBar: const DefaultAppBar(title: Text('Settings')),
+        appBar: DefaultAppBar(title: Text(context.tr('Settings'))),
         // Sections keep the menu button: the drawer lives on this page.
-        drawer: const RouterDrawer(),
+        drawer: routerDrawerFor(context),
         body: LimitedWidthLayout.builder(
           builder: (context) => ListView(
             primary: true,
@@ -31,9 +31,9 @@ class SettingsPage extends StatelessWidget {
               LimitedWidthLayout.of(context).padding,
             ),
             children: [
-              const SectionHeader(
+              SectionHeader(
                 indent: SectionHeader.listTileIndent,
-                title: 'Account',
+                title: context.tr('Account'),
               ),
               Consumer<IdentityClient>(
                 builder: (context, client, child) => IdentityTile(
@@ -48,15 +48,15 @@ class SettingsPage extends StatelessWidget {
                 ),
               ),
               const Divider(),
-              const SectionHeader(
+              SectionHeader(
                 indent: SectionHeader.listTileIndent,
-                title: 'User',
+                title: context.tr('User'),
               ),
               Consumer<Client>(
                 builder: (context, client, child) => ValueListenableBuilder(
                   valueListenable: client.traits,
                   builder: (context, traits, child) => ListTile(
-                    title: const Text('Blacklist'),
+                    title: Text(context.tr('Blacklist')),
                     leading: const Icon(Icons.block),
                     subtitle: traits.denylist.isNotEmpty
                         ? Text(
@@ -72,7 +72,7 @@ class SettingsPage extends StatelessWidget {
                   create: () => client.follows.count().streamed,
                   keys: [client],
                   builder: (context, snapshot) => ListTile(
-                    title: const Text('Follows'),
+                    title: Text(context.tr('Follows')),
                     subtitle: snapshot.data != null && snapshot.data != 0
                         ? Text('${snapshot.data} searches followed')
                         : null,
@@ -97,7 +97,7 @@ class SettingsPage extends StatelessWidget {
                       builder: (context, traits, child) {
                         bool enabled = traits.writeHistory ?? true;
                         return DividerListTile(
-                          title: const Text('History'),
+                          title: Text(context.tr('History')),
                           subtitle: enabled && count != null
                               ? Text('$count pages visited')
                               : null,
@@ -121,21 +121,21 @@ class SettingsPage extends StatelessWidget {
                 ),
               ),
               const Divider(),
-              const SectionHeader(
+              SectionHeader(
                 indent: SectionHeader.listTileIndent,
-                title: 'Appearance',
+                title: context.tr('Appearance'),
               ),
               ValueListenableBuilder<AppTheme>(
                 valueListenable: settings.theme,
                 builder: (context, value, child) => ListTile(
-                  title: const Text('Theme'),
+                  title: Text(context.tr('Theme')),
                   subtitle: Text(value.label),
                   leading: const Icon(Icons.brightness_6),
                   onTap: () {
                     showDialog(
                       context: context,
                       builder: (context) => SimpleDialog(
-                        title: const Text('Theme'),
+                        title: Text(context.tr('Theme')),
                         children: [
                           for (final (category, themes)
                               in AppTheme.grouped) ...[
@@ -184,7 +184,7 @@ class SettingsPage extends StatelessWidget {
                 ),
               ),
               ListTile(
-                title: const Text('Custom theme, app name & icon'),
+                title: Text(context.tr('Custom theme, app name & icon')),
                 subtitle: Text(
                   settings.activeCustomTheme?.name ?? displayAppName.value,
                 ),
@@ -201,13 +201,13 @@ class SettingsPage extends StatelessWidget {
                   ValueListenableBuilder<int>(
                     valueListenable: settings.tileSize,
                     builder: (context, value, child) => ListTile(
-                      title: const Text('Tile size'),
+                      title: Text(context.tr('Tile size')),
                       subtitle: Text(value.toString()),
                       leading: const Icon(Icons.crop),
                       onTap: () => showDialog(
                         context: context,
                         builder: (context) => RangeDialog(
-                          title: const Text('Tile size'),
+                          title: Text(context.tr('Tile size')),
                           value: NumberRange(value),
                           initialMode: RangeDialogMode.exact,
                           enforceMax: false,
@@ -237,7 +237,7 @@ class SettingsPage extends StatelessWidget {
               ValueListenableBuilder<bool>(
                 valueListenable: settings.showPostInfo,
                 builder: (context, value, child) => SwitchListTile(
-                  title: const Text('Post info'),
+                  title: Text(context.tr('Post info')),
                   subtitle: Text(
                     value ? 'info on post tiles' : 'image tiles only',
                   ),
@@ -259,22 +259,22 @@ class SettingsPage extends StatelessWidget {
               // as the first-launch onboarding step
               // (language, NSFW, AI sources/tags), writing
               // the same Settings values.
-              const SectionHeader(
+              SectionHeader(
                 indent: SectionHeader.listTileIndent,
-                title: 'Initial setup',
+                title: context.tr('Initial setup'),
               ),
               InitialSetupSettings(settings: settings),
               const Divider(),
-              const SectionHeader(
+              SectionHeader(
                 indent: SectionHeader.listTileIndent,
-                title: 'Modes',
+                title: context.tr('Modes'),
               ),
               DrawerModesSettings(settings: settings),
               // §359: collapse the menu to an icon rail.
               ValueListenableBuilder<bool>(
                 valueListenable: settings.drawerCollapsed,
                 builder: (context, collapsed, child) => SwitchListTile(
-                  title: const Text('Collapse menu'),
+                  title: Text(context.tr('Collapse menu')),
                   subtitle: Text(
                     collapsed
                         ? 'Icon rail without text beside the content'
@@ -306,11 +306,11 @@ class SettingsPage extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       SwitchListTile(
-                        title: const Text('Split view'),
+                        title: Text(context.tr('Split view')),
                         subtitle: Text(
-                          'Two panels at the same time: another '
-                          'mode, or the same mode on another '
-                          'source (desktop / large tablet)',
+                          context.tr(
+                            'Two panels at the same time: another mode, or the same mode on another source (desktop / large tablet)',
+                          ),
                         ),
                         secondary: const Icon(Icons.view_column_outlined),
                         value: split && canSplit,
@@ -351,9 +351,9 @@ class SettingsPage extends StatelessWidget {
                               // button beside Collapse menu).
                               for (final DrawerMode mode
                                   in settings.enabledDrawerModes)
-                                ChoiceChip(
-                                  avatar: Icon(mode.icon, size: 18),
-                                  label: Text(mode.label),
+                                CenteredChoiceChip(
+                                  icon: mode.icon,
+                                  label: context.tr(mode.label),
                                   selected:
                                       settings.effectiveSplitViewMode == mode,
                                   onSelected: (_) =>
@@ -368,15 +368,15 @@ class SettingsPage extends StatelessWidget {
                 },
               ),
               const Divider(),
-              const SectionHeader(
+              SectionHeader(
                 indent: SectionHeader.listTileIndent,
-                title: 'Interactions',
+                title: context.tr('Interactions'),
               ),
               if (!Platform.isIOS)
                 ValueListenableBuilder<String?>(
                   valueListenable: settings.downloadPath,
                   builder: (context, value, child) => ListTile(
-                    title: const Text('Download location'),
+                    title: Text(context.tr('Download location')),
                     subtitle: value != null
                         ? Text(FileDownloader.displayPath(value))
                         : null,
@@ -395,7 +395,7 @@ class SettingsPage extends StatelessWidget {
               ValueListenableBuilder<bool>(
                 valueListenable: settings.upvoteFavs,
                 builder: (context, value, child) => SwitchListTile(
-                  title: const Text('Upvote favorites'),
+                  title: Text(context.tr('Upvote favorites')),
                   subtitle: Text(
                     value ? 'upvote and favorite' : 'favorite only',
                   ),
@@ -407,7 +407,7 @@ class SettingsPage extends StatelessWidget {
               ValueListenableBuilder<bool>(
                 valueListenable: settings.swipeToClose,
                 builder: (context, value, child) => SwitchListTile(
-                  title: const Text('Swipe to close'),
+                  title: Text(context.tr('Swipe to close')),
                   subtitle: Text(
                     value ? 'drag down to close' : 'buttons and back gesture',
                   ),
@@ -419,7 +419,7 @@ class SettingsPage extends StatelessWidget {
               ValueListenableBuilder<bool>(
                 valueListenable: settings.muteVideos,
                 builder: (context, value, child) => SwitchListTile(
-                  title: const Text('Video volume'),
+                  title: Text(context.tr('Video volume')),
                   subtitle: Text(value ? 'muted' : 'with sound'),
                   secondary: Icon(value ? Icons.volume_off : Icons.volume_up),
                   value: value,
@@ -429,13 +429,13 @@ class SettingsPage extends StatelessWidget {
               ValueListenableBuilder<VideoResolution>(
                 valueListenable: settings.videoResolution,
                 builder: (context, value, child) => ListTile(
-                  title: const Text('Video resolution'),
+                  title: Text(context.tr('Video resolution')),
                   subtitle: Text(value.title),
                   leading: const Icon(Icons.video_settings),
                   onTap: () => showDialog(
                     context: context,
                     builder: (context) => SimpleDialog(
-                      title: const Text('Video resolution'),
+                      title: Text(context.tr('Video resolution')),
                       children: VideoResolution.values
                           .map(
                             (resolution) => ListTile(
@@ -452,17 +452,18 @@ class SettingsPage extends StatelessWidget {
                 ),
               ),
               const Divider(),
-              const SectionHeader(
+              SectionHeader(
                 indent: SectionHeader.listTileIndent,
-                title: 'Notifications',
+                title: context.tr('Notifications'),
               ),
               ValueListenableBuilder<bool>(
                 valueListenable: settings.notificationsEnabled,
                 builder: (context, enabled, child) => SwitchListTile(
-                  title: const Text('Notifications'),
-                  subtitle: const Text(
-                    'Opt-in. Only tasks/events, artists, feeds and '
-                    'tags you mark with Notify me.',
+                  title: Text(context.tr('Notifications')),
+                  subtitle: Text(
+                    context.tr(
+                      'Opt-in. Only tasks/events, artists, feeds and tags you mark with Notify me.',
+                    ),
                   ),
                   secondary: const Icon(Icons.notifications),
                   value: enabled,
@@ -476,9 +477,11 @@ class SettingsPage extends StatelessWidget {
                       ).requestPermission();
                       if (!granted && context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
+                          SnackBar(
                             content: Text(
-                              'Notification permission was not granted.',
+                              context.tr(
+                                'Notification permission was not granted.',
+                              ),
                             ),
                           ),
                         );
@@ -491,7 +494,7 @@ class SettingsPage extends StatelessWidget {
               ValueListenableBuilder<bool>(
                 valueListenable: settings.notificationLarge,
                 builder: (context, large, child) => SwitchListTile(
-                  title: const Text('Large Notification'),
+                  title: Text(context.tr('Large Notification')),
                   subtitle: Text(
                     large
                         ? 'Expanded, with the content image (hover, '
@@ -508,7 +511,7 @@ class SettingsPage extends StatelessWidget {
                 valueListenable: settings.notificationSoundPath,
                 builder: (context, path, child) => ListTile(
                   leading: const Icon(Icons.music_note),
-                  title: const Text('Notification sound'),
+                  title: Text(context.tr('Notification sound')),
                   subtitle: Text(
                     path.isEmpty ? 'Default sound' : path.split('/').last,
                   ),
@@ -516,7 +519,7 @@ class SettingsPage extends StatelessWidget {
                       ? null
                       : IconButton(
                           icon: const Icon(Icons.clear),
-                          tooltip: 'Use default sound',
+                          tooltip: context.tr('Use default sound'),
                           onPressed: () =>
                               settings.notificationSoundPath.value = '',
                         ),
@@ -533,13 +536,15 @@ class SettingsPage extends StatelessWidget {
               ),
               ListTile(
                 leading: const Icon(Icons.notifications_active),
-                title: const Text('Send test notification'),
-                subtitle: const Text('Only while notifications are on'),
+                title: Text(context.tr('Send test notification')),
+                subtitle: Text(context.tr('Only while notifications are on')),
                 onTap: () async {
                   if (!settings.notificationsEnabled.value) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Turn notifications on first.'),
+                      SnackBar(
+                        content: Text(
+                          context.tr('Turn notifications on first.'),
+                        ),
                       ),
                     );
                     return;
@@ -561,15 +566,15 @@ class SettingsPage extends StatelessWidget {
                 },
               ),
               const Divider(),
-              const SectionHeader(
+              SectionHeader(
                 indent: SectionHeader.listTileIndent,
-                title: 'Security',
+                title: context.tr('Security'),
               ),
               if (PlatformCapabilities.hasSecureDisplay)
                 ValueListenableBuilder<bool>(
                   valueListenable: settings.secureDisplay,
                   builder: (context, value, child) => SwitchListTile(
-                    title: const Text('Secure display'),
+                    title: Text(context.tr('Secure display')),
                     subtitle: Text(
                       value ? 'screen protected' : 'screen visible',
                     ),
@@ -582,7 +587,7 @@ class SettingsPage extends StatelessWidget {
                 ValueListenableBuilder<bool>(
                   valueListenable: settings.incognitoKeyboard,
                   builder: (context, value, child) => SwitchListTile(
-                    title: const Text('Incognito keyboard'),
+                    title: Text(context.tr('Incognito keyboard')),
                     subtitle: Text(value ? 'enabled' : 'disabled'),
                     secondary: const Icon(Icons.keyboard),
                     value: value,
@@ -593,7 +598,7 @@ class SettingsPage extends StatelessWidget {
               ValueListenableBuilder<String?>(
                 valueListenable: settings.appPin,
                 builder: (context, value, child) => SwitchListTile(
-                  title: const Text('PIN lock'),
+                  title: Text(context.tr('PIN lock')),
                   subtitle: Text(
                     value != null ? 'PIN enabled' : 'PIN disabled',
                   ),
@@ -618,7 +623,7 @@ class SettingsPage extends StatelessWidget {
                 builder: (context, snapshot) => ValueListenableBuilder<bool>(
                   valueListenable: settings.biometricAuth,
                   builder: (context, value, child) => SwitchListTile(
-                    title: const Text('Biometric lock'),
+                    title: Text(context.tr('Biometric lock')),
                     subtitle: Text(
                       value ? 'biometrics enabled' : 'biometrics disabled',
                     ),
@@ -641,7 +646,7 @@ class SettingsPage extends StatelessWidget {
                 builder: (context, value, child) {
                   if (!value) return const SizedBox();
                   return SwitchListTile(
-                    title: const Text('Developer mode'),
+                    title: Text(context.tr('Developer mode')),
                     subtitle: Text(value ? 'options shown' : 'options hidden'),
                     secondary: const Icon(Icons.bug_report),
                     value: value,
@@ -653,7 +658,7 @@ class SettingsPage extends StatelessWidget {
                 Consumer<LogErrors>(
                   builder: (context, errors, child) => ListTile(
                     leading: const Icon(Icons.format_list_numbered),
-                    title: const Text('Logs'),
+                    title: Text(context.tr('Logs')),
                     subtitle: errors.isEmpty
                         ? null
                         : Text('${errors.length} errors logged'),
@@ -668,9 +673,9 @@ class SettingsPage extends StatelessWidget {
               // (sync / import / export live there).
               ListTile(
                 leading: const Icon(Icons.sync_alt),
-                title: const Text('Sync / Import / Export Data'),
-                subtitle: const Text(
-                  'Database import/export, WebDAV and Google sync',
+                title: Text(context.tr('Sync / Import / Export Data')),
+                subtitle: Text(
+                  context.tr('Database import/export, WebDAV and Google sync'),
                 ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.of(context).push(
@@ -718,13 +723,14 @@ class DrawerModesSettings extends StatelessWidget {
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Padding(
+            Padding(
               padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  'Drag to reorder the modes in the drawer. '
-                  'Turned-off modes are hidden there.',
+                  context.tr(
+                    'Drag to reorder the modes in the drawer. Turned-off modes are hidden there.',
+                  ),
                 ),
               ),
             ),
@@ -754,7 +760,7 @@ class DrawerModesSettings extends StatelessWidget {
                       Icon(enabled ? mode.icon : mode.outlinedIcon),
                     ],
                   ),
-                  title: Text(mode.label),
+                  title: Text(context.tr(mode.label)),
                   subtitle: Text(
                     locked
                         ? 'At least one mode must stay enabled'
@@ -773,12 +779,13 @@ class DrawerModesSettings extends StatelessWidget {
                 );
               },
             ),
-            const ListTile(
+            ListTile(
               leading: Icon(Icons.visibility_outlined),
-              title: Text('Global viewers'),
+              title: Text(context.tr('Global viewers')),
               subtitle: Text(
-                'Image, video and reading viewers are always '
-                'available and cannot be turned off',
+                context.tr(
+                  'Image, video and reading viewers are always available and cannot be turned off',
+                ),
               ),
               trailing: Switch(value: true, onChanged: null),
             ),

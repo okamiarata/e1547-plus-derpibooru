@@ -84,13 +84,13 @@ class PdfViewerPage extends StatelessWidget {
           actions: [
             IconButton(
               icon: const Icon(Icons.open_in_new),
-              tooltip: 'Open externally',
+              tooltip: context.tr('Open externally'),
               onPressed: () => openPdfExternally(context, file: file, url: url),
             ),
           ],
         ),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: PdfViewerBody(file: file, url: url, headers: headers),
     );
   }
@@ -180,7 +180,7 @@ class _PdfViewerBodyState extends State<PdfViewerBody> {
     final String? password = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Password-protected PDF'),
+        title: Text(context.tr('Password-protected PDF')),
         content: TextField(
           controller: controller,
           obscureText: true,
@@ -191,11 +191,11 @@ class _PdfViewerBodyState extends State<PdfViewerBody> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(controller.text),
-            child: const Text('Open'),
+            child: Text(context.tr('Open')),
           ),
         ],
       ),
@@ -225,12 +225,12 @@ class _PdfViewerBodyState extends State<PdfViewerBody> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () =>
                 Navigator.of(context).pop(int.tryParse(controller.text.trim())),
-            child: const Text('Go'),
+            child: Text(context.tr('Go')),
           ),
         ],
       ),
@@ -293,8 +293,7 @@ class _PdfViewerBodyState extends State<PdfViewerBody> {
               children: [
                 const Icon(Icons.picture_as_pdf, size: 56),
                 const SizedBox(height: 12),
-                const Text(
-                  'Could not open this PDF in the app.',
+                Text(context.tr('Could not open this PDF in the app.'),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 8),
@@ -311,7 +310,7 @@ class _PdfViewerBodyState extends State<PdfViewerBody> {
                     url: widget.url,
                   ),
                   icon: const Icon(Icons.open_in_new),
-                  label: const Text('Open externally'),
+                  label: Text(context.tr('Open externally')),
                 ),
               ],
             ),
@@ -352,7 +351,7 @@ class _PdfViewerBodyState extends State<PdfViewerBody> {
           children: [
             IconButton(
               icon: const Icon(Icons.chevron_left),
-              tooltip: 'Previous page',
+              tooltip: context.tr('Previous page'),
               onPressed: ready && _page > 1
                   ? () => _controller.goToPage(pageNumber: _page - 1)
                   : null,
@@ -363,7 +362,7 @@ class _PdfViewerBodyState extends State<PdfViewerBody> {
             ),
             IconButton(
               icon: const Icon(Icons.chevron_right),
-              tooltip: 'Next page',
+              tooltip: context.tr('Next page'),
               onPressed: ready && _page < count
                   ? () => _controller.goToPage(pageNumber: _page + 1)
                   : null,
@@ -371,12 +370,12 @@ class _PdfViewerBodyState extends State<PdfViewerBody> {
             const SizedBox(width: 16),
             IconButton(
               icon: const Icon(Icons.zoom_out),
-              tooltip: 'Zoom out',
+              tooltip: context.tr('Zoom out'),
               onPressed: ready ? () => _controller.zoomDown() : null,
             ),
             IconButton(
               icon: const Icon(Icons.zoom_in),
-              tooltip: 'Zoom in',
+              tooltip: context.tr('Zoom in'),
               onPressed: ready ? () => _controller.zoomUp() : null,
             ),
           ],

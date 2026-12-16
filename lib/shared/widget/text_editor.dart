@@ -153,9 +153,9 @@ class _MultiTextEditorState extends State<MultiTextEditor> {
                       TextField(
                         controller: textControllers[content],
                         keyboardType: TextInputType.multiline,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           border: InputBorder.none,
-                          hintText: 'type here...',
+                          hintText: context.tr('type here...'),
                         ),
                         maxLines: null,
                         enabled: !actionController.isLoading,
@@ -209,7 +209,8 @@ class _MultiTextEditorState extends State<MultiTextEditor> {
                   floatingActionButtonLocation: Handedness.of(
                     context,
                   ).floatingActionButtonLocation,
-                  floatingActionButton: fab(),
+                  // §496: just above the playback bar.
+                  floatingActionButton: PlaybackFabPadding(child: fab()),
                   bottomSheet: tabController.index == 0
                       ? widget.toolbar?.call(context, textControllerMap)
                       : null,

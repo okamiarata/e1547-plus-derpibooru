@@ -185,7 +185,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                                 });
                               },
                         icon: const Icon(Icons.attach_file),
-                        label: const Text('Pick from device'),
+                        label: Text(context.tr('Pick from device')),
                       ),
                       FilledButton.tonalIcon(
                         onPressed: _busy
@@ -194,7 +194,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                                 () => _showImageUrlField = !_showImageUrlField,
                               ),
                         icon: const Icon(Icons.link),
-                        label: const Text('Image or post link'),
+                        label: Text(context.tr('Image or post link')),
                       ),
                       if (_characterIds.isNotEmpty)
                         FilledButton.tonalIcon(
@@ -218,7 +218,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                                   }
                                 },
                           icon: const Icon(Icons.person),
-                          label: const Text('Character image'),
+                          label: Text(context.tr('Character image')),
                         ),
                       if (_image != null)
                         FilledButton.tonalIcon(
@@ -230,7 +230,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                                   _imageUrlController.clear();
                                 }),
                           icon: const Icon(Icons.close),
-                          label: const Text('Remove'),
+                          label: Text(context.tr('Remove')),
                         ),
                     ],
                   ),
@@ -276,7 +276,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                             top: 2,
                             right: 2,
                             child: Tooltip(
-                              message: 'Remove image',
+                              message: context.tr('Remove image'),
                               child: InkWell(
                                 onTap: _busy
                                     ? null
@@ -314,11 +314,10 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                   Expanded(
                     child: TextField(
                       controller: _imageUrlController,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Image URL or post link',
                         hintText:
-                            'https://…/avatar.png or a Derpibooru / e621 / '
-                            'FurAffinity / Twitter post link',
+                            context.tr('https://…/avatar.png or a Derpibooru / e621 / FurAffinity / Twitter post link'),
                         border: OutlineInputBorder(),
                       ),
                       keyboardType: TextInputType.url,
@@ -327,7 +326,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                   const SizedBox(width: 8),
                   IconButton(
                     icon: const Icon(Icons.check),
-                    tooltip: 'Use this image',
+                    tooltip: context.tr('Use this image'),
                     onPressed: () async {
                       String url = _imageUrlController.text.trim();
                       if (url.isEmpty || _busy) return;
@@ -421,9 +420,9 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
               const SizedBox(height: 12),
               TextField(
                 controller: _customLabelController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Custom category',
-                  hintText: 'e.g. Roommate, Mod, Beta reader',
+                  hintText: context.tr('e.g. Roommate, Mod, Beta reader'),
                   border: OutlineInputBorder(),
                 ),
                 textCapitalization: TextCapitalization.words,
@@ -439,10 +438,8 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
             if (_category == ContactCategory.friend ||
                 _category == ContactCategory.partner) ...[
               CheckboxListTile(
-                title: const Text('Artist'),
-                subtitle: const Text(
-                  'They make art — show their art pages and let '
-                  'me send them requests.',
+                title: Text(context.tr('Artist')),
+                subtitle: Text(context.tr('They make art — show their art pages and let me send them requests.'),
                 ),
                 value: _isArtist,
                 onChanged: (value) =>
@@ -453,12 +450,9 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
             ],
             if (_artistFieldsEnabled) ...[
               const SizedBox(height: 16),
-              Text('Art pages', style: Theme.of(context).textTheme.titleMedium),
+              Text(context.tr('Art pages'), style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 4),
-              const Text(
-                'Where the artist can be found — required for '
-                'artist contacts. Pages on Derpibooru, e621, blep '
-                'or FurAffinity can also be opened in the gallery.',
+              Text(context.tr('Where the artist can be found — required for artist contacts. Pages on Derpibooru, e621, blep or FurAffinity can also be opened in the gallery.'),
               ),
               const SizedBox(height: 8),
               for (final String page in _artistPages)
@@ -470,7 +464,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                     title: Text(page, maxLines: 1),
                     trailing: IconButton(
                       icon: const Icon(Icons.close),
-                      tooltip: 'Remove art page',
+                      tooltip: context.tr('Remove art page'),
                       onPressed: () =>
                           setState(() => _artistPages.remove(page)),
                     ),
@@ -510,34 +504,31 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                         _error = null;
                       });
                     },
-                    child: const Text('Add'),
+                    child: Text(context.tr('Add')),
                   ),
                 ],
               ),
             ],
             if (_category == ContactCategory.provider) ...[
               const SizedBox(height: 16),
-              Text(
-                'Provider page',
+              Text(context.tr('Provider page'),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: _providerPageController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Provider page (optional)',
-                  hintText: 'https://… the store’s website',
+                  hintText: context.tr('https://… the store’s website'),
                   border: OutlineInputBorder(),
                 ),
                 keyboardType: TextInputType.url,
               ),
             ],
             const SizedBox(height: 16),
-            Text('Characters', style: Theme.of(context).textTheme.titleMedium),
+            Text(context.tr('Characters'), style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 4),
-            const Text(
-              'Their fursonas and OCs from the Characters gallery — '
-              'pick one of these when this contact requests a work.',
+            Text(context.tr('Their fursonas and OCs from the Characters gallery — pick one of these when this contact requests a work.'),
             ),
             const SizedBox(height: 8),
             for (final int id in _characterIds)
@@ -545,7 +536,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                 future: _characterRepository.get(id),
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const Card(
+                    return Card(
                       margin: EdgeInsets.only(bottom: 8),
                       child: ListTile(
                         dense: true,
@@ -554,7 +545,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                           height: 24,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         ),
-                        title: Text('Loading…'),
+                        title: Text(context.tr('Loading…')),
                       ),
                     );
                   }
@@ -573,11 +564,11 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                         character?.name ?? 'Character no longer exists',
                       ),
                       subtitle: character == null
-                          ? const Text('It was deleted from the gallery.')
+                          ? Text(context.tr('It was deleted from the gallery.'))
                           : Text(characterPickerSubtitle(character)),
                       trailing: IconButton(
                         icon: const Icon(Icons.close),
-                        tooltip: 'Unlink character',
+                        tooltip: context.tr('Unlink character'),
                         onPressed: () =>
                             setState(() => _characterIds.remove(id)),
                       ),
@@ -600,16 +591,15 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                       }
                     },
               icon: const Icon(Icons.add),
-              label: const Text('Link a character'),
+              label: Text(context.tr('Link a character')),
             ),
             const SizedBox(height: 16),
-            Text(
-              'Ways to reach them',
+            Text(context.tr('Ways to reach them'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
             if (_methods.isEmpty)
-              const Text('No methods yet — add at least one.'),
+              Text(context.tr('No methods yet — add at least one.')),
             for (int i = 0; i < _methods.length; i++)
               Card(
                 margin: const EdgeInsets.only(bottom: 8),
@@ -623,7 +613,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                     children: [
                       IconButton(
                         icon: const Icon(Icons.edit),
-                        tooltip: 'Edit method',
+                        tooltip: context.tr('Edit method'),
                         onPressed: () async {
                           final ContactMethodEntry? edited =
                               await _showMethodDialog(context, _methods[i]);
@@ -634,7 +624,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                       ),
                       IconButton(
                         icon: const Icon(Icons.close),
-                        tooltip: 'Remove method',
+                        tooltip: context.tr('Remove method'),
                         onPressed: () => setState(() => _methods.removeAt(i)),
                       ),
                     ],
@@ -652,7 +642,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                 }
               },
               icon: const Icon(Icons.add),
-              label: const Text('Add method'),
+              label: Text(context.tr('Add method')),
             ),
             if (_busy) ...[
               const SizedBox(height: 12),
@@ -681,7 +671,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
         ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () async {
@@ -764,7 +754,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                 await chooseImportFolder(
                   context,
                   section: 'contacts',
-                  label: 'Contact List',
+                  label: context.tr('Contact List'),
                   itemId: '$newId',
                 );
               }
@@ -780,7 +770,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
               Navigator.of(context).pop(true);
             }
           },
-          child: const Text('Save'),
+          child: Text(context.tr('Save')),
         ),
       ],
     );
@@ -873,7 +863,7 @@ Future<List<int>?> _showCharacterPickerDialog(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setDialogState) => AlertDialog(
-        title: const Text('Link characters'),
+        title: Text(context.tr('Link characters')),
         content: FutureBuilder<List<StudioCharacter>>(
           future: repository.all(),
           builder: (context, snapshot) {
@@ -886,11 +876,9 @@ Future<List<int>?> _showCharacterPickerDialog(
             }
             final List<StudioCharacter> characters = snapshot.data ?? const [];
             if (characters.isEmpty) {
-              return const SizedBox(
+              return SizedBox(
                 width: 280,
-                child: Text(
-                  'No characters in the gallery yet. Add one in '
-                  'Characters first.',
+                child: Text(context.tr('No characters in the gallery yet. Add one in Characters first.'),
                 ),
               );
             }
@@ -927,11 +915,11 @@ Future<List<int>?> _showCharacterPickerDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(selected.toList()),
-            child: const Text('Done'),
+            child: Text(context.tr('Done')),
           ),
         ],
       ),
@@ -953,7 +941,7 @@ Future<CharacterImage?> _showCharacterImageDialog(
   return showDialog<CharacterImage>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Use a character image'),
+      title: Text(context.tr('Use a character image')),
       content: FutureBuilder<List<StudioCharacter>>(
         future: repository.linkedCharacters(
           Contact(name: '', characterIds: characterIds),
@@ -970,9 +958,9 @@ Future<CharacterImage?> _showCharacterImageDialog(
               .where((character) => character.images.isNotEmpty)
               .toList();
           if (withImages.isEmpty) {
-            return const SizedBox(
+            return SizedBox(
               width: 280,
-              child: Text('None of the linked characters has an image yet.'),
+              child: Text(context.tr('None of the linked characters has an image yet.')),
             );
           }
           return SizedBox(
@@ -1001,7 +989,7 @@ Future<CharacterImage?> _showCharacterImageDialog(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     ),
@@ -1112,9 +1100,9 @@ class _MethodDialogState extends State<_MethodDialog> {
                       ],
                     ),
                   ),
-                const DropdownMenuItem(
+                DropdownMenuItem(
                   value: _otherNetwork,
-                  child: Text('Other…'),
+                  child: Text(context.tr('Other…')),
                 ),
               ],
               onChanged: (value) {
@@ -1125,9 +1113,9 @@ class _MethodDialogState extends State<_MethodDialog> {
               const SizedBox(height: 12),
               TextField(
                 controller: _networkController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Network name',
-                  hintText: 'My network',
+                  hintText: context.tr('My network'),
                   border: OutlineInputBorder(),
                 ),
                 textCapitalization: TextCapitalization.words,
@@ -1157,7 +1145,7 @@ class _MethodDialogState extends State<_MethodDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () {
@@ -1185,7 +1173,7 @@ class _MethodDialogState extends State<_MethodDialog> {
               ContactMethodEntry(type: _type, network: network, value: value),
             );
           },
-          child: const Text('Save'),
+          child: Text(context.tr('Save')),
         ),
       ],
     );

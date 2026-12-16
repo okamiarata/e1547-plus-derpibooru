@@ -45,6 +45,12 @@ class CharacterListTile extends StatelessWidget {
             if (character.species.isNotEmpty) character.species,
           ].join(' • '),
         ),
+        // §495: Share/Export the complete character, same
+        // document as the detail page.
+        trailing: CharacterShareExportMenu(
+          character: character,
+          repository: repository,
+        ),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(
             builder: (context) =>
@@ -71,37 +77,37 @@ Future<void> showAddFictionMenu(BuildContext context) async {
   // Multimedia.
   final String? choice = await showHomeAddMenu(
     context,
-    title: 'Add to Fiction',
-    entries: const [
+    title: context.tr('Add to Fiction'),
+    entries: [
       HomeAddEntry(
         value: 'character',
         icon: Icons.pets,
-        title: 'Character',
-        subtitle: 'Create or import a character',
+        title: context.tr('Character'),
+        subtitle: context.tr('Create or import a character'),
       ),
       HomeAddEntry(
         value: 'story',
         icon: Icons.menu_book,
-        title: 'Story / Fanfic',
-        subtitle: 'Write or import a story or fanfic',
+        title: context.tr('Story / Fanfic'),
+        subtitle: context.tr('Write or import a story or fanfic'),
       ),
       HomeAddEntry(
         value: 'comic',
         icon: Icons.auto_stories,
-        title: 'Comic',
-        subtitle: 'Create or import a comic',
+        title: context.tr('Comic'),
+        subtitle: context.tr('Create or import a comic'),
       ),
       HomeAddEntry(
         value: 'lore',
         icon: Icons.psychology,
         title: 'Lore / Wiki',
-        subtitle: 'Create or import a lore / wiki entry',
+        subtitle: context.tr('Create or import a lore / wiki entry'),
       ),
       HomeAddEntry(
         value: 'mission',
         icon: Icons.flag,
-        title: 'Mission / Quest',
-        subtitle: 'Create a mission or quest',
+        title: context.tr('Mission / Quest'),
+        subtitle: context.tr('Create a mission or quest'),
       ),
     ],
   );
@@ -247,18 +253,18 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
+      appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text('Fiction Home'), // §383
+          title: Text(context.tr('Fiction Home')), // §383
           actions: [CharactersSourcesButton()],
         ),
       ),
       // The drawer is what opens the menu (and the mode switcher
       // lives in it): without it the hamburger button never shows
       // on this first route and the menu is unreachable.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       floatingActionButton: HomeAddFab(
-        tooltip: 'Add to Fiction',
+        tooltip: context.tr('Add to Fiction'),
         onPressed: () => showAddFictionMenu(context),
       ),
       body: LimitedWidthLayout.builder(
@@ -271,9 +277,9 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                 return const Center(child: HexagonalLoadingIndicator());
               }
               if (snapshot.hasError) {
-                return const IconMessage(
+                return IconMessage(
                   icon: Icon(Icons.warning_amber),
-                  title: Text('Failed to load characters'),
+                  title: Text(context.tr('Failed to load characters')),
                 );
               }
               final _CharactersHomeData data =
@@ -302,22 +308,23 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       children: [
                         const Icon(Icons.pets, size: 48),
                         const SizedBox(height: 16),
-                        const Text(
-                          'No characters yet',
+                        Text(
+                          context.tr('No characters yet'),
                           style: TextStyle(fontSize: 20),
                           textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 8),
-                        const Text(
-                          'Add your OCs, fursonas and ponysonas — '
-                          'with their stories, lore and details.',
+                        Text(
+                          context.tr(
+                            'Add your OCs, fursonas and ponysonas — with their stories, lore and details.',
+                          ),
                           textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 16),
                         FilledButton.icon(
                           onPressed: () => showAddFictionMenu(context),
                           icon: const Icon(Icons.add),
-                          label: const Text('Add to Fiction'),
+                          label: Text(context.tr('Add to Fiction')),
                         ),
                       ],
                     ),
@@ -362,16 +369,16 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                   // buttons — Characters, Stories, Comics,
                   // Lore, Missions, Favourites, Watch
                   // Later, Readed — 2 rows of 4 on mobile.
-                  const HomeSectionHeader(
+                  HomeSectionHeader(
                     icon: Icons.dashboard_outlined,
-                    title: 'At a glance',
+                    title: context.tr('At a glance'),
                   ),
                   const SizedBox(height: 8),
                   HomeCountGrid(
                     cards: [
                       HomeCountCard(
                         icon: Icons.pets,
-                        label: 'Characters',
+                        label: context.tr('Characters'),
                         count: characters.length,
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
@@ -381,7 +388,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       ),
                       HomeCountCard(
                         icon: Icons.menu_book,
-                        label: 'Stories',
+                        label: context.tr('Stories'),
                         count: data.stories.length,
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
@@ -391,7 +398,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       ),
                       HomeCountCard(
                         icon: Icons.auto_stories,
-                        label: 'Comics',
+                        label: context.tr('Comics'),
                         count: data.comics.length,
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
@@ -412,7 +419,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       ),
                       HomeCountCard(
                         icon: Icons.flag,
-                        label: 'Missions',
+                        label: context.tr('Missions'),
                         count: data.missions.length,
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
@@ -424,7 +431,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       ),
                       HomeCountCard(
                         icon: Icons.favorite,
-                        label: 'Favourites',
+                        label: context.tr('Favourites'),
                         count: data.favourites,
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
@@ -435,7 +442,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       ),
                       HomeCountCard(
                         icon: Icons.watch_later,
-                        label: 'Watch Later',
+                        label: context.tr('Watch Later'),
                         count: data.watchLater,
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
@@ -446,7 +453,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       ),
                       HomeCountCard(
                         icon: Icons.done_all,
-                        label: 'Readed',
+                        label: context.tr('Readed'),
                         count: data.readed,
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
@@ -459,9 +466,9 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                   ),
                   if (recent.isNotEmpty) ...[
                     const SizedBox(height: 24),
-                    const HomeSectionHeader(
+                    HomeSectionHeader(
                       icon: Icons.history,
-                      title: 'Recently updated',
+                      title: context.tr('Recently updated'),
                     ),
                     const SizedBox(height: 8),
                     _CharacterGrid(characters: recent, repository: _repository),
@@ -470,7 +477,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                     const SizedBox(height: 24),
                     HomeSectionHeader(
                       icon: Icons.movie_outlined,
-                      title: 'Media Characters',
+                      title: context.tr('Media Characters'),
                       onSeeAll: () => Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (context) => const CharactersPage(
@@ -489,7 +496,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                     const SizedBox(height: 24),
                     HomeSectionHeader(
                       icon: Icons.menu_book,
-                      title: 'Stories / Fanfics',
+                      title: context.tr('Stories / Fanfics'),
                       onSeeAll: () => Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (context) => const StoriesPage(),
@@ -510,7 +517,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                     const SizedBox(height: 24),
                     HomeSectionHeader(
                       icon: Icons.auto_stories,
-                      title: 'Comics',
+                      title: context.tr('Comics'),
                       onSeeAll: () => Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (context) =>
@@ -557,7 +564,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                     const SizedBox(height: 24),
                     HomeSectionHeader(
                       icon: Icons.flag,
-                      title: 'Missions / Quests',
+                      title: context.tr('Missions / Quests'),
                       onSeeAll: () => Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (context) => const StudioTasksPage(
@@ -581,10 +588,11 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                   Card(
                     child: ListTile(
                       leading: const Icon(Icons.favorite),
-                      title: const Text('Gallery Favourites & Bookmarks'),
-                      subtitle: const Text(
-                        'Characters from F-List and writing '
-                        'favourites/bookmarks',
+                      title: Text(context.tr('Gallery Favourites & Bookmarks')),
+                      subtitle: Text(
+                        context.tr(
+                          'Characters from F-List and writing favourites/bookmarks',
+                        ),
                       ),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => Navigator.of(context).push(
@@ -603,7 +611,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       ),
                     ),
                     icon: const Icon(Icons.grid_view),
-                    label: const Text('Open gallery'),
+                    label: Text(context.tr('Open gallery')),
                   ),
                 ],
               );
@@ -737,6 +745,12 @@ class _CharacterGridTile extends StatelessWidget {
           ? '${character.type.label} • ${character.franchise!}'
           : character.type.label,
       sectionIcon: characterTypeIcon(character.type),
+      // §495: Share/Export the complete character, same
+      // document as the detail page.
+      menuWidget: CharacterShareExportMenu(
+        character: character,
+        repository: repository,
+      ),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(
           builder: (context) => CharacterDetailPage(characterId: character.id!),

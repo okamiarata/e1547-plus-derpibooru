@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/l10n.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:flutter/material.dart';
@@ -50,7 +51,7 @@ class InitialSetupSettings extends StatelessWidget {
                   title: Text(es ? 'Idioma' : 'Language'),
                   children: [
                     ListTile(
-                      title: const Text('English'),
+                      title: Text(context.tr('English')),
                       trailing: es ? null : const Icon(Icons.check),
                       onTap: () {
                         settings.interfaceLanguage.value = 'en';

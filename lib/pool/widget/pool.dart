@@ -126,7 +126,7 @@ class PhilomenaPoolPage extends StatelessWidget {
                       const PoolReaderMenuButton(),
                       IconButton(
                         icon: const Icon(Icons.info_outline),
-                        tooltip: 'About',
+                        tooltip: context.tr('About'),
                         onPressed: () => showSyntheticPoolAbout(
                           context: context,
                           title: tagToName(title),
@@ -182,7 +182,7 @@ class PhilomenaPoolOrderSwitch extends StatelessWidget {
     final oldestFirst = TagMap(controller.value.tags)['order'] == 'id';
     return SwitchListTile(
       secondary: const Icon(Icons.sort),
-      title: const Text('Pool order'),
+      title: Text(context.tr('Pool order')),
       subtitle: Text(oldestFirst ? 'oldest first' : 'newest first'),
       value: oldestFirst,
       onChanged: (value) {
@@ -203,7 +203,7 @@ class PoolOrderSwitch extends StatelessWidget {
     final oldestFirst = controller.value.poolOldestFirst;
     return SwitchListTile(
       secondary: const Icon(Icons.sort),
-      title: const Text('Pool order'),
+      title: Text(context.tr('Pool order')),
       subtitle: Text(oldestFirst ? 'oldest first' : 'newest first'),
       value: oldestFirst,
       onChanged: (value) {

@@ -129,14 +129,13 @@ class _DeviantArtCollectionsPageState extends State<DeviantArtCollectionsPage> {
     final Object? error = _error;
     final String? username = _username;
     if (!_loading && username == null) {
-      return const Center(
+      return Center(
         child: Padding(
           padding: EdgeInsets.all(24),
           child: Text(
-            'DeviantArt has no pools in the app. Collections and '
-            'favourites need DeviantArt OAuth sign-in — connect '
-            'your account in Edit account. As a guest you can '
-            'still browse galleries and search.',
+            context.tr(
+              'DeviantArt has no pools in the app. Collections and favourites need DeviantArt OAuth sign-in — connect your account in Edit account. As a guest you can still browse galleries and search.',
+            ),
             textAlign: TextAlign.center,
           ),
         ),
@@ -149,9 +148,9 @@ class _DeviantArtCollectionsPageState extends State<DeviantArtCollectionsPage> {
           child: Align(
             alignment: Alignment.centerLeft,
             child: Text(
-              'DeviantArt has no pools, so this page shows your '
-              'collections and gallery folders instead. Tap one '
-              'to open it.',
+              context.tr(
+                'DeviantArt has no pools, so this page shows your collections and gallery folders instead. Tap one to open it.',
+              ),
               style: TextStyle(fontSize: 12, color: dimTextColor(context)),
             ),
           ),
@@ -168,7 +167,7 @@ class _DeviantArtCollectionsPageState extends State<DeviantArtCollectionsPage> {
                   icon: const Icon(Icons.error_outline),
                   action: FilledButton(
                     onPressed: _load,
-                    child: const Text('Try again'),
+                    child: Text(context.tr('Try again')),
                   ),
                 )
               : RefreshIndicator(
@@ -176,38 +175,40 @@ class _DeviantArtCollectionsPageState extends State<DeviantArtCollectionsPage> {
                   child: ListView(
                     padding: defaultActionListPadding,
                     children: [
-                      const ListTile(
+                      ListTile(
                         title: Text(
-                          'Collections',
+                          context.tr('Collections'),
                           style: TextStyle(fontWeight: FontWeight.bold),
                         ),
                       ),
                       ListTile(
                         leading: const Icon(Icons.favorite),
-                        title: const Text('All favourites'),
-                        subtitle: const Text(
-                          'Every favourited deviation, all collections',
+                        title: Text(context.tr('All favourites')),
+                        subtitle: Text(
+                          context.tr(
+                            'Every favourited deviation, all collections',
+                          ),
                         ),
                         onTap: () => _openSearch('fav:$username'),
                       ),
                       if (_collections.isEmpty)
-                        const ListTile(
+                        ListTile(
                           leading: Icon(Icons.favorite_border),
-                          title: Text('No collection folders yet'),
+                          title: Text(context.tr('No collection folders yet')),
                         )
                       else
                         for (final DeviantArtFolder folder in _collections)
                           _folderTile(folder, collection: true),
-                      const ListTile(
+                      ListTile(
                         title: Text(
-                          'Gallery folders',
+                          context.tr('Gallery folders'),
                           style: TextStyle(fontWeight: FontWeight.bold),
                         ),
                       ),
                       if (_galleryFolders.isEmpty)
-                        const ListTile(
+                        ListTile(
                           leading: Icon(Icons.folder_outlined),
-                          title: Text('No gallery folders yet'),
+                          title: Text(context.tr('No gallery folders yet')),
                         )
                       else
                         for (final DeviantArtFolder folder in _galleryFolders)

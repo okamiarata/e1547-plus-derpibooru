@@ -122,7 +122,7 @@ class _JournalPageState extends State<JournalPage> {
       await chooseImportFolder(
         context,
         section: 'notes',
-        label: 'Journal / Notes',
+        label: context.tr('Journal / Notes'),
         itemId: '$result',
       );
     }
@@ -149,22 +149,22 @@ class _JournalPageState extends State<JournalPage> {
     final StudioNoteType? type = await showDialog<StudioNoteType>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('Add to the journal'),
+        title: Text(context.tr('Add to the journal')),
         children: [
           SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop(StudioNoteType.note),
-            child: const ListTile(
+            child: ListTile(
               leading: Icon(Icons.note),
-              title: Text('Note'),
-              subtitle: Text('Short — up to 1000 characters.'),
+              title: Text(context.tr('Note')),
+              subtitle: Text(context.tr('Short — up to 1000 characters.')),
             ),
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop(StudioNoteType.journal),
-            child: const ListTile(
+            child: ListTile(
               leading: Icon(Icons.book),
-              title: Text('Journal'),
-              subtitle: Text('A card with text, images and tags.'),
+              title: Text(context.tr('Journal')),
+              subtitle: Text(context.tr('A card with text, images and tags.')),
             ),
           ),
         ],
@@ -178,24 +178,30 @@ class _JournalPageState extends State<JournalPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
+      appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text('Journal / Notes'),
+          title: Text(context.tr('Journal / Notes')),
           actions: [
-            SectionFoldersButton(section: 'notes', label: 'Journal / Notes'),
+            SectionFoldersButton(
+              section: 'notes',
+              label: context.tr('Journal / Notes'),
+            ),
           ],
         ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       floatingActionButton: FloatingActionButton(
         onPressed: _chooseTypeAndCreate,
-        tooltip: 'Add note or journal',
+        tooltip: context.tr('Add note or journal'),
         child: const Icon(Icons.add),
       ),
       body: Column(
         children: [
-          SectionFoldersStrip(section: 'notes', label: 'Journal / Notes'),
+          SectionFoldersStrip(
+            section: 'notes',
+            label: context.tr('Journal / Notes'),
+          ),
           Expanded(
             child: LimitedWidthLayout.builder(
               builder: (context) {
@@ -209,32 +215,32 @@ class _JournalPageState extends State<JournalPage> {
                         children: [
                           TextField(
                             controller: _searchController,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               prefixIcon: Icon(Icons.search),
-                              hintText: 'Search title or text',
+                              hintText: context.tr('Search title or text'),
                               border: OutlineInputBorder(),
                             ),
                             onChanged: (value) =>
                                 setState(() => _query = value),
                           ),
-                          const SizedBox(height: 8),
+                          SizedBox(height: 8),
                           // §150: All / Journal / Notes segmented
                           // like the character columns.
                           CategorySegmentedButton<StudioNoteType?>(
-                            segments: const [
+                            segments: [
                               (
                                 value: null,
-                                label: 'All',
+                                label: context.tr('All'),
                                 icon: Icons.select_all,
                               ),
                               (
                                 value: StudioNoteType.journal,
-                                label: 'Journal',
+                                label: context.tr('Journal'),
                                 icon: Icons.book_outlined,
                               ),
                               (
                                 value: StudioNoteType.note,
-                                label: 'Notes',
+                                label: context.tr('Notes'),
                                 icon: Icons.note_outlined,
                               ),
                             ],
@@ -252,7 +258,7 @@ class _JournalPageState extends State<JournalPage> {
                                 child: Row(
                                   children: [
                                     ChoiceChip(
-                                      label: const Text('All works'),
+                                      label: Text(context.tr('All works')),
                                       selected: _workFilter == null,
                                       onSelected: (_) =>
                                           setState(() => _workFilter = null),
@@ -289,9 +295,9 @@ class _JournalPageState extends State<JournalPage> {
                               );
                             }
                             if (snapshot.hasError) {
-                              return const IconMessage(
+                              return IconMessage(
                                 icon: Icon(Icons.warning_amber),
-                                title: Text('Failed to load notes'),
+                                title: Text(context.tr('Failed to load notes')),
                               );
                             }
                             final List<StudioNote> notes = _filtered(
@@ -329,8 +335,8 @@ class _JournalPageState extends State<JournalPage> {
                                         FilledButton.icon(
                                           onPressed: _chooseTypeAndCreate,
                                           icon: const Icon(Icons.add),
-                                          label: const Text(
-                                            'Add note or journal',
+                                          label: Text(
+                                            context.tr('Add note or journal'),
                                           ),
                                         ),
                                       ],
@@ -450,6 +456,109 @@ List<NoteImage> journalHeroImages(StudioNote note) {
   }
   if (candidates.isNotEmpty) return [candidates.first];
   return const [];
+}
+
+/// §490: the original feed link of a note/journal, if it
+/// carries one — shared by the journal card and the plain
+/// note options, so Share/Export/Open in browser never drift.
+String? noteFeedLink(StudioNote note) {
+  for (final NoteLink link in note.links) {
+    if (link.targetType == 'feed' && link.targetLink != null) {
+      return link.targetLink;
+    }
+  }
+  return null;
+}
+
+/// §490: Share/Export one note or journal through the shared
+/// document chooser (Markdown/PDF/EPUB with the complete
+/// content, §486–§489). Plain notes use the same path as
+/// journals — body, attached images and links included.
+Future<void> shareOrExportNote(
+  BuildContext context,
+  StudioNote note, {
+  required bool export,
+}) => Share.chooseDocument(
+  context,
+  export: export,
+  title: note.title,
+  subtitle: note.subtitle,
+  url: noteFeedLink(note),
+  body: note.exportBody.isEmpty ? null : note.exportBody,
+  tags: note.tags,
+  imageUrls: note.exportImages,
+);
+
+/// §490: the "+" options of a plain note — the same button
+/// journals already had. A note card only offered Move to
+/// folder, so a note could not be shared or exported at all;
+/// now folder, Share, Export (and Open in browser when the
+/// note carries a feed link) live here. Used by [NoteCard]
+/// everywhere it renders (Journal / Notes list, work detail,
+/// creator search, Creator detail) and by the note/journal
+/// editor, which passes [noteBuilder] so Share/Export carry
+/// the current draft, not the last saved copy.
+class NoteOptionsButton extends StatelessWidget {
+  const NoteOptionsButton({super.key, required this.note, this.noteBuilder});
+
+  final StudioNote note;
+
+  /// Builds the note to act on at tap time (editor draft).
+  final StudioNote Function()? noteBuilder;
+
+  @override
+  Widget build(BuildContext context) {
+    final StudioNote current = noteBuilder?.call() ?? note;
+    final String? feedLink = noteFeedLink(current);
+    return PopupMenuButton<String>(
+      icon: const Icon(Icons.add),
+      tooltip: context.tr('More options'),
+      onSelected: (choice) async {
+        final StudioNote acted = noteBuilder?.call() ?? note;
+        switch (choice) {
+          case 'folder':
+            if (acted.id != null) {
+              await chooseImportFolder(
+                context,
+                section: 'notes',
+                label: context.tr('Journal / Notes'),
+                itemId: '${acted.id}',
+                moveExisting: true,
+                notifyWhenEmpty: true,
+              );
+            }
+          case 'share':
+          case 'export':
+            await shareOrExportNote(context, acted, export: choice == 'export');
+          case 'browser':
+            final String? link = noteFeedLink(acted);
+            if (link != null) launch(link);
+        }
+      },
+      itemBuilder: (context) => [
+        if (current.id != null)
+          PopupMenuItem<String>(
+            value: 'folder',
+            child: ListTile(
+              leading: const Icon(Icons.folder_outlined),
+              title: Text(context.tr('Move to folder')),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+        Share.popupMenuItem(context: context),
+        Share.exportPopupMenuItem(context: context),
+        if (feedLink != null)
+          PopupMenuItem<String>(
+            value: 'browser',
+            child: ListTile(
+              leading: const Icon(Icons.open_in_browser),
+              title: Text(context.tr('Open in browser')),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 /// A note as a contact-style Card (build 2, item 8): the image
@@ -612,19 +721,7 @@ class _NoteCardState extends State<NoteCard> {
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),
-                      if (note.id != null)
-                        IconButton(
-                          icon: const Icon(Icons.folder_outlined),
-                          tooltip: 'Move to folder',
-                          onPressed: () => chooseImportFolder(
-                            context,
-                            section: 'notes',
-                            label: 'Journal / Notes',
-                            itemId: '${note.id}',
-                            moveExisting: true,
-                            notifyWhenEmpty: true,
-                          ),
-                        ),
+                      NoteOptionsButton(note: note),
                     ],
                   ),
                   if (preview.isNotEmpty) ...[
@@ -778,14 +875,7 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
   /// the hero choice, falling back to the attached images.
   List<NoteImage> get _heroImages => journalHeroImages(widget.note);
 
-  String? get _feedLink {
-    for (final NoteLink link in widget.note.links) {
-      if (link.targetType == 'feed' && link.targetLink != null) {
-        return link.targetLink;
-      }
-    }
-    return null;
-  }
+  String? get _feedLink => noteFeedLink(widget.note);
 
   Future<void> _editMark() async {
     final FeedMark? updated = await showDialog<FeedMark>(
@@ -927,7 +1017,7 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                       ),
                       PopupMenuButton<String>(
                         icon: const Icon(Icons.add),
-                        tooltip: 'More options',
+                        tooltip: context.tr('More options'),
                         onSelected: (choice) async {
                           switch (choice) {
                             case 'watch_later':
@@ -950,7 +1040,7 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                                 await chooseImportFolder(
                                   context,
                                   section: 'notes',
-                                  label: 'Journal / Notes',
+                                  label: context.tr('Journal / Notes'),
                                   itemId: '${note.id}',
                                   moveExisting: true,
                                   notifyWhenEmpty: true,
@@ -960,25 +1050,10 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                               await _editMark();
                             case 'share':
                             case 'export':
-                              await Share.chooseDocument(
+                              await shareOrExportNote(
                                 context,
+                                note,
                                 export: choice == 'export',
-                                title: note.title,
-                                subtitle: note.subtitle,
-                                url: _feedLink,
-                                body: note.blocksPlainText.isNotEmpty
-                                    ? note.blocksPlainText
-                                    : note.body.isEmpty
-                                    ? null
-                                    : note.body,
-                                tags: note.tags,
-                                imageUrls: [
-                                  for (final NoteImage image in note.images)
-                                    image.value,
-                                  for (final block in note.blocks)
-                                    if (block.imageValue.isNotEmpty)
-                                      block.imageValue,
-                                ],
                               );
                             case 'browser':
                               final String? link = _feedLink;
@@ -1037,30 +1112,30 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                               contentPadding: EdgeInsets.zero,
                             ),
                           ),
-                          const PopupMenuItem<String>(
+                          PopupMenuItem<String>(
                             value: 'folder',
                             child: ListTile(
                               leading: Icon(Icons.folder_outlined),
-                              title: Text('Move to folder'),
+                              title: Text(context.tr('Move to folder')),
                               contentPadding: EdgeInsets.zero,
                             ),
                           ),
-                          const PopupMenuItem<String>(
+                          PopupMenuItem<String>(
                             value: 'edit',
                             child: ListTile(
                               leading: Icon(Icons.edit_outlined),
-                              title: Text('Edit tags and notes'),
+                              title: Text(context.tr('Edit tags and notes')),
                               contentPadding: EdgeInsets.zero,
                             ),
                           ),
-                          Share.popupMenuItem(),
-                          Share.exportPopupMenuItem(),
+                          Share.popupMenuItem(context: context),
+                          Share.exportPopupMenuItem(context: context),
                           if (_feedLink != null)
-                            const PopupMenuItem<String>(
+                            PopupMenuItem<String>(
                               value: 'browser',
                               child: ListTile(
                                 leading: Icon(Icons.open_in_browser),
-                                title: Text('Open in browser'),
+                                title: Text(context.tr('Open in browser')),
                                 contentPadding: EdgeInsets.zero,
                               ),
                             ),
@@ -1143,15 +1218,15 @@ class _JournalMarkEditDialogState extends State<_JournalMarkEditDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Edit journal'),
+      title: Text(context.tr('Edit journal')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(
             controller: _tagsController,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: 'Tags',
-              hintText: 'space separated',
+              hintText: context.tr('space separated'),
               border: OutlineInputBorder(),
             ),
           ),
@@ -1169,7 +1244,7 @@ class _JournalMarkEditDialogState extends State<_JournalMarkEditDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(
@@ -1178,7 +1253,7 @@ class _JournalMarkEditDialogState extends State<_JournalMarkEditDialog> {
               notes: _notesController.text.trim(),
             ),
           ),
-          child: const Text('Save'),
+          child: Text(context.tr('Save')),
         ),
       ],
     );
@@ -1254,12 +1329,14 @@ class _JournalDetailPageState extends State<JournalDetailPage> {
           );
         }
         if (note == null) {
-          return const Scaffold(
+          return Scaffold(
             appBar: TransparentAppBar(
-              child: DefaultAppBar(title: Text('Journal')),
+              child: DefaultAppBar(title: Text(context.tr('Journal'))),
             ),
-            drawer: RouterDrawer(),
-            body: Center(child: Text('This journal no longer exists.')),
+            drawer: routerDrawerFor(context),
+            body: Center(
+              child: Text(context.tr('This journal no longer exists.')),
+            ),
           );
         }
         return Scaffold(
@@ -1269,13 +1346,13 @@ class _JournalDetailPageState extends State<JournalDetailPage> {
               actions: [
                 IconButton(
                   icon: const Icon(Icons.edit),
-                  tooltip: 'Edit journal',
+                  tooltip: context.tr('Edit journal'),
                   onPressed: () => _openEditor(note),
                 ),
               ],
             ),
           ),
-          drawer: const RouterDrawer(),
+          drawer: routerDrawerFor(context),
           body: LimitedWidthLayout.builder(
             builder: (context) => ListView(
               padding: LimitedWidthLayout.of(
@@ -1297,7 +1374,7 @@ class _JournalDetailPageState extends State<JournalDetailPage> {
                 if (note.links.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   Text(
-                    'Linked content',
+                    context.tr('Linked content'),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
@@ -1395,8 +1472,11 @@ class _LinkedContentGrid extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             margin: EdgeInsets.zero,
             child: InkWell(
-              onTap: () =>
-                  openMediaViewer(context, imageUrl: url, title: 'Image'),
+              onTap: () => openMediaViewer(
+                context,
+                imageUrl: url,
+                title: context.tr('Image'),
+              ),
               child: CachedNetworkImage(
                 imageUrl: url,
                 httpHeaders: mediaHttpHeaders(url),
@@ -1471,7 +1551,7 @@ class _LinkedContentChip extends StatelessWidget {
       case 'creator':
         // §409 source-post Creator element; the note lives on
         // that element's detail, the chip just names it.
-        return (label: 'Creator work', avatar: null, onTap: null);
+        return (label: context.tr('Creator work'), avatar: null, onTap: null);
       case 'character':
         final StudioCharacter? character = link.targetId == null
             ? null
@@ -1847,19 +1927,48 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     return tags;
   }
 
+  /// §490: the editor's current draft as a note, so the "+"
+  /// options Share/Export what is on screen (unsaved edits
+  /// included) and _save persists exactly the same snapshot.
+  /// Built directly (not copyWith) so clearing the linked work
+  /// really clears it — copyWith cannot set a nullable field
+  /// to null.
+  StudioNote _currentNote() {
+    final String title = _titleController.text.trim();
+    return StudioNote(
+      id: widget.note?.id,
+      title: title.isEmpty ? (widget.note?.title ?? 'Note') : title,
+      body: _isJournal
+          ? _blocks
+                .where((block) => block.type == JournalBlockType.text)
+                .map((block) => block.text)
+                .join('\n\n')
+          : _bodyController.text.trim(),
+      workId: _workId,
+      type: _type,
+      tags: _isJournal ? _parseTags(_tagsController.text) : const [],
+      images: _images,
+      blocks: _isJournal ? _blocks : const [],
+      links: _links,
+      subtitle: _isJournal && _subtitleController.text.trim().isNotEmpty
+          ? _subtitleController.text.trim()
+          : null,
+      heroImage: _isJournal ? _heroImage : null,
+      heroMode: _isJournal ? _heroMode : null,
+      category: _category,
+      createdAt: widget.note?.createdAt,
+      updatedAt: widget.note?.updatedAt,
+    );
+  }
+
   Future<void> _save() async {
     final String title = _titleController.text.trim();
     if (title.isEmpty) {
       setState(() => _formError = 'Give the note a title.');
       return;
     }
-    final String body = _isJournal
-        ? _blocks
-              .where((block) => block.type == JournalBlockType.text)
-              .map((block) => block.text)
-              .join('\n\n')
-        : _bodyController.text.trim();
-    if (!_isJournal && body.length > noteContentLimit) {
+    final StudioNote note = _currentNote();
+    if (!_isJournal && note.body.length > noteContentLimit) {
       setState(
         () => _formError = 'A note holds up to $noteContentLimit characters.',
       );
@@ -1870,28 +1979,6 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       _formError = null;
     });
     try {
-      // Built directly (not copyWith) so clearing the linked work
-      // really clears it — copyWith cannot set a nullable field
-      // to null.
-      final StudioNote note = StudioNote(
-        id: widget.note?.id,
-        title: title,
-        body: body,
-        workId: _workId,
-        type: _type,
-        tags: _isJournal ? _parseTags(_tagsController.text) : const [],
-        images: _images,
-        blocks: _isJournal ? _blocks : const [],
-        links: _links,
-        subtitle: _isJournal && _subtitleController.text.trim().isNotEmpty
-            ? _subtitleController.text.trim()
-            : null,
-        heroImage: _isJournal ? _heroImage : null,
-        heroMode: _isJournal ? _heroMode : null,
-        category: _category,
-        createdAt: widget.note?.createdAt,
-        updatedAt: widget.note?.updatedAt,
-      );
       final int savedId;
       if (note.id == null) {
         savedId = await _repository.insertNote(note);
@@ -1916,15 +2003,17 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete ${note.title}?'),
-        content: const Text('This deletes the note. This cannot be undone.'),
+        content: Text(
+          context.tr('This deletes the note. This cannot be undone.'),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(context.tr('Delete')),
           ),
         ],
       ),
@@ -1979,6 +2068,10 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
                 const Text('NSFW'),
               ],
             ),
+            NoteOptionsButton(
+              note: widget.note ?? StudioNote(title: 'Note', type: _type),
+              noteBuilder: _currentNote,
+            ),
             if (!isNew)
               IconButton(
                 icon: const Icon(Icons.delete),
@@ -1993,7 +2086,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
           ],
         ),
       ),
-      drawer: const RouterDrawer(),
+      drawer: routerDrawerFor(context),
       body: LimitedWidthLayout.builder(
         builder: (context) => ListView(
           padding: LimitedWidthLayout.of(
@@ -2030,17 +2123,20 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
               ),
               const SizedBox(height: 16),
               Text(
-                'Hero image',
+                context.tr('Hero image'),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
-              const SizedBox(height: 8),
+              SizedBox(height: 8),
               SegmentedButton<NoteHeroMode>(
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: NoteHeroMode.single,
-                    label: Text('Single image'),
+                    label: Text(context.tr('Single image')),
                   ),
-                  ButtonSegment(value: NoteHeroMode.grid, label: Text('Grid')),
+                  ButtonSegment(
+                    value: NoteHeroMode.grid,
+                    label: Text(context.tr('Grid')),
+                  ),
                 ],
                 selected: {_heroMode ?? NoteHeroMode.single},
                 onSelectionChanged: _saving
@@ -2074,7 +2170,10 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
             ],
             const SizedBox(height: 16),
             if (_isJournal) ...[
-              Text('Content', style: Theme.of(context).textTheme.titleMedium),
+              Text(
+                context.tr('Content'),
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
               const SizedBox(height: 8),
               BlockEditor(
                 initialBlocks: _blocks,
@@ -2084,7 +2183,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
               const SizedBox(height: 16),
             ],
             Text(
-              'Linked content',
+              context.tr('Linked content'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -2095,7 +2194,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
             OutlinedButton.icon(
               onPressed: _saving ? null : _addLink,
               icon: const Icon(Icons.add_link),
-              label: const Text('Link content'),
+              label: Text(context.tr('Link content')),
             ),
             const SizedBox(height: 16),
             FutureBuilder<List<StudioWork>>(
@@ -2121,7 +2220,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
                     border: OutlineInputBorder(),
                   ),
                   items: [
-                    const DropdownMenuItem<int?>(child: Text('No work')),
+                    DropdownMenuItem<int?>(child: Text(context.tr('No work'))),
                     for (final StudioWork work in works)
                       DropdownMenuItem<int?>(
                         value: work.id,
@@ -2136,7 +2235,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
             ),
             const SizedBox(height: 16),
             Text(
-              'Attached images',
+              context.tr('Attached images'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -2175,7 +2274,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
                               right: 0,
                               child: IconButton(
                                 icon: const Icon(Icons.remove_circle),
-                                tooltip: 'Remove image',
+                                tooltip: context.tr('Remove image'),
                                 onPressed: _saving
                                     ? null
                                     : () => setState(
@@ -2205,7 +2304,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
             OutlinedButton.icon(
               onPressed: _saving ? null : _addImage,
               icon: const Icon(Icons.add_photo_alternate),
-              label: const Text('Attach image'),
+              label: Text(context.tr('Attach image')),
             ),
             if (_formError != null) ...[
               const SizedBox(height: 16),
@@ -2290,8 +2389,10 @@ class _HeroPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     final List<String> candidates = _candidates;
     if (candidates.isEmpty) {
-      return const Text(
-        'Attach an image or add an image, grid, post or link block first.',
+      return Text(
+        context.tr(
+          'Attach an image or add an image, grid, post or link block first.',
+        ),
       );
     }
     return DropdownButtonFormField<String?>(
@@ -2301,7 +2402,7 @@ class _HeroPicker extends StatelessWidget {
         border: OutlineInputBorder(),
       ),
       items: [
-        const DropdownMenuItem<String?>(child: Text('No hero image')),
+        DropdownMenuItem<String?>(child: Text(context.tr('No hero image'))),
         for (final String value in candidates)
           DropdownMenuItem<String?>(
             value: value,
@@ -2503,7 +2604,7 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
   Widget build(BuildContext context) {
     final bool needsUrl = _type == 'feed' || _type == 'image';
     return AlertDialog(
-      title: const Text('Link content'),
+      title: Text(context.tr('Link content')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -2549,7 +2650,7 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () {
@@ -2579,7 +2680,7 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
               );
             }
           },
-          child: const Text('Add link'),
+          child: Text(context.tr('Add link')),
         ),
       ],
     );
@@ -2600,9 +2701,9 @@ class _LinkItemPickerDialog extends StatelessWidget {
       content: SizedBox(
         width: double.maxFinite,
         child: items.isEmpty
-            ? const Padding(
+            ? Padding(
                 padding: EdgeInsets.all(16),
-                child: Text('Nothing here yet.'),
+                child: Text(context.tr('Nothing here yet.')),
               )
             : ListView.builder(
                 shrinkWrap: true,
@@ -2619,7 +2720,7 @@ class _LinkItemPickerDialog extends StatelessWidget {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
       ],
     );
@@ -2713,15 +2814,18 @@ class _AddNoteImageDialogState extends State<_AddNoteImageDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Attach image'),
+      title: Text(context.tr('Attach image')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'url', label: Text('Image URL')),
-              ButtonSegment(value: 'post', label: Text('Post link')),
-              ButtonSegment(value: 'file', label: Text('File')),
+            segments: [
+              ButtonSegment(value: 'url', label: Text(context.tr('Image URL'))),
+              ButtonSegment(
+                value: 'post',
+                label: Text(context.tr('Post link')),
+              ),
+              ButtonSegment(value: 'file', label: Text(context.tr('File'))),
             ],
             selected: {_kind},
             onSelectionChanged: (selection) =>
@@ -2753,7 +2857,7 @@ class _AddNoteImageDialogState extends State<_AddNoteImageDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         if (_kind != 'file')
           FilledButton(
@@ -2769,7 +2873,7 @@ class _AddNoteImageDialogState extends State<_AddNoteImageDialog> {
               }
               Navigator.of(context).pop(NoteImage(kind: _kind, value: value));
             },
-            child: const Text('Attach'),
+            child: Text(context.tr('Attach')),
           ),
       ],
     );

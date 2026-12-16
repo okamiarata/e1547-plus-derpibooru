@@ -46,7 +46,7 @@ class _TwitterTrendsPageState extends State<TwitterTrendsPage> {
           ignoreTitlePointer: false,
           showIdentitySwitcher: false,
         ),
-        drawer: const RouterDrawer(),
+        drawer: routerDrawerFor(context),
         body: FutureBuilder<List<TwitterTrend>>(
           future: _future,
           builder: (context, snapshot) {
@@ -62,16 +62,17 @@ class _TwitterTrendsPageState extends State<TwitterTrendsPage> {
                 icon: const Icon(Icons.error_outline),
                 action: FilledButton(
                   onPressed: _reload,
-                  child: const Text('Try again'),
+                  child: Text(context.tr('Try again')),
                 ),
               );
             }
             final List<TwitterTrend> trends = snapshot.data ?? const [];
             if (trends.isEmpty) {
               return IconMessage(
-                title: const Text(
-                  'No trends right now. FxTwitter returned an '
-                  'empty list; search still works through Nitter.',
+                title: Text(
+                  context.tr(
+                    'No trends right now. FxTwitter returned an empty list; search still works through Nitter.',
+                  ),
                   textAlign: TextAlign.center,
                 ),
                 icon: const Icon(Icons.trending_up),
@@ -80,7 +81,7 @@ class _TwitterTrendsPageState extends State<TwitterTrendsPage> {
                   children: [
                     FilledButton(
                       onPressed: _reload,
-                      child: const Text('Try again'),
+                      child: Text(context.tr('Try again')),
                     ),
                     const SizedBox(height: 12),
                     Wrap(

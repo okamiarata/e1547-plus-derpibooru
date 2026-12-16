@@ -384,15 +384,9 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Text(
-                          'Finish signing in in the window that '
-                          'just opened. When FluffyHoofs detects '
-                          'the provider sending you back, the '
-                          'Confirm button lights up — tap it to '
-                          'complete the sign-in. Nothing is saved '
-                          'before you confirm. If the provider '
-                          'lands on its home page instead, use '
-                          '"Retry sign-in page" now that you are '
-                          'signed in there.',
+                          context.tr(
+                            'Finish signing in in the window that just opened. When FluffyHoofs detects the provider sending you back, the Confirm button lights up — tap it to complete the sign-in. Nothing is saved before you confirm. If the provider lands on its home page instead, use "Retry sign-in page" now that you are signed in there.',
+                          ),
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
                         const SizedBox(height: 16),
@@ -428,7 +422,7 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
                                 ? null
                                 : () => _finish(_pendingCallback),
                             icon: const Icon(Icons.check),
-                            label: const Text('Confirm session'),
+                            label: Text(context.tr('Confirm session')),
                           ),
                         ),
                         const SizedBox(height: 8),

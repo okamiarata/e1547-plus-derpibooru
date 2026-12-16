@@ -31,9 +31,12 @@ class DeletionDisplay extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Padding(
+            Padding(
               padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-              child: Text('Deletion', style: TextStyle(fontSize: 16)),
+              child: Text(
+                context.tr('Deletion'),
+                style: TextStyle(fontSize: 16),
+              ),
             ),
             Row(
               children: [

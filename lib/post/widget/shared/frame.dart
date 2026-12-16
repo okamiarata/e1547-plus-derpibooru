@@ -126,6 +126,17 @@ class ScaffoldFrameSystemUI extends StatefulWidget {
 class _ScaffoldFrameSystemUIState extends State<ScaffoldFrameSystemUI>
     with DefaultRouteAware<ScaffoldFrameSystemUI> {
   late RouterDrawerController navigation;
+  bool _menuCounted = false;
+
+  void _syncMenuHidden(bool frameVisible) {
+    final bool want = !frameVisible;
+    if (want == _menuCounted) return;
+    _menuCounted = want;
+    fullscreenMenuHiddenCount.value += want ? 1 : -1;
+    if (fullscreenMenuHiddenCount.value < 0) {
+      fullscreenMenuHiddenCount.value = 0;
+    }
+  }
 
   Future<void> toggleFrame(bool shown) async {
     if (shown) {
@@ -151,6 +162,7 @@ class _ScaffoldFrameSystemUIState extends State<ScaffoldFrameSystemUI>
 
   @override
   void dispose() {
+    _syncMenuHidden(true);
     SystemChrome.setSystemUIChangeCallback(null);
     super.dispose();
   }
@@ -160,7 +172,11 @@ class _ScaffoldFrameSystemUIState extends State<ScaffoldFrameSystemUI>
     return SubListener(
       initialize: true,
       listenable: ScaffoldFrame.of(context),
-      listener: () => toggleFrame(ScaffoldFrame.of(context).visible),
+      listener: () {
+        final bool visible = ScaffoldFrame.of(context).visible;
+        _syncMenuHidden(visible);
+        toggleFrame(visible);
+      },
       builder: (context) => widget.child,
     );
   }

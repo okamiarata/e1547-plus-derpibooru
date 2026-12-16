@@ -197,9 +197,7 @@ class PoolClient {
       );
     }
     if (_isItch) {
-      throw UnsupportedError(
-        'itch.io pools are project screenshots on the post detail.',
-      );
+      return _getItchCollection(id: id, cancelToken: cancelToken);
     }
     if (_isSoFurry) {
       throw UnsupportedError(
@@ -312,9 +310,7 @@ class PoolClient {
       );
     }
     if (_isItch) {
-      throw UnsupportedError(
-        'itch.io pools are project screenshots on the post detail.',
-      );
+      return _pageItchCollections(page: page, cancelToken: cancelToken);
     }
     if (_isSoFurry) {
       throw UnsupportedError(
@@ -344,6 +340,77 @@ class PoolClient {
               .map<Pool>((e) => E621Pool.fromJson(e))
               .toList(),
         );
+  }
+
+  String get _itchApiKeyOrThrow {
+    final String? key = itchApiKey(identity.headers);
+    if (key == null) {
+      throw const ItchException(
+        'itch.io collections need sign-in: add your username '
+        'and your own API key in Edit account.',
+      );
+    }
+    return key;
+  }
+
+  Pool _itchPool(ItchCollection c, List<int> postIds) => Pool(
+    id: c.id,
+    name: c.title,
+    createdAt: c.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0),
+    updatedAt: c.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0),
+    description: [
+      if (c.description.isNotEmpty) c.description,
+      if (c.isPrivate) 'Private collection',
+      c.url,
+    ].join('\n'),
+    postIds: postIds,
+    postCount: c.gamesCount,
+    active: true,
+  );
+
+  Future<List<Pool>> _pageItchCollections({
+    int? page,
+    CancelToken? cancelToken,
+  }) async {
+    if ((page ?? 1) > 1) return const [];
+    final List<ItchCollection> collections = await itchApiCollections(
+      dio,
+      apiKey: _itchApiKeyOrThrow,
+      cancelToken: cancelToken,
+    );
+    return [for (final ItchCollection c in collections) _itchPool(c, const [])];
+  }
+
+  Future<Pool> _getItchCollection({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final String apiKey = _itchApiKeyOrThrow;
+    final List<ItchCollection> collections = await itchApiCollections(
+      dio,
+      apiKey: apiKey,
+      cancelToken: cancelToken,
+    );
+    final ItchCollection? match = collections
+        .where((c) => c.id == id)
+        .firstOrNull;
+    final List<Post> games = await itchApiCollectionGames(
+      dio,
+      apiKey: apiKey,
+      collectionId: id,
+      cancelToken: cancelToken,
+    );
+    return _itchPool(
+      match ??
+          ItchCollection(
+            id: id,
+            title: 'Collection $id',
+            url: '$itchBaseUrl/c/$id',
+            gamesCount: games.length,
+            isPrivate: false,
+          ),
+      [for (final Post g in games) g.id],
+    );
   }
 
   Future<List<Pool>> byIds({
