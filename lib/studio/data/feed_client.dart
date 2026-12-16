@@ -8,6 +8,7 @@ import 'package:e1547/studio/data/chrome_images.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/feed_parser.dart';
 import 'package:e1547/studio/data/feed_recommendations.dart';
+import 'package:e1547/studio/data/ponyvillefm_feed.dart';
 import 'package:e1547/studio/data/telegram_feed.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
@@ -149,6 +150,11 @@ class FeedClient {
     if (body.trim().isEmpty) {
       throw FeedParseException('The feed at $url came back empty.');
     }
+    // §437: PonyvilleFM News has no RSS — the news list page
+    // is the feed, paginating with ?page=2, ?page=3, …
+    if (isPonyvilleFmNewsUrl(url)) {
+      return _fetchPonyvilleFmNews(url, body);
+    }
     FeedParseResult result;
     try {
       result = parseFeed(body, feedUrl: url);
@@ -168,6 +174,49 @@ class FeedClient {
       throw const FeedParseException(redditRssEndedHelp);
     }
     return _enrichMissingCovers(_filterJournalFeed(result, url));
+  }
+
+  /// §437: walks the PonyvilleFM news list from [firstBody]
+  /// through `?page=2`, `?page=3`, … until a full first
+  /// screen of posts (12) or four pages, whichever comes
+  /// first — the newest page can hold a single post. A later
+  /// page failing or repeating posts just ends the walk with
+  /// what already loaded; the first page failing to parse
+  /// throws honestly.
+  Future<FeedParseResult> _fetchPonyvilleFmNews(
+    String url,
+    String firstBody,
+  ) async {
+    final FeedParseResult first = parsePonyvilleFmNews(firstBody, feedUrl: url);
+    final List<FeedItem> items = List.of(first.items);
+    final Set<String> seen = items.map((item) => item.link).toSet();
+    String pageUrl = url;
+    String pageBody = firstBody;
+    for (int page = 0; page < 3 && items.length < 12; page++) {
+      pageUrl = ponyvilleFmNextPageUrl(pageBody, pageUrl);
+      try {
+        final Response<String> response = await _dio.get<String>(pageUrl);
+        final int? status = response.statusCode;
+        if (status != null && (status < 200 || status >= 300)) break;
+        pageBody = response.data ?? '';
+        if (pageBody.trim().isEmpty) break;
+        final FeedParseResult next = parsePonyvilleFmNews(
+          pageBody,
+          feedUrl: url,
+        );
+        int added = 0;
+        for (final FeedItem item in next.items) {
+          if (seen.add(item.link)) {
+            items.add(item);
+            added++;
+          }
+        }
+        if (added == 0) break;
+      } on Object {
+        break;
+      }
+    }
+    return FeedParseResult(title: first.title, items: items);
   }
 
   /// Items whose feed carries no cover image (Canterlot Comics'

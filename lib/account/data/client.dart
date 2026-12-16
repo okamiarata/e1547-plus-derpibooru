@@ -744,6 +744,15 @@ class AccountClient with Disposable {
       await boothHtmlGet(dio, '$boothBaseUrl/en/items?page=1');
       return;
     }
+    if (isItchHost(identity.host)) {
+      // itch.io is guest-only (§440): the games listing
+      // proves the shop answers and still serves cards.
+      final String html = await itchHtmlGet(dio, '$itchBaseUrl/games');
+      if (itchPostsFromHtml(html).isEmpty) {
+        throw const ItchException('itch.io answered with no projects.');
+      }
+      return;
+    }
     if (isWildDreamHost(identity.host)) {
       // WildDream: the art index proves the site answers
       // (www first, mirror fallback inside; guest probe —

@@ -63,6 +63,9 @@ class DescriptionDisplay extends StatelessWidget {
           ),
           const SizedBox(height: 8),
         ],
+        // §436: synthetic radio detail follows the live
+        // ICY song info while it stays open.
+        if (synthetic) _RadioNowPlayingCard(post: post),
         if (post.description.trim().isNotEmpty)
           _DescriptionCard(text: post.description),
         if (!synthetic && isFListHost(host) && post.sources.isNotEmpty)
@@ -514,6 +517,44 @@ class _SaveToMultimediaActionsState extends State<_SaveToMultimediaActions> {
             video ? Icons.video_library_outlined : Icons.library_music,
           ),
           label: const Text('Save to Multimedia'),
+        );
+      },
+    );
+  }
+}
+
+/// §436: live `Artist - Song` of the radio stream this
+/// synthetic detail belongs to, updating as the station
+/// changes track. Hidden when another item plays or the
+/// station sends no ICY title.
+class _RadioNowPlayingCard extends StatelessWidget {
+  const _RadioNowPlayingCard({required this.post});
+
+  final Post post;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: PlaylistPlayback.instance,
+      builder: (context, _) {
+        final PlaylistPlayback playback = PlaylistPlayback.instance;
+        final String? song = playback.nowPlaying;
+        final PlaylistItem? item = playback.item;
+        if (song == null || item == null || !item.isRadio) {
+          return const SizedBox.shrink();
+        }
+        final bool mine =
+            post.file == item.playableUrl ||
+            post.sources.contains(item.url) ||
+            post.sources.contains(item.playableUrl);
+        if (!mine) return const SizedBox.shrink();
+        return Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          child: ListTile(
+            leading: const Icon(Icons.radio),
+            title: Text(song),
+            subtitle: Text('Now playing · ${item.title}'),
+          ),
         );
       },
     );

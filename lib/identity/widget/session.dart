@@ -1428,7 +1428,7 @@ CookieCapturePage rule34WebSessionCapturePage(
   Identity identity,
 ) {
   return CookieCapturePage(
-    title: const Text('Sign in on Rule34'),
+    title: const Text('Sign in on Rule34 (r34-react)'),
     initialUrl: rule34LoginUrl,
     captureAllCookies: true,
     useDefaultUserAgent: true,
@@ -1535,7 +1535,7 @@ class Rule34WebSessionSection extends StatelessWidget {
               child: Text(
                 connected
                     ? 'Reconnect website session'
-                    : 'Sign in on Rule34 Account options',
+                    : 'Sign in on Rule34 (r34-react) Account options',
               ),
             ),
             if (connected) ...[

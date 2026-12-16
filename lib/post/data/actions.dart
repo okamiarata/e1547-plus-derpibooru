@@ -316,7 +316,14 @@ extension PostVideoPlaying on Post {
         }
       }
 
-      return service.getVideo(closestUrl);
+      // §438: a synthetic radio/streaming detail (negative
+      // id, radio/streaming tag) is a live stream, never a
+      // looping file fragment.
+      final bool live =
+          id < 0 &&
+          ((tags['general'] ?? const []).contains('radio') ||
+              (tags['general'] ?? const []).contains('streaming'));
+      return service.getVideo(closestUrl, live: live);
     }
     return null;
   }

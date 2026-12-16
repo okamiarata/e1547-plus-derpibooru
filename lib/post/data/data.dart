@@ -17,6 +17,7 @@ export 'flist_gallery.dart';
 export 'fursuitdb.dart';
 export 'image.dart';
 export 'inkbunny.dart';
+export 'itch.dart';
 export 'itaku.dart';
 export 'komga.dart';
 export 'rule34.dart';

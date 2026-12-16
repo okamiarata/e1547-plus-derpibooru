@@ -61,6 +61,8 @@ class CommentClient {
 
   bool get _isBooth => isBoothHost(identity.host);
 
+  bool get _isItch => isItchHost(identity.host);
+
   bool get _isSoFurry => isSoFurryHost(identity.host);
 
   /// Throws when this host has no comments at all.
@@ -98,7 +100,7 @@ class CommentClient {
     }
     if (_isRule34) {
       throw UnsupportedError(
-        'Comments are not available in the app for Rule34.',
+        'Comments are not available in the app for Rule34 (r34-react).',
       );
     }
     if (_isFursuitDb) {
@@ -111,6 +113,9 @@ class CommentClient {
     }
     if (_isBooth) {
       throw UnsupportedError('Comments are not available on BOOTH.');
+    }
+    if (_isItch) {
+      throw UnsupportedError('Comments are not available on itch.io.');
     }
     if (_isSoFurry) {
       throw UnsupportedError(

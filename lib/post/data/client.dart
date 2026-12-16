@@ -227,8 +227,15 @@ class PostClient {
   /// (see `booth.dart`); read-only, buying stays manual.
   bool get _isBooth => isBoothHost(identity.host);
 
+  /// itch.io Gallery (§440): guest shop listing/search/
+  /// creator/detail HTML (see `itch.dart`); read-only,
+  /// buying stays manual.
+  bool get _isItch => isItchHost(identity.host);
+
   final Map<int, Post> _boothPosts = {};
   final Map<String, Set<int>> _boothSeenIds = {};
+  final Map<int, Post> _itchPosts = {};
+  final Map<String, Set<int>> _itchSeenIds = {};
 
   final Map<int, Post> _fListPosts = {};
   final Map<String, Set<int>> _fListSeenIds = {};
@@ -671,7 +678,7 @@ class PostClient {
   void _throwIfRule34(String action) {
     if (_isRule34) {
       throw UnsupportedError(
-        '$action is not supported on Rule34: the source is '
+        '$action is not supported on Rule34 (r34-react): the source is '
         'read-only in the app.',
       );
     }
@@ -721,6 +728,16 @@ class PostClient {
         '$action is not supported on BOOTH: the source is '
         'guest-only and read-only; buying stays manual on '
         'BOOTH.',
+      );
+    }
+  }
+
+  void _throwIfItch(String action) {
+    if (_isItch) {
+      throw UnsupportedError(
+        '$action is not supported on itch.io: the source is '
+        'guest-only and read-only; buying stays manual on '
+        'itch.io.',
       );
     }
   }
@@ -1773,6 +1790,9 @@ class PostClient {
     if (_isBooth) {
       return _getBooth(id, cancelToken: cancelToken);
     }
+    if (_isItch) {
+      return _getItch(id, cancelToken: cancelToken);
+    }
     if (_isAnthroArt) {
       return _getAnthroArt(id, cancelToken: cancelToken);
     }
@@ -2129,6 +2149,7 @@ class PostClient {
         _isCustomHostGallery ||
         _isWildDream ||
         _isBooth ||
+        _isItch ||
         _isSoFurry) {
       // Text-only tweets/posts have no file (the tile shows the
       // unavailable icon and the detail page shows the text), so
@@ -2187,6 +2208,14 @@ class PostClient {
     }
     if (_isBooth) {
       return _searchBooth(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isItch) {
+      return _searchItch(
         page: page,
         limit: limit,
         query: query,
@@ -2641,6 +2670,7 @@ class PostClient {
         _isCustomHostGallery ||
         _isWildDream ||
         _isBooth ||
+        _isItch ||
         _isSoFurry) {
       // Neither source has a bulk lookup: one detail fetch per
       // id, skipping unavailable ones instead of failing the whole
@@ -2750,6 +2780,7 @@ class PostClient {
         !_isCustomHostGallery &&
         !_isWildDream &&
         !_isBooth &&
+        !_isItch &&
         !_isSoFurry;
     if (danbooruFamily) {
       final Response response = await dio.get(
@@ -3066,6 +3097,7 @@ class PostClient {
     _throwIfCustomHostGallery('Editing posts');
     _throwIfWildDream('Editing posts');
     _throwIfBooth('Editing posts');
+    _throwIfItch('Editing posts');
     _throwIfSoFurry('Editing posts');
     return dio.put('/posts/$id.json', data: FormData.fromMap(data));
   }
@@ -3093,6 +3125,7 @@ class PostClient {
     _throwIfCustomHostGallery('Voting');
     _throwIfWildDream('Voting');
     _throwIfBooth('Voting');
+    _throwIfItch('Voting');
     _throwIfSoFurry('Voting');
     if (_isPhilomena) {
       // Philomena votes live on the website, not in the JSON API
@@ -3206,6 +3239,7 @@ class PostClient {
     _throwIfYerf('Server-side favorites');
     _throwIfReddit('Server-side favorites');
     _throwIfAnthroArt('Server-side favorites');
+    _throwIfItch('Server-side favorites');
     if (_isInkbunny) {
       final String? username = identity.username;
       if (username == null || username.isEmpty) {
@@ -3574,6 +3608,7 @@ class PostClient {
     _throwIfFurPic('Adding server-side favorites');
     _throwIfCustomHostGallery('Adding server-side favorites');
     _throwIfBooth('Adding server-side favorites');
+    _throwIfItch('Adding server-side favorites');
     _throwIfSoFurry('Adding server-side favorites');
     if (_isPhilomena) {
       // `POST /images/:id/fave` on the website — the JSON API has no
@@ -3621,6 +3656,7 @@ class PostClient {
     _throwIfYerf('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
     _throwIfAnthroArt('Removing server-side favorites');
+    _throwIfItch('Removing server-side favorites');
     _throwIfRule34('Removing server-side favorites');
     _throwIfFursuitDb('Removing server-side favorites');
     _throwIfTailspace('Removing server-side favorites');
@@ -7094,6 +7130,55 @@ class PostClient {
   /// `id:` is one detail. Pagination is the site's 0-based
   /// `pageno=` (app page 1 sends no `pageno`), deduped by post
   /// id across the walk because new posts shift the windows.
+  Future<Post> _getItch(int id, {CancelToken? cancelToken}) async {
+    final ({int gameId, int page})? shot = itchDecodeScreenshotPostId(id);
+    final int gameId = shot?.gameId ?? id;
+    final Post? cached = _itchPosts[gameId] ?? _itchPosts[id];
+    final String? url =
+        itchGameRefUrl(id) ??
+        cached?.sources.firstOrNull ??
+        itchGameRefUrl(gameId);
+    if (url == null) {
+      throw const ItchException(
+        'That itch.io project is not loaded yet. Open it '
+        'from a Gallery search first.',
+      );
+    }
+    final String html = await itchHtmlGet(dio, url, cancelToken: cancelToken);
+    final Post post = itchPostFromDetailHtml(
+      html,
+      url: url,
+      listPost: cached,
+      page: shot?.page ?? 0,
+    );
+    _itchPosts[gameId > 0 ? gameId : post.id] = post;
+    _itchPosts[post.id] = post;
+    return post;
+  }
+
+  Future<List<Post>> _searchItch({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final ItchSearchQuery translated = itchSearchQuery(query?['tags'] ?? '');
+    final int pageNumber = page ?? 1;
+    final String url = itchListingUrl(translated, page: pageNumber);
+    final String key = itchListingUrl(translated, page: 1);
+    final Set<int> seen = _itchSeenIds.putIfAbsent(key, () => {});
+    if (pageNumber <= 1) seen.clear();
+    final String html = await itchHtmlGet(dio, url, cancelToken: cancelToken);
+    final List<Post> posts = itchPostsFromHtml(
+      html,
+      creator: translated.creator,
+    );
+    for (final Post post in posts) {
+      _itchPosts[post.id] = post;
+    }
+    return posts.where((post) => seen.add(post.id)).toList();
+  }
+
   Future<List<Post>> _searchAnthroArt({
     int? page,
     int? limit,

@@ -24,12 +24,16 @@ import 'package:flutter/material.dart';
 ///   for that author (`last_id` in `fa_feed_state`, schema v24).
 /// - An item is NEW when its id is above its author's cursor
 ///   (FAFeed's `takeNew` semantics).
-/// - A first scan for an author (no cursor yet) seeds ONLY the
-///   newest [FurAffinityFeedSource.seedPerAuthor] items of that
-///   author — the rest of their backlog stays out of the feed.
-/// - A refresh walks the home feed (page 1..k) until a page
-///   contributes no new item, then stops: everything below is
-///   older than the cursors. Refresh shows new items only.
+/// - §432: refresh returns the whole newest home-feed window
+///   plus any new items from deeper windows, like every other
+///   feed returns its recent items. Returning new-only made
+///   submissions vanish on the next refresh (cursors already
+///   advanced) while journals, returned whole, remained —
+///   Okami's phone report. Cursors still advance and bound
+///   the deeper walk.
+/// - A refresh walks past page 1 only while a page contributes
+///   a new item, then stops: everything below is older than
+///   the cursors.
 ///
 /// Two honest limits of the home-feed derivation (no per-user
 /// gallery scan): a rarely-posting watched author whose newest
@@ -60,6 +64,42 @@ import 'package:flutter/material.dart';
 /// through [FurAffinityFeedSource] instead of `FeedClient`.
 const String furAffinityFeedUrl = 'furaffinity://feed';
 
+/// §432 what a FurAffinity feed subscription carries, chosen
+/// when adding it and editable afterwards. Stored in the
+/// virtual URL (`?content=submissions|journals|both`), so no
+/// schema change; a legacy bare [furAffinityFeedUrl] reads as
+/// [both] — the pre-§432 behaviour, with submissions restored.
+enum FurAffinityFeedContent {
+  submissions('Submissions'),
+  journals('Journals'),
+  both('Both');
+
+  const FurAffinityFeedContent(this.label);
+  final String label;
+
+  bool get includesSubmissions => this != journals;
+  bool get includesJournals => this != submissions;
+}
+
+/// The virtual URL for [content].
+String furAffinityFeedUrlFor(FurAffinityFeedContent content) =>
+    '$furAffinityFeedUrl?content=${content.name}';
+
+/// Whether [url] is a FurAffinity feed subscription (any
+/// content choice, including the legacy bare URL).
+bool isFurAffinityFeedUrl(String url) =>
+    url == furAffinityFeedUrl || url.startsWith('$furAffinityFeedUrl?');
+
+/// The content choice stored in [url]; legacy/unknown values
+/// read as [FurAffinityFeedContent.both].
+FurAffinityFeedContent furAffinityFeedContentFromUrl(String url) {
+  final String? name = Uri.tryParse(url)?.queryParameters['content'];
+  return FurAffinityFeedContent.values.firstWhere(
+    (content) => content.name == name,
+    orElse: () => FurAffinityFeedContent.both,
+  );
+}
+
 /// The title of the FurAffinity feed subscription and of its items.
 const String furAffinityFeedTitle = 'FurAffinity';
 
@@ -67,8 +107,12 @@ const String furAffinityFeedTitle = 'FurAffinity';
 /// category `FeedCategory.general` (the `FeedSubscription`
 /// default — a general-interest feed, the category chips list it
 /// like any feed).
-FeedSubscription furAffinityFeedSubscription() =>
-    FeedSubscription(url: furAffinityFeedUrl, title: furAffinityFeedTitle);
+FeedSubscription furAffinityFeedSubscription({
+  FurAffinityFeedContent content = FurAffinityFeedContent.both,
+}) => FeedSubscription(
+  url: furAffinityFeedUrlFor(content),
+  title: furAffinityFeedTitle,
+);
 
 /// The submission page URL of a FurAffinity post id. Verified
 /// against the link parsing in `post_link.dart` (which reads
@@ -100,7 +144,7 @@ String furAffinityUpscaleThumbnail(String url) =>
 /// encoded in that thumbnail (see [furAffinityThumbnailDate]),
 /// kind `article`, no tags (figures carry none). The summary
 /// names the author: the card shows no author otherwise.
-FeedItem furAffinityPostToFeedItem(Post post) {
+FeedItem furAffinityPostToFeedItem(Post post, {String? feedUrl}) {
   final String title = post.description.trim();
   final String? author = post.uploaderName;
   return FeedItem(
@@ -114,7 +158,7 @@ FeedItem furAffinityPostToFeedItem(Post post) {
         ? post.createdAt
         : furAffinityThumbnailDate(post.sample ?? post.preview),
     feedTitle: furAffinityFeedTitle,
-    feedUrl: furAffinityFeedUrl,
+    feedUrl: feedUrl ?? furAffinityFeedUrl,
   );
 }
 
@@ -122,7 +166,10 @@ FeedItem furAffinityPostToFeedItem(Post post) {
 /// exact journal link, author row with avatar, date and NSFW
 /// mark from the row rating. Opening follows the feed reader
 /// to the exact journal page.
-FeedItem furAffinityJournalToFeedItem(FurAffinityJournal journal) {
+FeedItem furAffinityJournalToFeedItem(
+  FurAffinityJournal journal, {
+  String? feedUrl,
+}) {
   return FeedItem(
     title: journal.title,
     link: 'https://www.furaffinity.net/journal/${journal.id}/',
@@ -131,7 +178,7 @@ FeedItem furAffinityJournalToFeedItem(FurAffinityJournal journal) {
     tags: const ['journal'],
     nsfw: journal.rating != 's',
     feedTitle: furAffinityFeedTitle,
-    feedUrl: furAffinityFeedUrl,
+    feedUrl: feedUrl ?? furAffinityFeedUrl,
     authorName: journal.displayName,
     authorAvatarUrl: furAffinityAvatarUrl(journal.username),
     authorUrl: 'https://www.furaffinity.net/user/${journal.username}/',
@@ -195,8 +242,8 @@ class FurAffinityFeedRepository {
 /// feed through [posts] and returns the new items, newest first
 /// by submission id.
 ///
-/// - [refresh] is the Feeds page's load: new items only, cursors
-///   advanced to the max id seen per author.
+/// - [refresh] is the Feeds page's load: the recent window for
+///   the chosen content, cursors advanced per author.
 /// - [fetchPage] pages forward: page 1 is [refresh]; further
 ///   pages continue walking the home pager past the refresh walk
 ///   (older sid windows), deduped against everything this source
@@ -216,8 +263,8 @@ class FurAffinityFeedSource {
     Dio? ownedDio,
   }) : _ownedDio = ownedDio;
 
-  /// How many items a first scan seeds per author (FAFeed's
-  /// `SEED_PER_USER`): only the newest few, never the backlog.
+  /// Historical FAFeed seed size; §432 refresh returns the
+  /// whole newest window instead (see [refresh]).
   static const int seedPerAuthor = 3;
 
   /// The FurAffinity post client this source walks the home feed
@@ -249,63 +296,47 @@ class FurAffinityFeedSource {
     _ownedDio?.close();
   }
 
-  /// The new items since the last refresh, newest first by id.
-  /// First scans seed [seedPerAuthor] items per author; cursors
-  /// advance to the max id seen per author.
-  Future<List<FeedItem>> refresh() async {
-    final Map<String, int> cursors = await repository.cursors();
-    final Set<int> seen = {};
-    final Map<String, int> advanced = {};
-    final Map<String, int> seeded = {};
-    final List<Post> fresh = [];
-    int walked = 0;
-    for (int page = 1; page <= maxWalkPages; page++) {
-      final List<Post> pagePosts = await posts.furAffinityHomeFeed(page: page);
-      walked = page;
-      if (pagePosts.isEmpty) break;
-      final List<Post> deduped = PostClient.dedupeFaPosts(seen, pagePosts);
-      bool anyNew = false;
-      for (final Post post in deduped) {
-        final String author = post.uploaderName ?? '';
-        if (author.isEmpty) continue;
-        final int cursor = cursors[author] ?? 0;
-        final int previousMax = advanced[author] ?? cursor;
-        if (post.id > previousMax) advanced[author] = post.id;
-        if (cursor == 0) {
-          // First scan: only the newest few items of this author
-          // (pages arrive newest first, so the first ones taken
-          // are the newest).
-          final int count = seeded[author] ?? 0;
-          if (count < seedPerAuthor) {
-            seeded[author] = count + 1;
-            fresh.add(post);
-            anyNew = true;
-          }
-        } else if (post.id > cursor) {
-          fresh.add(post);
-          anyNew = true;
-        }
+  /// The recent items for [content], newest first. Submissions:
+  /// the whole newest home-feed window every refresh (§432 —
+  /// new-only made them vanish once cursors advanced, leaving
+  /// only journals) plus new items from deeper windows while
+  /// pages keep contributing them; cursors advance to the max
+  /// id seen per author. Journals: the recent/unread set whole.
+  /// One side failing never sinks the other when both are
+  /// chosen; when everything chosen fails, the first error
+  /// throws (signed-out stays an honest error, never empty).
+  Future<List<FeedItem>> refresh({
+    FurAffinityFeedContent content = FurAffinityFeedContent.both,
+  }) async {
+    final String feedUrl = furAffinityFeedUrlFor(content);
+    final List<FeedItem> items = [];
+    Object? firstError;
+    StackTrace? firstTrace;
+    if (content.includesSubmissions) {
+      try {
+        items.addAll(await _refreshSubmissions(feedUrl));
+      } on Object catch (error, trace) {
+        firstError = error;
+        firstTrace = trace;
       }
-      // A page with nothing new ends the walk: everything below
-      // it is older than the cursors.
-      if (!anyNew) break;
     }
-    _lastWalkPage = walked;
-    _pageSeenIds.addAll(seen);
-    if (advanced.isNotEmpty) await repository.setCursors(advanced);
-    fresh.sort((a, b) => b.id.compareTo(a.id));
-    final List<FeedItem> items = fresh.map(furAffinityPostToFeedItem).toList();
-    // §329 recent journals from watched artists ride the same
-    // FurAffinity feed as Cards (message center, HAR
-    // 2026-12-14). A journals failure never sinks the
-    // submissions refresh; the list is the recent/unread set,
-    // returned whole each refresh like other feeds' items.
-    try {
-      final List<FurAffinityJournal> journals = await posts
-          .furAffinityRecentJournals();
-      items.addAll(journals.map(furAffinityJournalToFeedItem));
-    } on Object {
-      // Submissions already loaded; journals retry next refresh.
+    if (content.includesJournals) {
+      try {
+        final List<FurAffinityJournal> journals = await posts
+            .furAffinityRecentJournals();
+        items.addAll(
+          journals.map(
+            (journal) =>
+                furAffinityJournalToFeedItem(journal, feedUrl: feedUrl),
+          ),
+        );
+      } on Object catch (error, trace) {
+        firstError ??= error;
+        firstTrace ??= trace;
+      }
+    }
+    if (items.isEmpty && firstError != null) {
+      Error.throwWithStackTrace(firstError, firstTrace!);
     }
     items.sort(
       (a, b) => (b.published ?? DateTime.fromMillisecondsSinceEpoch(0))
@@ -314,13 +345,51 @@ class FurAffinityFeedSource {
     return items;
   }
 
-  /// One page of the feed: page 1 is [refresh] (new items only);
-  /// further pages walk the home pager onward, one home-feed page
-  /// per feed page, deduped and newest first by id. A page past
-  /// the end of the home feed is empty.
-  Future<List<FeedItem>> fetchPage(int page) async {
-    if (page <= 1) return refresh();
-    if (_lastWalkPage == 0) await refresh();
+  Future<List<FeedItem>> _refreshSubmissions(String feedUrl) async {
+    final Map<String, int> cursors = await repository.cursors();
+    final Set<int> seen = {};
+    final Map<String, int> advanced = {};
+    final List<Post> fresh = [];
+    int walked = 0;
+    for (int page = 1; page <= maxWalkPages; page++) {
+      final List<Post> pagePosts = await posts.furAffinityHomeFeed(page: page);
+      walked = page;
+      if (pagePosts.isEmpty) break;
+      final List<Post> deduped = PostClient.dedupeFaPosts(seen, pagePosts);
+      if (deduped.isEmpty) break;
+      bool anyNew = false;
+      for (final Post post in deduped) {
+        final String author = post.uploaderName ?? '';
+        if (author.isEmpty) continue;
+        final int cursor = cursors[author] ?? 0;
+        final int previousMax = advanced[author] ?? cursor;
+        if (post.id > previousMax) advanced[author] = post.id;
+        // §432 page 1 is the recent window and always shows;
+        // deeper pages contribute only ids above the cursor.
+        if (page == 1 || post.id > cursor) fresh.add(post);
+        if (post.id > cursor) anyNew = true;
+      }
+      if (!anyNew) break;
+    }
+    _lastWalkPage = walked;
+    _pageSeenIds.addAll(seen);
+    if (advanced.isNotEmpty) await repository.setCursors(advanced);
+    fresh.sort((a, b) => b.id.compareTo(a.id));
+    return fresh
+        .map((post) => furAffinityPostToFeedItem(post, feedUrl: feedUrl))
+        .toList();
+  }
+
+  /// One page of the feed: page 1 is [refresh]; further pages
+  /// walk the home pager onward (submissions only — journals
+  /// are one recent set), deduped and newest first by id.
+  Future<List<FeedItem>> fetchPage(
+    int page, {
+    FurAffinityFeedContent content = FurAffinityFeedContent.both,
+  }) async {
+    if (page <= 1) return refresh(content: content);
+    if (!content.includesSubmissions) return const [];
+    if (_lastWalkPage == 0) await refresh(content: content);
     final int homePage = _lastWalkPage + 1;
     final List<Post> pagePosts = await posts.furAffinityHomeFeed(
       page: homePage,
@@ -332,7 +401,10 @@ class FurAffinityFeedSource {
       pagePosts,
     );
     deduped.sort((a, b) => b.id.compareTo(a.id));
-    return deduped.map(furAffinityPostToFeedItem).toList();
+    final String feedUrl = furAffinityFeedUrlFor(content);
+    return deduped
+        .map((post) => furAffinityPostToFeedItem(post, feedUrl: feedUrl))
+        .toList();
   }
 }
 

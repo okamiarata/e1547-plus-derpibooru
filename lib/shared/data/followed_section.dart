@@ -9,6 +9,7 @@ import 'package:e1547/shared/data/furpic.dart';
 import 'package:e1547/shared/data/fursuitdb.dart';
 import 'package:e1547/shared/data/inkbunny.dart';
 import 'package:e1547/shared/data/itaku.dart';
+import 'package:e1547/shared/data/itch.dart';
 import 'package:e1547/shared/data/json_gallery.dart';
 import 'package:e1547/shared/data/komga.dart';
 import 'package:e1547/shared/data/pixiv.dart';
@@ -183,7 +184,8 @@ bool sourceHasProfileSection(String host, {Map<String, String>? headers}) {
       !isFursuitDbHost(host) &&
       !isFurPicHost(host) &&
       !isRule34Host(host) &&
-      !isRedditHost(host);
+      !isRedditHost(host) &&
+      !isItchHost(host);
 }
 
 bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
@@ -199,20 +201,25 @@ bool sourceHasFavouritesSection(String host, {Map<String, String>? headers}) {
       !isFursuitDbHost(host) &&
       !isFurPicHost(host) &&
       !isRule34Host(host) &&
-      !isRedditHost(host);
+      !isRedditHost(host) &&
+      !isItchHost(host);
 }
 
-/// Gallery Favourites capture: whether a Gallery source can hold audio/video at
-/// all. Multimedia New Submissions/Timeline/Gallery
-/// Favourites only ask sources that can answer with music
-/// or video — ExHentai (galleries only) was consulted and
-/// painted its error card in Multimedia (Okami, 2026-12-14).
-/// Shop/character/image-only and unknown Custom Host sources
-/// stay out; Tailspace (video) stays in.
+/// §430: whether a Gallery source can hold audio/video at
+/// all. Every Multimedia surface (sources sheet, New
+/// Submissions, Timeline and Gallery Favourites) only
+/// lists/asks sources that can answer with music or
+/// video. E-Hentai/ExHentai (galleries only), Tailspace
+/// (comics), shop/character/image-only sources and
+/// Custom/Dev Host galleries stay out (Okami,
+/// 2026-12-15).
 bool sourceHasAudioVideoContent(String host, {Map<String, String>? headers}) {
   if (isKomgaIdentity(headers)) return false;
   if (isEhentaiFamilyHost(host) ||
+      isTailspaceHost(host) ||
+      isFanboxHost(host) ||
       isBoothHost(host) ||
+      isItchHost(host) ||
       isFListHost(host) ||
       isYerfHost(host) ||
       isAnthroArtHost(host) ||
@@ -220,10 +227,51 @@ bool sourceHasAudioVideoContent(String host, {Map<String, String>? headers}) {
       isFurPicHost(host)) {
     return false;
   }
-  if (isCustomHostGalleryHost(host) && !isTailspaceHost(host)) {
+  if (isCustomHostGalleryHost(host)) {
     return false;
   }
   return true;
+}
+
+/// §430: exact Music/Video capability of a Gallery
+/// source, for the Multimedia source label and actions.
+/// FurAffinity, SoFurry, Inkbunny and Weasyl carry both
+/// music and video submissions; the other compatible
+/// Gallery sources (boorus, Derpibooru/Philomena,
+/// DeviantArt, Bluesky, Pixiv ugoira, Rule34, Itaku,
+/// WildDream) are video-only. Null = not a Multimedia
+/// source at all.
+({bool music, bool video})? sourceAudioVideoCapabilities(
+  String host, {
+  Map<String, String>? headers,
+}) {
+  if (!sourceHasAudioVideoContent(host, headers: headers)) return null;
+  final bool music =
+      isFurAffinityHost(host) ||
+      isSoFurryHost(host) ||
+      isInkbunnyHost(host) ||
+      isWeasylHost(host);
+  return (music: music, video: true);
+}
+
+/// §430: the exact labels under a Gallery account in
+/// Multimedia — Music and Video are always separate
+/// labels (`Music source`, `Video source`), never a
+/// combined label. Empty when the source does not
+/// belong in Multimedia.
+List<String> sourceMultimediaLabels(
+  String host, {
+  Map<String, String>? headers,
+}) {
+  final ({bool music, bool video})? capabilities = sourceAudioVideoCapabilities(
+    host,
+    headers: headers,
+  );
+  if (capabilities == null) return const [];
+  return [
+    if (capabilities.music) 'Music source',
+    if (capabilities.video) 'Video source',
+  ];
 }
 
 /// §355: Follows list exists only with a real follows

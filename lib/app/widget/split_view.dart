@@ -244,6 +244,8 @@ class _SplitViewLayoutState extends State<SplitViewLayout> {
                                     observers: [
                                       _secondaryObserver,
                                       RouteLoggerObserver(),
+                                      // §441: menus above the player.
+                                      ModalMenuObserver(),
                                     ],
                                     onGenerateRoute: (routeSettings) {
                                       final WidgetBuilder? builder =

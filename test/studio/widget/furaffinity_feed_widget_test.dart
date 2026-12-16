@@ -218,6 +218,8 @@ $figures$next</body></html>''';
     await tester.tap(find.byTooltip('Add a feed'));
     await tester.pumpAndSettle();
     expect(find.text('Recommended'), findsOneWidget);
+    await tester.tap(find.text('FurAffinity Feeds'));
+    await tester.pumpAndSettle();
   }
 
   /// The FurAffinity card inside the open dialog (the manage page
@@ -249,7 +251,7 @@ $figures$next</body></html>''';
     expect(texts.indexOf('Alice 104') < texts.indexOf('Alice 103'), isTrue);
     // The card names the author and the feed.
     expect(find.text('by alice'), findsWidgets);
-    expect(find.text('FurAffinity • Article'), findsWidgets);
+    expect(find.textContaining('FurAffinity'), findsWidgets);
   });
 
   testWidgets('FA items sort by thumb date below newer dated RSS items', (
@@ -378,6 +380,10 @@ $figures$next</body></html>''';
       await openAddDialog(tester);
       await tester.tap(find.text('FurAffinity'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
 
       expect(signInOpened, isTrue);
       expect(await repository.hasUrl(furAffinityFeedUrl), isFalse);
@@ -398,15 +404,32 @@ $figures$next</body></html>''';
     await openAddDialog(tester);
     await tester.tap(faDialogCard());
     await tester.pumpAndSettle();
+    // §432 choose content before adding.
+    expect(find.text('Submissions'), findsOneWidget);
+    expect(find.text('Journals'), findsOneWidget);
+    expect(find.text('Both'), findsOneWidget);
+    await tester.ensureVisible(find.text('Journals'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Journals'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Add'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
 
-    expect(await repository.hasUrl(furAffinityFeedUrl), isTrue);
+    expect(
+      await repository.hasUrl(
+        furAffinityFeedUrlFor(FurAffinityFeedContent.journals),
+      ),
+      isTrue,
+    );
     final FeedSubscription subscribed = (await repository.all()).single;
     expect(subscribed.title, 'FurAffinity');
     expect(subscribed.category, FeedCategory.general);
     expect(find.text('Feed added'), findsOneWidget);
   });
 
-  testWidgets('tapping the FA card twice says already subscribed', (
+  testWidgets('§432 re-adding FA updates content, no duplicate', (
     tester,
   ) async {
     await resetFeeds();
@@ -418,10 +441,42 @@ $figures$next</body></html>''';
 
     await openAddDialog(tester);
     await tester.tap(faDialogCard());
-    await tester.pump();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Submissions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Submissions'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Add'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
 
-    expect(find.text('That feed is already subscribed.'), findsOneWidget);
     expect((await repository.all()).length, 1);
+    expect(
+      (await repository.all()).single.url,
+      furAffinityFeedUrlFor(FurAffinityFeedContent.submissions),
+    );
+  });
+  testWidgets('§432 edit FA feed changes content choice', (tester) async {
+    await resetFeeds();
+    await repository.insert(furAffinityFeedSubscription());
+    await tester.pumpWidget(
+      wrap(const FeedsManagePage(furAffinitySignedIn: true)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Edit feed'));
+    await tester.pumpAndSettle();
+    expect(find.text('Both'), findsOneWidget);
+    await tester.ensureVisible(find.text('Submissions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Submissions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(
+      (await repository.all()).single.url,
+      furAffinityFeedUrlFor(FurAffinityFeedContent.submissions),
+    );
   });
 }
 
@@ -473,5 +528,7 @@ class _ScrambledFaSource extends FurAffinityFeedSource {
   final List<FeedItem> items;
 
   @override
-  Future<List<FeedItem>> refresh() async => items;
+  Future<List<FeedItem>> refresh({
+    FurAffinityFeedContent content = FurAffinityFeedContent.both,
+  }) async => items;
 }

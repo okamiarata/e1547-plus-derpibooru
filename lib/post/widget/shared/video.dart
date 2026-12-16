@@ -228,7 +228,12 @@ class _VideoBarState extends State<VideoBar> {
       color: Theme.of(context).colorScheme.onSurface,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
-    final double timeWidth = duration.inHours > 0 ? 56 : 40;
+    // §438: a live stream has no seekable duration — the
+    // short buffered length mpv reports (0:17, 0:34) is
+    // not the station's end. The bar shows elapsed time
+    // and LIVE, with no seek into the fragment.
+    final bool live = widget.player.isLive;
+    final double timeWidth = live || duration.inHours > 0 ? 56 : 40;
     Widget time(Duration value) => SizedBox(
       width: timeWidth,
       child: Text(
@@ -263,26 +268,30 @@ class _VideoBarState extends State<VideoBar> {
                     // §386: duration is zero until the stream
                     // loads; a zero max grey-screened the
                     // player bar over the whole app.
-                    max: duration.inMilliseconds > 0
-                        ? duration.inMilliseconds.toDouble()
-                        : 1.0,
-                    value: position.inMilliseconds.toDouble().clamp(
-                      0.0,
-                      duration.inMilliseconds > 0
-                          ? duration.inMilliseconds.toDouble()
-                          : 1.0,
-                    ),
-                    secondaryTrackValue: buffer.inMilliseconds.toDouble().clamp(
-                      0.0,
-                      duration.inMilliseconds > 0
-                          ? duration.inMilliseconds.toDouble()
-                          : 1.0,
-                    ),
+                    max: live || duration.inMilliseconds <= 0
+                        ? 1.0
+                        : duration.inMilliseconds.toDouble(),
+                    value: live
+                        ? 1.0
+                        : position.inMilliseconds.toDouble().clamp(
+                            0.0,
+                            duration.inMilliseconds > 0
+                                ? duration.inMilliseconds.toDouble()
+                                : 1.0,
+                          ),
+                    secondaryTrackValue: live
+                        ? 1.0
+                        : buffer.inMilliseconds.toDouble().clamp(
+                            0.0,
+                            duration.inMilliseconds > 0
+                                ? duration.inMilliseconds.toDouble()
+                                : 1.0,
+                          ),
                     onChangeStart: (e) {
                       seeking = true;
                       ScaffoldFrame.maybeOf(context)?.toggleFrame(shown: true);
                     },
-                    onChanged: duration.inMilliseconds > 0
+                    onChanged: !live && duration.inMilliseconds > 0
                         ? (e) {
                             setState(() {
                               position = Duration(milliseconds: e ~/ 1);
@@ -291,13 +300,31 @@ class _VideoBarState extends State<VideoBar> {
                         : null,
                     onChangeEnd: (e) {
                       seeking = false;
-                      widget.player.seek(Duration(milliseconds: e ~/ 1));
+                      if (!live) {
+                        widget.player.seek(Duration(milliseconds: e ~/ 1));
+                      }
                       ScaffoldFrame.maybeOf(context)?.toggleFrame(shown: false);
                     },
                   ),
                 ),
               ),
-              time(duration),
+              if (live)
+                SizedBox(
+                  width: timeWidth,
+                  child: Text(
+                    'LIVE',
+                    style: timeStyle.copyWith(
+                      color: Theme.of(context).colorScheme.primary,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    textScaler: TextScaler.noScaling,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    softWrap: false,
+                  ),
+                )
+              else
+                time(duration),
               if (widget.showFullscreen) ...[
                 const SizedBox(width: 4),
                 InkWell(

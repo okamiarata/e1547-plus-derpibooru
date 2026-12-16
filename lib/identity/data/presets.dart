@@ -116,6 +116,10 @@ class SourcePreset {
   /// Whether the site is BOOTH (read-only, guest-only shop
   /// listings/search/detail; no account, no sign-in).
   bool get isBooth => isBoothHost(host);
+
+  /// Whether the site is itch.io (§440, read-only, guest-only
+  /// shop listings/search/detail; no sign-in).
+  bool get isItch => isItchHost(host);
 }
 
 /// The sites offered in the picker, in picker order.
@@ -220,6 +224,10 @@ const List<SourcePreset> sourcePresets = [
   // item detail as grid posts, price in yen, buying manual
   // on BOOTH. FANBOX creators sell their Shop items here.
   SourcePreset(name: 'BOOTH', host: 'https://booth.pm'),
+  // itch.io (§440, Okami): another shop next to BOOTH in
+  // Commissions / Shop, guest read-only listings/search/
+  // creator/detail; buying stays manual on itch.io.
+  SourcePreset(name: 'itch.io', host: 'https://itch.io'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`
@@ -352,6 +360,7 @@ const Map<String, SourceCategory> _sourceCategoriesByHost = {
   // Commissions / Shop (Custom Hosts classified by host only;
   // this grants no preset or recommendation)
   'booth.pm': SourceCategory.commissionsShop,
+  'itch.io': SourceCategory.commissionsShop,
   'artistalley.org': SourceCategory.commissionsShop,
   'commissions.gg': SourceCategory.commissionsShop,
   'ych.art': SourceCategory.commissionsShop,

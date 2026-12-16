@@ -1476,13 +1476,17 @@ int _destinationRank(String? path) => switch (path) {
   '/multimedia/music' => 94,
   '/multimedia/video' => 95,
   '/multimedia/radio' => 96,
-  '/multimedia/streaming' => 97,
-  '/multimedia/new-submissions' => 98,
-  '/multimedia/timeline' => 99,
-  '/multimedia/gallery-favourites' => 100,
-  '/multimedia/favourites' => 101,
-  '/multimedia/history' => 102,
-  '/multimedia/watch-later' => 103,
+  // §431: Podcasts sits between Radio and Streaming in
+  // the Multimedia menu — without a rank it fell to the
+  // very bottom, out of sight.
+  '/multimedia/podcasts' => 97,
+  '/multimedia/streaming' => 98,
+  '/multimedia/new-submissions' => 99,
+  '/multimedia/timeline' => 100,
+  '/multimedia/gallery-favourites' => 101,
+  '/multimedia/favourites' => 102,
+  '/multimedia/history' => 103,
+  '/multimedia/watch-later' => 104,
   _ => 110,
 };
 

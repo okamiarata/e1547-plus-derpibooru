@@ -27,6 +27,7 @@ export 'future.dart';
 export 'ghost.dart';
 export 'hosts.dart';
 export 'inkbunny.dart';
+export 'itch.dart';
 export 'itaku.dart';
 export 'komga.dart';
 export 'rule34.dart';

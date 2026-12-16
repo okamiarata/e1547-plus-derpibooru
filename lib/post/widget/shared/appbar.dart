@@ -14,11 +14,14 @@ List<PopupMenuItem<VoidCallback>> postMenuPostActions(
   Post post,
 ) {
   final CreatorDetailData? creator = CreatorDetailScope.of(context);
-  final String? shareUrl =
+  final String? rawShareUrl =
       creator?.shareUrl ??
       (creator == null
           ? postPageUrl(post: post, host: context.read<Client>().identity.host)
           : null);
+  final String? shareUrl = (rawShareUrl == null || rawShareUrl.isEmpty)
+      ? null
+      : rawShareUrl;
   return [
     if (creator != null) ...[
       PopupMenuTile(value: creator.onEdit, title: 'Edit', icon: Icons.edit),
@@ -113,6 +116,7 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
       isReadOnlyCustomHostGalleryHost(host) ||
       isWildDreamHost(host) ||
       isBoothHost(host) ||
+      isItchHost(host) ||
       isSoFurryHost(host) ||
       isTwitterHost(host) ||
       isDeviantArtHost(host) ||

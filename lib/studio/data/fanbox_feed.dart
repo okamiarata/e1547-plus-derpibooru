@@ -574,6 +574,29 @@ class FanboxCreator {
   final bool isFollowed;
   final bool hasBoothShop;
   final List<String> profileLinks;
+
+  FanboxCreator copyWith({
+    String? userId,
+    String? name,
+    String? iconUrl,
+    String? coverImageUrl,
+    String? description,
+    bool? hasAdultContent,
+    bool? isFollowed,
+    bool? hasBoothShop,
+    List<String>? profileLinks,
+  }) => FanboxCreator(
+    creatorId: creatorId,
+    userId: userId ?? this.userId,
+    name: name ?? this.name,
+    iconUrl: iconUrl ?? this.iconUrl,
+    coverImageUrl: coverImageUrl ?? this.coverImageUrl,
+    description: description ?? this.description,
+    hasAdultContent: hasAdultContent ?? this.hasAdultContent,
+    isFollowed: isFollowed ?? this.isFollowed,
+    hasBoothShop: hasBoothShop ?? this.hasBoothShop,
+    profileLinks: profileLinks ?? this.profileLinks,
+  );
 }
 
 FanboxCreator? fanboxCreatorFromJson(Object? entry) {
@@ -793,7 +816,10 @@ class FanboxCreatorProfile {
   final List<FanboxShopItem> shopItems;
 }
 
-Future<FanboxCreatorProfile> fetchFanboxCreatorProfile(
+/// §433 one creator by id (`creator.get`): the user profile
+/// image (`user.iconUrl`) for subscription icons, without
+/// loading plans/shop like the full profile.
+Future<FanboxCreator> fetchFanboxCreator(
   String creatorId, {
   Dio? dio,
   Map<String, String>? headers,
@@ -813,6 +839,21 @@ Future<FanboxCreatorProfile> fetchFanboxCreatorProfile(
   if (creator == null) {
     throw FanboxException('FANBOX served no creator @$creatorId.');
   }
+  return creator;
+}
+
+Future<FanboxCreatorProfile> fetchFanboxCreatorProfile(
+  String creatorId, {
+  Dio? dio,
+  Map<String, String>? headers,
+}) async {
+  final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
+  final Dio client = dio ?? Dio();
+  final FanboxCreator creator = await fetchFanboxCreator(
+    creatorId,
+    dio: client,
+    headers: headers,
+  );
   final Object? plansPayload = await _fanboxGet(
     client,
     '/plan.listCreator',

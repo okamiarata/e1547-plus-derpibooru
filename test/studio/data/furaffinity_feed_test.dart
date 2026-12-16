@@ -299,7 +299,7 @@ $figures$next</body></html>''';
 
     tearDown(() => database.close());
 
-    test('a first scan seeds only the newest 3 per author', () async {
+    test('§432 first scan returns recent window and new deeper', () async {
       final Map<String, String> answers = threePages();
       final (Dio dio, List<String> requested) = scriptedDio(
         (options) => answers[options.uri.toString()],
@@ -307,28 +307,33 @@ $figures$next</body></html>''';
       addTearDown(dio.close);
 
       final List<FeedItem> items = await source(dio, repository).refresh();
-      // Alice's newest three, bob's two — alice's 102/101 and
-      // everything older stays out of the feed.
       expect(items.map((item) => item.title), [
         'Alice 105',
         'Alice 104',
         'Alice 103',
+        'Alice 102',
+        'Alice 101',
+        'Alice 100',
+        'Alice 99',
+        'Alice 95',
+        'Alice 94',
         'Bob 90',
         'Bob 89',
         'Bob 88',
       ]);
       expect(await repository.cursors(), {'alice': 105, 'bob': 90});
-      // The walk ran all three windows: page 2 still seeded
-      // bob's third item, page 3 added nothing new.
+      // Every deeper page contributed new ids on a first scan.
       expect(requested, [
         'https://furaffinity.net/msg/submissions/new@72',
         'https://furaffinity.net/msg/submissions/new~100@72',
+        'https://furaffinity.net/msg/submissions/new~90@72',
+        // Pager re-walks last window before finding no next.
         'https://furaffinity.net/msg/submissions/new~90@72',
         'https://furaffinity.net/msg/others/',
       ]);
     });
 
-    test('only ids above the cursor surface as new', () async {
+    test('§432 recent window shows, deeper only new', () async {
       await repository.setCursors({'alice': 103, 'bob': 89});
       final Map<String, String> answers = threePages();
       final (Dio dio, List<String> requested) = scriptedDio(
@@ -340,7 +345,11 @@ $figures$next</body></html>''';
       expect(items.map((item) => item.title), [
         'Alice 105',
         'Alice 104',
+        'Alice 103',
+        'Alice 102',
+        'Alice 101',
         'Bob 90',
+        'Bob 89',
       ]);
       // Cursors advance to the max id seen per author.
       expect(await repository.cursors(), {'alice': 105, 'bob': 90});
@@ -370,7 +379,11 @@ $figures$next</body></html>''';
       expect(items.map((item) => item.title), [
         'Alice 105',
         'Alice 104',
+        'Alice 103',
+        'Alice 102',
+        'Alice 101',
         'Bob 90',
+        'Bob 89',
       ]);
     });
 
@@ -385,7 +398,10 @@ $figures$next</body></html>''';
         addTearDown(dio.close);
 
         final List<FeedItem> items = await source(dio, repository).refresh();
-        expect(items, isEmpty);
+        // §432 regression: submissions must not vanish leaving
+        // only journals once cursors have advanced.
+        expect(items.map((item) => item.title), contains('Alice 105'));
+        expect(items, hasLength(7));
         // Nothing new on page 1, so the walk stops immediately.
         expect(requested, [
           'https://furaffinity.net/msg/submissions/new@72',
@@ -394,6 +410,55 @@ $figures$next</body></html>''';
         expect(await repository.cursors(), {'alice': 105, 'bob': 90});
       },
     );
+
+    test('§432 content choice filters submissions/journals', () async {
+      Map<String, String> answers() => {
+        ...threePages(),
+        'https://furaffinity.net/msg/others/':
+            '<html><body>'
+            '<a href="/user/tester/"><img class="loggedin_user_avatar" '
+            'alt="Tester" src="//a.furaffinity.net/tester.gif"></a>'
+            '<ul class="message-stream user-submitted-links"><li>'
+            '<div class="cell user-submitted-links">'
+            '<a href="/journal/77/"><em class="journal_subject">Hello</em></a>'
+            ' posted by <a href="/user/alice/"><span>Alice</span></a>'
+            ' <span class="popup_date" data-time="1797216016">x</span>'
+            '</div></li></ul></body></html>',
+      };
+      final (Dio dio1, List<String> req1) = scriptedDio(
+        (options) => answers()[options.uri.toString()],
+      );
+      addTearDown(dio1.close);
+      final List<FeedItem> journalsOnly = await source(
+        dio1,
+        repository,
+      ).refresh(content: FurAffinityFeedContent.journals);
+      expect(journalsOnly.map((item) => item.title), ['Hello']);
+      expect(req1, ['https://furaffinity.net/msg/others/']);
+
+      final (Dio dio2, List<String> req2) = scriptedDio(
+        (options) => answers()[options.uri.toString()],
+      );
+      addTearDown(dio2.close);
+      final List<FeedItem> submissionsOnly = await source(
+        dio2,
+        repository,
+      ).refresh(content: FurAffinityFeedContent.submissions);
+      expect(
+        submissionsOnly.map((item) => item.title),
+        isNot(contains('Hello')),
+      );
+      expect(submissionsOnly, isNotEmpty);
+      expect(req2, isNot(contains('https://furaffinity.net/msg/others/')));
+
+      final (Dio dio3, _) = scriptedDio(
+        (options) => answers()[options.uri.toString()],
+      );
+      addTearDown(dio3.close);
+      final List<FeedItem> both = await source(dio3, repository).refresh();
+      expect(both.map((item) => item.title), contains('Hello'));
+      expect(both.map((item) => item.title), contains('Alice 105'));
+    });
 
     test('a signed-out source reports not signed in', () async {
       const Identity guest = Identity(
@@ -445,7 +510,11 @@ $figures$next</body></html>''';
       expect(first.map((item) => item.title), [
         'Alice 105',
         'Alice 104',
+        'Alice 103',
+        'Alice 102',
+        'Alice 101',
         'Bob 90',
+        'Bob 89',
       ]);
       // The refresh walked pages 1-2, so feed page 2 is home
       // page 3: older items, deduped, newest first.
@@ -581,9 +650,26 @@ $figures$next</body></html>''';
       );
     });
 
+    test('§432 content choice round-trips in the virtual URL', () {
+      expect(
+        furAffinityFeedContentFromUrl(furAffinityFeedUrl),
+        FurAffinityFeedContent.both,
+      );
+      for (final FurAffinityFeedContent content
+          in FurAffinityFeedContent.values) {
+        final String url = furAffinityFeedUrlFor(content);
+        expect(isFurAffinityFeedUrl(url), isTrue);
+        expect(furAffinityFeedContentFromUrl(url), content);
+      }
+      expect(isFurAffinityFeedUrl('https://example.com/feed'), isFalse);
+    });
+
     test('the virtual subscription is FurAffinity / general', () {
       final FeedSubscription subscription = furAffinityFeedSubscription();
-      expect(subscription.url, furAffinityFeedUrl);
+      expect(
+        subscription.url,
+        furAffinityFeedUrlFor(FurAffinityFeedContent.both),
+      );
       expect(subscription.title, 'FurAffinity');
       expect(subscription.category, FeedCategory.general);
     });

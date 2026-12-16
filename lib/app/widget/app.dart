@@ -118,6 +118,8 @@ class App extends StatelessWidget {
                               // §397: menu highlight follows the
                               // exact current route.
                               DrawerSelectionObserver(),
+                              // §441: menus above the player.
+                              ModalMenuObserver(),
                             ],
                             routes: context
                                 .watch<RouterDrawerController>()

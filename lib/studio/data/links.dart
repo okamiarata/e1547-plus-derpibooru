@@ -414,6 +414,23 @@ String manualPublishedUrl({required String host, required int postId}) {
 /// [Post.sources] (`https://x.com/i/status/<id>` when the sources
 /// hold no status link for this post).
 String postPageUrl({required Post post, required String host}) {
+  // §434 synthetic Multimedia posts (radio/local/streaming)
+  // carry negative ids: never build a page URL from the
+  // active host (FA view/-7); the real URL is in sources,
+  // else the playable file URL.
+  if (post.id < 0) {
+    for (final String source in post.sources) {
+      if (source.startsWith('http://') || source.startsWith('https://')) {
+        return source;
+      }
+    }
+    final String? file = post.file;
+    if (file != null &&
+        (file.startsWith('http://') || file.startsWith('https://'))) {
+      return file;
+    }
+    return '';
+  }
   if (isDeviantArtHost(host)) {
     // Browse/Copy URL must be the exact deviation, never the
     // site root: sources carry the canonical slug URL, the

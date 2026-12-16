@@ -630,6 +630,22 @@ String philomenaHotWindowTags(
   return [...kept, 'order:rank', 'hotwindow:$number$unit'].join(' ');
 }
 
+/// §446: Gallery Image/Video on Philomena filter
+/// server-side with the `animated` boolean field.
+/// Local filtering of the loaded page emptied Tantabus
+/// Video ("No posts") whenever page 1 held no gif/webm,
+/// even though later pages did. Video in the app is
+/// gif + webm/mp4, exactly `animated:true`; Image is
+/// `animated:false`; null clears the field (All/other).
+String philomenaAnimatedTags(String? tags, {required bool? animated}) {
+  final List<String> kept = (tags ?? '')
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty)
+      .where((token) => !token.toLowerCase().startsWith('animated:'))
+      .toList();
+  return [...kept, if (animated != null) 'animated:$animated'].join(' ');
+}
+
 /// Optional Philomena content-filter id sent with every request,
 /// per host.
 ///

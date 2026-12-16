@@ -243,6 +243,7 @@ class _AccountFormState extends State<AccountForm> {
             isYerfHost(hostController.text) ||
             isAnthroArtHost(hostController.text) ||
             isFursuitDbHost(hostController.text) ||
+            isItchHost(hostController.text) ||
             isFurPicHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
@@ -561,6 +562,9 @@ class _AccountFormState extends State<AccountForm> {
                 if (isBoothHost(hostController.text)) {
                   return const _BoothAddInfoCard();
                 }
+                if (isItchHost(hostController.text)) {
+                  return const _ItchAddInfoCard();
+                }
                 if (isTailspaceHost(hostController.text)) {
                   return const _TailspaceAddInfoCard();
                 }
@@ -658,6 +662,7 @@ class _AccountFormState extends State<AccountForm> {
                         !isYerfHost(hostController.text) &&
                         !isAnthroArtHost(hostController.text) &&
                         !isFursuitDbHost(hostController.text) &&
+                        !isItchHost(hostController.text) &&
                         !isFurPicHost(hostController.text),
                     onChanged: (value) => setState(() {
                       withAuth = value;
@@ -1461,6 +1466,27 @@ class _BoothAddInfoCard extends StatelessWidget {
           'Guest shop gallery: no account or sign-in. '
           'Search items, or user:<shop> for a creator shop. '
           'Prices in yen; buying stays manual on BOOTH.',
+        ),
+      ),
+    );
+  }
+}
+
+class _ItchAddInfoCard extends StatelessWidget {
+  const _ItchAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Card(
+      margin: EdgeInsets.only(top: 12),
+      child: ListTile(
+        leading: Icon(Icons.storefront),
+        title: Text('itch.io'),
+        subtitle: Text(
+          'Guest shop gallery: no account or sign-in. '
+          'Search projects, tag:<tag>, category:comics or '
+          'user:<creator> for a creator shop. Buying and '
+          'downloading stay manual on itch.io.',
         ),
       ),
     );

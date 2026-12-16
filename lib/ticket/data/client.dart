@@ -29,7 +29,9 @@ class TicketClient {
       throw UnsupportedError('Reports are not available on Inkbunny.');
     }
     if (isRule34Host(dio.options.baseUrl)) {
-      throw UnsupportedError('Reports are not available on Rule34.');
+      throw UnsupportedError(
+        'Reports are not available on Rule34 (r34-react).',
+      );
     }
     if (isReadOnlyCustomHostGalleryHost(dio.options.baseUrl)) {
       throw UnsupportedError(

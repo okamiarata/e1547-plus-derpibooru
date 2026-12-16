@@ -14,6 +14,7 @@ class VideoPlayer extends Player {
   VideoPlayer({
     super.platformPlayer,
     this.loadTimeout = const Duration(seconds: 25),
+    this.liveReconnectDelay = const Duration(seconds: 1),
   }) {
     _subscriptions.addAll([
       stream.videoParams.listen((event) {
@@ -30,6 +31,13 @@ class VideoPlayer extends Player {
       stream.duration.listen((event) {
         _hasDuration = event > Duration.zero;
         _update();
+      }),
+      // §438: a live radio/streaming feed that ends (the
+      // server drops the connection, mpv reaches the end
+      // of its buffer) reconnects at the live edge instead
+      // of looping the buffered fragment or stopping.
+      stream.completed.listen((event) {
+        if (event) _handleCompleted();
       }),
     ]);
   }
@@ -70,11 +78,134 @@ class VideoPlayer extends Player {
   /// hotlink stall, login redirect) must fail honestly
   /// instead of spinning in loading forever.
   final Duration loadTimeout;
+
+  /// §438: wait before reconnecting a dropped live stream.
+  final Duration liveReconnectDelay;
   Timer? _loadWatchdog;
   final StreamController<String> _loadErrors =
       StreamController<String>.broadcast();
   Stream<String> get loadErrors => _loadErrors.stream;
   bool get failed => _failed;
+
+  /// §436: live ICY song info of an internet-radio stream
+  /// (mpv `metadata/by-key/icy-title`, fed by the stream's
+  /// `StreamTitle='Artist - Song'` blocks — verified live
+  /// on dj.bronyradio.com/streamhq.mp3). Null until the
+  /// station sends one; reset on every load/unload so a
+  /// previous station's song never lingers.
+  final BehaviorSubject<String?> _streamTitle = BehaviorSubject.seeded(null);
+  Stream<String?> get streamTitle => _streamTitle.stream;
+  String? get currentStreamTitle => _streamTitle.value;
+  bool _icyObserved = false;
+
+  void _setStreamTitle(String? value) {
+    final String? clean = value?.trim();
+    final String? next = (clean == null || clean.isEmpty) ? null : clean;
+    if (_streamTitle.isClosed || _streamTitle.value == next) return;
+    _streamTitle.add(next);
+  }
+
+  /// Test seam / non-native fallback: feed a StreamTitle
+  /// the way the mpv observer does.
+  void debugSetStreamTitle(String? value) => _setStreamTitle(value);
+
+  Future<void> _observeIcyTitle() async {
+    if (_icyObserved) return;
+    if (platform case NativePlayer native) {
+      _icyObserved = true;
+      try {
+        await native.observeProperty('metadata/by-key/icy-title', (
+          value,
+        ) async {
+          _setStreamTitle(value);
+        });
+      } on Object {
+        _icyObserved = false;
+      }
+    }
+  }
+
+  /// §438: live radio/streaming playback. The shared
+  /// player loops gallery videos (`PlaylistMode.single`),
+  /// and a live stream reports a short buffered duration
+  /// (Bronies Radio 0:34, PonyvilleFM 0:17 on the phone),
+  /// so the station replayed that fragment in a loop
+  /// instead of playing live continuously. A live player
+  /// never loops and never seeks: when the stream ends
+  /// while the user still wants it playing, it reconnects
+  /// at the live edge.
+  bool _live = false;
+  bool get isLive => _live;
+  bool _wantPlaying = false;
+  Timer? _reconnectTimer;
+  int _rapidReconnects = 0;
+  DateTime? _lastReconnectAt;
+
+  /// Marks this player as a live stream (radio/streaming)
+  /// without reloading: no loop, no seekable fragment.
+  void markLive() {
+    if (_live) return;
+    _live = true;
+    unawaited(setPlaylistMode(PlaylistMode.none));
+    if (platform case NativePlayer native) {
+      unawaited(native.setProperty('loop-file', 'no'));
+      unawaited(native.setProperty('force-seekable', 'no'));
+    }
+  }
+
+  void _handleCompleted() {
+    if (!_live || !_wantPlaying || _media == null) return;
+    if (_reconnectTimer?.isActive ?? false) return;
+    final String media = _media!;
+    final DateTime now = DateTime.now();
+    if (_lastReconnectAt == null ||
+        now.difference(_lastReconnectAt!) > const Duration(seconds: 60)) {
+      _rapidReconnects = 0;
+    }
+    _rapidReconnects++;
+    _lastReconnectAt = now;
+    if (_rapidReconnects > 6) {
+      // The station keeps dropping instantly: fail
+      // honestly in the bar instead of reconnect-spamming.
+      _wantPlaying = false;
+      _failed = true;
+      _update();
+      if (!_loadErrors.isClosed) {
+        _loadErrors.add('Live stream keeps disconnecting: $media');
+      }
+      return;
+    }
+    _reconnectTimer = Timer(liveReconnectDelay, () async {
+      if (!_live || !_wantPlaying || _media != media) return;
+      await load(media, live: true);
+      if (!_wantPlaying || _media != media) return;
+      await play();
+    });
+  }
+
+  /// Test seam: the stream ended the way mpv reports it.
+  void debugSimulateCompleted() => _handleCompleted();
+
+  @override
+  Future<void> play() {
+    _wantPlaying = true;
+    _reconnectTimer?.cancel();
+    return super.play();
+  }
+
+  @override
+  Future<void> pause() {
+    _wantPlaying = false;
+    _reconnectTimer?.cancel();
+    return super.pause();
+  }
+
+  @override
+  Future<void> stop() {
+    _wantPlaying = false;
+    _reconnectTimer?.cancel();
+    return super.stop();
+  }
 
   bool _rendered = false;
   bool _hasParams = false;
@@ -96,8 +227,10 @@ class VideoPlayer extends Player {
     _initialized.add(value);
   }
 
-  Future<void> load(String media) async {
+  Future<void> load(String media, {bool live = false}) async {
     _media = media;
+    if (live) markLive();
+    _setStreamTitle(null);
     _failed = false;
     _rendered = false;
     _hasParams = false;
@@ -122,7 +255,20 @@ class VideoPlayer extends Player {
     try {
       if (platform case NativePlayer native) {
         await native.setProperty('stream-buffer-size', '32MiB');
+        if (_live) {
+          // §438: continuous live playback — never loop
+          // the buffered fragment, never treat the stream
+          // as a seekable file with an end.
+          await native.setProperty('loop-file', 'no');
+          await native.setProperty('force-seekable', 'no');
+          await native.setProperty('cache', 'yes');
+          await native.setProperty('cache-pause', 'yes');
+        }
       }
+      if (_live) await setPlaylistMode(PlaylistMode.none);
+      // §436: observe before open so the first ICY block
+      // (sent right at connect) is not missed.
+      await _observeIcyTitle();
       // §404: play with the same URL resolution and headers
       // images get (Inkbunny sid, SoFurry/Pixiv/FA Referer,
       // session/API-key headers) plus a browser User-Agent:
@@ -149,7 +295,11 @@ class VideoPlayer extends Player {
 
   Future<void> unload() async {
     _loadWatchdog?.cancel();
+    _reconnectTimer?.cancel();
+    _wantPlaying = false;
+    _live = false;
     _media = null;
+    _setStreamTitle(null);
     _failed = false;
     _hasParams = false;
     _hasDuration = false;
@@ -160,11 +310,13 @@ class VideoPlayer extends Player {
   @override
   Future<void> dispose() async {
     _loadWatchdog?.cancel();
+    _reconnectTimer?.cancel();
     await _loadErrors.close();
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }
     await _initialized.close();
+    await _streamTitle.close();
     await super.dispose();
   }
 }
@@ -201,11 +353,16 @@ class VideoService extends ChangeNotifier {
     _logger.debug('Videos muted: {muted}', {'muted': _muteVideos});
   }
 
-  VideoPlayer getVideo(String key) {
+  VideoPlayer getVideo(String key, {bool live = false}) {
     // Re-inserting moves the key to the back of the map,
     // so that eviction walks from least to most recently used.
     VideoPlayer? player = _videos.remove(key);
-    if (player != null) return _videos[key] = player;
+    if (player != null) {
+      // §438: a stream first opened as a file still stops
+      // looping its fragment once a radio surface asks.
+      if (live) player.markLive();
+      return _videos[key] = player;
+    }
     while (_videos.length >= maxLoaded) {
       String? spare;
       for (final MapEntry(:key, :value) in _videos.entries) {
@@ -228,11 +385,13 @@ class VideoService extends ChangeNotifier {
     }
     player = _idle.isNotEmpty ? _idle.removeAt(0) : _createPlayer();
     _videos[key] = player;
-    player.setPlaylistMode(PlaylistMode.single);
+    // §438: gallery videos loop; live radio/streaming
+    // never does (it replayed the buffered fragment).
+    player.setPlaylistMode(live ? PlaylistMode.none : PlaylistMode.single);
     player.setVolume(_muteVideos ? 0 : 100);
     // §404 headers/resolution live in load(); a failed open
     // surfaces through loadErrors, never an unhandled future.
-    unawaited(player.load(key));
+    unawaited(player.load(key, live: live));
     _logger.debug('Loaded {video}', {'video': key});
     return player;
   }

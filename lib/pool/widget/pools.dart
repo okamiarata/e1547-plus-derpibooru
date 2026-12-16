@@ -246,6 +246,11 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         ? 'BOOTH pools are multi-image items: open one in '
               'the gallery and its images are the pool. '
               'Creator shops are in the gallery (user:<shop>).'
+        : isItchHost(client.host)
+        ? 'itch.io pools are project screenshots: open a '
+              'project in the gallery and its screenshots '
+              'are the pool. Creators are in the gallery '
+              '(user:<creator>).'
         : isAnthroArtHost(client.host)
         ? 'anthro.art has no pools in the app. Comic pages are '
               'ordinary posts in the gallery.'

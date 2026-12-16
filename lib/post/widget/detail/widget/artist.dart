@@ -117,6 +117,7 @@ class ArtistDisplay extends StatelessWidget {
         isReadOnlyCustomHostGalleryHost(host) ||
         isWildDreamHost(host) ||
         isBoothHost(host) ||
+        isItchHost(host) ||
         isSoFurryHost(host);
     final bool hasArtistActions =
         (post.uploaderName ?? '').isNotEmpty ||
@@ -449,6 +450,7 @@ class _ArtistNameState extends State<ArtistName> {
         isReadOnlyCustomHostGalleryHost(host) ||
         isWildDreamHost(host) ||
         isBoothHost(host) ||
+        isItchHost(host) ||
         isSoFurryHost(host)) {
       // Big artist name is tappable too (Okami 2026-12-08):
       // same profile/uploads navigation as the small button.

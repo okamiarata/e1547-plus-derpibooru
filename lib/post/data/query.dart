@@ -51,6 +51,11 @@ extension PostQuerying on PostClient {
               isBoothPartialPost(incoming) && !isBoothPartialPost(existing)
               ? existing
               : incoming
+        : isItchHost(identity.host)
+        ? (existing, incoming) =>
+              isItchPartialPost(incoming) && !isItchPartialPost(existing)
+              ? existing
+              : incoming
         : isSoFurryHost(identity.host)
         ? (existing, incoming) {
             if (isSoFurryPartialPost(incoming) &&
@@ -114,6 +119,7 @@ extension PostQuerying on PostClient {
       isTailspaceHost(identity.host) ||
       isWildDreamHost(identity.host) ||
       isBoothHost(identity.host) ||
+      isItchHost(identity.host) ||
       isSoFurryHost(identity.host) ||
       // List/ranking cards are partials on these too: opening
       // the detail must fetch the full post, never serve the

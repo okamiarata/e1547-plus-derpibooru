@@ -795,6 +795,43 @@ class NewSubmissionsSource {
         .toList();
   }
 
+  /// §442: one Gallery source's Multimedia results for an
+  /// explicit query (New/Hot/Follows). The page filters to
+  /// the section's media type, NSFW and prohibited rules.
+  Future<List<Post>> fetchIdentityTags({
+    required Identity identity,
+    required String tags,
+    required int page,
+  }) {
+    if (fetcher != null) {
+      return fetcher!(identity: identity, tags: [tags], page: page);
+    }
+    return _postClientFor(identity).page(page: page, query: {'tags': tags});
+  }
+
+  Future<List<Post>> fetchIdentityFollows({
+    required Identity identity,
+    required int page,
+  }) async {
+    final FollowedSection section = followedSectionForHost(identity.host);
+    if (!section.visible) return const [];
+    if (fetcher != null) {
+      return fetcher!(
+        identity: identity,
+        tags: [section.tags ?? ''],
+        page: page,
+      );
+    }
+    if (section.tags == null) {
+      return _postClientFor(identity).furAffinityHomeFeed(page: page);
+    }
+    return fetchIdentityTags(
+      identity: identity,
+      tags: section.tags!,
+      page: page,
+    );
+  }
+
   Future<List<Post>> _defaultFetcher({
     required Identity identity,
     required List<String> tags,

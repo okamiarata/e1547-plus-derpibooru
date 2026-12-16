@@ -10,6 +10,57 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
 
+/// §441 (Okami 2026-12-15): menus always take preference
+/// over content. Every modal menu — source sheets, bottom
+/// sheets, dialogs, popup/dropdown menus, all of them
+/// [PopupRoute]s — counts here while open, on the primary
+/// Navigator and the split-view secondary alike. The
+/// app-shell playback bar rides over the Navigator, so it
+/// steps aside while any menu is open (like it already did
+/// for the drawer, §386) instead of covering the menu's
+/// bottom rows; playback continues underneath.
+final ValueNotifier<int> modalMenuCount = ValueNotifier<int>(0);
+
+class ModalMenuObserver extends NavigatorObserver {
+  final Set<Route<dynamic>> _open = {};
+
+  void _sync() => modalMenuCount.value = _allOpen.length;
+
+  static final Set<Route<dynamic>> _allOpen = {};
+
+  void _add(Route<dynamic>? route) {
+    if (route is PopupRoute && _open.add(route)) {
+      _allOpen.add(route);
+      _sync();
+    }
+  }
+
+  void _remove(Route<dynamic>? route) {
+    if (route != null && _open.remove(route)) {
+      _allOpen.remove(route);
+      _sync();
+    }
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _add(route);
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _remove(route);
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _remove(route);
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    _remove(oldRoute);
+    _add(newRoute);
+  }
+}
+
 class RouterDrawerDestination {
   const RouterDrawerDestination({
     required this.path,

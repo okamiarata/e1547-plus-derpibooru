@@ -99,6 +99,12 @@ void main() {
     expect(find.text('DeviantArt Feeds'), findsOneWidget);
     expect(find.text('SoFurry Feeds'), findsOneWidget);
     expect(find.text('Tailspace Feeds'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('DeviantArt Feeds'),
+      100,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('DeviantArt Feeds'));
     await tester.pumpAndSettle();
     expect(find.text('DeviantArt Watch'), findsOneWidget);

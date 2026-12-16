@@ -133,25 +133,16 @@ class GalleryContentTypeBar extends StatelessWidget {
       (GalleryContentType.reading, Icons.menu_book, 'Reading'),
       (GalleryContentType.web, Icons.public, 'Web content'),
     ];
-    // §425 mobile: the category row spans the full width
-    // under the search bar; with many buttons it scrolls
-    // horizontally instead of squeezing/cutting them.
+    // §425/§443 mobile: the category row spans the full
+    // width under the search bar, but every file-type
+    // button keeps its natural width. Equal fixed widths
+    // clipped the longest label ("Reading") against its
+    // border; when the natural row is wider than the
+    // screen it scrolls horizontally instead.
     return LayoutBuilder(
       builder: (context, constraints) {
         final bool mobile = constraints.maxWidth < 600;
         final double available = constraints.maxWidth - 32;
-        final double chipWidth = mobile
-            ? ((available - 8 * (options.length - 1)) / options.length).clamp(
-                76,
-                double.infinity,
-              )
-            : 0;
-        final double rowWidth = mobile
-            ? (chipWidth * options.length + 8 * (options.length - 1)).clamp(
-                available,
-                double.infinity,
-              )
-            : 0;
         Widget chip(
           GalleryContentType type,
           IconData icon,
@@ -163,8 +154,10 @@ class GalleryContentTypeBar extends StatelessWidget {
             maxLines: 1,
             style: mobile ? const TextStyle(fontSize: 12) : null,
           ),
-          labelPadding: mobile ? const EdgeInsets.only(left: 2) : null,
-          padding: mobile ? const EdgeInsets.symmetric(horizontal: 4) : null,
+          labelPadding: mobile
+              ? const EdgeInsets.only(left: 4, right: 2)
+              : null,
+          padding: mobile ? const EdgeInsets.symmetric(horizontal: 8) : null,
           selected: controller.value == type,
           onSelected: (_) {
             controller.value = type;
@@ -173,6 +166,24 @@ class GalleryContentTypeBar extends StatelessWidget {
             // All=browse latest, Image=artwork+photography,
             // Reading=writing, Web=threedee+games.
             final client = context.read<Client>();
+            if (isPhilomenaHost(client.identity.host)) {
+              // §446 Tantabus/Derpibooru/Furbooru: Image
+              // and Video search server-side (animated
+              // field), never local page filtering.
+              final params = context.read<PostParamsController>();
+              params.update(
+                (value) => value.copyWith(
+                  tags: philomenaAnimatedTags(
+                    value.tags,
+                    animated: switch (type) {
+                      GalleryContentType.video => true,
+                      GalleryContentType.image => false,
+                      _ => null,
+                    },
+                  ),
+                ),
+              );
+            }
             if (isFurAffinityHost(client.identity.host)) {
               // FurAffinity filters server-side by the search
               // form's type checkboxes (a visual-only home
@@ -298,15 +309,14 @@ class GalleryContentTypeBar extends StatelessWidget {
         );
         return HorizontalWheelScrollView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: SizedBox(
-            width: mobile ? rowWidth : null,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: available),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 for (final (type, icon, label) in options) ...[
-                  if (mobile)
-                    SizedBox(width: chipWidth, child: chip(type, icon, label))
-                  else
-                    chip(type, icon, label),
+                  chip(type, icon, label),
                   if (type != options.last.$1) const SizedBox(width: 8),
                 ],
               ],

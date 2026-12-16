@@ -105,6 +105,8 @@ class UserClient {
 
   bool get _isBooth => isBoothHost(identity.host);
 
+  bool get _isItch => isItchHost(identity.host);
+
   bool get _isSoFurry => isSoFurryHost(identity.host);
 
   bool get _isFList => isFListHost(identity.host);
@@ -1423,6 +1425,12 @@ class UserClient {
         'Use the shop name instead.',
       );
     }
+    if (_isItch) {
+      throw UnsupportedError(
+        'itch.io creators cannot be looked up by numeric '
+        'id. Use the creator name instead.',
+      );
+    }
     if (_isSoFurry) {
       throw UnsupportedError(
         'SoFurry users cannot be looked up by numeric id. '
@@ -1582,6 +1590,26 @@ class UserClient {
           'not exist or has no items. If it is your account, '
           'reconnect the BOOTH website session (its own link '
           'in Edit account) and try again.',
+        );
+      }
+      return user;
+    }
+    if (_isItch) {
+      final String creator = name
+          .trim()
+          .replaceFirst('@', '')
+          .replaceAll('.itch.io', '')
+          .toLowerCase();
+      final String html = await itchHtmlGet(
+        dio,
+        itchCreatorUrl(creator),
+        cancelToken: cancelToken,
+      );
+      final User? user = itchUserFromCreatorHtml(html, creator: creator);
+      if (user == null) {
+        throw UnsupportedError(
+          'Could not load creator $name on itch.io: the '
+          'creator does not exist or has no projects.',
         );
       }
       return user;
@@ -2668,6 +2696,12 @@ class UserClient {
       throw UnsupportedError(
         'User lists are not available on BOOTH: search '
         'items by user:<shop> instead.',
+      );
+    }
+    if (_isItch) {
+      throw UnsupportedError(
+        'User lists are not available on itch.io: search '
+        'projects by user:<creator> instead.',
       );
     }
     if (_isSoFurry) {

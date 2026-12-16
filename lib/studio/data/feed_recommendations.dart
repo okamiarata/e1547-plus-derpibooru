@@ -2,6 +2,7 @@ import 'package:e1547/shared/data/reddit.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/feed_client.dart';
 import 'package:e1547/studio/data/furaffinity_feed.dart';
+import 'package:e1547/studio/data/ponyvillefm_feed.dart';
 import 'package:e1547/studio/data/telegram_feed.dart';
 
 /// A feed the app recommends in the add-feed dialog: one tap
@@ -73,7 +74,9 @@ const FeedRecommendation furAffinityFeedRecommendation = FeedRecommendation(
   name: 'FurAffinity',
   url: furAffinityFeedUrl,
   category: FeedCategory.general,
-  description: 'New submissions from the artists you watch on FurAffinity.',
+  description:
+      'Submissions and/or journals from the artists you watch '
+      'on FurAffinity — choose the content below.',
   note: 'Read in the app, newest first — no RSS.',
 );
 
@@ -164,6 +167,20 @@ const List<FeedRecommendation> recommendedFeeds = [
     note: 'NSFW — adult content.',
     nsfw: true,
   ),
+  // §437 (Okami 2026-12-15): the station's own news, in the
+  // Brony topic. No RSS — the news list page is read in the
+  // app, paginating with ?page=2, ?page=3, … (see
+  // ponyvillefm_feed.dart).
+  FeedRecommendation(
+    name: 'PonyvilleFM News',
+    topic: FeedTopic.brony,
+    url: ponyvilleFmNewsUrl,
+    category: FeedCategory.news,
+    description: 'PonyvilleFM station news and announcements.',
+    note:
+        'No RSS — read in the app from the news page. '
+        'Latest post: the 10th anniversary.',
+  ),
   FeedRecommendation(
     name: 'Horse Music Herald',
     topic: FeedTopic.brony,
@@ -173,6 +190,47 @@ const List<FeedRecommendation> recommendedFeeds = [
     note:
         'Last post May 2026 — possibly on hiatus. Items are YouTube embeds; '
         'covers come from the video thumbnail.',
+  ),
+  // §439 (Okami 2026-12-15): Newgrounds evaluated as a
+  // Gallery preset — not viable as one: the official
+  // Newgrounds.io API is game medals/scoreboards/sign-in,
+  // with no content search, tags, artist uploads,
+  // favourites or follows, so a preset would be a fake
+  // Gallery. What Newgrounds does publish is RSS, so its
+  // five official feeds join Recommended (General topic)
+  // and read as real feeds instead. API reference:
+  // https://www.newgrounds.io/help/components/ (App,
+  // CloudSave, Event, Gateway, Loader, Medal, ScoreBoard
+  // only) and https://www.newgrounds.io/help/objects/.
+  FeedRecommendation(
+    name: 'Newgrounds Weekly Top 10',
+    url: 'https://www.newgrounds.com/feeds/weeklytop10.rss',
+    category: FeedCategory.general,
+    description: 'The Portal weekly top 10 movies and games.',
+  ),
+  FeedRecommendation(
+    name: 'Newgrounds Site News',
+    url: 'https://www.newgrounds.com/feeds/sitenews.rss',
+    category: FeedCategory.news,
+    description: 'Newgrounds site news and announcements.',
+  ),
+  FeedRecommendation(
+    name: 'Newgrounds Daily Top 5',
+    url: 'https://www.newgrounds.com/feeds/dailytop5.rss',
+    category: FeedCategory.general,
+    description: 'The Portal daily top 5 submissions.',
+  ),
+  FeedRecommendation(
+    name: 'Newgrounds Latest Submissions',
+    url: 'https://www.newgrounds.com/feeds/latestsubmissions.rss',
+    category: FeedCategory.general,
+    description: 'The newest Portal submissions.',
+  ),
+  FeedRecommendation(
+    name: 'Newgrounds Weekly Audio Top 5',
+    url: 'https://www.newgrounds.com/feeds/weeklyaudiotop5.rss',
+    category: FeedCategory.music,
+    description: 'The Audio Portal weekly top 5 tracks.',
   ),
 ];
 

@@ -80,7 +80,7 @@ class TagClient {
     }
     if (isRule34Host(dio.options.baseUrl)) {
       throw UnsupportedError(
-        'Tag lists are not available on Rule34: search by '
+        'Tag lists are not available on Rule34 (r34-react): search by '
         'tag instead.',
       );
     }
@@ -165,7 +165,9 @@ class TagClient {
       throw UnsupportedError('Tag previews are not available on Inkbunny.');
     }
     if (isRule34Host(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag previews are not available on Rule34.');
+      throw UnsupportedError(
+        'Tag previews are not available on Rule34 (r34-react).',
+      );
     }
     if (isWildDreamHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag previews are not available on WildDream.');
@@ -382,7 +384,9 @@ class TagClient {
       throw UnsupportedError('Tag aliases are not available on Inkbunny.');
     }
     if (isRule34Host(dio.options.baseUrl)) {
-      throw UnsupportedError('Tag aliases are not available on Rule34.');
+      throw UnsupportedError(
+        'Tag aliases are not available on Rule34 (r34-react).',
+      );
     }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on db.fursuit.me.');

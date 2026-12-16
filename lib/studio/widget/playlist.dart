@@ -91,6 +91,13 @@ class PlaylistPlayback extends ChangeNotifier {
   String? error;
   StreamSubscription<String>? _errorSubscription;
 
+  /// §436: live ICY song info (`Artist - Song`) of the
+  /// radio stream playing now, shown in the bar, Currently
+  /// Playing and the open detail instead of the bare
+  /// station host. Null when the station sends none.
+  String? nowPlaying;
+  StreamSubscription<String?>? _titleSubscription;
+
   /// §249: Play All / Shuffle queue.
   List<PlaylistItem> queue = const [];
   int queueIndex = -1;
@@ -109,6 +116,7 @@ class PlaylistPlayback extends ChangeNotifier {
     this.queue = queue;
     this.queueIndex = queueIndex;
     error = null;
+    nowPlaying = null;
     notifyListeners();
   }
 
@@ -118,8 +126,11 @@ class PlaylistPlayback extends ChangeNotifier {
     queue = const [];
     queueIndex = -1;
     error = null;
+    nowPlaying = null;
     unawaited(_errorSubscription?.cancel());
     _errorSubscription = null;
+    unawaited(_titleSubscription?.cancel());
+    _titleSubscription = null;
     notifyListeners();
   }
 
@@ -142,6 +153,17 @@ class PlaylistPlayback extends ChangeNotifier {
       reportError(playing);
     });
     if (player.failed) reportError(playing);
+    // §436: follow the station's live song info; only the
+    // item still playing may update it.
+    unawaited(_titleSubscription?.cancel());
+    _titleSubscription = player.streamTitle.listen((title) {
+      if (item?.id != playing.id || playerKey != playing.playableUrl) {
+        return;
+      }
+      if (nowPlaying == title) return;
+      nowPlaying = title;
+      notifyListeners();
+    });
   }
 }
 
@@ -254,7 +276,10 @@ bool playPlaylistQueueItem(
     queueIndex: queueIndex,
   );
   try {
-    final VideoPlayer player = context.read<VideoService>().getVideo(key);
+    final VideoPlayer player = context.read<VideoService>().getVideo(
+      key,
+      live: item.isRadio || item.isStreaming,
+    );
     PlaylistPlayback.instance.watchErrors(player, item);
     unawaited(
       player.play().catchError((Object _) {
@@ -322,11 +347,23 @@ Post playlistItemPost(PlaylistItem item) {
     isFavorited: item.liked,
     commentCount: 0,
     description: [
+      // §436: opening the playing radio shows its live
+      // song first; the detail card keeps it updated.
+      if (PlaylistPlayback.instance.item?.id == item.id &&
+          PlaylistPlayback.instance.nowPlaying != null)
+        'Now playing: ${PlaylistPlayback.instance.nowPlaying}',
       item.title,
       if (item.artist.isNotEmpty) item.artist,
       if (item.sourceHost.isNotEmpty) item.sourceHost,
     ].join('\n'),
-    sources: [if (item.url.isNotEmpty) item.url],
+    sources: [
+      // §434 Copy URL/Browse/Share use the real item URL
+      // (radio station/stream), never a synthetic page.
+      if (item.url.isNotEmpty)
+        item.url
+      else if (playable.startsWith('http'))
+        playable,
+    ],
     pools: null,
     relationships: const Relationships(
       parentId: null,
@@ -413,11 +450,16 @@ Future<void> openPlaylistItem(
   BuildContext context,
   PlaylistItem item, {
   void Function()? markPlayed,
+
+  /// §435: tapping the playback-bar title opens the
+  /// detail of what is already playing without restarting
+  /// it (no seek back to zero, queue untouched).
+  bool startPlayback = true,
 }) async {
   item = await resolveSavedRadioItem(context, item);
   if (!context.mounted) return;
   if (!playlistItemDirectlyPlayable(item)) markPlayed?.call();
-  if (playlistItemDirectlyPlayable(item)) {
+  if (startPlayback && playlistItemDirectlyPlayable(item)) {
     playPlaylistQueueItem(context, item);
   }
   if (item.sourceKind == PlaylistSourceKind.gallery && item.url.isNotEmpty) {
@@ -469,42 +511,88 @@ class PlaylistPlaybackBar extends StatelessWidget {
       valueListenable: drawerExpandedSwitch,
       builder: (context, menuOpen, _) {
         if (menuOpen) return const SizedBox.shrink();
-        return ListenableBuilder(
-          listenable: PlaylistPlayback.instance,
-          builder: (context, _) {
-            final PlaylistItem? item = PlaylistPlayback.instance.item;
-            final String? key = PlaylistPlayback.instance.playerKey;
-            if (item == null || key == null) {
-              return const SizedBox.shrink();
-            }
-            final VideoPlayer player;
-            try {
-              player = context.watch<VideoService>().getVideo(key);
-            } on Object {
-              // §386 anti-grey: honest error bar with Stop,
-              // never a full grey screen over the menu.
-              return Material(
-                elevation: 8,
-                color: Theme.of(context).colorScheme.surfaceContainerHigh,
-                child: SafeArea(
-                  top: false,
-                  child: ListTile(
-                    leading: const Icon(Icons.error_outline),
-                    title: Text(item.title, maxLines: 1),
-                    subtitle: const Text('This item could not play.'),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.close),
-                      tooltip: 'Stop',
-                      onPressed: PlaylistPlayback.instance.clear,
+        // §441: menus always above content/player — any
+        // open modal menu (sources sheet, dialog, popup)
+        // hides the bar until it closes.
+        return ValueListenableBuilder<int>(
+          valueListenable: modalMenuCount,
+          builder: (context, modalMenus, _) {
+            if (modalMenus > 0) return const SizedBox.shrink();
+            return _buildBarContent(context);
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildBarContent(BuildContext context) {
+    return ListenableBuilder(
+      listenable: PlaylistPlayback.instance,
+      builder: (context, _) {
+        final PlaylistItem? item = PlaylistPlayback.instance.item;
+        final String? key = PlaylistPlayback.instance.playerKey;
+        if (item == null || key == null) {
+          return const SizedBox.shrink();
+        }
+        final VideoPlayer player;
+        try {
+          player = context.watch<VideoService>().getVideo(
+            key,
+            live: item.isRadio || item.isStreaming,
+          );
+        } on Object {
+          // §386 anti-grey: honest error bar with Stop,
+          // never a full grey screen over the menu.
+          return Material(
+            elevation: 8,
+            color: Theme.of(context).colorScheme.surfaceContainerHigh,
+            child: SafeArea(
+              top: false,
+              child: ListTile(
+                leading: const Icon(Icons.error_outline),
+                title: Text(item.title, maxLines: 1),
+                subtitle: const Text('This item could not play.'),
+                trailing: IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: 'Stop',
+                  onPressed: PlaylistPlayback.instance.clear,
+                ),
+              ),
+            ),
+          );
+        }
+        // §435 (Okami): the thick bar keeps its size
+        // but its background is the playing item: the
+        // song/radio/podcast image translucent at the
+        // top, or the video itself when a video plays,
+        // fading through a gradient into the grey of
+        // the seek row at the bottom.
+        final Color grey = Theme.of(context).colorScheme.surfaceContainerHigh;
+        return Material(
+          elevation: 8,
+          color: grey,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: _PlaybackBarBackground(item: item, player: player),
+              ),
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0, 0.45, 1],
+                      colors: [
+                        grey.withValues(alpha: 0.25),
+                        grey.withValues(alpha: 0.75),
+                        grey,
+                      ],
                     ),
                   ),
                 ),
-              );
-            }
-            return Material(
-              elevation: 8,
-              color: Theme.of(context).colorScheme.surfaceContainerHigh,
-              child: SafeArea(
+              ),
+              SafeArea(
                 top: false,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -525,36 +613,72 @@ class PlaylistPlaybackBar extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                item.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.titleSmall,
-                              ),
-                              if (PlaylistPlayback.instance.error != null)
+                          // §435: tapping the song name
+                          // opens the detail of what is
+                          // playing. The bar sits outside
+                          // the Navigator, so navigate
+                          // through the menu scope's
+                          // Navigator context (§418).
+                          child: InkWell(
+                            onTap: () {
+                              final BuildContext navContext =
+                                  MenuNavigatorScope.maybeOf(
+                                    context,
+                                  )?.context ??
+                                  context;
+                              openPlaylistItem(
+                                navContext,
+                                item,
+                                startPlayback: false,
+                              );
+                            },
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
                                 Text(
-                                  PlaylistPlayback.instance.error!,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.error,
-                                      ),
-                                )
-                              else if (item.artist.isNotEmpty)
-                                Text(
-                                  item.artist,
+                                  // §436: the live song
+                                  // leads; the station
+                                  // moves to the subtitle.
+                                  PlaylistPlayback.instance.nowPlaying ??
+                                      item.title,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodySmall,
+                                  style: Theme.of(context).textTheme.titleSmall,
                                 ),
-                            ],
+                                if (PlaylistPlayback.instance.error != null)
+                                  Text(
+                                    PlaylistPlayback.instance.error!,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.error,
+                                        ),
+                                  )
+                                else if (PlaylistPlayback.instance.nowPlaying !=
+                                    null)
+                                  Text(
+                                    item.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodySmall,
+                                  )
+                                else if (item.artist.isNotEmpty)
+                                  Text(
+                                    item.artist,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodySmall,
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                         if (PlaylistPlayback.instance.hasPrevious)
@@ -617,11 +741,62 @@ class PlaylistPlaybackBar extends StatelessWidget {
                   ],
                 ),
               ),
-            );
-          },
+            ],
+          ),
         );
       },
     );
+  }
+}
+
+/// §435: translucent background of the playback bar: the
+/// video itself while a video plays; otherwise the
+/// song/radio/podcast cover (manual/embedded file first,
+/// then the thumbnail image — never a media file painted
+/// as an image). No cover = plain grey under the gradient.
+class _PlaybackBarBackground extends StatelessWidget {
+  const _PlaybackBarBackground({required this.item, required this.player});
+
+  final PlaylistItem item;
+  final VideoPlayer player;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget? media;
+    if (item.isVideo) {
+      media = StreamBuilder<bool>(
+        stream: player.initialized,
+        initialData: player.isInitialized,
+        builder: (context, snapshot) {
+          if (!(snapshot.data ?? false)) return const SizedBox.shrink();
+          return Video(
+            controller: player.controller,
+            fill: Colors.transparent,
+            controls: null,
+            fit: BoxFit.cover,
+          );
+        },
+      );
+    } else if (item.coverPath.isNotEmpty) {
+      media = Image.file(
+        File(item.coverPath),
+        fit: BoxFit.cover,
+        alignment: Alignment.topCenter,
+        errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
+      );
+    } else if (item.thumbnailUrl.isNotEmpty &&
+        !manualThumbnailIsMediaFile(item.thumbnailUrl)) {
+      media = CachedNetworkImage(
+        imageUrl: item.thumbnailUrl,
+        fit: BoxFit.cover,
+        alignment: Alignment.topCenter,
+        errorWidget: (context, url, error) => const SizedBox.shrink(),
+      );
+    } else {
+      media = null;
+    }
+    if (media == null) return const SizedBox.shrink();
+    return IgnorePointer(child: Opacity(opacity: 0.6, child: media));
   }
 }
 
@@ -1671,21 +1846,28 @@ class _PlaylistPageState extends State<PlaylistPage> {
       await _repository.addItem(item);
     } else {
       final String host = Uri.tryParse(source.url)?.host ?? '';
+      final String resolved = externalMediaResolvedUrl(source.url);
       await _repository.addItem(
         PlaylistItem(
           folderId: widget.folderId,
-          title: host.isEmpty ? 'Link' : host,
+          title: source.titleSuggestion.isNotEmpty
+              ? source.titleSuggestion
+              : host.isEmpty
+              ? 'Link'
+              : host,
           mediaKind: kind,
           sourceKind: PlaylistSourceKind.link,
           artist: host,
           sourceHost: host,
           url: source.url,
-          filePath: podcast && isDirectAudioUrl(source.url)
-              ? source.url
-              : isDirectAudioUrl(source.url) || isDirectVideoUrl(source.url)
-              ? source.url
+          filePath:
+              isDirectAudioUrl(source.url) ||
+                  isDirectVideoUrl(source.url) ||
+                  resolved != source.url
+              ? resolved
               : '',
-          nsfw: source.nsfw,
+          thumbnailUrl: source.thumbnailUrl ?? '',
+          nsfw: source.nsfw || externalMediaUrlIsNsfw(source.url),
         ),
       );
     }
@@ -2005,6 +2187,99 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
     final String url = urlController.text.trim();
     if (ok != true || url.isEmpty || !mounted) return;
+    // §442: a YouTube/YouTube Music playlist imports as a
+    // folder named after the playlist, with a picker for
+    // which videos/songs to keep. The official playlist
+    // RSS carries the latest 15; no scraping beyond it.
+    if (youTubePlaylistFeedUrl(url) != null) {
+      try {
+        final ExternalPlaylist? playlist = await fetchYouTubePlaylist(url);
+        if (!mounted) return;
+        if (playlist != null && playlist.entries.isNotEmpty) {
+          final Set<int> selected = {
+            for (int i = 0; i < playlist.entries.length; i++) i,
+          };
+          final bool? import = await showDialog<bool>(
+            context: context,
+            builder: (context) => StatefulBuilder(
+              builder: (context, setDialogState) => AlertDialog(
+                title: Text(playlist.title),
+                content: SizedBox(
+                  width: double.maxFinite,
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (int i = 0; i < playlist.entries.length; i++)
+                        CheckboxListTile(
+                          value: selected.contains(i),
+                          title: Text(playlist.entries[i].title),
+                          subtitle: Text(playlist.entries[i].artist),
+                          onChanged: (value) => setDialogState(() {
+                            if (value == true) {
+                              selected.add(i);
+                            } else {
+                              selected.remove(i);
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(false),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed: selected.isEmpty
+                        ? null
+                        : () => Navigator.of(context).pop(true),
+                    child: const Text('Import selected'),
+                  ),
+                ],
+              ),
+            ),
+          );
+          if (import != true || !mounted) return;
+          final int folderId = await _repository.createFolder(
+            playlist.title,
+            parentId: widget.folderId,
+            kind: kind == PlaylistMediaKind.audio ? 'audio' : 'video',
+          );
+          for (final int i in selected.toList()..sort()) {
+            final ExternalPlaylistEntry entry = playlist.entries[i];
+            await _repository.addItem(
+              PlaylistItem(
+                folderId: folderId,
+                title: entry.title,
+                mediaKind: kind,
+                sourceKind: PlaylistSourceKind.link,
+                artist: entry.artist,
+                sourceHost: Uri.tryParse(entry.url)?.host ?? '',
+                url: entry.url,
+                filePath: externalMediaResolvedUrl(entry.url),
+                thumbnailUrl: entry.thumbnailUrl,
+              ),
+            );
+          }
+          if (mounted && widget.folderId == null) {
+            setState(() => _section = _sectionFor(kind));
+          }
+          return;
+        }
+      } on Object {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Could not read that playlist feed; '
+                'importing the link itself instead.',
+              ),
+            ),
+          );
+        }
+      }
+    }
     final Uri? uri = Uri.tryParse(url);
     String title = titleController.text.trim();
     String artist = '';
@@ -2021,6 +2296,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (title.isEmpty) {
       title = uri == null || uri.host.isEmpty ? url : uri.host;
     }
+    final String resolved = externalMediaResolvedUrl(url);
     await _repository.addItem(
       PlaylistItem(
         folderId: widget.folderId,
@@ -2028,8 +2304,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
         mediaKind: kind,
         sourceKind: PlaylistSourceKind.link,
         artist: artist,
+        sourceHost: uri?.host ?? '',
         url: url,
+        filePath: resolved != url ? resolved : '',
         thumbnailUrl: thumbnail,
+        nsfw: externalMediaUrlIsNsfw(url),
       ),
     );
     if (mounted && widget.folderId == null) {
@@ -2744,11 +3023,22 @@ class _PlaylistPageState extends State<PlaylistPage> {
         child: DefaultAppBar(
           title: Text(widget.title),
           actions: [
-            // §400/§427/§428: shared Sources button at the
-            // top in every Multimedia section and Home,
-            // opening the bottom sheet like Feeds/Gallery
-            // (Add/Manage inside).
-            const MultimediaSourcesButton(),
+            // §400/§427/§428/§431: shared Sources button
+            // at the top in every Multimedia section and
+            // Home, opening the bottom sheet like
+            // Feeds/Gallery (Add/Manage inside). Inside a
+            // section it only lists that section's sources;
+            // Home lists every compatible source.
+            MultimediaSourcesButton(
+              category: switch (_section) {
+                PlaylistSection.audio => MultimediaSourceCategory.music,
+                PlaylistSection.video => MultimediaSourceCategory.video,
+                PlaylistSection.radio => MultimediaSourceCategory.radio,
+                PlaylistSection.podcast => MultimediaSourceCategory.podcast,
+                PlaylistSection.streaming => MultimediaSourceCategory.streaming,
+                _ => null,
+              },
+            ),
             IconButton(
               icon: const Icon(Icons.create_new_folder_outlined),
               tooltip: 'New playlist folder',
@@ -3242,7 +3532,10 @@ class _CurrentlyPlayingSection extends StatelessWidget {
         }
         final VideoPlayer player;
         try {
-          player = context.watch<VideoService>().getVideo(key);
+          player = context.watch<VideoService>().getVideo(
+            key,
+            live: item.isRadio || item.isStreaming,
+          );
         } on Object {
           // §386 anti-grey: honest error bar with Stop,
           // never a full grey screen over the menu.
@@ -3314,7 +3607,7 @@ class _CurrentlyPlayingSection extends StatelessWidget {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(
-                    item.title,
+                    PlaylistPlayback.instance.nowPlaying ?? item.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -3324,6 +3617,12 @@ class _CurrentlyPlayingSection extends StatelessWidget {
                           style: TextStyle(
                             color: Theme.of(context).colorScheme.error,
                           ),
+                        )
+                      : PlaylistPlayback.instance.nowPlaying != null
+                      ? Text(
+                          item.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         )
                       : item.artist.isEmpty
                       ? null

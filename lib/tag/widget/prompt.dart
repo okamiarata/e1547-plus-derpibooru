@@ -361,6 +361,7 @@ class TagGallerySearchAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ActionButton(
+      color: Colors.white,
       icon: const Icon(Icons.image_search),
       label: const Text('Search in Gallery'),
       onTap: () => showTagGallerySourceSheet(context, tag: tag),

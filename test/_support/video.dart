@@ -6,6 +6,11 @@ import 'package:media_kit/media_kit.dart';
 class FakePlatformPlayer extends PlatformPlayer {
   FakePlatformPlayer() : super(configuration: const PlayerConfiguration());
 
+  /// §438: recorded so tests can prove live streams never
+  /// loop and reconnect by reopening the same stream.
+  PlaylistMode? playlistMode;
+  int openCount = 0;
+
   void _setPlaying(bool playing) {
     state = state.copyWith(playing: playing);
     playingController.add(playing);
@@ -16,8 +21,10 @@ class FakePlatformPlayer extends PlatformPlayer {
   Future<int> get handle => Completer<int>().future;
 
   @override
-  Future<void> open(Playable playable, {bool play = true}) async =>
-      _setPlaying(play);
+  Future<void> open(Playable playable, {bool play = true}) async {
+    openCount++;
+    _setPlaying(play);
+  }
 
   @override
   Future<void> stop() async => _setPlaying(false);
@@ -35,7 +42,9 @@ class FakePlatformPlayer extends PlatformPlayer {
   }
 
   @override
-  Future<void> setPlaylistMode(PlaylistMode playlistMode) async {}
+  Future<void> setPlaylistMode(PlaylistMode playlistMode) async {
+    this.playlistMode = playlistMode;
+  }
 
   @override
   Future<void> setVolume(double volume) async {}

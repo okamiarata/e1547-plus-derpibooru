@@ -242,6 +242,7 @@ class E621LinkParser extends BranchLinkParser {
     const PhilomenaLinkParser(),
     const YerfLinkParser(),
     const BoothLinkParser(),
+    const ItchLinkParser(),
   ];
 
   /// Host-aware parsers run first; the e621 leaf paths below
@@ -1165,6 +1166,32 @@ class BoothLinkParser extends LinkParser {
         type: LinkType.post,
         query: {'tags': parsed.query!},
         host: 'https://booth.pm',
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// itch.io links (§440): a project on a creator subdomain
+/// resolves to the Gallery post (ref registered, the game
+/// id is not in the URL), a creator to the user page.
+class ItchLinkParser extends LinkParser {
+  const ItchLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final ItchLink? parsed = parseItchLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'project' when parsed.url != null => Link(
+        type: LinkType.post,
+        id: registerItchGameRef(parsed.url!),
+        host: 'https://itch.io',
+      ),
+      'creator' when parsed.creator != null => Link(
+        type: LinkType.user,
+        id: parsed.creator,
+        host: 'https://itch.io',
       ),
       _ => null,
     };

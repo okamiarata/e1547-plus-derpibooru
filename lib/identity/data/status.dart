@@ -172,7 +172,8 @@ IdentityStatus identityStatus(Identity identity) {
       isAnthroArtHost(identity.host) ||
       isFursuitDbHost(identity.host) ||
       isFurPicHost(identity.host) ||
-      isBoothHost(identity.host)) {
+      isBoothHost(identity.host) ||
+      isItchHost(identity.host)) {
     // Yerf, anthro.art and db.fursuit.me are guest-only too:
     // there is no sign-in, so a guest identity is fully set
     // up.
@@ -262,7 +263,8 @@ bool identityIsGuestOnlySource(Identity identity) =>
     isAnthroArtHost(identity.host) ||
     isFursuitDbHost(identity.host) ||
     isFurPicHost(identity.host) ||
-    isBoothHost(identity.host);
+    isBoothHost(identity.host) ||
+    isItchHost(identity.host);
 
 bool identityLoginRequired(Identity identity) =>
     isFurAffinityHost(identity.host) ||

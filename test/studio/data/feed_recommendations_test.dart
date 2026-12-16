@@ -41,8 +41,29 @@ void main() {
           FeedCategory.community,
         ),
         'FurryKink': ('https://furrykink.com/feed/', FeedCategory.community),
+        'PonyvilleFM News': ('https://ponyvillefm.com/news', FeedCategory.news),
         'Horse Music Herald': (
           'https://horsemusicherald.com/feed/',
+          FeedCategory.music,
+        ),
+        'Newgrounds Weekly Top 10': (
+          'https://www.newgrounds.com/feeds/weeklytop10.rss',
+          FeedCategory.general,
+        ),
+        'Newgrounds Site News': (
+          'https://www.newgrounds.com/feeds/sitenews.rss',
+          FeedCategory.news,
+        ),
+        'Newgrounds Daily Top 5': (
+          'https://www.newgrounds.com/feeds/dailytop5.rss',
+          FeedCategory.general,
+        ),
+        'Newgrounds Latest Submissions': (
+          'https://www.newgrounds.com/feeds/latestsubmissions.rss',
+          FeedCategory.general,
+        ),
+        'Newgrounds Weekly Audio Top 5': (
+          'https://www.newgrounds.com/feeds/weeklyaudiotop5.rss',
           FeedCategory.music,
         ),
       };
@@ -64,6 +85,10 @@ void main() {
       expect(topics['Equestria Daily'], FeedTopic.brony);
       expect(topics['PonyLatino'], FeedTopic.brony);
       expect(topics['Canterlot Comics'], FeedTopic.brony);
+      expect(topics['PonyvilleFM News'], FeedTopic.brony);
+      expect(topics['Newgrounds Weekly Top 10'], FeedTopic.general);
+      expect(topics['Newgrounds Site News'], FeedTopic.general);
+      expect(topics['Newgrounds Weekly Audio Top 5'], FeedTopic.general);
       expect(topics['FurryKink'], FeedTopic.furry);
     });
 

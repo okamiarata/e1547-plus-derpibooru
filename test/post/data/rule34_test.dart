@@ -19,6 +19,10 @@ void main() {
       (preset) => preset.name == 'Rule34 (r34-react)',
     );
     expect(preset.host, 'https://rule34.xxx');
+    // §445: the preset is r34-react only — no plain
+    // "Rule34" preset beside it.
+    expect(sourcePresets.where((p) => p.name == 'Rule34'), isEmpty);
+    expect(sourcePresets.where((p) => p.host.contains('rule34')), hasLength(1));
     expect(preset.isRule34, isTrue);
     expect(isNsfwClassifiedSourceHost(preset.host), isTrue);
     expect(sourceCategoryForHost(preset.host), SourceCategory.general);

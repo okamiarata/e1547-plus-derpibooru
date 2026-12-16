@@ -593,6 +593,10 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       ..addAll(subscribed.map((c) => c.creatorId));
     _loadingSubscribed = false;
     if (mounted) setState(() {});
+    // §433 local subscriptions carry no profile image (only
+    // creatorId + title are stored): enrich missing icons
+    // from creator.get in the background, paint first.
+    unawaited(_enrichSubscribedIcons(headers));
     // §156: Recommended is a guest read; start it now instead
     // of after the signed attempts, which can each spend
     // their WebView fallback first (phone 2026-12-12:
@@ -668,6 +672,44 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
     await loadFollows();
     await recommendedLoad;
     if (mounted) setState(() {});
+  }
+
+  Future<void> _enrichSubscribedIcons(Map<String, String>? headers) async {
+    final List<FanboxCreator> missing = [
+      for (final FanboxCreator c in _subscribed)
+        if (c.iconUrl == null || c.iconUrl!.isEmpty) c,
+    ];
+    if (missing.isEmpty) return;
+    final Map<String, FanboxCreator> fetched = {};
+    await Future.wait([
+      for (final FanboxCreator c in missing)
+        () async {
+          try {
+            fetched[c.creatorId] = await fetchFanboxCreator(
+              c.creatorId,
+              headers: headers,
+            );
+          } on Object catch (_) {
+            // Icon is decoration; subscription stays usable.
+          }
+        }(),
+    ]);
+    if (!mounted || fetched.isEmpty) return;
+    setState(() {
+      _subscribed = [
+        for (final FanboxCreator c in _subscribed)
+          if (fetched[c.creatorId] case final FanboxCreator real)
+            c.copyWith(
+              userId: real.userId,
+              name: c.name == c.creatorId ? real.name : c.name,
+              iconUrl: real.iconUrl,
+              coverImageUrl: real.coverImageUrl,
+              hasAdultContent: real.hasAdultContent,
+            )
+          else
+            c,
+      ];
+    });
   }
 
   Future<void> _search() async {
@@ -1937,7 +1979,7 @@ class _FeedsPageState extends State<FeedsPage> {
               // The FurAffinity feed is not a URL: it loads in-app from
               // the watched-submissions home feed (see
               // [FurAffinityFeedSource]) — never through FeedClient.
-              if (feed.url == furAffinityFeedUrl) {
+              if (isFurAffinityFeedUrl(feed.url)) {
                 return _loadFurAffinityFeed(feed);
               }
               if (isDeviantArtWatchFeedUrl(feed.url)) {
@@ -2259,7 +2301,9 @@ class _FeedsPageState extends State<FeedsPage> {
               'source/account and sign in on the website.',
         );
       }
-      final List<FeedItem> items = await source.refresh();
+      final List<FeedItem> items = await source.refresh(
+        content: furAffinityFeedContentFromUrl(feed.url),
+      );
       return _FeedLoad(feed: feed, items: items);
     } on Object catch (error) {
       // A signed-out source throws UnsupportedError ("not signed
@@ -3392,7 +3436,7 @@ class _FeedsPageState extends State<FeedsPage> {
         sessionError && pixivFeedVariantForUrl(load.feed.url) != null;
     final String? initialSource = load.feed.url == tailspaceFeedUrl
         ? 'tailspace'
-        : load.feed.url == furAffinityFeedUrl
+        : isFurAffinityFeedUrl(load.feed.url)
         ? 'furaffinity'
         : soFurryFeedVariantForUrl(load.feed.url) != null
         ? 'sofurry:${soFurryFeedVariantForUrl(load.feed.url)!.id}'
@@ -3492,7 +3536,7 @@ class _FeedsPageState extends State<FeedsPage> {
     }
     final String? host = soFurryFeedVariantForUrl(load.feed.url) != null
         ? 'https://sofurry.com'
-        : load.feed.url == furAffinityFeedUrl
+        : isFurAffinityFeedUrl(load.feed.url)
         ? 'https://furaffinity.net'
         : fListGroupsFeedPageUrl(load.feed.url) != null
         ? 'https://www.f-list.net'
@@ -3515,6 +3559,70 @@ class _FeedsPageState extends State<FeedsPage> {
 /// the feed has no reachable favicon. [feedUrl] is the feed's
 /// URL (or an item link — the origin is what matters); null
 /// means "All feeds" and always shows the RSS icon.
+/// §433 FANBOX creator subscription icon: the user's profile
+/// image (`user.iconUrl` via creator.get), cached per creator;
+/// person icon while loading / on failure.
+class FanboxSubscriptionIcon extends StatefulWidget {
+  const FanboxSubscriptionIcon({
+    super.key,
+    required this.creatorId,
+    this.size = 40,
+  });
+
+  final String creatorId;
+  final double size;
+
+  static final Map<String, Future<String?>> _cache = {};
+
+  @override
+  State<FanboxSubscriptionIcon> createState() => _FanboxSubscriptionIconState();
+}
+
+class _FanboxSubscriptionIconState extends State<FanboxSubscriptionIcon> {
+  late Future<String?> _icon;
+
+  @override
+  void initState() {
+    super.initState();
+    _icon = FanboxSubscriptionIcon._cache.putIfAbsent(
+      widget.creatorId,
+      () async {
+        try {
+          final FanboxCreator creator = await fetchFanboxCreator(
+            widget.creatorId,
+            headers: await fanboxSessionHeaders(context),
+          );
+          return creator.iconUrl;
+        } on Object catch (_) {
+          return null;
+        }
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<String?>(
+      future: _icon,
+      builder: (context, snapshot) {
+        final String? url = snapshot.data;
+        if (url == null || url.isEmpty) {
+          return Icon(Icons.person, size: widget.size);
+        }
+        return ClipOval(
+          child: Image.network(
+            url,
+            width: widget.size,
+            height: widget.size,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => Icon(Icons.person, size: widget.size),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class FeedSourceIcon extends StatelessWidget {
   const FeedSourceIcon({super.key, required this.feedUrl, this.size = 20});
 
@@ -3525,6 +3633,11 @@ class FeedSourceIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (feedUrl == null) return Icon(Icons.rss_feed, size: size);
+    // §433 a FANBOX creator subscription shows the user's
+    // profile image, not the site favicon.
+    if (fanboxFeedCreatorId(feedUrl!) case final String creatorId) {
+      return FanboxSubscriptionIcon(creatorId: creatorId, size: size);
+    }
     return SiteLinkFavicon(
       url: feedUrl!,
       size: size,
@@ -4786,15 +4899,22 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
                   for (final FeedSubscription feed in feeds)
                     Card(
                       child: ListTile(
-                        leading: Icon(
-                          isTelegramFeedUrl(feed.url)
-                              ? Icons.telegram
-                              : Icons.rss_feed,
-                        ),
+                        leading: fanboxFeedCreatorId(feed.url) != null
+                            ? FanboxSubscriptionIcon(
+                                creatorId: fanboxFeedCreatorId(feed.url)!,
+                                size: 40,
+                              )
+                            : Icon(
+                                isTelegramFeedUrl(feed.url)
+                                    ? Icons.telegram
+                                    : Icons.rss_feed,
+                              ),
                         title: Text(feed.displayTitle),
                         subtitle: Text(
                           '${feed.category.label}'
-                          '${feed.nsfw ? ' • NSFW' : ''} • ${feed.url}',
+                          '${feed.nsfw ? ' • NSFW' : ''}'
+                          '${isFurAffinityFeedUrl(feed.url) ? ' • ${furAffinityFeedContentFromUrl(feed.url).label}' : ''}'
+                          ' • ${feed.url}',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -4856,6 +4976,7 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
   Future<void> _editFeed(FeedSubscription feed) async {
     bool nsfw = feed.nsfw;
     FeedCategory category = feed.category;
+    FurAffinityFeedContent faContent = furAffinityFeedContentFromUrl(feed.url);
     final bool? saved = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -4873,6 +4994,13 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
                 onChanged: (value) =>
                     setDialogState(() => nsfw = value ?? false),
               ),
+              if (isFurAffinityFeedUrl(feed.url)) ...[
+                _FurAffinityContentSelector(
+                  value: faContent,
+                  onChanged: (value) => setDialogState(() => faContent = value),
+                ),
+                const SizedBox(height: 12),
+              ],
               FeedCategoryDropdown(
                 value: category,
                 onChanged: (value) => setDialogState(() => category = value),
@@ -4893,7 +5021,15 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
       ),
     );
     if (saved == true) {
-      await _repository.update(feed.copyWith(nsfw: nsfw, category: category));
+      await _repository.update(
+        feed.copyWith(
+          url: isFurAffinityFeedUrl(feed.url)
+              ? furAffinityFeedUrlFor(faContent)
+              : feed.url,
+          nsfw: nsfw,
+          category: category,
+        ),
+      );
       await ContentMarks.instance.setElementNsfw(
         'feed-source:${feed.url}',
         nsfw,
@@ -4926,6 +5062,43 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
 /// returns uses a disposed controller while the route still
 /// animates out — and this TextField has autofocus, which
 /// makes the focus issue likelier).
+/// §432 Submissions / Journals / Both selector, shared by the
+/// add-feed FurAffinity options and the edit-feed dialog.
+class _FurAffinityContentSelector extends StatelessWidget {
+  const _FurAffinityContentSelector({
+    required this.value,
+    required this.onChanged,
+  });
+
+  final FurAffinityFeedContent value;
+  final ValueChanged<FurAffinityFeedContent>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Content'),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final FurAffinityFeedContent content
+                in FurAffinityFeedContent.values)
+              ChoiceChip(
+                label: Text(content.label),
+                selected: value == content,
+                onSelected: onChanged == null
+                    ? null
+                    : (_) => onChanged!(content),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 class _AddFeedDialog extends StatefulWidget {
   const _AddFeedDialog({
     required this.repository,
@@ -4995,6 +5168,9 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   /// The optional NSFW mark, shown for the Telegram resolver
   /// and for a pasted t.me link in the manual form.
   bool _nsfw = false;
+
+  /// §432 FurAffinity content choice (submissions/journals/both).
+  FurAffinityFeedContent _faContent = FurAffinityFeedContent.both;
 
   @override
   void initState() {
@@ -5301,7 +5477,27 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   /// ready to subscribe.
   Future<void> _addFurAffinity() async {
     if (_faSignedIn == true) {
-      await _subscribeVirtual(furAffinityFeedUrl, _category, nsfw: _nsfw);
+      // §432 re-adding updates the existing subscription's
+      // content choice instead of a dead "already subscribed".
+      final List<FeedSubscription> existing = await widget.repository.all();
+      for (final FeedSubscription feed in existing) {
+        if (isFurAffinityFeedUrl(feed.url)) {
+          await widget.repository.update(
+            feed.copyWith(
+              url: furAffinityFeedUrlFor(_faContent),
+              category: _category,
+              nsfw: _nsfw,
+            ),
+          );
+          if (mounted) Navigator.of(context).pop(true);
+          return;
+        }
+      }
+      await _subscribeVirtual(
+        furAffinityFeedUrlFor(_faContent),
+        _category,
+        nsfw: _nsfw,
+      );
       return;
     }
     if (widget.onFurAffinitySignIn != null) {
@@ -5465,6 +5661,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   /// (starting at the source's preset) and its Add button.
   Widget _sourceOptions({
     Widget? field,
+    Widget? extra,
     required VoidCallback? onAdd,
     String addLabel = 'Add',
   }) {
@@ -5496,6 +5693,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
             ),
             const SizedBox(height: 4),
           ],
+          if (extra != null) ...[extra, const SizedBox(height: 4)],
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
@@ -5609,6 +5807,12 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
               ),
               if (_selectedSource == 'furaffinity')
                 _sourceOptions(
+                  extra: _FurAffinityContentSelector(
+                    value: _faContent,
+                    onChanged: _busy
+                        ? null
+                        : (value) => setState(() => _faContent = value),
+                  ),
                   onAdd: _addFurAffinity,
                   addLabel: _faSignedIn == true ? 'Add' : 'Sign in',
                 ),

@@ -92,6 +92,8 @@ class PoolClient {
 
   bool get _isBooth => isBoothHost(identity.host);
 
+  bool get _isItch => isItchHost(identity.host);
+
   bool get _isSoFurry => isSoFurryHost(identity.host);
 
   bool get _isFList => isFListHost(identity.host);
@@ -145,7 +147,7 @@ class PoolClient {
     }
     if (_isRule34) {
       throw UnsupportedError(
-        'Pools are not available on Rule34 in the app: '
+        'Pools are not available on Rule34 (r34-react) in the app: '
         'search by tags or parent:<id> instead.',
       );
     }
@@ -192,6 +194,11 @@ class PoolClient {
     if (_isBooth) {
       throw UnsupportedError(
         'BOOTH pools are multi-image items on the post detail.',
+      );
+    }
+    if (_isItch) {
+      throw UnsupportedError(
+        'itch.io pools are project screenshots on the post detail.',
       );
     }
     if (_isSoFurry) {
@@ -248,7 +255,7 @@ class PoolClient {
     }
     if (_isRule34) {
       throw UnsupportedError(
-        'Pools are not available on Rule34 in the app: '
+        'Pools are not available on Rule34 (r34-react) in the app: '
         'search by tags or parent:<id> instead.',
       );
     }
@@ -302,6 +309,11 @@ class PoolClient {
     if (_isBooth) {
       throw UnsupportedError(
         'BOOTH pools are multi-image items on the post detail.',
+      );
+    }
+    if (_isItch) {
+      throw UnsupportedError(
+        'itch.io pools are project screenshots on the post detail.',
       );
     }
     if (_isSoFurry) {

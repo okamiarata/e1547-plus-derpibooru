@@ -124,6 +124,7 @@ Dio createDefaultDio(
       isReadOnlyCustomHostGalleryHost(identity.host) ||
       isWildDreamHost(identity.host) ||
       isBoothHost(identity.host) ||
+      isItchHost(identity.host) ||
       isFListHost(identity.host) ||
       isSoFurryHost(identity.host)) {
     // A Bluesky identity never carries a Basic Authorization

@@ -531,52 +531,59 @@ class IdentitySwitcherSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Settings settings = context.watch<Settings>();
-    final Set<String> pins = settings.pinnedIdentities.value.toSet();
-    return ValueListenableBuilder<int>(
-      valueListenable: ContentMarks.instance.version,
-      builder: (context, _, _) => SubStream(
-        create: () => context.watch<IdentityClient>().all().stream,
-        builder: (context, snapshot) {
-          final List<Identity>? identities = snapshot.data;
-          return SourceMenuSheet(
-            title: 'Sources',
-            children: [
-              const GlobalContentSwitches(),
-              const Divider(),
-              if (identities == null)
-                const Center(child: HexagonalLoadingIndicator())
-              else if (snapshot.hasError)
-                const IconMessage(
-                  icon: Icon(Icons.warning_amber),
-                  title: Text('Failed to load identities'),
-                )
-              else
-                ..._groupedTiles(context, settings, pins, identities),
-              const Divider(),
-              SourceMenuTile(
-                leading: const Icon(Icons.add),
-                title: 'Add source',
-                onTap: () {
-                  Navigator.of(context).pop();
-                  showAddSourceSheet(parentContext);
-                },
-              ),
-              SourceMenuTile(
-                leading: const Icon(Icons.manage_accounts),
-                title: 'Manage accounts',
-                onTap: () {
-                  Navigator.of(context).pop();
-                  MenuNavigatorScope.maybeOf(parentContext)?.push(
-                    MaterialPageRoute(
-                      builder: (context) => const IdentitiesPage(),
-                    ),
-                  );
-                },
-              ),
-            ],
-          );
-        },
-      ),
+    // §444: pinning/unpinning updates this open sheet at
+    // once (Pinned section + icon), without closing it.
+    return ValueListenableBuilder<List<String>>(
+      valueListenable: settings.pinnedIdentities,
+      builder: (context, pinIds, _) {
+        final Set<String> pins = pinIds.toSet();
+        return ValueListenableBuilder<int>(
+          valueListenable: ContentMarks.instance.version,
+          builder: (context, _, _) => SubStream(
+            create: () => context.watch<IdentityClient>().all().stream,
+            builder: (context, snapshot) {
+              final List<Identity>? identities = snapshot.data;
+              return SourceMenuSheet(
+                title: 'Sources',
+                children: [
+                  const GlobalContentSwitches(),
+                  const Divider(),
+                  if (identities == null)
+                    const Center(child: HexagonalLoadingIndicator())
+                  else if (snapshot.hasError)
+                    const IconMessage(
+                      icon: Icon(Icons.warning_amber),
+                      title: Text('Failed to load identities'),
+                    )
+                  else
+                    ..._groupedTiles(context, settings, pins, identities),
+                  const Divider(),
+                  SourceMenuTile(
+                    leading: const Icon(Icons.add),
+                    title: 'Add source',
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      showAddSourceSheet(parentContext);
+                    },
+                  ),
+                  SourceMenuTile(
+                    leading: const Icon(Icons.manage_accounts),
+                    title: 'Manage accounts',
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      MenuNavigatorScope.maybeOf(parentContext)?.push(
+                        MaterialPageRoute(
+                          builder: (context) => const IdentitiesPage(),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+      },
     );
   }
 

@@ -449,7 +449,10 @@ class SliverPostList extends StatelessWidget {
       // 2026-12-11 night).
       final String host = context.watch<Client>().identity.host;
       final bool serverFiltered =
-          isSoFurryHost(host) || isFurAffinityHost(host) || isBoothHost(host);
+          isSoFurryHost(host) ||
+          isFurAffinityHost(host) ||
+          isBoothHost(host) ||
+          isItchHost(host);
       final GalleryContentType filter = serverFiltered
           ? GalleryContentType.all
           : context.watch<GalleryContentTypeController?>()?.value ??
@@ -770,6 +773,7 @@ String? _readablePostError(Object? error) => switch (error) {
   WildDreamException(:final message) => message,
   SoFurryException(:final message) => message,
   BoothException(:final message) => message,
+  ItchException(:final message) => message,
   CustomHostException(:final message) => message,
   TwitterNitterFailoverException(:final message) => message,
   UnsupportedError(message: final String message) => message,

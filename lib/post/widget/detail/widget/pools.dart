@@ -365,7 +365,7 @@ class PoolDisplay extends StatelessWidget {
         ],
       );
     }
-    if (isBoothHost(client.host)) {
+    if (isBoothHost(client.host) || isItchHost(client.host)) {
       // A multi-image BOOTH item is a pool (Okami,
       // 2026-12-11 night, item 8483779): its images chain
       // in the shared pool reader, like a multi-image
@@ -378,7 +378,9 @@ class PoolDisplay extends StatelessWidget {
           ? post.relationships.children.length + 1
           : 0;
       final String title = post.description.split('\n').first.trim().isEmpty
-          ? 'BOOTH item'
+          ? isItchHost(client.host)
+                ? 'itch.io project'
+                : 'BOOTH item'
           : post.description.split('\n').first.trim();
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,

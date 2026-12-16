@@ -39,6 +39,7 @@ List<String> artistUploadQueries({required String host, required Post post}) {
       isCustomHostGalleryHost(host) ||
       isWildDreamHost(host) ||
       isBoothHost(host) ||
+      isItchHost(host) ||
       isSoFurryHost(host) ||
       isYerfHost(host);
   if (isDanbooruUploadHost(host) || !handleSource) return artists;

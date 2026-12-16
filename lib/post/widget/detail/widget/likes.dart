@@ -25,6 +25,7 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     !isYerfHost(host) &&
     !isRedditHost(host) &&
     !isAnthroArtHost(host) &&
+    !isItchHost(host) &&
     !isItakuHost(host) &&
     !isRule34Host(host) &&
     !isFursuitDbHost(host) &&
@@ -109,6 +110,7 @@ class LikeDisplay extends StatelessWidget {
         !isReadOnlyCustomHostGalleryHost(host) &&
         !isWildDreamHost(host) &&
         !isBoothHost(host) &&
+        !isItchHost(host) &&
         !isSoFurryHost(host) &&
         !isFListHost(host);
 
@@ -411,6 +413,7 @@ class FavoriteButton extends StatelessWidget {
                   !isWildDreamHost(client.identity.host) &&
                   !isEhentaiFamilyHost(client.identity.host) &&
                   !isBoothHost(client.identity.host) &&
+                  !isItchHost(client.identity.host) &&
                   !isFListHost(client.identity.host) &&
                   !isSoFurryHost(client.identity.host)) {
                 // upvote is best-effort once the favorite succeeded

@@ -348,12 +348,13 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
       : widget.activeIdentityId ??
             _NewSubmissionsPageState._maybeClient(context)?.identity.id;
 
-  /// Gallery Favourites capture: Multimedia asks only sources that can hold
-  /// audio/video (never ExHentai & friends, no error card);
-  /// an explicitly scoped source (§370 tile) is respected.
+  /// §430: Multimedia asks only sources that can hold
+  /// audio/video (never E-Hentai/ExHentai, Tailspace &
+  /// friends, no error card) — even an explicitly scoped
+  /// source must be audio/video compatible.
   bool _includeIdentity(Identity identity) {
     final int? only = _onlyIdentityId;
-    if (only != null) return identity.id == only;
+    if (only != null && identity.id != only) return false;
     if (widget._multimediaMedia) {
       return sourceHasAudioVideoContent(
         identity.host,

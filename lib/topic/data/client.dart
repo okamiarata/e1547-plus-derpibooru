@@ -31,7 +31,7 @@ class TopicClient {
       throw UnsupportedError('Forums are not available on Inkbunny.');
     }
     if (isRule34Host(identity.host)) {
-      throw UnsupportedError('Forums are not available on Rule34.');
+      throw UnsupportedError('Forums are not available on Rule34 (r34-react).');
     }
     if (isReadOnlyCustomHostGalleryHost(identity.host)) {
       throw UnsupportedError(
