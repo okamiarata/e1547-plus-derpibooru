@@ -124,11 +124,11 @@ platform :windows do
 
   desc "Packages the prebuilt (verified/signed) Windows bundle as an exe installer"
     lane :build do
-      sh("flutter pub global activate fastforge")
       Dir.chdir("../") do
-        # --skip-build: package the bundle flutter build + §492 signing
-        # already produced, instead of rebuilding unsigned binaries.
-        sh("fastforge package --platform=windows --targets=exe --skip-clean --skip-build")
+        # §497: fastforge 0.6.14 cannot skip its rebuild; package the
+        # bundle flutter build + §492 signing already produced directly
+        # with InnoSetup (ISCC), instead of rebuilding unsigned binaries.
+        sh("pwsh -NoProfile -ExecutionPolicy Bypass -File ./tool/windows_package.ps1 -Mode Package")
       end
     end
 end

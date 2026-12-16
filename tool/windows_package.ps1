@@ -9,13 +9,18 @@
 # unsigned builds can be blocked by Smart App Control (0xc0e90002) and the
 # only user-side workaround is turning Smart App Control off.
 # §494: Windows app is FluffyHoofs (exe, installer, portable folder/zip).
+# §497: fastforge 0.6.14 has no --skip-build option, so -Mode Package
+# compiles the InnoSetup installer directly from the already verified/
+# signed bundle with ISCC, instead of letting fastforge rebuild unsigned
+# binaries. If no bundle exists yet (upstream deployment workflow), it
+# builds the release bundle first.
 # §493: -Mode Portable zips the already verified/signed release bundle as
 # FluffyHoofs-windows-portable.zip (top folder FluffyHoofs/, like the Linux
 # tarball) so Windows also ships a no-install portable build next to the
 # InnoSetup installer. Run it after -Mode Bundle so the zip carries the
 # signed binaries, never a pre-signing copy.
 param(
-  [Parameter(Mandatory=$true)][ValidateSet('Bundle','Installer','Portable')][string]$Mode
+  [Parameter(Mandatory=$true)][ValidateSet('Bundle','Installer','Portable','Package')][string]$Mode
 )
 $ErrorActionPreference = 'Stop'
 
@@ -87,7 +92,75 @@ function Invoke-Signing([IO.FileInfo[]]$Files) {
   }
 }
 
-if ($Mode -eq 'Portable') {
+if ($Mode -eq 'Package') {
+  $bundle = 'build/windows/x64/runner/Release'
+  if (-not (Test-Path (Join-Path $bundle 'FluffyHoofs.exe'))) {
+    Write-Host 'No prebuilt bundle; building Windows release bundle first.'
+    & flutter build windows --release
+    if ($LASTEXITCODE -ne 0) { throw 'flutter build windows --release failed' }
+  }
+  foreach ($required in 'FluffyHoofs.exe', 'desktop_webview_window_plugin.dll', 'flutter_windows.dll') {
+    if (-not (Test-Path (Join-Path $bundle $required))) {
+      throw "Required file missing from bundle: $required"
+    }
+  }
+  $iscc = $null
+  $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+  if ($cmd) { $iscc = $cmd.Source }
+  if (-not $iscc) {
+    foreach ($root in @("${env:ProgramFiles(x86)}\\Inno Setup 6", "$env:ProgramFiles\\Inno Setup 6")) {
+      $candidate = Join-Path $root 'ISCC.exe'
+      if (Test-Path $candidate) { $iscc = $candidate; break }
+    }
+  }
+  if (-not $iscc) { throw 'ISCC.exe not found (Inno Setup 6 required)' }
+  $versionLine = Get-Content pubspec.yaml | Where-Object { $_ -match '^version:' } | Select-Object -First 1
+  $version = ($versionLine -replace '^version:\\s*', '' -replace '\\+.*$', '').Trim()
+  if ([string]::IsNullOrWhiteSpace($version)) { $version = '0.0.0' }
+  New-Item -ItemType Directory -Path dist -Force | Out-Null
+  $iss = Join-Path $PWD 'dist\\FluffyHoofs.iss'
+  $bundleAbs = (Resolve-Path $bundle).Path
+  $iconAbs = (Resolve-Path 'windows\\runner\\resources\\app_icon.ico').Path
+  $distAbs = (Resolve-Path dist).Path
+  @"
+[Setup]
+AppId={{3476740f-3ce1-412e-b1e3-ba65615da738}}
+AppName=FluffyHoofs
+AppVersion=$version
+AppPublisher=clynamic
+AppPublisherURL=https://clynamic.net/
+DefaultDirName={localappdata}\\Programs\\FluffyHoofs
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir=$distAbs
+OutputBaseFilename=FluffyHoofs-windows-setup
+SetupIconFile=$iconAbs
+Compression=lzma2/ultra64
+SolidCompression=yes
+WizardStyle=modern
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[Files]
+Source: "$bundleAbs\\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{autoprograms}\\FluffyHoofs"; Filename: "{app}\\FluffyHoofs.exe"
+Name: "{autodesktop}\\FluffyHoofs"; Filename: "{app}\\FluffyHoofs.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\\FluffyHoofs.exe"; Description: "{cm:LaunchProgram,FluffyHoofs}"; Flags: nowait postinstall skipifsilent
+"@ | Set-Content -Path $iss -Encoding UTF8
+  & $iscc $iss
+  if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+  $setup = Join-Path dist 'FluffyHoofs-windows-setup.exe'
+  if (-not (Test-Path $setup)) { throw "Installer not produced: $setup" }
+  Write-Host "Installer ready: $setup"
+} elseif ($Mode -eq 'Portable') {
+
   $bundle = 'build/windows/x64/runner/Release'
   if (-not (Test-Path $bundle)) { throw "Windows release bundle not found: $bundle" }
   foreach ($required in 'FluffyHoofs.exe', 'desktop_webview_window_plugin.dll', 'flutter_windows.dll') {

@@ -28,7 +28,10 @@ void main() {
     }
 
     final fastfile = File('fastlane/Fastfile').readAsStringSync();
-    expect(fastfile, contains('--skip-build'));
+    expect(fastfile, contains('-Mode Package'));
+    expect(fastfile, isNot(contains('--skip-build')));
+    expect(script, contains('ISCC'));
+    expect(script, contains('FluffyHoofs-windows-setup'));
 
     final config = File(
       'windows/packaging/exe/make_config.yaml',
