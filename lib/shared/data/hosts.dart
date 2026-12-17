@@ -27,6 +27,7 @@ const Set<String> faviconHosts = {
   'tumblr.com',
   'tumbex.com',
   'newgrounds.com',
+  'pawpalz.us',
   'yiff.life',
   'weasyl.com',
   'webtoons.com',
@@ -199,4 +200,47 @@ String? getFaviconHost(String url) {
   final String parent = name.substring(dot + 1);
   if (faviconHosts.contains(parent)) return parent;
   return faviconAliases[parent];
+}
+
+/// §646 Tumblr base source host (blog subdomains count).
+bool isTumblrHost(String input) {
+  String name = input.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first.split('?').first.split('#').first;
+  }
+  return name == 'tumblr.com' || name.endsWith('.tumblr.com');
+}
+
+/// §646 Newgrounds host (Submit prepared; Gallery
+/// Movies/Video preset planned).
+bool isNewgroundsHost(String input) {
+  String name = input.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first.split('?').first.split('#').first;
+  }
+  if (name.startsWith('www.')) name = name.substring(4);
+  return name == 'newgrounds.com' || name.endsWith('.newgrounds.com');
+}
+
+/// §647 PawPalz host (18+ furry social; manual website
+/// session, no public API/RSS found).
+bool isPawpalzHost(String input) {
+  String name = input.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first.split('?').first.split('#').first;
+  }
+  if (name.startsWith('www.')) name = name.substring(4);
+  return name == 'pawpalz.us' ||
+      name.endsWith('.pawpalz.us') ||
+      name == 'pawpalzsocial.com' ||
+      name.endsWith('.pawpalzsocial.com');
 }

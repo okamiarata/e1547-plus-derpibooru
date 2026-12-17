@@ -221,6 +221,12 @@ class _PixivCollectionsPageState extends State<PixivCollectionsPage> {
           title: entry.title,
           subtitle: 'Collection pool',
           sectionIcon: Icons.collections_bookmark,
+          topLeftAction: PoolSubscribeBubble(
+            host: context.read<Client>().identity.host,
+            poolKey: 'pixiv-collection:${entry.id}',
+            title: entry.title,
+            cover: entry.cover,
+          ),
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(
               builder: (_) => preserveClientRoute(
@@ -289,6 +295,15 @@ class _PixivCollectionsPageState extends State<PixivCollectionsPage> {
             '$pageCount pages',
           ].join(' · '),
           sectionIcon: Icons.auto_stories,
+          topLeftAction: PoolSubscribeBubble(
+            host: client.identity.host,
+            poolKey: 'parent:$rootId',
+            title: title,
+            artist: post.uploaderName,
+            cover: post.preview,
+            coverExt: post.ext,
+            count: pageCount,
+          ),
           onSubtitleTap: post.uploaderName == null
               ? null
               : () => Navigator.of(context).push(

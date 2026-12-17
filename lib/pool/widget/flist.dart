@@ -326,6 +326,14 @@ class _FListPoolTile extends StatelessWidget {
           ? 'Bookmarked character pool'
           : 'Character pool',
       sectionIcon: Icons.auto_stories,
+      topLeftAction: PoolSubscribeBubble(
+        host: context.read<Client>().identity.host,
+        poolKey: pool.poolKey,
+        title: pool.name,
+        artist: pool.name,
+        cover: pool.avatar,
+        count: pool.count,
+      ),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) =>

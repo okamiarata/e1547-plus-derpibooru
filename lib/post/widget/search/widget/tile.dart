@@ -9,6 +9,7 @@ import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/links.dart';
+import 'package:e1547/studio/data/published.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -64,6 +65,10 @@ class PostImageTile extends StatelessWidget {
     this.rectangular = false,
     this.prominentVideo = false,
     this.exactSize = false,
+    this.showActions = false,
+    this.actionClient,
+    this.actionsBookmark = true,
+    this.actionsStrip = true,
   });
 
   final Post post;
@@ -83,6 +88,23 @@ class PostImageTile extends StatelessWidget {
 
   /// Reader pages load exactly [size] (§141).
   final bool exactSize;
+
+  /// §638: Gallery grid bubbles (like + local bookmark)
+  /// over the cover, like Multimedia tiles. Reader/detail
+  /// surfaces leave this off.
+  final bool showActions;
+
+  /// §638: exact source/account of this post when it is not
+  /// the panel's active client (follows timeline).
+  final Client? actionClient;
+
+  /// §638: Bookmarks tiles already carry the bookmark in
+  /// their strip; only the like bubble is added there.
+  final bool actionsBookmark;
+
+  /// §638: translucent title/artist strip with + / ⋮.
+  /// Bookmarks tiles already wear their own strip.
+  final bool actionsStrip;
 
   @override
   Widget build(BuildContext context) {
@@ -207,6 +229,25 @@ class PostImageTile extends StatelessWidget {
                 type: MaterialType.transparency,
                 child: InkWell(onTap: onTap),
               ),
+            // §638: bubbles sit above the open-post tap so
+            // liking/bookmarking never opens the detail.
+            if (showActions)
+              Positioned(
+                top: 4,
+                left: 4,
+                child: PostTileActions(
+                  post: post,
+                  client: actionClient,
+                  bookmark: actionsBookmark,
+                ),
+              ),
+            if (showActions && actionsStrip)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: PostTileStrip(post: post, client: actionClient),
+              ),
           ],
         ),
       ),
@@ -222,6 +263,166 @@ class PostImageTag extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MediaKindBadge(kind: postMediaKind(post));
+  }
+}
+
+/// §638: like + local bookmark bubbles on a Gallery tile,
+/// same dark circle as Multimedia's ElementTile heart.
+/// Like only when the exact account can sync it (source +
+/// session, no empty circle); bookmark is local and always
+/// available. Both act on the post's own source/account
+/// and share the detail's optimistic cache/bookmark store.
+class PostTileActions extends StatelessWidget {
+  const PostTileActions({
+    super.key,
+    required this.post,
+    this.client,
+    this.bookmark = true,
+  });
+
+  final Post post;
+  final Client? client;
+  final bool bookmark;
+
+  @override
+  Widget build(BuildContext context) {
+    // While multi-selecting, taps belong to selection.
+    final SelectionLayoutData<Post>? selection = SelectionLayout.maybeOf<Post>(
+      context,
+    );
+    if (selection != null && selection.selections.isNotEmpty) {
+      return const SizedBox.shrink();
+    }
+    final Client? exact = client ?? context.read<Client?>();
+    if (exact == null) return const SizedBox.shrink();
+    Widget bubble(Widget child) => Material(
+      color: Colors.black45,
+      shape: const CircleBorder(),
+      child: SizedBox(width: 36, height: 36, child: Center(child: child)),
+    );
+    return Provider<Client>.value(
+      value: exact,
+      child: IconTheme(
+        data: const IconThemeData(color: Colors.white, size: 20),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (canShowTileFavorite(exact)) ...[
+              bubble(FavoriteButton(post: post)),
+              if (bookmark) const SizedBox(width: 6),
+            ],
+            if (bookmark)
+              bubble(
+                LocalBookmarkButton(
+                  post: post,
+                  host: exact.identity.host,
+                  compact: true,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// §638: translucent strip on a Gallery tile — title and
+/// artist on the left, quick-save "+" and options "⋮"
+/// bubbles on the right, same menus as the post detail.
+/// Buttons act on the exact source/account and never open
+/// the post.
+class PostTileStrip extends StatelessWidget {
+  const PostTileStrip({super.key, required this.post, this.client});
+
+  final Post post;
+  final Client? client;
+
+  @override
+  Widget build(BuildContext context) {
+    final Client? exact = client ?? context.read<Client?>();
+    if (exact == null) return const SizedBox.shrink();
+    final String host =
+        Uri.tryParse(exact.identity.host)?.host ?? exact.identity.host;
+    final String title = manualTitleFromDescription(
+      post.description,
+      host: host,
+      postId: post.id,
+    );
+    final String? artist =
+        (post.tags['artist'] ?? const <String>[]).firstOrNull?.replaceAll(
+          '_',
+          ' ',
+        ) ??
+        post.uploaderName;
+    final SelectionLayoutData<Post>? selection = SelectionLayout.maybeOf<Post>(
+      context,
+    );
+    final bool selecting = selection != null && selection.selections.isNotEmpty;
+    Widget bubble(Widget child) => Material(
+      color: Colors.black45,
+      shape: const CircleBorder(),
+      child: SizedBox(width: 36, height: 36, child: Center(child: child)),
+    );
+    return Provider<Client>.value(
+      value: exact,
+      child: Container(
+        color: Colors.black54,
+        padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: IgnorePointer(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    if (artist != null && artist.isNotEmpty)
+                      Text(
+                        artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            if (!selecting) ...[
+              bubble(PostDetailQuickSave(post: post, bubble: true)),
+              const SizedBox(width: 6),
+              bubble(
+                PopupMenuButton<VoidCallback>(
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(
+                    Icons.more_vert,
+                    color: Colors.white,
+                    size: 20,
+                  ),
+                  tooltip: context.tr('Options'),
+                  onSelected: (value) => value(),
+                  itemBuilder: (context) => [
+                    ...postMenuPostActions(context, post),
+                    if (postMenuUserActions(context, post).isNotEmpty)
+                      const PopupMenuDivider(),
+                    ...postMenuUserActions(context, post),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -394,15 +595,28 @@ void defaultPushPostDetail(BuildContext context, Post post) {
 }
 
 class PostTile extends StatelessWidget {
-  const PostTile({super.key, required this.post, this.onTap});
+  const PostTile({
+    super.key,
+    required this.post,
+    this.onTap,
+    this.showActions = true,
+    this.actionClient,
+  });
 
   final Post post;
   final VoidCallback? onTap;
+
+  /// §638: like/bookmark bubbles (Gallery grids). Creator
+  /// Published turns them off; it is not a Gallery surface.
+  final bool showActions;
+  final Client? actionClient;
 
   @override
   Widget build(BuildContext context) {
     final Widget tile = PostImageTile(
       post: post,
+      showActions: showActions,
+      actionClient: actionClient,
       onTap: onTap ?? () => defaultPushPostDetail(context, post),
       bottomBar: ValueListenableBuilder<bool>(
         valueListenable: context.watch<Settings>().showPostInfo,

@@ -32,6 +32,8 @@
 // when an FA target is selected; an empty folder list just means
 // the root gallery.
 
+import 'dart:convert';
+
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' show parse;
 
@@ -51,9 +53,88 @@ class FurAffinityUploadOption {
 /// label, and the optgroup it belongs to, if any.
 typedef FurAffinityFolder = ({String value, String label, String? group});
 
-/// File types FurAffinity accepts for upload (PostyBirb's
-/// `acceptedMimeTypes`: images only, in practice — no WebP, no
-/// SVG, no video).
+/// §643 (Okami captures 2026-12-16): FurAffinity's own
+/// Submission Type radio — Artwork / Story / Poetry / Music —
+/// each with the formats and limits its submit page shows.
+/// Story and Poetry share the writing formats; every type
+/// allows an optional custom thumbnail (jpg/jpeg/png/gif).
+/// Only Artwork is wired in the app today (the scraped
+/// 3-step route sends `submission_type: submission`); Story,
+/// Poetry and Music need a sanitized HAR of the full
+/// submit+finalize flow before their route is wired — their
+/// `submission_type` values and finalize fields are not
+/// guessed here.
+enum FurAffinitySubmissionType {
+  artwork('Artwork', 'Drawn or rendered artwork, illustrations and sketches.', {
+    'jpg',
+    'jpeg',
+    'png',
+    'gif',
+  }),
+  story(
+    'Story',
+    'Short stories, epic tales and other fanciful forms of '
+        'creative writing.',
+    {'txt', 'doc', 'docx', 'odt', 'rtf', 'pdf'},
+  ),
+  poetry('Poetry', 'Poetry, prose and alliteration.', {
+    'txt',
+    'doc',
+    'docx',
+    'odt',
+    'rtf',
+    'pdf',
+  }),
+  music('Music', 'Music, audio logs and rants!', {'mp3', 'wav', 'mid'});
+
+  const FurAffinitySubmissionType(
+    this.label,
+    this.description,
+    this.extensions,
+  );
+
+  final String label;
+  final String description;
+
+  /// Formats the submit page lists for this type.
+  final Set<String> extensions;
+
+  /// Every type caps at the same 10 MB.
+  int get maxFileSizeBytes => furAffinityUploadMaxFileSizeBytes;
+
+  /// Optional custom thumbnail formats, same for every type.
+  Set<String> get thumbnailExtensions => furAffinityUploadThumbnailExtensions;
+
+  bool get isWriting => this == story || this == poetry;
+
+  /// Whether the app's wired route can send this type today.
+  bool get routeWired => this == artwork;
+
+  /// The finalize `cat` value this type implies (Story 13,
+  /// Poetry 14, Music 16 in the category list); Artwork keeps
+  /// the user's chosen visual category.
+  String? get impliedCategory => switch (this) {
+    FurAffinitySubmissionType.story => '13',
+    FurAffinitySubmissionType.poetry => '14',
+    FurAffinitySubmissionType.music => '16',
+    FurAffinitySubmissionType.artwork => null,
+  };
+
+  String get formatsLabel =>
+      (extensions.toList()..sort()).join(', ').toUpperCase();
+
+  /// The type a file name most likely is, or null.
+  static FurAffinitySubmissionType? forFileName(String fileName) {
+    final String extension = fileName.split('.').last.toLowerCase();
+    for (final FurAffinitySubmissionType type in values) {
+      if (type.extensions.contains(extension)) return type;
+    }
+    return null;
+  }
+}
+
+/// File types FurAffinity accepts for an Artwork upload
+/// (capture: jpg, jpeg, png, gif — no WebP, no SVG, no video).
 const Set<String> furAffinityUploadAllowedExtensions = {
   'jpg',
   'jpeg',
@@ -61,9 +142,78 @@ const Set<String> furAffinityUploadAllowedExtensions = {
   'gif',
 };
 
-/// Largest file FurAffinity accepts: 10 MB, the tightest cap of
-/// any upload target in the app.
+/// Optional custom thumbnail formats for every submission
+/// type (capture: jpg, jpeg, png, gif).
+const Set<String> furAffinityUploadThumbnailExtensions = {
+  'jpg',
+  'jpeg',
+  'png',
+  'gif',
+};
+
+/// Largest file FurAffinity accepts for any type: 10 MB, the
+/// tightest cap of any upload target in the app.
 const int furAffinityUploadMaxFileSizeBytes = 10 * 1024 * 1024;
+
+/// Artwork resolution cap before the site resizes down:
+/// 3.7 MPix (QHD / WQHD / 1440p / 2K); FA+ members get more.
+const int furAffinityUploadMaxPixels = 3700000;
+
+/// Warning when an artwork image will be resized by
+/// FurAffinity, or null when it fits (or dimensions unknown).
+String? furAffinityResizeWarning({int? width, int? height}) {
+  if (width == null || height == null || width <= 0 || height <= 0) {
+    return null;
+  }
+  if (width * height <= furAffinityUploadMaxPixels) return null;
+  return 'FurAffinity resizes artwork over 3.7 MPix '
+      '(QHD/WQHD/1440p/2K) down to the site limit '
+      '(FA+ members get a higher limit) — this image is '
+      '${width}x$height. Resize it yourself first to '
+      'control the result.';
+}
+
+/// Validates a thumbnail file name for FurAffinity, or null.
+/// The thumbnail is optional for every type; when chosen it
+/// must be jpg/jpeg/png/gif.
+String? validateFurAffinityUploadThumbnail(String? fileName) {
+  if (fileName == null || fileName.trim().isEmpty) return null;
+  final String clean = fileName.split('?').first.split('#').first;
+  final String extension = clean.split('.').last.toLowerCase();
+  if (!furAffinityUploadThumbnailExtensions.contains(extension)) {
+    return 'FurAffinity custom thumbnails must be JPG, PNG '
+        'or GIF — not .$extension.';
+  }
+  return null;
+}
+
+/// Whether [bytes] decode as strict UTF-8 (the encoding
+/// FurAffinity asks for plain-text Story/Poetry files;
+/// anything else corrupts punctuation on the site).
+bool furAffinityTextIsUtf8(List<int> bytes) {
+  try {
+    utf8.decode(bytes);
+    return true;
+  } on FormatException {
+    return false;
+  }
+}
+
+/// UTF-8 problem for a Story/Poetry .txt file, or null when
+/// the file is not plain text or already decodes as UTF-8.
+String? furAffinityUtf8Problem({
+  required String fileName,
+  required List<int>? bytes,
+}) {
+  if (!fileName.toLowerCase().endsWith('.txt') || bytes == null) {
+    return null;
+  }
+  return furAffinityTextIsUtf8(bytes)
+      ? null
+      : 'FurAffinity asks plain-text Story/Poetry files in '
+            'UTF-8 — this .txt is not, so punctuation would '
+            'corrupt. Re-save it as UTF-8 first.';
+}
 
 /// Longest title the finalize form accepts (PostyBirb's
 /// `TitleField({maxLength: 60})`).
@@ -327,6 +477,127 @@ String furAffinityRatingValue(String ratingWord) => switch (ratingWord) {
   _ => '0',
 };
 
+/// FurAffinity's rating names for the picker word:
+/// Safe = General, Suggestive/Questionable = Mature,
+/// Explicit = Adult.
+String furAffinityRatingLabel(String ratingWord) => switch (ratingWord) {
+  'explicit' => 'Adult',
+  'suggestive' || 'questionable' => 'Mature',
+  _ => 'General',
+};
+
+/// Label of an option value in one of the finalize lists.
+String furAffinityOptionLabel(
+  List<FurAffinityUploadOption> options,
+  String value,
+) => options
+    .firstWhere(
+      (option) => option.value == value,
+      orElse: () => FurAffinityUploadOption(value, value),
+    )
+    .label;
+
+/// §643: the FurAffinity finalize step exactly as it will be
+/// sent — one builder shared by the upload client and the
+/// form's finalize preview, so the preview can never drift
+/// from the request. [fields] is the urlencoded finalize
+/// body minus the scraped `key` (folder ids travel as
+/// repeated `folder_ids[]`, kept apart in [folderIds]).
+class FurAffinityFinalizePreview {
+  const FurAffinityFinalizePreview({
+    required this.type,
+    required this.title,
+    required this.description,
+    required this.keywords,
+    required this.ratingWord,
+    required this.category,
+    required this.theme,
+    required this.species,
+    required this.gender,
+    required this.folderIds,
+    required this.folderLabels,
+    required this.newFolderName,
+    required this.scrap,
+    required this.lockComments,
+  });
+
+  final FurAffinitySubmissionType type;
+  final String title;
+
+  /// Sent as the `message` field; FurAffinity takes BBCode
+  /// there and plain text is valid BBCode.
+  final String description;
+  final List<String> keywords;
+  final String ratingWord;
+  final String category;
+  final String theme;
+  final String species;
+  final String gender;
+  final List<String> folderIds;
+  final List<String> folderLabels;
+
+  /// A folder the user wants created. Creating folders is
+  /// not a wired route (needs a HAR of the folder controls),
+  /// so it previews as a note and is never sent.
+  final String newFolderName;
+  final bool scrap;
+  final bool lockComments;
+
+  String get ratingLabel => furAffinityRatingLabel(ratingWord);
+  String get ratingValue => furAffinityRatingValue(ratingWord);
+  String get categoryLabel =>
+      furAffinityOptionLabel(furAffinityUploadCategories, category);
+  String get themeLabel =>
+      furAffinityOptionLabel(furAffinityUploadThemes, theme);
+  String get speciesLabel =>
+      furAffinityOptionLabel(furAffinityUploadSpecies, species);
+  String get genderLabel =>
+      furAffinityOptionLabel(furAffinityUploadGenders, gender);
+  int get keywordsLength => furAffinityKeywordsLength(keywords);
+
+  /// The finalize fields, in send order.
+  Map<String, String> get fields => {
+    'title': title.trim(),
+    'message': description,
+    'keywords': keywords.join(' '),
+    'rating': ratingValue,
+    'atype': theme,
+    'species': species,
+    'gender': gender,
+    'cat': category,
+    if (scrap) 'scrap': '1',
+    if (lockComments) 'lock_comments': 'on',
+  };
+
+  /// Everything that would stop the finalize, in form order.
+  List<String> get problems => [
+    if (validateFurAffinityUploadTitle(title) case final String e) e,
+    if (validateFurAffinityUploadKeywords(keywords) case final String e) e,
+    if (!type.routeWired)
+      'FurAffinity ${type.label} finalize is not wired yet '
+          '(needs a sanitized HAR of its submit+finalize flow).',
+  ];
+
+  /// Human preview lines for the form.
+  List<String> get lines => [
+    'Submission type: ${type.label}',
+    'Title: ${title.trim().isEmpty ? '(missing)' : title.trim()} '
+        '(${title.trim().length}/$furAffinityUploadMaxTitleLength)',
+    'Rating: $ratingLabel',
+    'Category: $categoryLabel · Theme: $themeLabel',
+    'Species: $speciesLabel · Gender: $genderLabel',
+    'Keywords: ${keywords.length} '
+        '(min $furAffinityUploadMinKeywords, '
+        '$keywordsLength/$furAffinityUploadMaxKeywordsLength '
+        'characters, space-separated, underscores kept)',
+    'Description: ${description.trim().isEmpty ? '(empty)' : '${description.trim().length} characters, sent as BBCode/plain text'}',
+    'Folders: ${folderLabels.isEmpty ? 'root gallery' : folderLabels.join(', ')}'
+        '${newFolderName.trim().isEmpty ? '' : ' · new folder "${newFolderName.trim()}" is not created by the app yet (needs a HAR)'}',
+    'Scraps: ${scrap ? 'yes' : 'no'} · '
+        'Comments: ${lockComments ? 'locked' : 'open'}',
+  ];
+}
+
 /// Parses the upload form's tag text into FurAffinity keywords.
 ///
 /// Keywords are space-separated words with underscores kept
@@ -352,15 +623,16 @@ int furAffinityKeywordsLength(List<String> keywords) =>
 String? validateFurAffinityUploadFile({
   required String fileName,
   required int fileSize,
+  FurAffinitySubmissionType type = FurAffinitySubmissionType.artwork,
 }) {
   final String extension = fileName.split('.').last.toLowerCase();
-  if (!furAffinityUploadAllowedExtensions.contains(extension)) {
-    return 'FurAffinity does not accept .$extension files. Use '
-        'JPG, PNG or GIF.';
+  if (!type.extensions.contains(extension)) {
+    return 'FurAffinity ${type.label} does not accept '
+        '.$extension files. Use ${type.formatsLabel}.';
   }
-  if (fileSize > furAffinityUploadMaxFileSizeBytes) {
-    return 'This file is larger than the 10 MB FurAffinity upload '
-        'limit.';
+  if (fileSize > type.maxFileSizeBytes) {
+    return 'This file is larger than the 10 MB FurAffinity '
+        '${type.label} upload limit.';
   }
   return null;
 }

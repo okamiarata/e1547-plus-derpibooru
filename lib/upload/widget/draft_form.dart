@@ -1,4 +1,9 @@
+import 'dart:convert';
+
 import 'package:e1547/studio/studio.dart';
+import 'package:e1547/upload/data/content_type.dart';
+import 'package:e1547/upload/data/multi.dart';
+import 'package:e1547/upload/data/tags.dart';
 
 /// Page-level form ↔ draft mapping for the Upload page
 /// (`lib/upload/widget/page.dart`).
@@ -38,6 +43,14 @@ class UploadFormData {
     this.faFolderIds = const [],
     this.workId,
     this.scheduledAt,
+    this.contentType = UploadContentType.artwork,
+    this.thumbnail,
+    this.tagMode = UploadTagMode.all,
+    this.perSourceTags = const {},
+    this.multiUpload = false,
+    this.multiItems = const [],
+    this.publishImmediately = true,
+    this.applyRatingAll = true,
   });
 
   final int? draftId;
@@ -58,6 +71,26 @@ class UploadFormData {
   final List<String> faFolderIds;
   final int? workId;
   final DateTime? scheduledAt;
+
+  /// §640: chosen Submit content type.
+  final UploadContentType contentType;
+
+  /// §640: chosen thumbnail (file/URL/post), null = the
+  /// file's own image/frame previews.
+  final NoteImage? thumbnail;
+
+  /// §640: shared tags or per-source tags.
+  final UploadTagMode tagMode;
+
+  /// §640: per-source tag text by identity id.
+  final Map<int, String> perSourceTags;
+
+  /// §642: multi-upload/series, its ordered items (stored
+  /// file names), publish-immediately, apply-rating-to-all.
+  final bool multiUpload;
+  final List<UploadMultiItem> multiItems;
+  final bool publishImmediately;
+  final bool applyRatingAll;
 }
 
 /// The form's contents as a draft to insert or update.
@@ -80,6 +113,17 @@ UploadDraft draftFromFormData(UploadFormData data) => UploadDraft(
   faFolderIds: data.faFolderIds,
   workId: data.workId,
   scheduledAt: data.scheduledAt,
+  contentType: data.contentType.name,
+  thumbnail: data.thumbnail == null ? '' : jsonEncode(data.thumbnail!.toJson()),
+  tagMode: data.tagMode.name,
+  perSourceTags: {
+    for (final MapEntry<int, String> e in data.perSourceTags.entries)
+      '${e.key}': e.value,
+  },
+  multiUpload: data.multiUpload,
+  multiItems: uploadMultiItemsToJson(data.multiItems),
+  publishImmediately: data.publishImmediately,
+  applyRatingAll: data.applyRatingAll,
 );
 
 /// A saved draft back as form data (the page writes the fields
@@ -104,7 +148,31 @@ UploadFormData formDataFromDraft(UploadDraft draft) => UploadFormData(
   faFolderIds: draft.faFolderIds,
   workId: draft.workId,
   scheduledAt: draft.scheduledAt,
+  contentType: UploadContentType.fromName(draft.contentType),
+  thumbnail: _thumbnailFromDraft(draft.thumbnail),
+  tagMode: UploadTagMode.fromName(draft.tagMode),
+  perSourceTags: {
+    for (final MapEntry<String, String> e in draft.perSourceTags.entries)
+      if (int.tryParse(e.key) case final int id) id: e.value,
+  },
+  multiUpload: draft.multiUpload,
+  multiItems: uploadMultiItemsFromJson(draft.multiItems),
+  publishImmediately: draft.publishImmediately,
+  applyRatingAll: draft.applyRatingAll,
 );
+
+NoteImage? _thumbnailFromDraft(String raw) {
+  if (raw.trim().isEmpty) return null;
+  try {
+    final Object? decoded = jsonDecode(raw);
+    if (decoded is Map) {
+      return NoteImage.fromJson(decoded.cast<String, dynamic>());
+    }
+  } on FormatException {
+    return null;
+  }
+  return null;
+}
 
 /// The title shown for a draft in the drafts list: the FA title
 /// when set, else the stored file name, else a fallback.
@@ -136,6 +204,14 @@ UploadDraft unscheduleDraft(UploadDraft draft) => UploadDraft(
   faLockComments: draft.faLockComments,
   faFolderIds: draft.faFolderIds,
   workId: draft.workId,
+  contentType: draft.contentType,
+  thumbnail: draft.thumbnail,
+  tagMode: draft.tagMode,
+  perSourceTags: draft.perSourceTags,
+  multiUpload: draft.multiUpload,
+  multiItems: draft.multiItems,
+  publishImmediately: draft.publishImmediately,
+  applyRatingAll: draft.applyRatingAll,
   createdAt: draft.createdAt,
   updatedAt: draft.updatedAt,
 );

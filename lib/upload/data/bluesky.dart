@@ -103,15 +103,143 @@ String blueskyUploadText({
   return parts.join('\n\n');
 }
 
+/// Grapheme-cluster count (Bluesky's 300 cap is graphemes):
+/// combining marks, variation selectors, skin tones and ZWJ
+/// sequences count with their base; regional-indicator pairs
+/// count as one flag.
+int blueskyGraphemeCount(String text) {
+  int count = 0;
+  bool joinNext = false;
+  int regional = 0;
+  for (final int rune in text.runes) {
+    final bool combining =
+        (rune >= 0x300 && rune <= 0x36F) ||
+        (rune >= 0x1AB0 && rune <= 0x1AFF) ||
+        (rune >= 0x1DC0 && rune <= 0x1DFF) ||
+        (rune >= 0x20D0 && rune <= 0x20FF) ||
+        (rune >= 0xFE00 && rune <= 0xFE0F) ||
+        (rune >= 0xFE20 && rune <= 0xFE2F) ||
+        (rune >= 0x1F3FB && rune <= 0x1F3FF) ||
+        rune == 0x200D;
+    if (rune == 0x200D) {
+      joinNext = true;
+      continue;
+    }
+    if (combining || joinNext) {
+      joinNext = false;
+      continue;
+    }
+    if (rune >= 0x1F1E6 && rune <= 0x1F1FF) {
+      regional++;
+      if (regional % 2 == 1) count++;
+      continue;
+    }
+    regional = 0;
+    count++;
+  }
+  return count;
+}
+
 /// Validates the built post text, or `null` when it fits.
 String? validateBlueskyUploadText(String text) {
-  if (text.runes.length > blueskyUploadMaxTextLength) {
+  final int graphemes = blueskyGraphemeCount(text);
+  if (graphemes > blueskyUploadMaxTextLength) {
     return 'The Bluesky post text (description, sources and '
-        'hashtags) is ${text.runes.length} characters; Bluesky '
-        'caps posts at $blueskyUploadMaxTextLength. Shorten the '
-        'description or drop some tags/sources for this target.';
+        '#hashtags) is $graphemes graphemes; Bluesky caps '
+        'posts at $blueskyUploadMaxTextLength graphemes. '
+        'Shorten the description or drop some tags/sources '
+        'for this target.';
   }
   return null;
+}
+
+/// §643 who can reply (threadgate).
+enum BlueskyReplyWho {
+  anyone('Anyone'),
+  nobody('Nobody'),
+  followers('Followers'),
+  following('People you follow'),
+  mentioned('Mentioned only'),
+  lists('Lists');
+
+  const BlueskyReplyWho(this.label);
+  final String label;
+}
+
+/// §643 self-labels as Bluesky names them in Spanish UI:
+/// Sugestivo / Desnudez / Solo adultos / Explícito.
+enum BlueskySelfLabel {
+  none('None', null),
+  suggestive('Sugestivo', 'suggestive'),
+  nudity('Desnudez', 'nudity'),
+  adultsOnly('Solo adultos', 'porn'),
+  explicit('Explícito', 'sexual');
+
+  const BlueskySelfLabel(this.label, this.value);
+  final String label;
+  final String? value;
+
+  static BlueskySelfLabel fromRatingWord(String ratingWord) =>
+      switch (ratingWord) {
+        'suggestive' => BlueskySelfLabel.suggestive,
+        'questionable' => BlueskySelfLabel.nudity,
+        'explicit' => BlueskySelfLabel.explicit,
+        _ => BlueskySelfLabel.none,
+      };
+}
+
+/// §643 Bluesky post options: language (Spanish default),
+/// who can reply, allow quotes, self-label override and
+/// per-image alt text (multi items carry their own).
+class BlueskyPostOptions {
+  const BlueskyPostOptions({
+    this.language = 'es',
+    this.replyWho = BlueskyReplyWho.anyone,
+    this.replyListUri = '',
+    this.allowQuotes = true,
+    this.selfLabel,
+  });
+
+  final String language;
+  final BlueskyReplyWho replyWho;
+  final String replyListUri;
+  final bool allowQuotes;
+
+  /// Null = derive from the rating picker.
+  final BlueskySelfLabel? selfLabel;
+
+  BlueskyPostOptions copyWith({
+    String? language,
+    BlueskyReplyWho? replyWho,
+    String? replyListUri,
+    bool? allowQuotes,
+    BlueskySelfLabel? selfLabel,
+  }) => BlueskyPostOptions(
+    language: language ?? this.language,
+    replyWho: replyWho ?? this.replyWho,
+    replyListUri: replyListUri ?? this.replyListUri,
+    allowQuotes: allowQuotes ?? this.allowQuotes,
+    selfLabel: selfLabel ?? this.selfLabel,
+  );
+
+  /// Threadgate `allow` rules, or null for anyone (no
+  /// threadgate record needed).
+  List<Map<String, dynamic>>? get threadgateAllow => switch (replyWho) {
+    BlueskyReplyWho.anyone => null,
+    BlueskyReplyWho.nobody => const [],
+    BlueskyReplyWho.followers => [
+      {r'$type': 'app.bsky.feed.threadgate#followerRule'},
+    ],
+    BlueskyReplyWho.following => [
+      {r'$type': 'app.bsky.feed.threadgate#followingRule'},
+    ],
+    BlueskyReplyWho.mentioned => [
+      {r'$type': 'app.bsky.feed.threadgate#mentionRule'},
+    ],
+    BlueskyReplyWho.lists => [
+      {r'$type': 'app.bsky.feed.threadgate#listRule', 'list': replyListUri},
+    ],
+  };
 }
 
 /// Rich-text facets for the hashtags and links in [text], with
@@ -130,7 +258,8 @@ List<Map<String, dynamic>> blueskyUploadFacets(String text) {
   }
 
   for (final RegExpMatch match in RegExp(
-    r'#([A-Za-z0-9_]+)',
+    r'#([\p{L}\p{N}_]+)',
+    unicode: true,
   ).allMatches(text)) {
     add(match.start, match.end, {
       r'$type': 'app.bsky.richtext.facet#tag',
@@ -179,6 +308,14 @@ class BlueskyUploadException implements Exception {
   String toString() => message;
 }
 
+/// One image of a Bluesky multi post (§642): bytes, name and
+/// its own alt text (the per-item title in Submit).
+typedef BlueskyUploadImage = ({
+  List<int> bytes,
+  String fileName,
+  String altText,
+});
+
 /// Uploads one image to Bluesky as a new post, through [api]
 /// (which must hold a session). [tags] are the form's tags with
 /// rating words stripped; [ratingWord] is the form's rating
@@ -192,6 +329,31 @@ Future<BlueskyUploadResult> uploadBlueskyPost({
   required List<String> tags,
   required String ratingWord,
   String altText = '',
+  BlueskyPostOptions options = const BlueskyPostOptions(),
+  void Function(int sent, int total)? onSendProgress,
+  CancelToken? cancelToken,
+}) => uploadBlueskyMultiPost(
+  api: api,
+  images: [(bytes: bytes, fileName: fileName, altText: altText)],
+  text: text,
+  tags: tags,
+  ratingWord: ratingWord,
+  options: options,
+  onSendProgress: onSendProgress,
+  cancelToken: cancelToken,
+);
+
+/// §642: uploads several images as ONE Bluesky post
+/// (`app.bsky.embed.images`, lexicon cap 4, order kept).
+/// Each blob uploads in order; progress is overall bytes.
+/// More than 4, or an empty set, refuses before any upload.
+Future<BlueskyUploadResult> uploadBlueskyMultiPost({
+  required BlueskyApiClient api,
+  required List<BlueskyUploadImage> images,
+  required String text,
+  required List<String> tags,
+  required String ratingWord,
+  BlueskyPostOptions options = const BlueskyPostOptions(),
   void Function(int sent, int total)? onSendProgress,
   CancelToken? cancelToken,
 }) async {
@@ -202,28 +364,48 @@ Future<BlueskyUploadResult> uploadBlueskyPost({
       'tap Edit, and sign in with an app password first.',
     );
   }
-  final String? mimeType = blueskyUploadMimeType(fileName);
-  if (mimeType == null) {
+  if (images.isEmpty || images.length > 4) {
     throw BlueskyUploadException(
-      validateBlueskyUploadFile(fileName: fileName, fileSize: bytes.length) ??
-          'Bluesky does not accept this file type.',
+      'Bluesky takes 1 to 4 images in one post; this set has '
+      '${images.length}.',
     );
   }
-  try {
-    final Map<String, dynamic> blobAnswer = await api.postRaw(
-      'com.atproto.repo.uploadBlob',
-      bytes: bytes,
-      contentType: mimeType,
-      onSendProgress: onSendProgress,
-      cancelToken: cancelToken,
+  for (final BlueskyUploadImage image in images) {
+    final String? error = validateBlueskyUploadFile(
+      fileName: image.fileName,
+      fileSize: image.bytes.length,
     );
-    final Object? blob = blobAnswer['blob'];
-    if (blob is! Map) {
-      throw const BlueskyUploadException(
-        'Bluesky did not return the uploaded image. Try again.',
-      );
+    if (error != null) {
+      throw BlueskyUploadException('${image.fileName}: $error');
     }
-    final String? label = blueskyUploadSelfLabel(ratingWord);
+  }
+  try {
+    final int totalBytes = images.fold(
+      0,
+      (sum, image) => sum + image.bytes.length,
+    );
+    int sentBytes = 0;
+    final List<Map<String, dynamic>> embedImages = [];
+    for (final BlueskyUploadImage image in images) {
+      final Map<String, dynamic> blobAnswer = await api.postRaw(
+        'com.atproto.repo.uploadBlob',
+        bytes: image.bytes,
+        contentType: blueskyUploadMimeType(image.fileName)!,
+        onSendProgress: (int sent, int total) =>
+            onSendProgress?.call(sentBytes + sent, totalBytes),
+        cancelToken: cancelToken,
+      );
+      sentBytes += image.bytes.length;
+      final Object? blob = blobAnswer['blob'];
+      if (blob is! Map) {
+        throw const BlueskyUploadException(
+          'Bluesky did not return the uploaded image. Try again.',
+        );
+      }
+      embedImages.add({'alt': image.altText, 'image': blob});
+    }
+    final String? label =
+        options.selfLabel?.value ?? blueskyUploadSelfLabel(ratingWord);
     final List<Map<String, dynamic>> facets = blueskyUploadFacets(text);
     final Map<String, dynamic> answer = await api.post(
       'com.atproto.repo.createRecord',
@@ -233,6 +415,7 @@ Future<BlueskyUploadResult> uploadBlueskyPost({
         'record': {
           r'$type': 'app.bsky.feed.post',
           'text': text,
+          'langs': [options.language],
           if (facets.isNotEmpty) 'facets': facets,
           if (tags.isNotEmpty) 'tags': tags.take(blueskyUploadMaxTags).toList(),
           if (label != null)
@@ -242,12 +425,7 @@ Future<BlueskyUploadResult> uploadBlueskyPost({
                 {'val': label},
               ],
             },
-          'embed': {
-            r'$type': 'app.bsky.embed.images',
-            'images': [
-              {'alt': altText, 'image': blob},
-            ],
-          },
+          'embed': {r'$type': 'app.bsky.embed.images', 'images': embedImages},
           'createdAt': DateTime.now().toUtc().toIso8601String(),
         },
       },
@@ -261,6 +439,44 @@ Future<BlueskyUploadResult> uploadBlueskyPost({
       );
     }
     final String rkey = uri.split('/').last;
+    // §643 reply/quote gates, same rkey as the post.
+    final List<Map<String, dynamic>>? allow = options.threadgateAllow;
+    if (allow != null) {
+      await api.post(
+        'com.atproto.repo.createRecord',
+        data: {
+          'repo': session.did,
+          'collection': 'app.bsky.feed.threadgate',
+          'rkey': rkey,
+          'record': {
+            r'$type': 'app.bsky.feed.threadgate',
+            'post': uri,
+            'allow': allow,
+            'createdAt': DateTime.now().toUtc().toIso8601String(),
+          },
+        },
+        cancelToken: cancelToken,
+      );
+    }
+    if (!options.allowQuotes) {
+      await api.post(
+        'com.atproto.repo.createRecord',
+        data: {
+          'repo': session.did,
+          'collection': 'app.bsky.feed.postgate',
+          'rkey': rkey,
+          'record': {
+            r'$type': 'app.bsky.feed.postgate',
+            'post': uri,
+            'embeddingRules': [
+              {r'$type': 'app.bsky.feed.postgate#disableRule'},
+            ],
+            'createdAt': DateTime.now().toUtc().toIso8601String(),
+          },
+        },
+        cancelToken: cancelToken,
+      );
+    }
     return BlueskyUploadResult(
       uri: uri,
       url: Uri.parse(blueskyPostUrl(session.handle, rkey)),

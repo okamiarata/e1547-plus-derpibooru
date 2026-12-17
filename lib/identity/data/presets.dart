@@ -125,6 +125,20 @@ class SourcePreset {
   /// browse/search/artist/detail HTML, optional website
   /// session; no official reader API, read-only).
   bool get isSheezy => isSheezyHost(host);
+
+  /// Whether the site is Tumblr (§646 base source: blog
+  /// RSS in Feeds, Submit prepared; posting needs the
+  /// user's own registered Tumblr app, never embedded).
+  bool get isTumblr => isTumblrHost(host);
+
+  /// Whether the site is Newgrounds (§646 Submit
+  /// prepared; Gallery Movies/Video planned, RSS in
+  /// Feeds already).
+  bool get isNewgrounds => isNewgroundsHost(host);
+
+  /// PawPalz (§647): 18+ furry social, manual website
+  /// session; feed/post prepared, HAR wires it.
+  bool get isPawpalz => isPawpalzHost(host);
 }
 
 /// The sites offered in the picker, in picker order.
@@ -240,6 +254,21 @@ const List<SourcePreset> sourcePresets = [
   // unlocks the account rating view. Read-only; like/
   // follow writes wait for a HAR.
   SourcePreset(name: 'Sheezy.Art', host: 'https://sheezy.art'),
+  // Tumblr (§646, Okami): one more base option. A blog's
+  // native RSS already reads in Feeds; Gallery/Submit are
+  // prepared without inventing OAuth or an API key —
+  // posting needs the user's own registered Tumblr app.
+  SourcePreset(name: 'Tumblr', host: 'https://www.tumblr.com'),
+  // Newgrounds (§646, Okami): RSS feeds already grouped
+  // in Feeds; Submit Game/Animation/Audio/Art/Dump/Blog
+  // prepared (own work only), Gallery Movies/Video is
+  // the planned preset half.
+  SourcePreset(name: 'Newgrounds', host: 'https://www.newgrounds.com'),
+  // PawPalz (§647, Okami): 18+ furry social network,
+  // Global/Newest feed, Stories/Clips/groups/PawMart.
+  // No public API/RSS found: manual website session,
+  // Gallery/Feeds/Submit prepared, HAR wires it.
+  SourcePreset(name: 'PawPalz', host: 'https://www.pawpalz.us'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`
@@ -364,6 +393,7 @@ const Map<String, SourceCategory> _sourceCategoriesByHost = {
   // FurTrack is fursuit photos, not commissions (Okami 2026-12-12).
   'furtrack.com': SourceCategory.furry,
   'furbooru.org': SourceCategory.furry,
+  'pawpalz.us': SourceCategory.furry,
   // Brony
   'derpibooru.org': SourceCategory.brony,
   'derpiboo.ru': SourceCategory.brony,
@@ -391,6 +421,8 @@ const Map<String, SourceCategory> _sourceCategoriesByHost = {
   'fanbox.cc': SourceCategory.general,
   'danbooru.donmai.us': SourceCategory.general,
   'sheezy.art': SourceCategory.general,
+  'tumblr.com': SourceCategory.general,
+  'newgrounds.com': SourceCategory.general,
 };
 
 String _bareHost(String host) {
@@ -414,6 +446,7 @@ bool isNsfwClassifiedSourceHost(String host) =>
     isPixivR18Host(host) ||
     _bareHost(host) == 'f-list.net' ||
     _bareHost(host) == 'rule34.xxx' ||
+    _bareHost(host) == 'pawpalz.us' ||
     // Almost everything is adult except Non-H (§212/§213):
     // NSFW by default, hidden while NSFW is off.
     isEhentaiFamilyHost(host);

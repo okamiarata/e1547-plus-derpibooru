@@ -72,7 +72,10 @@ class HomePage extends StatelessWidget {
                           // app-bar action is turned off and the title
                           // must receive taps.
                           title: Center(child: IdentitySwitcherButton()),
-                          actions: [ContextDrawerButton()],
+                          actions: [
+                            GalleryQuiltToggleButton(),
+                            ContextDrawerButton(),
+                          ],
                           ignoreTitlePointer: false,
                           showIdentitySwitcher: false,
                         ),

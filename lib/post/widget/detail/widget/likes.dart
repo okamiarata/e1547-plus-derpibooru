@@ -25,7 +25,6 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     !isYerfHost(host) &&
     !isRedditHost(host) &&
     !isAnthroArtHost(host) &&
-    !isItakuHost(host) &&
     !isRule34Host(host) &&
     !isFursuitDbHost(host) &&
     !isFurPicHost(host) &&
@@ -52,6 +51,51 @@ bool canShowFavoriteButton(BuildContext context) {
     headers: client.identity.headers,
   );
 }
+
+/// §638: whether [client]'s exact account can actually sync
+/// a like right now. Tile bubbles only show with a real
+/// session (never an empty circle for guests); the detail
+/// keeps its sign-in hints.
+bool postFavoriteSessionReady(Client client) {
+  final Identity identity = client.identity;
+  final String host = identity.host;
+  final Map<String, String>? headers = identity.headers;
+  if ((identity.username?.trim().isEmpty ?? true)) return false;
+  if (isSoFurryHost(host)) return hasSoFurryWebsiteSession(headers);
+  if (isTailspaceHost(host) || isEhentaiFamilyHost(host)) {
+    return hasCustomHostSession(headers);
+  }
+  if (isWildDreamHost(host)) return hasWildDreamSession(headers);
+  if (isBlueskyHost(host)) return blueskySessionFromHeaders(headers) != null;
+  if (isPixivHost(host)) return hasPixivSession(headers);
+  if (isBoothHost(host)) return hasPixivFamilySession(headers, host);
+  if (isFurAffinityHost(host)) return hasFurAffinitySession(headers);
+  if (isDeviantArtHost(host)) return hasDeviantArtSession(headers);
+  if (isItakuHost(host)) return hasItakuSession(headers);
+  if (isFListHost(host)) return hasFListSession(headers);
+  if (isPhilomenaHost(host)) return hasPhilomenaWebSession(headers);
+  if (isWeasylHost(host)) {
+    return hasWeasylSession(headers) || headers?['authorization'] != null;
+  }
+  if (isInkbunnyHost(host)) {
+    return headers?[inkbunnyApiKeyHeader]?.isNotEmpty ?? false;
+  }
+  if (isItchHost(host)) return itchApiKey(headers) != null;
+  final JsonGallerySpec? spec = jsonGallerySpecForHost(host);
+  if (spec != null && spec.needsSignIn) {
+    return jsonGallerySignedIn(spec, headers);
+  }
+  return identitySessionIssue(identity) != IdentitySessionIssue.missing;
+}
+
+/// §638: Gallery tile like bubble gate — source permits a
+/// like AND the exact account has its session.
+bool canShowTileFavorite(Client client) =>
+    supportsPostFavorite(
+      client.identity.host,
+      headers: client.identity.headers,
+    ) &&
+    postFavoriteSessionReady(client);
 
 class LikeDisplay extends StatelessWidget {
   const LikeDisplay({super.key, required this.post});
@@ -236,6 +280,12 @@ class FavoriteButton extends StatelessWidget {
     )) {
       return const SizedBox.shrink();
     }
+    // §638: Itaku's like is real but session-only; guests
+    // get no heart (and no empty circle) anywhere.
+    if (isItakuHost(client.identity.host) &&
+        !hasItakuSession(client.identity.headers)) {
+      return const SizedBox.shrink();
+    }
     final settings = context.read<Settings>();
     final messenger = ScaffoldMessenger.of(context);
 
@@ -341,7 +391,6 @@ class FavoriteButton extends StatelessWidget {
               if (!isSoFurryHost(client.identity.host) &&
                   !isTailspaceHost(client.identity.host) &&
                   (isAnthroArtHost(client.identity.host) ||
-                      isInkbunnyHost(client.identity.host) ||
                       isRule34Host(client.identity.host) ||
                       isFursuitDbHost(client.identity.host) ||
                       (isReadOnlyCustomHostGalleryHost(client.identity.host) &&

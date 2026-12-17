@@ -521,7 +521,21 @@ class _SoFurryFoldersPageState extends State<SoFurryFoldersPage> {
                             '${pool.count} submission${pool.count == 1 ? '' : 's'}',
                         ].join(' · '),
                       ),
-                      trailing: const Icon(Icons.arrow_right),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          PoolSubscribeBubble(
+                            host: context.read<Client>().identity.host,
+                            poolKey: pool.poolKey,
+                            title: pool.title,
+                            artist: pool.username,
+                            cover: pool.cover,
+                            count: pool.count,
+                            url: pool.url,
+                          ),
+                          const Icon(Icons.arrow_right),
+                        ],
+                      ),
                       onTap: () => _openPool(pool),
                     ),
               ],

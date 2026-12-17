@@ -1530,6 +1530,7 @@ class _PublishedSourceTileState extends State<_PublishedSourceTile> {
           children: [
             PostTile(
               post: post,
+              showActions: false,
               // §409: Creator detail (Gallery shape), keeping
               // this section's own source client.
               onTap: () => openCreatorSourceDetail(

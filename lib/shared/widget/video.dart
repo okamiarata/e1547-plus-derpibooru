@@ -23,7 +23,12 @@ class VideoPlayer extends Player {
         _update();
       }),
       stream.error.listen((event) {
-        _failed = true;
+        // §648: a transient mpv error while the shared
+        // player is actually playing (bar 00:09/00:44)
+        // must not stick as detail 'Video did not play'.
+        if (!(state.playing && state.duration > Duration.zero)) {
+          _failed = true;
+        }
         _update();
         if (!_loadErrors.isClosed) _loadErrors.add(event);
       }),
@@ -33,6 +38,8 @@ class VideoPlayer extends Player {
         _hasDuration = event > Duration.zero;
         _update();
       }),
+      stream.playing.listen((_) => _update()),
+      stream.position.listen((_) => _update()),
       // §438: a live radio/streaming feed that ends (the
       // server drops the connection, mpv reaches the end
       // of its buffer) reconnects at the live edge instead
@@ -239,8 +246,18 @@ class VideoPlayer extends Player {
     // frame is NOT initialized — on Linux it painted
     // black with progress running and no sound. Audio
     // (no params) still initializes on duration.
+    // §648: playing with a real duration/position is
+    // proof of playback — clear any sticky failure and
+    // let the detail mount the shared surface.
+    if (_rendered ||
+        (state.playing && _hasDuration && state.position > Duration.zero)) {
+      _failed = false;
+    }
     bool value =
-        _failed || (_rendered && _hasParams) || (_hasDuration && !_hasParams);
+        _failed ||
+        (_rendered && _hasParams) ||
+        (_hasDuration && !_hasParams) ||
+        (state.playing && _hasDuration);
     if (value) _loadWatchdog?.cancel();
     if (_hasParams && !_rendered && !_failed) _armFrameWatchdog();
     if (_initialized.value == value) return;
@@ -255,6 +272,14 @@ class VideoPlayer extends Player {
     if (_frameWatchdog?.isActive ?? false) return;
     _frameWatchdog = Timer(const Duration(seconds: 6), () async {
       if (_rendered || _failed || _media == null) return;
+      // §648: next/back or leaving search can leave this
+      // surface unmounted while the bar keeps playing;
+      // advancing playback is not a failure.
+      if (state.playing && state.position > Duration.zero) {
+        _failed = false;
+        _update();
+        return;
+      }
       if (!_softwareDecodeRetry) {
         _softwareDecodeRetry = true;
         final String media = _media!;
@@ -347,6 +372,14 @@ class VideoPlayer extends Player {
         Media(resolved, httpHeaders: headers.isEmpty ? null : headers),
         play: false,
       );
+      // §648: next/back (or a tap) can call play() while
+      // this open is still in flight; open(play: false)
+      // then landed afterwards and left the new video
+      // paused at 0:00 under a black hexagon (e621
+      // #6929557). Honour the play intent after opening.
+      if (_media == media && _wantPlaying && !state.playing) {
+        await play();
+      }
     } on Object catch (error) {
       if (_media != media) return;
       _failed = true;
@@ -575,12 +608,22 @@ class LeasedVideo extends StatefulWidget {
     this.fill = Colors.transparent,
     this.controls,
     this.pauseUponEnteringBackgroundMode = false,
+    this.fit = BoxFit.contain,
+    this.alignment = Alignment.center,
   });
 
   final VideoPlayer player;
   final Color fill;
   final dynamic controls;
   final bool pauseUponEnteringBackgroundMode;
+
+  /// §636: surfaces whose box is not the video's own
+  /// aspect (playback-bar background, reference tiles)
+  /// pass [BoxFit.cover] so the video fills the whole
+  /// box like a cover image; detail/fullscreen boxes
+  /// keep the default contain.
+  final BoxFit fit;
+  final Alignment alignment;
 
   @override
   State<LeasedVideo> createState() => _LeasedVideoState();
@@ -616,6 +659,8 @@ class _LeasedVideoState extends State<LeasedVideo> {
         fill: widget.fill,
         controls: widget.controls,
         pauseUponEnteringBackgroundMode: widget.pauseUponEnteringBackgroundMode,
+        fit: widget.fit,
+        alignment: widget.alignment,
       );
     } on Object {
       // §632: honest placeholder, never take the app down.

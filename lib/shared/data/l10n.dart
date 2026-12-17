@@ -525,6 +525,10 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Download info': 'Información de descarga',
   'Download jobs': 'Trabajos de descarga',
   'Download location': 'Ubicación de descarga',
+  'Download page': 'Descargar página',
+  'Could not download this page.': 'No se pudo descargar esta página.',
+  'Page saved locally — available offline':
+      'Página guardada localmente — disponible sin conexión',
   'Downloads': 'Descargas',
   'Drafts are saved on this device with their file. Tap ':
       'Los borradores se guardan en este dispositivo con su archivo. Toca ',

@@ -107,7 +107,10 @@ String manualTitleFromDescription(
   required int postId,
 }) {
   for (final String line in description.split('\n')) {
-    final String trimmed = line.trim();
+    // §648: BBCode wrappers ([/quote], [b]…) are not title.
+    final String trimmed = line
+        .replaceAll(RegExp(r'\[/?[a-zA-Z][^\]]*\]'), '')
+        .trim();
     if (trimmed.isEmpty) continue;
     if (trimmed.length <= 80) return trimmed;
     return '${trimmed.substring(0, 79)}…';

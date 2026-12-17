@@ -890,7 +890,70 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 56;
+  int get schemaVersion => 58;
+
+  /// §642 (schema v58): Submit multi-upload/series on upload
+  /// drafts — items JSON plus publish-immediately and
+  /// apply-rating-to-all.
+  Future<void> _applyUploadMulti() async {
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_drafts_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    final Set<String> names = {
+      for (final QueryRow r in columns) r.read<String>('name'),
+    };
+    const Map<String, String> additions = {
+      'multi_upload': 'INTEGER NOT NULL DEFAULT 0',
+      'multi_items': "TEXT NOT NULL DEFAULT ''",
+      'publish_immediately': 'INTEGER NOT NULL DEFAULT 1',
+      'apply_rating_all': 'INTEGER NOT NULL DEFAULT 1',
+    };
+    for (final MapEntry<String, String> e in additions.entries) {
+      if (!names.contains(e.key)) {
+        await customStatement(
+          'ALTER TABLE studio_drafts_table ADD COLUMN '
+          '${e.key} ${e.value}',
+        );
+      }
+    }
+  }
+
+  /// §640 (schema v57): Submit content type + chosen
+  /// thumbnail (NoteImage JSON) on upload drafts.
+  Future<void> _applyUploadContentType() async {
+    final List<QueryRow> columns = await customSelect(
+      'PRAGMA table_info(studio_drafts_table)',
+    ).get();
+    if (columns.isEmpty) return;
+    final Set<String> names = {
+      for (final QueryRow r in columns) r.read<String>('name'),
+    };
+    if (!names.contains('content_type')) {
+      await customStatement(
+        'ALTER TABLE studio_drafts_table ADD COLUMN content_type '
+        "TEXT NOT NULL DEFAULT 'artwork'",
+      );
+    }
+    if (!names.contains('thumbnail')) {
+      await customStatement(
+        'ALTER TABLE studio_drafts_table ADD COLUMN thumbnail '
+        "TEXT NOT NULL DEFAULT ''",
+      );
+    }
+    if (!names.contains('tag_mode')) {
+      await customStatement(
+        'ALTER TABLE studio_drafts_table ADD COLUMN tag_mode '
+        "TEXT NOT NULL DEFAULT 'all'",
+      );
+    }
+    if (!names.contains('per_source_tags')) {
+      await customStatement(
+        'ALTER TABLE studio_drafts_table ADD COLUMN '
+        "per_source_tags TEXT NOT NULL DEFAULT '{}'",
+      );
+    }
+  }
 
   /// §601 (schema v56): custom icon on Useful Sites/Pages
   /// (local file, image URL or post link, NoteImage field).
@@ -1372,6 +1435,8 @@ class AppDatabase extends $AppDatabase {
         await _applyUseful372();
         await _applyShopListHover();
         await _applyUsefulPageIcon();
+        await _applyUploadContentType();
+        await _applyUploadMulti();
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -1542,6 +1607,12 @@ CREATE TABLE IF NOT EXISTS feeds (
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
         }
+      }
+      if (from < 58) {
+        await _applyUploadMulti();
+      }
+      if (from < 57) {
+        await _applyUploadContentType();
       }
       if (from < 56) {
         await _applyUsefulPageIcon();

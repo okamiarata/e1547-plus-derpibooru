@@ -252,6 +252,107 @@ void main() {
     await tester.pump(const Duration(seconds: 26));
   });
 
+  test('§635 cover-only SoFurry partials stay in queue', () {
+    // List rows: ext mp3, file null (only JPG cover).
+    final List<Post> posts = [
+      samplePost(
+        id: 11,
+        ext: 'mp3',
+        file: null,
+        uploaderName: 'purrplecat',
+      ).copyWith(description: 'A Good Book'),
+      samplePost(
+        id: 12,
+        ext: 'mp3',
+        file: null,
+        uploaderName: 'other',
+      ).copyWith(description: 'Next song'),
+      samplePost(
+        id: 13,
+        ext: 'mp3',
+        file: null,
+        uploaderName: 'third',
+      ).copyWith(description: 'Third song'),
+    ];
+    final ({List<PlaylistItem> queue, int index}) result = mediaQueueForPost(
+      posts,
+      posts.first,
+      host: 'https://www.sofurry.com',
+      playerKey: 'https://sofurry.example/11.mp3',
+    );
+    expect(result.queue.map((item) => item.sourcePostId), [11, 12, 13]);
+    expect(result.index, 0);
+  });
+
+  testWidgets('§635 next resolves partial, dead end feeds back', (
+    tester,
+  ) async {
+    PlaylistItem partial(int id) => PlaylistItem(
+      title: 'Song $id',
+      artist: 'purrplecat',
+      mediaKind: PlaylistMediaKind.audio,
+      sourceKind: PlaylistSourceKind.gallery,
+      url: 'https://www.sofurry.com/view/$id',
+      filePath: id == 11 ? 'https://sofurry.example/11.mp3' : '',
+      sourceHost: 'https://www.sofurry.com',
+      sourcePostId: id,
+    );
+    final List<PlaylistItem> queue = [partial(11), partial(12)];
+    late BuildContext captured;
+    final VideoService service = fakeVideoService();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ChangeNotifierProvider<VideoService>.value(
+          value: service,
+          child: Scaffold(
+            body: Builder(
+              builder: (context) {
+                captured = context;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    PlaylistPlayback.instance.start(
+      queue.first,
+      queue.first.playableUrl,
+      queue: queue,
+      queueIndex: 0,
+      queueResolver: (item) async => PlaylistItem(
+        title: item.title,
+        artist: item.artist,
+        mediaKind: PlaylistMediaKind.audio,
+        sourceKind: PlaylistSourceKind.gallery,
+        url: item.url,
+        filePath: 'https://sofurry.example/${item.sourcePostId}.mp3',
+        sourceHost: item.sourceHost,
+        sourcePostId: item.sourcePostId,
+      ),
+    );
+    await playlistStep(captured, 1);
+    expect(PlaylistPlayback.instance.item?.sourcePostId, 12);
+    expect(
+      PlaylistPlayback.instance.queue[1].playableUrl,
+      'https://sofurry.example/12.mp3',
+    );
+    await playlistStep(captured, -1);
+    expect(PlaylistPlayback.instance.item?.sourcePostId, 11);
+    // Single-item queue: visible feedback, not silence.
+    PlaylistPlayback.instance.start(
+      queue.first,
+      queue.first.playableUrl,
+      queue: [queue.first],
+      queueIndex: 0,
+    );
+    await playlistStep(captured, 1);
+    await tester.pump();
+    expect(find.text('No more items in this list.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 26));
+  });
+
   testWidgets('§625/§626 bar X+arrow in title row, fullscreen tap/drag', (
     tester,
   ) async {

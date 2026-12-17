@@ -2245,6 +2245,9 @@ class _VideoFirstFrame extends StatelessWidget {
             // songs (media_kit pauses video surfaces
             // on background by default).
             pauseUponEnteringBackgroundMode: false,
+            // §636: tile box is not the video aspect —
+            // cover it like the image tiles.
+            fit: BoxFit.cover,
           ),
         );
       },

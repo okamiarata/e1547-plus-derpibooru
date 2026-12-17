@@ -98,20 +98,40 @@ class PostDetailActions extends StatelessWidget {
 /// an outside tap for free). Tapping an action runs it and closes
 /// the menu.
 class PostDetailQuickSave extends StatelessWidget {
-  const PostDetailQuickSave({super.key, required this.post});
+  const PostDetailQuickSave({
+    super.key,
+    required this.post,
+    this.bubble = false,
+  });
 
   final Post post;
 
+  /// §638: dark bubble form for Gallery tiles (same menu).
+  final bool bubble;
+
   @override
-  Widget build(BuildContext context) => FloatingActionButton.small(
-    heroTag: null,
-    clipBehavior: Clip.antiAlias,
-    backgroundColor: Theme.of(context).cardColor,
-    foregroundColor: Theme.of(context).iconTheme.color,
-    tooltip: context.tr('Save post'),
-    onPressed: () => _showMenu(context),
-    child: const Icon(Icons.add),
-  );
+  Widget build(BuildContext context) => bubble
+      ? Material(
+          color: Colors.black45,
+          shape: const CircleBorder(),
+          child: IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+            icon: const Icon(Icons.add, color: Colors.white, size: 20),
+            tooltip: context.tr('Save post'),
+            onPressed: () => _showMenu(context),
+          ),
+        )
+      : FloatingActionButton.small(
+          heroTag: null,
+          clipBehavior: Clip.antiAlias,
+          backgroundColor: Theme.of(context).cardColor,
+          foregroundColor: Theme.of(context).iconTheme.color,
+          tooltip: context.tr('Save post'),
+          onPressed: () => _showMenu(context),
+          child: const Icon(Icons.add),
+        );
 
   Future<void> _showMenu(BuildContext context) async {
     // Anchor the menu on the button: with no room below it,

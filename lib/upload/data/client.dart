@@ -133,15 +133,30 @@ String? validatePhilomenaUploadFile({
 }
 
 /// Validates the parsed tags for a Philomena upload, or `null` when
-/// they are acceptable.
+/// they are acceptable. §642: the Derpibooru form asks 3+ tags
+/// including a rating tag and an artist tag (`artist:name`,
+/// `creator:name` on Tantabus, or `artist needed`).
 String? validatePhilomenaUploadTags(List<String> tags) {
   if (tags.length < philomenaUploadMinTags) {
     return 'Add at least $philomenaUploadMinTags tags, including a '
-        'rating tag (safe, suggestive, questionable or explicit).';
+        'rating tag (safe, suggestive, questionable or explicit) '
+        'and an artist tag (artist:name).';
   }
   if (!tags.any(philomenaRatingTags.contains)) {
     return 'Add a rating tag (safe, suggestive, questionable or '
         'explicit).';
+  }
+  final bool hasArtist = tags.any((tag) {
+    final String normalized = tag.trim().toLowerCase();
+    return normalized == 'artist needed' ||
+        (normalized.startsWith('artist:') &&
+            normalized.length > 'artist:'.length) ||
+        (normalized.startsWith('creator:') &&
+            normalized.length > 'creator:'.length);
+  });
+  if (!hasArtist) {
+    return 'Add an artist tag (artist:name, or artist_needed '
+        'when the artist is unknown).';
   }
   return null;
 }
@@ -248,8 +263,13 @@ class UploadClient {
   /// [philomenaUploadTagsWithRating]); [sources] are capped at
   /// [philomenaUploadMaxSources]. The upload reports progress through
   /// [onSendProgress] and can be cancelled through [cancelToken].
+  ///
+  /// §642: instead of [file], [fetchUrl] sends the form's Fetch
+  /// link — the API's documented `url` parameter, which must be
+  /// the direct link to the image file. Exactly one of the two.
   Future<PhilomenaUploadResult> uploadPhilomena({
-    required MultipartFile file,
+    MultipartFile? file,
+    String? fetchUrl,
     required List<String> tags,
     String description = '',
     List<String> sources = const [],
@@ -281,9 +301,11 @@ class UploadClient {
         '/api/v1/json/images',
         data: FormData.fromMap({
           'key': key,
+          if (fetchUrl != null && fetchUrl.trim().isNotEmpty)
+            'url': fetchUrl.trim(),
           'image[anonymous]': anonymous ? 'true' : 'false',
           'image[tag_input]': tags.join(', '),
-          'image[image]': file,
+          if (file != null) 'image[image]': file,
           'image[description]': description,
           for (final (int index, String source) in cappedSources.indexed)
             'image[sources][$index][source]': source,
@@ -329,6 +351,7 @@ class UploadClient {
     required String rating,
     String description = '',
     List<String> sources = const [],
+    String parentId = '',
     void Function(int sent, int total)? onSendProgress,
     CancelToken? cancelToken,
   }) async {
@@ -363,7 +386,7 @@ class UploadClient {
           'upload[file]': file,
           'upload[rating]': rating,
           'upload[description]': description,
-          'upload[parent_id]': '',
+          'upload[parent_id]': parentId.trim(),
           // The sites' own docs say to separate multiple source URLs
           // with %0A (a url-encoded newline), like PostyBirb does.
           'upload[source]': cappedSources.join('%0A'),
@@ -542,19 +565,30 @@ class UploadClient {
       // Step 3: the metadata, as a urlencoded body (built by hand
       // so the folder ids go out as the `folder_ids[]` array the
       // PHP form expects, which Dio's map encoder does not do).
+      // §643: the same finalize builder the form previews.
       final Map<String, String> fields = {
         'key': finalizeKey,
-        'title': title.trim(),
-        'message': description,
-        'keywords': keywords.join(' '),
-        'rating': rating,
-        'atype': theme,
-        'species': species,
-        'gender': gender,
-        'cat': category,
+        ...FurAffinityFinalizePreview(
+          type: FurAffinitySubmissionType.artwork,
+          title: title,
+          description: description,
+          keywords: keywords,
+          ratingWord: switch (rating) {
+            '1' => 'explicit',
+            '2' => 'suggestive',
+            _ => 'safe',
+          },
+          category: category,
+          theme: theme,
+          species: species,
+          gender: gender,
+          folderIds: folderIds,
+          folderLabels: const [],
+          newFolderName: '',
+          scrap: scrap,
+          lockComments: lockComments,
+        ).fields,
       };
-      if (scrap) fields['scrap'] = '1';
-      if (lockComments) fields['lock_comments'] = 'on';
       final String body = [
         for (final MapEntry<String, String> entry in fields.entries)
           '${Uri.encodeQueryComponent(entry.key)}=${Uri.encodeQueryComponent(entry.value)}',
@@ -622,6 +656,7 @@ class UploadClient {
     required List<String> tags,
     required String ratingWord,
     String altText = '',
+    BlueskyPostOptions options = const BlueskyPostOptions(),
     void Function(int sent, int total)? onSendProgress,
     CancelToken? cancelToken,
   }) {
@@ -643,6 +678,40 @@ class UploadClient {
       tags: tags,
       ratingWord: ratingWord,
       altText: altText,
+      options: options,
+      onSendProgress: onSendProgress,
+      cancelToken: cancelToken,
+    );
+  }
+
+  /// §642: several images as one Bluesky post (max 4, order
+  /// kept, per-item alt text). The only wired multi route.
+  Future<BlueskyUploadResult> uploadBlueskyMulti({
+    required List<BlueskyUploadImage> images,
+    required String text,
+    required List<String> tags,
+    required String ratingWord,
+    BlueskyPostOptions options = const BlueskyPostOptions(),
+    void Function(int sent, int total)? onSendProgress,
+    CancelToken? cancelToken,
+  }) {
+    if (!isBlueskyHost(identity.host)) {
+      throw UnsupportedError('Bluesky uploads are only supported on bsky.app.');
+    }
+    final BlueskyApiClient api = BlueskyApiClient(
+      dio: dio,
+      store: BlueskySessionStore(
+        headers: identity.headers,
+        onHeadersChanged: onHeadersChanged,
+      ),
+    );
+    return uploadBlueskyMultiPost(
+      api: api,
+      images: images,
+      text: text,
+      tags: tags,
+      ratingWord: ratingWord,
+      options: options,
       onSendProgress: onSendProgress,
       cancelToken: cancelToken,
     );
@@ -734,7 +803,7 @@ class UploadClient {
 /// `upload[tag_string]`, rating as `upload[rating]` (`s`/`q`/`e`),
 /// description as `upload[description]`, sources as a single
 /// `upload[source]` field with URLs separated by `%0A` (max 10), and
-/// `upload[parent_id]` (empty: the app has no parent picker yet).
+/// `upload[parent_id]` (§642 parent ID field).
 /// Success is HTTP 200 with
 /// `{"success": true, "location": "/posts/<id>", "post_id": <id>}`;
 /// a post that already exists answers HTTP 412 with

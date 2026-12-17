@@ -24,6 +24,7 @@ class TagInput extends StatelessWidget {
     this.focusNode,
     this.maxLines = 1,
     this.cutoutForFab,
+    this.client,
   });
 
   final SubmitString? submit;
@@ -39,6 +40,11 @@ class TagInput extends StatelessWidget {
   final FocusNode? focusNode;
   final int? maxLines;
   final bool? cutoutForFab;
+
+  /// §640: autocomplete against this exact account/source
+  /// (Submit per-source tags) instead of the active Gallery
+  /// client. Null keeps Gallery-search behavior.
+  final Client? client;
 
   int findTag(List<String> tags, int offset) {
     List<String> before = [];
@@ -125,7 +131,7 @@ class TagInput extends StatelessWidget {
             ],
           ),
           suggestionsCallback: (pattern) async {
-            final client = context.read<Client>();
+            final client = this.client ?? context.read<Client>();
             List<String> tags = controller.text.split(' ');
             int selection = findTag(tags, controller.selection.extent.offset);
             String tag = tags[selection];

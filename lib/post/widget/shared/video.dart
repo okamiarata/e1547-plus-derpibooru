@@ -756,7 +756,9 @@ class PostVideoWidget extends StatelessWidget {
       keys: [player],
       builder: (context, snapshot) {
         bool initialized = snapshot.data ?? player.isInitialized;
-        if (player.failed) {
+        if (player.failed &&
+            !player.state.playing &&
+            player.state.position <= Duration.zero) {
           // §631: honest error + retry, never silent black.
           return Stack(
             alignment: Alignment.center,
@@ -775,7 +777,13 @@ class PostVideoWidget extends StatelessWidget {
             ],
           );
         }
-        if (!initialized) return placeholder();
+        // §648: mount the surface even before initialized,
+        // placeholder over it. Gating the surface on
+        // initialized deadlocked after next/back: the
+        // neighbour player already had duration+params,
+        // paused at 0 with no rendered frame, and the
+        // frame could only render once the surface
+        // mounted — black + hexagon forever.
         // §551: re-box when the player reports its real
         // size, so vertical/square videos adapt to the
         // width even when post metadata says otherwise.
@@ -792,15 +800,18 @@ class PostVideoWidget extends StatelessWidget {
                 displayHeight: videoParams.dh,
                 aspect: videoParams.aspect,
               ),
-              child: LeasedVideo(
-                player: player,
-                fill: Colors.transparent,
-                controls: null,
-                // §525: videos keep sounding in the
-                // background when leaving the app, like
-                // songs (media_kit pauses video surfaces
-                // on background by default).
-                pauseUponEnteringBackgroundMode: false,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  LeasedVideo(
+                    player: player,
+                    // §525: videos keep sounding in the
+                    // background when leaving the app, like
+                    // songs (media_kit pauses video surfaces
+                    // on background by default).
+                  ),
+                  if (!initialized) placeholder(),
+                ],
               ),
             );
           },
@@ -835,26 +846,29 @@ class PostVideoThumbnail extends StatelessWidget {
       keys: [player],
       builder: (context, snapshot) {
         final bool initialized = snapshot.data ?? player.isInitialized;
-        if (!initialized) {
-          return PostImageWidget(
-            post: post,
-            size: PostImageSize.preview,
-            fit: fit ?? BoxFit.cover,
-            showProgress: false,
-            withLowRes: false,
-          );
-        }
+        // §648: surface mounts under the still (same
+        // initialized deadlock as the detail surface).
         return AspectRatio(
           aspectRatio: post.safeAspectRatio,
-          child: LeasedVideo(
-            player: player,
-            fill: Colors.transparent,
-            controls: null,
-            // §525: videos keep sounding in the
-            // background when leaving the app, like
-            // songs (media_kit pauses video surfaces
-            // on background by default).
-            pauseUponEnteringBackgroundMode: false,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              LeasedVideo(
+                player: player,
+                // §525: videos keep sounding in the
+                // background when leaving the app, like
+                // songs (media_kit pauses video surfaces
+                // on background by default).
+              ),
+              if (!initialized)
+                PostImageWidget(
+                  post: post,
+                  size: PostImageSize.preview,
+                  fit: fit ?? BoxFit.cover,
+                  showProgress: false,
+                  withLowRes: false,
+                ),
+            ],
           ),
         );
       },

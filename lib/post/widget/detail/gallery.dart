@@ -113,6 +113,7 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
         }
 
         _shown = true;
+        final Client queueClient = context.read<Client>();
         return SubDefault<PageController>(
           value: widget.pageController,
           create: () => PageController(initialPage: index),
@@ -127,6 +128,10 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
               child: MediaQueueScope(
                 posts: items ?? const [],
                 host: context.read<Client>().identity.host,
+                // §635: exact account resolves list
+                // partials (cover-only music rows) when
+                // next/back steps onto them.
+                resolvePost: _queuePostResolver(context.read<Client>()),
                 loader: () async {
                   final Client client = context.read<Client>();
                   final Set<int> before = {
@@ -153,8 +158,11 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                   }
                   return const [];
                 },
+                // §648: capture the exact client value, not
+                // this page's context — leaving search/detail
+                // unmounts it and bar like silently reverted.
                 onToggleLike: (item, liked) async {
-                  final Client client = context.read<Client>();
+                  final Client client = queueClient;
                   if (item.sourcePostId == null) return;
                   if (liked) {
                     await client.posts.addFavorite(item.sourcePostId!);
@@ -302,6 +310,7 @@ class _PostListDetailGalleryState extends State<PostListDetailGallery> {
 
   @override
   Widget build(BuildContext context) {
+    final Client? queueClient = context.read<Client?>();
     return GalleryButtons(
       controller: _controller,
       child: SidewaysPageScope(
@@ -313,11 +322,15 @@ class _PostListDetailGalleryState extends State<PostListDetailGallery> {
         child: MediaQueueScope(
           posts: widget.posts,
           host: context.read<Client?>()?.identity.host ?? '',
+          // §635: exact account (Multimedia source
+          // clientOverride) resolves cover-only list
+          // partials on next/back.
+          resolvePost: _queuePostResolver(context.read<Client?>()),
           loader: widget.queueLoader,
           onToggleLike:
               widget.queueOnToggleLike ??
               (item, liked) async {
-                final Client? client = context.read<Client?>();
+                final Client? client = queueClient;
                 if (client == null || item.sourcePostId == null) return;
                 if (liked) {
                   await client.posts.addFavorite(item.sourcePostId!);
@@ -489,3 +502,10 @@ void pushPostGallery(
     ),
   );
 }
+
+/// §635: capture the exact [Client] itself (not the
+/// BuildContext, which dies when the detail closes) so
+/// bar next/back can resolve cover-only list partials
+/// with the origin account while playing in background.
+Future<Post?> Function(int postId)? _queuePostResolver(Client? client) =>
+    client == null ? null : (postId) => client.posts.get(id: postId);

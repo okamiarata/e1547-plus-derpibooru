@@ -417,6 +417,7 @@ class CoverImageField extends StatelessWidget {
     required this.onChanged,
     this.enabled = true,
     this.label = 'Cover image',
+    this.fit = BoxFit.cover,
   });
 
   final NoteImage? cover;
@@ -427,6 +428,10 @@ class CoverImageField extends StatelessWidget {
 
   /// Field heading; tasks/events call it the hover image.
   final String label;
+
+  /// §640: Submit thumbnail previews whole (contain, real
+  /// aspect, never cropped); covers keep the fill default.
+  final BoxFit fit;
 
   @override
   Widget build(BuildContext context) {
@@ -455,7 +460,7 @@ class CoverImageField extends StatelessWidget {
             child: Card(
               clipBehavior: Clip.antiAlias,
               margin: EdgeInsets.zero,
-              child: CoverImage(image: cover),
+              child: CoverImage(image: cover, fit: fit),
             ),
           )
         else

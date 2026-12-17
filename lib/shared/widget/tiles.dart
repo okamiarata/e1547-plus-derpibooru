@@ -161,3 +161,33 @@ class TileCustomizationScope extends StatelessWidget {
     );
   }
 }
+
+/// §639: Gallery view toggle at the top — normal grid
+/// (square quilt) or Pinterest masonry tiles at the post's
+/// full aspect ratio (vertical quilt), column width from
+/// the responsive tile layout. Persists in Settings (the
+/// same Quilt setting), so it survives restarts and every
+/// Gallery/pool grid follows it.
+class GalleryQuiltToggleButton extends StatelessWidget {
+  const GalleryQuiltToggleButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final Settings settings = context.watch<Settings>();
+    return ValueListenableBuilder<GridQuilt>(
+      valueListenable: settings.quilt,
+      builder: (context, quilt, _) {
+        final bool masonry = quilt == GridQuilt.vertical;
+        return IconButton(
+          icon: Icon(masonry ? Icons.grid_view : Icons.dashboard),
+          tooltip: masonry
+              ? context.tr('Normal grid')
+              : context.tr('Pinterest tiles'),
+          onPressed: () => settings.quilt.value = masonry
+              ? GridQuilt.square
+              : GridQuilt.vertical,
+        );
+      },
+    );
+  }
+}

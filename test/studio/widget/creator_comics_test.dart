@@ -1,9 +1,17 @@
+import 'dart:io';
+
+import 'package:drift/native.dart';
+import 'package:e1547/app/app.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/query/query.dart';
+import 'package:e1547/studio/data/studio_repository.dart';
 import 'package:e1547/shared/shared.dart' show tailspacePostSyntheticId;
 import 'package:e1547/studio/widget/creator_comics.dart';
 import 'package:e1547/studio/widget/manual_editor.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -791,5 +799,162 @@ void main() {
     expect(comicGuestIdentityForHost('https'), isNull);
     expect(comicGuestClientSafe('https://e621.net'), isTrue);
     expect(comicGuestClientSafe('https://furaffinity.net'), isFalse);
+  });
+
+  group('§637 per-page download', () {
+    test('only non-local pages can download, full tier first', () {
+      const CreatorComicPage remote = CreatorComicPage(
+        title: 'P1',
+        postUrl: 'https://e621.net/posts/7',
+        previewUrl: 'https://x/preview.jpg',
+        sampleUrl: 'https://x/sample.jpg',
+        fullUrl: 'https://x/full.png',
+      );
+      expect(creatorComicPageHasLocalFile(remote), isFalse);
+      expect(creatorComicPageCanDownload(remote), isTrue);
+      expect(creatorComicPageDownloadUrls(remote).first, 'https://x/full.png');
+      expect(
+        creatorComicPageDownloadUrls(remote),
+        isNot(contains('https://e621.net/posts/7')),
+      );
+      const CreatorComicPage local = CreatorComicPage(
+        title: 'P2',
+        fileName: 'page2.png',
+      );
+      expect(creatorComicPageHasLocalFile(local), isTrue);
+      expect(creatorComicPageCanDownload(local), isFalse);
+      const CreatorComicPage unresolved = CreatorComicPage(
+        title: 'P3',
+        postUrl: 'https://e621.net/posts/9',
+      );
+      expect(creatorComicPageCanDownload(unresolved), isTrue);
+      // §637: pages imported by direct image URL or post link
+      // also get the corner download button.
+      const CreatorComicPage byUrl = CreatorComicPage(
+        title: 'P4',
+        imageUrl: 'https://x/page4.jpg',
+      );
+      expect(creatorComicPageHasLocalFile(byUrl), isFalse);
+      expect(creatorComicPageCanDownload(byUrl), isTrue);
+      expect(creatorComicPageDownloadUrls(byUrl), ['https://x/page4.jpg']);
+    });
+
+    testWidgets('button shows download/progress/check/retry states', (
+      tester,
+    ) async {
+      int taps = 0;
+      Future<void> pump(ComicPageDownloadStatus status) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ComicPageDownloadButton(
+                status: status,
+                progress: status == ComicPageDownloadStatus.downloading
+                    ? 0.5
+                    : null,
+                onPressed: () => taps++,
+              ),
+            ),
+          ),
+        );
+      }
+
+      await pump(ComicPageDownloadStatus.idle);
+      expect(find.byIcon(Icons.download), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.download));
+      expect(taps, 1);
+      await pump(ComicPageDownloadStatus.downloading);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      await pump(ComicPageDownloadStatus.done);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      await pump(ComicPageDownloadStatus.error);
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.refresh));
+      expect(taps, 2);
+    });
+
+    testWidgets('download stores the complete page locally', (tester) async {
+      await tester.runAsync(() async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        final Directory supportDir = await Directory.systemTemp.createTemp(
+          'comic637',
+        );
+        addTearDown(() async {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(
+                const MethodChannel('plugins.flutter.io/path_provider'),
+                null,
+              );
+          await supportDir.delete(recursive: true);
+        });
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('plugins.flutter.io/path_provider'),
+              (MethodCall call) async =>
+                  call.method == 'getApplicationSupportDirectory'
+                  ? supportDir.path
+                  : null,
+            );
+        SharedPreferences.setMockInitialValues({});
+        final AppDatabase sqlite = AppDatabase(NativeDatabase.memory());
+        addTearDown(sqlite.close);
+        final AppStorage storage = AppStorage(
+          preferences: await SharedPreferences.getInstance(),
+          temporaryFiles: '.',
+          queryCache: CachedQuery.asNewInstance(),
+          sqlite: sqlite,
+        );
+        late BuildContext captured;
+        await tester.pumpWidget(
+          Provider<AppStorage>.value(
+            value: storage,
+            child: MaterialApp(
+              home: Builder(
+                builder: (context) {
+                  captured = context;
+                  return const Scaffold(body: SizedBox());
+                },
+              ),
+            ),
+          ),
+        );
+        const CreatorComicPage page = CreatorComicPage(
+          title: 'Alpha page 1',
+          fullUrl: 'https://x/full.png',
+          sampleUrl: 'https://x/sample.jpg',
+        );
+        final List<String> fetched = [];
+        final CreatorComicPage updated = await downloadCreatorComicPage(
+          captured,
+          page,
+          fetchBytes: (url, onProgress) async {
+            fetched.add(url);
+            onProgress?.call(1);
+            return (bytes: const [137, 80, 78, 71], contentType: 'image/png');
+          },
+        );
+        // Full tier first, stored as a local file for offline.
+        expect(fetched, ['https://x/full.png']);
+        expect(updated.fileName, isNotNull);
+        expect(updated.fileName, endsWith('_full.png'));
+        final File? stored = await StudioRepository(
+          database: sqlite,
+        ).localNotesFile(updated.fileName!);
+        expect(stored, isNotNull);
+        expect(await stored!.readAsBytes(), [137, 80, 78, 71]);
+        // HTML error pages are never saved as a page image.
+        await expectLater(
+          downloadCreatorComicPage(
+            captured,
+            page,
+            fetchBytes: (url, onProgress) async => (
+              bytes: '<html>gone</html>'.codeUnits,
+              contentType: 'text/html',
+            ),
+          ),
+          throwsA(anything),
+        );
+      });
+    });
   });
 }

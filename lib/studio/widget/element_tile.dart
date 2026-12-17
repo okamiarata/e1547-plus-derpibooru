@@ -35,6 +35,7 @@ class ElementTile extends StatelessWidget {
     this.onSubtitleTap,
     this.sourceIcon,
     this.subtitleWidget,
+    this.topLeftAction,
   });
 
   final Widget cover;
@@ -65,6 +66,10 @@ class ElementTile extends StatelessWidget {
   /// the theme accent); wins over [subtitle].
   final Widget? subtitleWidget;
 
+  /// §638: extra bubble action top-left (pool Subscribe),
+  /// beside the like heart when both show.
+  final Widget? topLeftAction;
+
   @override
   Widget build(BuildContext context) {
     final Color accent = Theme.of(context).colorScheme.primary;
@@ -78,28 +83,37 @@ class ElementTile extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             cover,
-            if (onLike != null)
+            if (onLike != null || topLeftAction != null)
               Positioned(
                 top: 4,
                 left: 4,
-                child: Material(
-                  color: Colors.black45,
-                  shape: const CircleBorder(),
-                  child: IconButton(
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 36,
-                      height: 36,
-                    ),
-                    icon: Icon(
-                      liked ? Icons.favorite : Icons.favorite_border,
-                      color: liked ? accent : Colors.white,
-                      size: 20,
-                    ),
-                    tooltip: liked ? 'Remove from favorites' : 'Like',
-                    onPressed: onLike,
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (topLeftAction != null) topLeftAction!,
+                    if (topLeftAction != null && onLike != null)
+                      const SizedBox(width: 6),
+                    if (onLike != null)
+                      Material(
+                        color: Colors.black45,
+                        shape: const CircleBorder(),
+                        child: IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 36,
+                            height: 36,
+                          ),
+                          icon: Icon(
+                            liked ? Icons.favorite : Icons.favorite_border,
+                            color: liked ? accent : Colors.white,
+                            size: 20,
+                          ),
+                          tooltip: liked ? 'Remove from favorites' : 'Like',
+                          onPressed: onLike,
+                        ),
+                      ),
+                  ],
                 ),
               ),
             if (sectionIcon != null || sectionIconWidget != null)

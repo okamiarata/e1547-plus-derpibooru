@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
@@ -224,6 +226,323 @@ bool creatorComicPageNeedsDetail(CreatorComicPage page) {
   }
 
   return stale(page.sampleUrl) || stale(page.fullUrl);
+}
+
+/// §637: per-page download state in the comic reader.
+enum ComicPageDownloadStatus { idle, downloading, done, error }
+
+/// §637: a page imported from a file (or already downloaded)
+/// carries its stored local file name; the corner download
+/// button only appears when that file is not actually saved
+/// locally, never on file-imported pages that are present.
+bool creatorComicPageHasLocalFile(CreatorComicPage page) =>
+    page.fileName != null && page.fileName!.trim().isNotEmpty;
+
+/// §637: full-page tiers to download, best first. The post
+/// page itself is never a download target.
+List<String> creatorComicPageDownloadUrls(CreatorComicPage page) => [
+  for (final String url in creatorComicPageTierUrls(page, full: true))
+    if (url != page.postUrl?.trim()) url,
+];
+
+/// §637: downloadable when a full tier is stored, or when the
+/// page still points at its source post so the full detail
+/// can be resolved at download time.
+bool creatorComicPageCanDownload(CreatorComicPage page) =>
+    creatorComicPageDownloadUrls(page).isNotEmpty ||
+    comicPostRefFromPage(page) != null;
+
+/// §637: stable per-page key for download status, unchanged
+/// when the downloaded file name lands on the page.
+String creatorComicPageDownloadKey(CreatorComicPage page, int index) =>
+    '${page.host ?? ''}:${page.sourcePostId ?? ''}:'
+    '${page.fullUrl ?? page.imageUrl ?? page.postUrl ?? page.title}:$index';
+
+typedef ComicPageBytesFetcher =
+    Future<({List<int> bytes, String? contentType})> Function(
+      String url,
+      void Function(double? progress)? onProgress,
+    );
+
+Future<({List<int> bytes, String? contentType})> _dioComicPageBytes(
+  String url,
+  void Function(double? progress)? onProgress,
+) async {
+  final Response<List<int>> response = await Dio().get<List<int>>(
+    url,
+    options: Options(
+      responseType: ResponseType.bytes,
+      headers: mediaHttpHeaders(url),
+      receiveTimeout: const Duration(seconds: 60),
+    ),
+    onReceiveProgress: (received, total) =>
+        onProgress?.call(total > 0 ? received / total : null),
+  );
+  return (
+    bytes: response.data ?? const <int>[],
+    contentType: response.headers.value(Headers.contentTypeHeader),
+  );
+}
+
+bool _looksLikeHtml(List<int> bytes, String? contentType) {
+  if ((contentType ?? '').toLowerCase().contains('text/html')) return true;
+  final String head = String.fromCharCodes(
+    bytes.take(64),
+  ).trimLeft().toLowerCase();
+  return head.startsWith('<!doctype') || head.startsWith('<html');
+}
+
+String _comicPageDownloadFileName(
+  CreatorComicPage page,
+  String url,
+  String? contentType,
+) {
+  final String base = Uri.tryParse(url)?.pathSegments.lastOrNull ?? '';
+  if (base.contains('.') && base.length > 4) return base;
+  final String type = (contentType ?? '').toLowerCase();
+  final String ext = type.contains('png')
+      ? 'png'
+      : type.contains('webp')
+      ? 'webp'
+      : type.contains('gif')
+      ? 'gif'
+      : 'jpg';
+  final String title = page.title.trim().isEmpty ? 'comic-page' : page.title;
+  return '$title.$ext';
+}
+
+/// §637: downloads the COMPLETE page image into local storage
+/// and returns the page pointing at that file, so the reader
+/// shows it offline from then on. Stored tiers are tried best
+/// first; when they are stale/missing (the imported pages that
+/// stopped loading), the full post detail is resolved with the
+/// page's own source account and its fresh tiers are tried.
+/// Throws when no tier yields a real image.
+Future<CreatorComicPage> downloadCreatorComicPage(
+  BuildContext context,
+  CreatorComicPage page, {
+  void Function(double? progress)? onProgress,
+  ComicPageBytesFetcher? fetchBytes,
+}) async {
+  final ComicPageBytesFetcher fetch = fetchBytes ?? _dioComicPageBytes;
+  CreatorComicPage candidate = page;
+  Object? lastError;
+
+  Future<CreatorComicPage?> attempt(CreatorComicPage from) async {
+    for (final String url in creatorComicPageDownloadUrls(from)) {
+      try {
+        final ({List<int> bytes, String? contentType}) result = await fetch(
+          url,
+          onProgress,
+        );
+        if (result.bytes.isEmpty ||
+            _looksLikeHtml(result.bytes, result.contentType)) {
+          lastError = StateError('not an image: $url');
+          continue;
+        }
+        if (!context.mounted) return null;
+        final StudioRepository repository = StudioRepository(
+          database: context.read<AppStorage>().sqlite,
+        );
+        final String stored = await repository.storeLocalNotesFileBytes(
+          Uint8List.fromList(result.bytes),
+          _comicPageDownloadFileName(from, url, result.contentType),
+        );
+        return from.copyWith(fileName: stored);
+      } on Object catch (error) {
+        lastError = error;
+      }
+    }
+    return null;
+  }
+
+  CreatorComicPage? downloaded = await attempt(candidate);
+  if (downloaded != null) return downloaded;
+
+  // Stale/missing tiers: resolve the full detail from the
+  // page's own source, then download its fresh full tier.
+  final ComicPostRef? ref = comicPostRefFromPage(page);
+  final String host = comicBareHost(
+    page.host ?? ref?.host ?? Uri.tryParse(page.postUrl ?? '')?.host ?? '',
+  );
+  final int? postId = page.sourcePostId ?? ref?.postId;
+  if (host.isNotEmpty && postId != null && context.mounted) {
+    final Client? active = context.read<Client?>();
+    final Client? client = await _clientForComicHost(context, host);
+    if (client != null) {
+      try {
+        final Post post = await client.posts.get(id: postId);
+        final CreatorComicPage fresh = creatorComicPageFromPost(
+          post,
+          host: page.host ?? host,
+        );
+        candidate = page.copyWith(
+          imageUrl: fresh.imageUrl ?? page.imageUrl,
+          postUrl: fresh.postUrl ?? page.postUrl,
+          previewUrl: fresh.previewUrl ?? page.previewUrl,
+          sampleUrl: fresh.sampleUrl ?? page.sampleUrl,
+          fullUrl: fresh.fullUrl ?? page.fullUrl,
+          artist: fresh.artist ?? page.artist,
+          host: page.host ?? fresh.host,
+          sourcePostId: page.sourcePostId ?? fresh.sourcePostId,
+          width: fresh.width ?? page.width,
+          height: fresh.height ?? page.height,
+        );
+        downloaded = await attempt(candidate);
+        if (downloaded != null) return downloaded;
+      } on Object catch (error) {
+        lastError = error;
+      } finally {
+        if (!identical(client, active)) client.dispose();
+      }
+    }
+  }
+  throw lastError ?? StateError('no downloadable image for this page');
+}
+
+/// §637: the corner download button of one comic page:
+/// download, progress, saved check, or retry after an error.
+class ComicPageDownloadButton extends StatelessWidget {
+  const ComicPageDownloadButton({
+    super.key,
+    required this.status,
+    this.progress,
+    required this.onPressed,
+  });
+  final ComicPageDownloadStatus status;
+  final double? progress;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget child = switch (status) {
+      ComicPageDownloadStatus.downloading => SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(
+          value: progress,
+          strokeWidth: 2.5,
+          color: Colors.white,
+        ),
+      ),
+      ComicPageDownloadStatus.done => const Icon(
+        Icons.check,
+        color: Colors.white,
+        size: 20,
+      ),
+      ComicPageDownloadStatus.error => const Icon(
+        Icons.refresh,
+        color: Colors.white,
+        size: 20,
+      ),
+      ComicPageDownloadStatus.idle => const Icon(
+        Icons.download,
+        color: Colors.white,
+        size: 20,
+      ),
+    };
+    return Material(
+      color: Colors.black54,
+      shape: const CircleBorder(),
+      child: IconButton(
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+        tooltip: status == ComicPageDownloadStatus.error
+            ? context.tr('Retry')
+            : context.tr('Download page'),
+        onPressed:
+            status == ComicPageDownloadStatus.downloading ||
+                status == ComicPageDownloadStatus.done
+            ? null
+            : onPressed,
+        icon: child,
+      ),
+    );
+  }
+}
+
+/// §637: shows the corner button only while the page is not
+/// saved locally. A page imported from a file whose file is
+/// present never shows it; a stored file name whose file went
+/// missing shows it again so the page can be re-downloaded.
+class _ComicPageDownloadCorner extends StatefulWidget {
+  const _ComicPageDownloadCorner({
+    required this.page,
+    required this.status,
+    this.progress,
+    required this.onPressed,
+  });
+  final CreatorComicPage page;
+  final ComicPageDownloadStatus status;
+  final double? progress;
+  final VoidCallback onPressed;
+
+  @override
+  State<_ComicPageDownloadCorner> createState() =>
+      _ComicPageDownloadCornerState();
+}
+
+class _ComicPageDownloadCornerState extends State<_ComicPageDownloadCorner> {
+  Future<bool>? _localExists;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _localExists ??= _check();
+  }
+
+  @override
+  void didUpdateWidget(_ComicPageDownloadCorner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.page.fileName != widget.page.fileName) {
+      _localExists = _check();
+    }
+  }
+
+  Future<bool> _check() async {
+    if (!creatorComicPageHasLocalFile(widget.page)) return false;
+    try {
+      final File? file = await StudioRepository(
+        database: context.read<AppStorage>().sqlite,
+      ).localNotesFile(widget.page.fileName!);
+      return file != null;
+    } on Object {
+      // Cannot verify: a file-imported page keeps no button.
+      return true;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.status != ComicPageDownloadStatus.idle) {
+      return ComicPageDownloadButton(
+        status: widget.status,
+        progress: widget.progress,
+        onPressed: widget.onPressed,
+      );
+    }
+    if (!creatorComicPageCanDownload(widget.page)) {
+      return const SizedBox.shrink();
+    }
+    if (!creatorComicPageHasLocalFile(widget.page)) {
+      return ComicPageDownloadButton(
+        status: widget.status,
+        progress: widget.progress,
+        onPressed: widget.onPressed,
+      );
+    }
+    return FutureBuilder<bool>(
+      future: _localExists,
+      builder: (context, snapshot) => snapshot.data == false
+          ? ComicPageDownloadButton(
+              status: widget.status,
+              progress: widget.progress,
+              onPressed: widget.onPressed,
+            )
+          : const SizedBox.shrink(),
+    );
+  }
 }
 
 /// §532: byIds in bounded chunks — one bulk call silently
@@ -2819,6 +3138,9 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
   PageController? _lateralController;
   bool _resolving = false;
   String? _resolveError;
+  // §637: per-page download status/progress by page key.
+  final Map<String, ComicPageDownloadStatus> _downloadStatus = {};
+  final Map<String, double?> _downloadProgress = {};
 
   @override
   void initState() {
@@ -2990,6 +3312,108 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
         client.dispose();
       }
       if (mounted) setState(() => _resolving = false);
+    }
+  }
+
+  /// §637: corner button for one page of the current folder
+  /// (root or chapter), in grid, Read down and Sideways.
+  Widget _downloadCorner(CreatorComicPage page, int index) {
+    final String key = creatorComicPageDownloadKey(page, index);
+    return _ComicPageDownloadCorner(
+      page: page,
+      status: _downloadStatus[key] ?? ComicPageDownloadStatus.idle,
+      progress: _downloadProgress[key],
+      onPressed: () => _downloadPageAt(index),
+    );
+  }
+
+  /// §637: replaces [original] wherever it lives in the comic
+  /// tree (root pages or any nested chapter) with [updated]
+  /// and persists, so a downloaded page stays local offline.
+  Future<void> _persistDownloadedPage(
+    CreatorComicPage original,
+    CreatorComicPage updated,
+  ) async {
+    bool matches(CreatorComicPage page) =>
+        page.host == original.host &&
+        page.sourcePostId == original.sourcePostId &&
+        page.fullUrl == original.fullUrl &&
+        page.imageUrl == original.imageUrl &&
+        page.postUrl == original.postUrl &&
+        page.title == original.title;
+    bool replaced = false;
+    List<CreatorComicPage> swap(List<CreatorComicPage> pages) => [
+      for (final CreatorComicPage page in pages)
+        if (!replaced && matches(page)) ...[
+          () {
+            replaced = true;
+            return updated;
+          }(),
+        ] else
+          page,
+    ];
+    List<CreatorComicChapter> swapChapters(
+      List<CreatorComicChapter> chapters,
+    ) => [
+      for (final CreatorComicChapter chapter in chapters)
+        chapter.copyWith(
+          pages: swap(chapter.pages),
+          children: swapChapters(chapter.children),
+        ),
+    ];
+    final CreatorComic comic = _comic.copyWith(
+      pages: swap(_comic.pages),
+      chapters: swapChapters(_comic.chapters),
+    );
+    if (replaced) await _save(comic);
+  }
+
+  Future<void> _downloadPageAt(int index) async {
+    final List<CreatorComicPage> pages = _pages;
+    if (index < 0 || index >= pages.length) return;
+    final CreatorComicPage page = pages[index];
+    final String key = creatorComicPageDownloadKey(page, index);
+    if (_downloadStatus[key] == ComicPageDownloadStatus.downloading) return;
+    setState(() {
+      _downloadStatus[key] = ComicPageDownloadStatus.downloading;
+      _downloadProgress[key] = null;
+    });
+    try {
+      final CreatorComicPage updated = await downloadCreatorComicPage(
+        context,
+        page,
+        onProgress: (progress) {
+          if (mounted) {
+            setState(() => _downloadProgress[key] = progress);
+          }
+        },
+      );
+      await _persistDownloadedPage(page, updated);
+      if (!mounted) return;
+      setState(() {
+        _downloadStatus[key] = ComicPageDownloadStatus.done;
+        _downloadProgress[key] = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.tr('Page saved locally — available offline')),
+        ),
+      );
+    } on Object {
+      if (!mounted) return;
+      setState(() {
+        _downloadStatus[key] = ComicPageDownloadStatus.error;
+        _downloadProgress[key] = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.tr('Could not download this page.')),
+          action: SnackBarAction(
+            label: context.tr('Retry'),
+            onPressed: () => _downloadPageAt(index),
+          ),
+        ),
+      );
     }
   }
 
@@ -3215,7 +3639,16 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _verticalPageImage(page),
+                  Stack(
+                    children: [
+                      _verticalPageImage(page),
+                      Positioned(
+                        top: 8,
+                        right: 8,
+                        child: _downloadCorner(page, i),
+                      ),
+                    ],
+                  ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
                     child: Text(
@@ -3287,12 +3720,21 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
               key: ValueKey(
                 'comic-lateral-${pages[i].host ?? ''}-${pages[i].sourcePostId ?? pages[i].fileName ?? pages[i].fullUrl ?? i}',
               ),
-              child: InkWell(
-                onTap: () => _openReader(context, i),
-                child: LateralComicPage(
-                  pageKey: i,
-                  child: _readerPageImage(pages[i]),
-                ),
+              child: Stack(
+                children: [
+                  InkWell(
+                    onTap: () => _openReader(context, i),
+                    child: LateralComicPage(
+                      pageKey: i,
+                      child: _readerPageImage(pages[i]),
+                    ),
+                  ),
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: _downloadCorner(pages[i], i),
+                  ),
+                ],
               ),
             ),
           ),
@@ -3433,7 +3875,13 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
   Widget _pageCard(BuildContext context, CreatorComicPage page, int index) {
     // §536: page tile = Home ElementTile + ⋮ in strip.
     return ElementTile(
-      cover: _coverTile(page.image),
+      cover: Stack(
+        fit: StackFit.expand,
+        children: [
+          _coverTile(page.image),
+          Positioned(top: 4, left: 4, child: _downloadCorner(page, index)),
+        ],
+      ),
       title: '${index + 1}. ${page.title}',
       subtitle: page.manualWorkId == null ? '' : 'Creator',
       sectionIcon: Icons.image_outlined,
@@ -3463,6 +3911,7 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
           title: _title,
           pages: _pages,
           initialIndex: index,
+          onPageDownloaded: _persistDownloadedPage,
         ),
       ),
     );
@@ -3930,10 +4379,19 @@ class _ComicPoolReaderPage extends StatefulWidget {
     required this.title,
     required this.pages,
     required this.initialIndex,
+    this.onPageDownloaded,
   });
   final String title;
   final List<CreatorComicPage> pages;
   final int initialIndex;
+
+  /// §637: persists a page downloaded in fullscreen into the
+  /// comic (root or chapter) so it stays local offline.
+  final Future<void> Function(
+    CreatorComicPage original,
+    CreatorComicPage updated,
+  )?
+  onPageDownloaded;
   @override
   State<_ComicPoolReaderPage> createState() => _ComicPoolReaderPageState();
 }
@@ -3943,6 +4401,62 @@ class _ComicPoolReaderPageState extends State<_ComicPoolReaderPage> {
     initialPage: widget.initialIndex,
   );
   late int _index = widget.initialIndex;
+  // §637: local copy so a downloaded page swaps to its file
+  // in place; status/progress per page key.
+  late List<CreatorComicPage> _pages = widget.pages;
+  final Map<String, ComicPageDownloadStatus> _downloadStatus = {};
+  final Map<String, double?> _downloadProgress = {};
+
+  Future<void> _downloadPageAt(int index) async {
+    final CreatorComicPage page = _pages[index];
+    final String key = creatorComicPageDownloadKey(page, index);
+    if (_downloadStatus[key] == ComicPageDownloadStatus.downloading) return;
+    setState(() {
+      _downloadStatus[key] = ComicPageDownloadStatus.downloading;
+      _downloadProgress[key] = null;
+    });
+    try {
+      final CreatorComicPage updated = await downloadCreatorComicPage(
+        context,
+        page,
+        onProgress: (progress) {
+          if (mounted) {
+            setState(() => _downloadProgress[key] = progress);
+          }
+        },
+      );
+      await widget.onPageDownloaded?.call(page, updated);
+      if (!mounted) return;
+      setState(() {
+        _pages = [
+          for (int i = 0; i < _pages.length; i++)
+            i == index ? updated : _pages[i],
+        ];
+        _downloadStatus[key] = ComicPageDownloadStatus.done;
+        _downloadProgress[key] = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.tr('Page saved locally — available offline')),
+        ),
+      );
+    } on Object {
+      if (!mounted) return;
+      setState(() {
+        _downloadStatus[key] = ComicPageDownloadStatus.error;
+        _downloadProgress[key] = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.tr('Could not download this page.')),
+          action: SnackBarAction(
+            label: context.tr('Retry'),
+            onPressed: () => _downloadPageAt(index),
+          ),
+        ),
+      );
+    }
+  }
 
   @override
   void dispose() {
@@ -3957,39 +4471,62 @@ class _ComicPoolReaderPageState extends State<_ComicPoolReaderPage> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: Text('${widget.title} · ${_index + 1} / ${widget.pages.length}'),
+        title: Text('${widget.title} · ${_index + 1} / ${_pages.length}'),
       ),
       // §496: page ends above the playback bar, only
       // while the player is open.
       body: PlaybackBodyPadding(
         child: SidewaysPageScope(
           controller: _controller,
-          counterCount: widget.pages.length,
+          counterCount: _pages.length,
           child: PageView.builder(
             controller: _controller,
-            itemCount: widget.pages.length,
+            itemCount: _pages.length,
             onPageChanged: (i) => setState(() => _index = i),
             itemBuilder: (context, i) {
-              final CreatorComicPage page = widget.pages[i];
+              final CreatorComicPage page = _pages[i];
               return _KeepAliveComicItem(
                 key: ValueKey(
                   'comic-full-${page.host ?? ''}-${page.sourcePostId ?? page.fileName ?? page.fullUrl ?? i}',
                 ),
-                child: InteractiveViewer(
-                  minScale: 1,
-                  maxScale: 5,
-                  child: MediaKindOverlay(
-                    kind: mediaKindForNames([
-                      page.fileName,
-                      page.fullUrl,
-                      page.sampleUrl,
-                      page.imageUrl,
-                      page.previewUrl,
-                      page.postUrl,
-                    ]),
-                    prominentVideo: true,
-                    child: Center(child: _readerImage(page)),
-                  ),
+                child: Stack(
+                  children: [
+                    InteractiveViewer(
+                      minScale: 1,
+                      maxScale: 5,
+                      child: MediaKindOverlay(
+                        kind: mediaKindForNames([
+                          page.fileName,
+                          page.fullUrl,
+                          page.sampleUrl,
+                          page.imageUrl,
+                          page.previewUrl,
+                          page.postUrl,
+                        ]),
+                        prominentVideo: true,
+                        child: Center(child: _readerImage(page)),
+                      ),
+                    ),
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: _ComicPageDownloadCorner(
+                        page: page,
+                        status:
+                            _downloadStatus[creatorComicPageDownloadKey(
+                              page,
+                              i,
+                            )] ??
+                            ComicPageDownloadStatus.idle,
+                        progress:
+                            _downloadProgress[creatorComicPageDownloadKey(
+                              page,
+                              i,
+                            )],
+                        onPressed: () => _downloadPageAt(i),
+                      ),
+                    ),
+                  ],
                 ),
               );
             },

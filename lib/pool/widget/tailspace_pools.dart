@@ -153,6 +153,14 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
           ? '${pool.artist} · Collection pool'
           : '${pool.artist} · ${pool.count} posts',
       sectionIcon: Icons.folder_outlined,
+      topLeftAction: PoolSubscribeBubble(
+        host: context.read<Client>().identity.host,
+        poolKey: pool.poolKey,
+        title: pool.title,
+        artist: pool.artist,
+        cover: pool.cover,
+        count: pool.count,
+      ),
       onSubtitleTap: () => Navigator.of(context).push(
         MaterialPageRoute(
           builder: (context) => preserveClientRoute(
@@ -175,7 +183,10 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: DefaultAppBar(title: Text(context.tr('Pools'))),
+      appBar: DefaultAppBar(
+        title: Text(context.tr('Pools')),
+        actions: const [GalleryQuiltToggleButton()],
+      ),
       body: Column(
         children: [
           if (widget.header != null) widget.header!,
@@ -260,6 +271,15 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
                               : 'Pages',
                         ].join(' · '),
                         sectionIcon: Icons.auto_stories,
+                        topLeftAction: PoolSubscribeBubble(
+                          host: context.read<Client>().identity.host,
+                          poolKey: 'tailspace:${pool.id}',
+                          title: pool.name,
+                          artist: post.uploaderName,
+                          cover: post.preview,
+                          coverExt: post.ext,
+                          count: pool.postCount,
+                        ),
                         onSubtitleTap: post.uploaderName == null
                             ? null
                             : () => Navigator.of(context).push(

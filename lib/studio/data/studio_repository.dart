@@ -1576,6 +1576,14 @@ class StudioRepository {
     'fa_folder_ids',
     'work_id',
     'scheduled_at',
+    'content_type',
+    'thumbnail',
+    'tag_mode',
+    'per_source_tags',
+    'multi_upload',
+    'multi_items',
+    'publish_immediately',
+    'apply_rating_all',
     'created_at',
     'updated_at',
   ];
@@ -1598,6 +1606,14 @@ class StudioRepository {
     jsonEncode(draft.faFolderIds),
     draft.workId,
     draft.scheduledAt?.toIso8601String(),
+    draft.contentType,
+    draft.thumbnail,
+    draft.tagMode,
+    jsonEncode(draft.perSourceTags),
+    if (draft.multiUpload) 1 else 0,
+    draft.multiItems,
+    if (draft.publishImmediately) 1 else 0,
+    if (draft.applyRatingAll) 1 else 0,
     draft.createdAt.toIso8601String(),
     draft.updatedAt.toIso8601String(),
   ];
@@ -1683,6 +1699,10 @@ class StudioRepository {
       final String? fileName = draft.fileName;
       if (fileName != null) {
         await deleteLocalDraftFile(fileName);
+      }
+      // §642: every stored multi item file goes too.
+      for (final String itemFile in _multiItemFileNames(draft.multiItems)) {
+        if (itemFile != fileName) await deleteLocalDraftFile(itemFile);
       }
       await _log(action: 'deleted', section: 'draft', target: draft.title);
     }
@@ -3274,4 +3294,24 @@ class StudioRepository {
     await database.customStatement('DELETE FROM studio_history_table');
     _bump();
   }
+}
+
+/// §642: stored file names inside a draft's multi-items JSON,
+/// parsed here so the repository does not import the upload
+/// feature (which imports studio).
+List<String> _multiItemFileNames(String raw) {
+  if (raw.trim().isEmpty) return const [];
+  try {
+    final Object? decoded = jsonDecode(raw);
+    if (decoded is List) {
+      return [
+        for (final Object? item in decoded)
+          if (item is Map && item['file_name'] is String)
+            item['file_name'] as String,
+      ];
+    }
+  } on FormatException {
+    return const [];
+  }
+  return const [];
 }

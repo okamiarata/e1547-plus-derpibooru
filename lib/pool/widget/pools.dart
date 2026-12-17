@@ -61,7 +61,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
     return AdaptiveScaffold(
       appBar: DefaultAppBar(
         title: Text(context.tr('Pools')),
-        actions: [ContextDrawerButton()],
+        actions: [GalleryQuiltToggleButton(), ContextDrawerButton()],
       ),
       drawer: routerDrawerFor(context),
       body: _withTabSwitch(
@@ -81,7 +81,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
     return AdaptiveScaffold(
       appBar: DefaultAppBar(
         title: Text(title),
-        actions: const [ContextDrawerButton()],
+        actions: const [GalleryQuiltToggleButton(), ContextDrawerButton()],
       ),
       floatingActionButton: galleries
           ? const GalleriesPageFab()
@@ -107,7 +107,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       return AdaptiveScaffold(
         appBar: DefaultAppBar(
           title: Text(context.tr('Pools')),
-          actions: [ContextDrawerButton()],
+          actions: [GalleryQuiltToggleButton(), ContextDrawerButton()],
         ),
         drawer: routerDrawerFor(context),
         body: _withTabSwitch(
@@ -122,7 +122,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       return AdaptiveScaffold(
         appBar: DefaultAppBar(
           title: Text(context.tr('Pools')),
-          actions: [ContextDrawerButton()],
+          actions: [GalleryQuiltToggleButton(), ContextDrawerButton()],
         ),
         drawer: routerDrawerFor(context),
         body: _withTabSwitch(
@@ -136,7 +136,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       return AdaptiveScaffold(
         appBar: DefaultAppBar(
           title: Text(context.tr('Pools')),
-          actions: [ContextDrawerButton()],
+          actions: [GalleryQuiltToggleButton(), ContextDrawerButton()],
         ),
         drawer: routerDrawerFor(context),
         body: _withTabSwitch(
@@ -161,7 +161,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       return AdaptiveScaffold(
         appBar: DefaultAppBar(
           title: Text(context.tr('Pools')),
-          actions: [ContextDrawerButton()],
+          actions: [GalleryQuiltToggleButton(), ContextDrawerButton()],
         ),
         drawer: routerDrawerFor(context),
         body: _withTabSwitch(
@@ -180,7 +180,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       return AdaptiveScaffold(
         appBar: DefaultAppBar(
           title: Text(context.tr('Pools')),
-          actions: [ContextDrawerButton()],
+          actions: [GalleryQuiltToggleButton(), ContextDrawerButton()],
         ),
         drawer: routerDrawerFor(context),
         body: _withTabSwitch(
@@ -199,7 +199,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       return AdaptiveScaffold(
         appBar: DefaultAppBar(
           title: Text(context.tr('Pools')),
-          actions: [ContextDrawerButton()],
+          actions: [GalleryQuiltToggleButton(), ContextDrawerButton()],
         ),
         drawer: routerDrawerFor(context),
         body: _withTabSwitch(
@@ -216,7 +216,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       return AdaptiveScaffold(
         appBar: DefaultAppBar(
           title: Text(context.tr('Pools')),
-          actions: [ContextDrawerButton()],
+          actions: [GalleryQuiltToggleButton(), ContextDrawerButton()],
         ),
         drawer: routerDrawerFor(context),
         body: _withTabSwitch(
@@ -233,7 +233,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       return AdaptiveScaffold(
         appBar: DefaultAppBar(
           title: Text(context.tr('Pools')),
-          actions: [ContextDrawerButton()],
+          actions: [GalleryQuiltToggleButton(), ContextDrawerButton()],
         ),
         drawer: routerDrawerFor(context),
         body: _withTabSwitch(
@@ -267,7 +267,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       return AdaptiveScaffold(
         appBar: DefaultAppBar(
           title: Text(context.tr('Pools')),
-          actions: [ContextDrawerButton()],
+          actions: [GalleryQuiltToggleButton(), ContextDrawerButton()],
         ),
         drawer: routerDrawerFor(context),
         body: _withTabSwitch(
@@ -289,7 +289,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       return AdaptiveScaffold(
         appBar: DefaultAppBar(
           title: Text(context.tr('Pools')),
-          actions: [ContextDrawerButton()],
+          actions: [GalleryQuiltToggleButton(), ContextDrawerButton()],
         ),
         drawer: routerDrawerFor(context),
         body: _withTabSwitch(
@@ -1131,20 +1131,39 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: MediaKindOverlay(
-                      kind: postMediaKind(cover),
-                      child: cover.preview == null
-                          ? const Center(child: Icon(Icons.folder_outlined))
-                          : Image.network(
-                              cover.preview!,
-                              fit: BoxFit.cover,
-                              width: double.infinity,
-                              headers: mediaHttpHeaders(cover.preview!),
-                              errorBuilder: (context, error, stack) =>
-                                  const Center(
-                                    child: Icon(Icons.folder_outlined),
-                                  ),
-                            ),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        MediaKindOverlay(
+                          kind: postMediaKind(cover),
+                          child: cover.preview == null
+                              ? const Center(child: Icon(Icons.folder_outlined))
+                              : Image.network(
+                                  cover.preview!,
+                                  fit: BoxFit.cover,
+                                  width: double.infinity,
+                                  headers: mediaHttpHeaders(cover.preview!),
+                                  errorBuilder: (context, error, stack) =>
+                                      const Center(
+                                        child: Icon(Icons.folder_outlined),
+                                      ),
+                                ),
+                        ),
+                        Positioned(
+                          top: 4,
+                          left: 4,
+                          child: PoolSubscribeBubble(
+                            host: context.read<Client>().identity.host,
+                            poolKey: folder.poolKey,
+                            title: folder.title,
+                            artist: folder.username,
+                            cover: cover.preview,
+                            coverExt: cover.ext,
+                            count: folder.count,
+                            url: folder.url,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   Padding(
@@ -1194,18 +1213,38 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: MediaKindOverlay(
-                    kind: postMediaKind(post),
-                    child: post.preview == null
-                        ? const Center(child: Icon(Icons.auto_stories))
-                        : Image.network(
-                            post.preview!,
-                            fit: BoxFit.cover,
-                            width: double.infinity,
-                            headers: mediaHttpHeaders(post.preview!),
-                            errorBuilder: (context, error, stack) =>
-                                const Center(child: Icon(Icons.auto_stories)),
-                          ),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      MediaKindOverlay(
+                        kind: postMediaKind(post),
+                        child: post.preview == null
+                            ? const Center(child: Icon(Icons.auto_stories))
+                            : Image.network(
+                                post.preview!,
+                                fit: BoxFit.cover,
+                                width: double.infinity,
+                                headers: mediaHttpHeaders(post.preview!),
+                                errorBuilder: (context, error, stack) =>
+                                    const Center(
+                                      child: Icon(Icons.auto_stories),
+                                    ),
+                              ),
+                      ),
+                      Positioned(
+                        top: 4,
+                        left: 4,
+                        child: PoolSubscribeBubble(
+                          host: context.read<Client>().identity.host,
+                          poolKey: 'parent:$root',
+                          title: title.isEmpty ? 'FurAffinity pool' : title,
+                          artist: post.uploaderName,
+                          cover: post.preview,
+                          coverExt: post.ext,
+                          url: 'https://www.furaffinity.net/view/$root/',
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 Padding(

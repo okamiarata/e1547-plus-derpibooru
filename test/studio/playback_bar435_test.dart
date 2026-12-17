@@ -99,4 +99,49 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pump(const Duration(seconds: 26));
   });
+
+  testWidgets('§636 video background covers whole bar width', (tester) async {
+    const PlaylistItem item = PlaylistItem(
+      id: 636,
+      title: 'A Video',
+      mediaKind: PlaylistMediaKind.video,
+      sourceKind: PlaylistSourceKind.file,
+      url: 'https://example.net/video.mp4',
+    );
+    PlaylistPlayback.instance.start(item, item.playableUrl);
+    final VideoService service = fakeVideoService();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: ChangeNotifierProvider<VideoService>.value(
+              value: service,
+              child: const PlaylistPlaybackBar(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final VideoPlayer player = service.getVideo(item.playableUrl);
+    (player.platform as FakePlatformPlayer).setDuration(
+      const Duration(seconds: 13),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final Finder leased = find.byType(LeasedVideo);
+    expect(leased, findsOneWidget);
+    final LeasedVideo background = tester.widget(leased);
+    expect(background.fit, BoxFit.cover);
+    expect(background.alignment, Alignment.topCenter);
+    // Full bar width, not a vertical strip in the middle.
+    expect(
+      tester.getSize(leased).width,
+      tester.getSize(find.byType(PlaylistPlaybackBar)).width,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(seconds: 26));
+  });
 }

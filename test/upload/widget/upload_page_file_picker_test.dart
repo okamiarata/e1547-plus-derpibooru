@@ -127,15 +127,20 @@ void main() {
     await env.settle(tester);
 
     expect(picker.withDataRequested, isTrue);
-    // The preview is the picked image from the bytes, in a grid,
-    // with the filename below and a delete icon on the tile.
+    // §640: the preview is the picked image from the bytes,
+    // whole and uncropped (contain), filename below.
     expect(
       find.byWidgetPredicate(
         (widget) => widget is Image && widget.image is MemoryImage,
       ),
       findsOneWidget,
     );
-    expect(find.byType(GridView), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is Image && widget.fit == BoxFit.contain,
+      ),
+      findsOneWidget,
+    );
     expect(find.text('owo.png'), findsOneWidget);
     expect(find.byTooltip('Remove file'), findsOneWidget);
 

@@ -40,6 +40,14 @@ class UploadDraft {
     this.faFolderIds = const [],
     this.workId,
     this.scheduledAt,
+    this.contentType = 'artwork',
+    this.thumbnail = '',
+    this.tagMode = 'all',
+    this.perSourceTags = const {},
+    this.multiUpload = false,
+    this.multiItems = '',
+    this.publishImmediately = true,
+    this.applyRatingAll = true,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -105,9 +113,33 @@ class UploadDraft {
       faFolderIds: stringList(row['fa_folder_ids']),
       workId: row['work_id'] as int?,
       scheduledAt: _parseDateOrNull(row['scheduled_at']),
+      contentType: row['content_type'] as String? ?? 'artwork',
+      thumbnail: row['thumbnail'] as String? ?? '',
+      tagMode: row['tag_mode'] as String? ?? 'all',
+      perSourceTags: _stringMap(row['per_source_tags']),
+      multiUpload: (row['multi_upload'] as int? ?? 0) != 0,
+      multiItems: row['multi_items'] as String? ?? '',
+      publishImmediately: (row['publish_immediately'] as int? ?? 1) != 0,
+      applyRatingAll: (row['apply_rating_all'] as int? ?? 1) != 0,
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
+  }
+
+  static Map<String, String> _stringMap(Object? value) {
+    if (value is String && value.isNotEmpty) {
+      try {
+        final Object? decoded = jsonDecode(value);
+        if (decoded is Map) {
+          return decoded.map(
+            (key, item) => MapEntry(key.toString(), item.toString()),
+          );
+        }
+      } on FormatException {
+        return const {};
+      }
+    }
+    return const {};
   }
 
   factory UploadDraft.fromJson(Map<String, dynamic> json) =>
@@ -164,6 +196,29 @@ class UploadDraft {
   /// When to upload, or null for a plain (unscheduled) draft.
   final DateTime? scheduledAt;
 
+  /// §640: Submit content type name (artwork/video/music/
+  /// writing/animation/comic).
+  final String contentType;
+
+  /// §640: chosen thumbnail as NoteImage JSON (file/URL/post),
+  /// empty when the file's own image/frame is the preview.
+  final String thumbnail;
+
+  /// §640: 'all' (shared tags) or 'perSource'.
+  final String tagMode;
+
+  /// §640: per-source tag text by identity id (as string).
+  final Map<String, String> perSourceTags;
+
+  /// §642: multi-upload/series on, its items as JSON (each
+  /// with stored file name, title, description, tags, type,
+  /// age, thumbnail), publish-immediately and
+  /// apply-rating-to-all (SoFurry multi options).
+  final bool multiUpload;
+  final String multiItems;
+  final bool publishImmediately;
+  final bool applyRatingAll;
+
   final DateTime createdAt;
 
   final DateTime updatedAt;
@@ -196,6 +251,14 @@ class UploadDraft {
     'fa_folder_ids': jsonEncode(faFolderIds),
     'work_id': workId,
     'scheduled_at': scheduledAt?.toIso8601String(),
+    'content_type': contentType,
+    'thumbnail': thumbnail,
+    'tag_mode': tagMode,
+    'per_source_tags': jsonEncode(perSourceTags),
+    'multi_upload': multiUpload ? 1 : 0,
+    'multi_items': multiItems,
+    'publish_immediately': publishImmediately ? 1 : 0,
+    'apply_rating_all': applyRatingAll ? 1 : 0,
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -219,6 +282,14 @@ class UploadDraft {
     List<String>? faFolderIds,
     int? workId,
     DateTime? scheduledAt,
+    String? contentType,
+    String? thumbnail,
+    String? tagMode,
+    Map<String, String>? perSourceTags,
+    bool? multiUpload,
+    String? multiItems,
+    bool? publishImmediately,
+    bool? applyRatingAll,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) => UploadDraft(
@@ -240,6 +311,14 @@ class UploadDraft {
     faFolderIds: faFolderIds ?? this.faFolderIds,
     workId: workId ?? this.workId,
     scheduledAt: scheduledAt ?? this.scheduledAt,
+    contentType: contentType ?? this.contentType,
+    thumbnail: thumbnail ?? this.thumbnail,
+    tagMode: tagMode ?? this.tagMode,
+    perSourceTags: perSourceTags ?? this.perSourceTags,
+    multiUpload: multiUpload ?? this.multiUpload,
+    multiItems: multiItems ?? this.multiItems,
+    publishImmediately: publishImmediately ?? this.publishImmediately,
+    applyRatingAll: applyRatingAll ?? this.applyRatingAll,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );

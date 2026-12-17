@@ -245,8 +245,45 @@ class _ZoomableState extends State<Zoomable> with TickerProviderStateMixin {
     _translate(transformation.toScene(focal) - before);
   }
 
+  // §648: pan on either axis when that direction is not
+  // pinned at its edge. Horizontal-only acceptance made
+  // vertical pan of a tall image impossible (the page /
+  // dismiss gesture won), while wide images panned fine.
+  // At a pinned edge the gesture is not accepted, so a
+  // horizontal swipe still goes to the next post and a
+  // vertical pull at the top/bottom still dismisses.
   bool _canMove(Offset moved) =>
-      moved.dx != 0 && !_pinned(Axis.horizontal, leading: moved.dx > 0);
+      (moved.dx != 0 && !_pinned(Axis.horizontal, leading: moved.dx > 0)) ||
+      (moved.dy != 0 && !_pinned(Axis.vertical, leading: moved.dy > 0));
+
+  bool _coverApplied = false;
+
+  /// §648: a very tall image opens width-fit anchored at
+  /// the top, so vertical pan travels the whole image
+  /// top<->bottom (clamped, never leaving the viewport)
+  /// instead of a tiny full-height strip that cannot pan.
+  /// Pinch/double-tap zoom still work; zooming out to 1
+  /// shows the whole image. Wide/normal images unchanged.
+  void _maybeCoverTop(Size viewport) {
+    if (_coverApplied || viewport.isEmpty || widget.content.isEmpty) return;
+    _coverApplied = true;
+    final Rect content = _contentIn(viewport);
+    if (content.isEmpty) return;
+    final double cover = viewport.width / content.width;
+    // Only very tall: height at width-fit >= 1.6 viewports.
+    if (cover < 1.6 || content.height < viewport.height) return;
+    if (transformation.value != Matrix4.identity()) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || transformation.value != Matrix4.identity()) return;
+      final Offset shift = Offset(
+        viewport.width / 2 - content.center.dx * cover,
+        -content.top * cover,
+      );
+      transformation.value = Matrix4.identity()
+        ..translateByDouble(shift.dx, shift.dy, 0, 1)
+        ..scaleByDouble(cover, cover, 1, 1);
+    });
+  }
 
   Offset? _panned;
   bool _fromTop = false;
@@ -456,7 +493,17 @@ class _ZoomableState extends State<Zoomable> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    widget.controller._register(_viewport, widget.content);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final Size viewport = constraints.biggest;
+        widget.controller._register(viewport, widget.content);
+        _maybeCoverTop(viewport);
+        return _gestures(context);
+      },
+    );
+  }
+
+  Widget _gestures(BuildContext context) {
     return GestureDetector(
       onTap: widget.onTap,
       onDoubleTapDown: (details) => _lastTap = details,

@@ -1218,6 +1218,9 @@ class _NewSubmissionTile extends StatelessWidget {
             size: TileLayout.of(context).tileSize * 2,
             child: PostTile(
               post: item.post,
+              // §638: bubbles act on this item's exact
+              // source/account, never the active one.
+              actionClient: clientForIdentity(context, item.identity),
               onTap: () => pushResolvedPostDetail(
                 context,
                 item.post,
@@ -1528,6 +1531,14 @@ class _PoolTimelineTile extends StatelessWidget {
             ? Icons.account_tree
             : Icons.auto_stories,
         sourceIcon: SiteFavicon(url: item.identity.host, size: 18),
+        topLeftAction: PoolSubscribeBubble(
+          host: item.identity.host,
+          poolKey: poolKey,
+          title: comicPoolTitle(item, poolKey),
+          artist: artist,
+          cover: cover,
+          coverExt: post.ext,
+        ),
         onTap: () => openComicPool(context, item, poolKey),
       ),
     );
@@ -1573,6 +1584,14 @@ class _ComicGroupGridTile extends StatelessWidget {
           ? Icons.account_tree
           : Icons.auto_stories,
       sourceIcon: SiteFavicon(url: item.identity.host, size: 18),
+      topLeftAction: PoolSubscribeBubble(
+        host: item.identity.host,
+        poolKey: poolKey,
+        title: comicPoolTitle(item, poolKey),
+        artist: item.post.uploaderName,
+        cover: cover,
+        coverExt: item.post.ext,
+      ),
       onTap: () => openComicPool(context, item, poolKey),
     );
   }
@@ -2716,6 +2735,19 @@ class _NewComicsPageState extends State<NewComicsPage> {
                                     url: 'https://${r.host}',
                                     size: 18,
                                   ),
+                                  topLeftAction: PoolSubscribeBubble(
+                                    host: r.host,
+                                    poolKey: r.poolKey,
+                                    title: poolSubscriptionTitle(
+                                      r.poolKey,
+                                      stored: r.title,
+                                    ),
+                                    artist: r.artist,
+                                    cover: r.cover,
+                                    coverExt: r.coverExt,
+                                    count: r.count,
+                                    url: r.url,
+                                  ),
                                   onTap: () => _openRecord(context, r),
                                 );
                               }
@@ -2756,6 +2788,14 @@ class _NewComicsPageState extends State<NewComicsPage> {
                                 sourceIcon: SiteFavicon(
                                   url: item.identity.host,
                                   size: 18,
+                                ),
+                                topLeftAction: PoolSubscribeBubble(
+                                  host: item.identity.host,
+                                  poolKey: key,
+                                  title: _humanTitle(item, key),
+                                  artist: item.post.uploaderName,
+                                  cover: item.post.preview,
+                                  coverExt: item.post.ext,
                                 ),
                                 onTap: () => _open(context, item, key),
                               );

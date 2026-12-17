@@ -28,6 +28,7 @@ class PostPageAppBar extends StatelessWidget implements PreferredSizeWidget {
           const PoolReaderMenuButton(),
         if (showInfo) const _PostPageInfoButton(),
         ...?actions,
+        const GalleryQuiltToggleButton(),
         const ContextDrawerButton(),
       ],
     );

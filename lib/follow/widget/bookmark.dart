@@ -348,20 +348,51 @@ class _FollowsBookmarkPageState extends State<FollowsBookmarkPage> {
   }
 }
 
-class _BookmarkTile extends StatelessWidget {
+class _BookmarkTile extends StatefulWidget {
   const _BookmarkTile({required this.record});
 
   final LocalPostBookmark record;
 
   @override
+  State<_BookmarkTile> createState() => _BookmarkTileState();
+}
+
+class _BookmarkTileState extends State<_BookmarkTile> {
+  Client? _exactClient;
+
+  @override
+  void initState() {
+    super.initState();
+    // §638: the like bubble acts on the bookmark's exact
+    // source account, resolved once (never the active one
+    // when it differs).
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final Client? exact = await exactSourceClient(
+        context,
+        widget.record.host,
+      );
+      if (mounted && exact != null) setState(() => _exactClient = exact);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final LocalPostBookmark record = widget.record;
     final Post post = record.post;
     // §498: bookmarks wear the agreed post design
     // (ElementTile): cover fills the tile, title/artist/host
     // on the semi-transparent strip, bookmark toggle in the
     // strip — never a solid info block under the cover.
     return ElementTile(
-      cover: PostImageTile(post: post, onTap: () => _open(context)),
+      cover: PostImageTile(
+        post: post,
+        showActions: _exactClient != null,
+        actionClient: _exactClient,
+        actionsBookmark: false,
+        actionsStrip: false,
+        onTap: () => _open(context),
+      ),
       title: record.title,
       subtitle: [
         if (record.artist != null) record.artist!,
@@ -382,11 +413,11 @@ class _BookmarkTile extends StatelessWidget {
   }
 
   Future<void> _open(BuildContext context) async {
-    final Post repaired = await repairBookmarkPost(context, record);
+    final Post repaired = await repairBookmarkPost(context, widget.record);
     if (!context.mounted) return;
     final Client? override = await exactSourceClientOverride(
       context,
-      record.host,
+      widget.record.host,
     );
     if (!context.mounted) return;
     pushResolvedPostDetail(context, repaired, clientOverride: override);

@@ -7,6 +7,83 @@ import 'package:e1547/studio/widget/element_tile.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
 
+/// §638: local Subscribe bubble on a pool tile, before
+/// opening it — white when not subscribed, accent/yellow
+/// when subscribed (same state as the pool About). Acts
+/// on the exact [host]/[poolKey]; tapping never opens.
+class PoolSubscribeBubble extends StatelessWidget {
+  const PoolSubscribeBubble({
+    super.key,
+    required this.host,
+    required this.poolKey,
+    required this.title,
+    this.artist,
+    this.cover,
+    this.coverExt,
+    this.count,
+    this.url,
+  });
+
+  final String host;
+  final String poolKey;
+  final String title;
+  final String? artist;
+  final String? cover;
+  final String? coverExt;
+  final int? count;
+  final String? url;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: ContentMarks.instance.version,
+      builder: (context, _, _) {
+        final bool sub = ContentMarks.instance.isPoolSubscribed(
+          host: host,
+          poolKey: poolKey,
+        );
+        return Material(
+          color: Colors.black45,
+          shape: const CircleBorder(),
+          child: IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+            icon: Icon(
+              sub ? Icons.person_remove_alt_1 : Icons.person_add_alt_1,
+              color: sub ? Theme.of(context).colorScheme.primary : Colors.white,
+              size: 20,
+            ),
+            tooltip: sub ? 'Unsubscribe' : 'Subscribe',
+            onPressed: () async {
+              await ContentMarks.instance.togglePoolSubscription(
+                host: host,
+                poolKey: poolKey,
+                title: title,
+                artist: artist,
+                cover: cover,
+                coverExt: coverExt,
+                count: count,
+                url: url,
+              );
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    duration: const Duration(seconds: 2),
+                    content: Text(
+                      sub ? 'Unsubscribed locally' : 'Subscribed locally',
+                    ),
+                  ),
+                );
+              }
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// §498: pools wear the agreed post design (ElementTile,
 /// §414): cover fills the tile, title/count on the
 /// semi-transparent strip, section icon top-right and the
@@ -49,6 +126,14 @@ class PoolTile extends StatelessWidget {
           subtitle: '${pool.postCount} posts',
           sectionIcon: Icons.auto_stories,
           sourceIcon: SiteFavicon(url: client.identity.host, size: 18),
+          topLeftAction: PoolSubscribeBubble(
+            host: client.identity.host,
+            poolKey: 'pool:${pool.id}',
+            title: titleText,
+            artist: pool.description.isEmpty ? null : pool.description,
+            count: pool.postCount,
+            url: client.withHost(pool.link),
+          ),
           onTap: onPressed,
           onLongPress: () => showPoolPrompt(context: context, pool: pool),
           onMenu: () => showPoolPrompt(context: context, pool: pool),

@@ -524,7 +524,7 @@ class PostGridSliver extends StatelessWidget {
       // banner above; no duplicate generic failure below.
       onError: Text(context.tr('Failed to load posts')),
       hideError:
-          isFurTrackHost(context.read<IdentityClient>().identity.host) ||
+          isFurTrackHost(context.read<IdentityClient?>()?.identity.host ?? '') ||
           _readablePostError(state.error) != null ||
           state.error is PixivChallengeException ||
           state.error is FurAffinityChallengeException,
@@ -599,7 +599,7 @@ class PostComicSliver extends StatelessWidget {
           onEmpty: Text(context.tr('No posts')),
           onError: Text(context.tr('Failed to load posts')),
           hideError:
-              isFurTrackHost(context.read<IdentityClient>().identity.host) ||
+              isFurTrackHost(context.read<IdentityClient?>()?.identity.host ?? '') ||
               _readablePostError(state.error) != null ||
               state.error is PixivChallengeException ||
               state.error is FurAffinityChallengeException,
@@ -754,7 +754,7 @@ class PostTimelineSliver extends StatelessWidget {
           onEmpty: Text(emptyText),
           onError: Text(context.tr('Failed to load posts')),
           hideError:
-              isFurTrackHost(context.read<IdentityClient>().identity.host) ||
+              isFurTrackHost(context.read<IdentityClient?>()?.identity.host ?? '') ||
               _readablePostError(state.error) != null ||
               state.error is PixivChallengeException ||
               state.error is FurAffinityChallengeException,

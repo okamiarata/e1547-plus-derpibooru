@@ -178,6 +178,14 @@ class _YerfPoolTile extends StatelessWidget {
           title: artist.name,
           subtitle: label,
           sectionIcon: Icons.auto_stories,
+          topLeftAction: PoolSubscribeBubble(
+            host: client.identity.host,
+            poolKey: pool.poolKey,
+            title: artist.name,
+            artist: artist.name,
+            cover: cover,
+            count: loaded?.count,
+          ),
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(
               builder: (_) =>

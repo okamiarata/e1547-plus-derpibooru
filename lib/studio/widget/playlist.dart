@@ -116,6 +116,19 @@ class PlaylistPlayback extends ChangeNotifier {
   Future<List<PlaylistItem>> Function()? queueLoader;
   bool queueLoading = false;
 
+  /// §635: resolve a queue entry whose list partial had
+  /// no playable file yet (SoFurry Music list rows carry
+  /// only the JPG cover; the MP3 arrives with the detail
+  /// fetch). Without this the queue collapsed to the one
+  /// playing song and next/back silently did nothing.
+  Future<PlaylistItem?> Function(PlaylistItem item)? queueResolver;
+  bool queueStepping = false;
+
+  void setQueueStepping(bool value) {
+    queueStepping = value;
+    notifyListeners();
+  }
+
   /// §624: like from the bar syncs with the exact source
   /// account for Gallery queue items (SoFurry Music…);
   /// null keeps the local Playlist favourite behavior.
@@ -231,6 +244,7 @@ class PlaylistPlayback extends ChangeNotifier {
     VideoPlayer? player,
     Future<List<PlaylistItem>> Function()? queueLoader,
     Future<void> Function(PlaylistItem item, bool liked)? onToggleLike,
+    Future<PlaylistItem?> Function(PlaylistItem item)? queueResolver,
   }) {
     this.item = item;
     this.playerKey = playerKey;
@@ -238,7 +252,9 @@ class PlaylistPlayback extends ChangeNotifier {
     this.queueIndex = queueIndex;
     this.queueLoader = queueLoader;
     this.onToggleLike = onToggleLike;
+    this.queueResolver = queueResolver;
     queueLoading = false;
+    queueStepping = false;
     error = null;
     nowPlaying = null;
     _leasePlayer(player ?? VideoService.playerForKey(playerKey));
@@ -253,7 +269,9 @@ class PlaylistPlayback extends ChangeNotifier {
     queueIndex = -1;
     queueLoader = null;
     onToggleLike = null;
+    queueResolver = null;
     queueLoading = false;
+    queueStepping = false;
     error = null;
     nowPlaying = null;
     unawaited(_errorSubscription?.cancel());
@@ -386,6 +404,7 @@ bool playPlaylistQueueItem(
   int queueIndex = -1,
   Future<List<PlaylistItem>> Function()? queueLoader,
   Future<void> Function(PlaylistItem item, bool liked)? onToggleLike,
+  Future<PlaylistItem?> Function(PlaylistItem item)? queueResolver,
 }) {
   final String key = item.playableUrl;
   if (!playlistItemDirectlyPlayable(item)) return false;
@@ -407,6 +426,7 @@ bool playPlaylistQueueItem(
     queueIndex: queueIndex,
     queueLoader: queueLoader,
     onToggleLike: onToggleLike,
+    queueResolver: queueResolver,
   );
   try {
     final VideoPlayer player = context.read<VideoService>().getVideo(
@@ -508,6 +528,7 @@ class MediaQueueScope extends InheritedWidget {
     required this.host,
     this.loader,
     this.onToggleLike,
+    this.resolvePost,
     required super.child,
   });
 
@@ -516,12 +537,19 @@ class MediaQueueScope extends InheritedWidget {
   final Future<List<Post>> Function()? loader;
   final Future<void> Function(PlaylistItem item, bool liked)? onToggleLike;
 
+  /// §635: fetch the full detail post (exact account)
+  /// for a queue entry whose list partial has no file.
+  final Future<Post?> Function(int postId)? resolvePost;
+
   static MediaQueueScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<MediaQueueScope>();
 
   @override
   bool updateShouldNotify(MediaQueueScope oldWidget) =>
-      posts != oldWidget.posts || host != oldWidget.host;
+      posts != oldWidget.posts ||
+      host != oldWidget.host ||
+      loader != oldWidget.loader ||
+      resolvePost != oldWidget.resolvePost;
 }
 
 /// §624: queue + index for [post] inside [posts], or an
@@ -546,7 +574,14 @@ class MediaQueueScope extends InheritedWidget {
       playerKey: candidate.id == post.id ? playerKey : null,
       targetPixels: targetPixels,
     );
-    if (!playlistItemDirectlyPlayable(item)) continue;
+    // §635: keep list partials with no playable file yet
+    // (SoFurry/FA music rows: cover only) as queue
+    // entries; stepping resolves their detail first.
+    // Dropping them left a one-song queue.
+    if (!playlistItemDirectlyPlayable(item) &&
+        !(item.sourcePostId != null && host.isNotEmpty)) {
+      continue;
+    }
     if (candidate.id == post.id) index = queue.length;
     queue.add(item);
   }
@@ -618,9 +653,22 @@ void registerGalleryMediaPlayback(
                     host: scope.host.isNotEmpty ? scope.host : host,
                     targetPixels: targetPixels,
                   ),
-            ].where(playlistItemDirectlyPlayable).toList();
+            ];
           },
     onToggleLike: scope?.onToggleLike,
+    queueResolver: scope?.resolvePost == null
+        ? null
+        : (item) async {
+            final int? id = item.sourcePostId;
+            if (id == null) return null;
+            final Post? resolved = await scope!.resolvePost!(id);
+            if (resolved == null) return null;
+            return playlistItemForPost(
+              resolved,
+              host: scope.host.isNotEmpty ? scope.host : host,
+              targetPixels: targetPixels,
+            );
+          },
   );
 }
 
@@ -837,6 +885,7 @@ const MethodChannel _mediaNotificationChannel = MethodChannel(
 /// part of the real title and stays.
 String cleanMediaSessionTitle(String title) {
   final String clean = title
+      .replaceAll(RegExp(r'\[/?[a-zA-Z][^\]]*\]'), '')
       .trim()
       .replaceFirst(RegExp(r'\s*\[[A-Za-z0-9_-]{11}\]\s*$'), '')
       .trim();
@@ -1155,44 +1204,121 @@ class _MediaNotificationSyncState extends State<_MediaNotificationSync> {
   Widget build(BuildContext context) => widget.child;
 }
 
-/// §624: step the queue context — next/back from the
-/// bar and the phone's media controls. At the loaded end
-/// the context pages first (where the source allows);
-/// shuffle picks another track, repeat-all wraps, and
-/// the loader/like callbacks travel with the queue.
-Future<void> playlistStep(BuildContext context, int delta) async {
-  final PlaylistPlayback playback = PlaylistPlayback.instance;
-  if (playback.queue.isEmpty || playback.queueIndex < 0) return;
-  int next;
-  if (delta > 0 &&
-      playback.mode == PlaylistPlaybackMode.shuffle &&
-      playback.queue.length > 1) {
-    next = playback.completionIndex() ?? playback.queueIndex;
-  } else if (delta > 0 &&
-      playback.queueIndex + 1 >= playback.queue.length &&
-      playback.queueLoader != null) {
-    final int added = await playback.loadMoreQueue();
-    if (!context.mounted) return;
-    if (added > 0 && playback.queueIndex + 1 < playback.queue.length) {
-      next = playback.queueIndex + 1;
-    } else if (playback.queue.length > 1) {
-      next = 0;
-    } else {
-      return;
-    }
-  } else {
-    if (playback.queue.length < 2) return;
-    next = (playback.queueIndex + delta) % playback.queue.length;
-  }
+/// §635: visible feedback when next/back cannot step
+/// (no queue, end of context, unresolved/error target) —
+/// never a silent dead button.
+void _queueStepFeedback(BuildContext context, String message) {
   if (!context.mounted) return;
-  playPlaylistQueueItem(
+  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+    SnackBar(content: Text(message), duration: const Duration(seconds: 3)),
+  );
+}
+
+/// §635: play queue[index], resolving a list-partial
+/// entry (no playable file yet) through the exact
+/// account first. Returns false with feedback on error.
+Future<bool> playQueueIndexAt(BuildContext context, int index) async {
+  final PlaylistPlayback playback = PlaylistPlayback.instance;
+  if (index < 0 || index >= playback.queue.length) return false;
+  PlaylistItem target = playback.queue[index];
+  if (!playlistItemDirectlyPlayable(target)) {
+    try {
+      PlaylistItem? resolved = await playback.queueResolver?.call(target);
+      if (resolved == null &&
+          target.sourcePostId != null &&
+          target.sourceHost.isNotEmpty &&
+          context.mounted) {
+        // Fallback: exact source host account (§627).
+        final Client? client = await exactSourceClient(
+          context,
+          target.sourceHost,
+        );
+        if (client != null) {
+          final Post post = await client.posts.get(id: target.sourcePostId!);
+          resolved = playlistItemForPost(post, host: target.sourceHost);
+        }
+      }
+      if (resolved == null || !playlistItemDirectlyPlayable(resolved)) {
+        if (context.mounted) {
+          _queueStepFeedback(
+            context,
+            'Could not load the next item from its source.',
+          );
+        }
+        return false;
+      }
+      target = resolved;
+      playback.queue = [...playback.queue]..[index] = target;
+    } on Object {
+      if (context.mounted) {
+        _queueStepFeedback(
+          context,
+          'Could not load the next item from its source.',
+        );
+      }
+      return false;
+    }
+  }
+  if (!context.mounted) return false;
+  return playPlaylistQueueItem(
     context,
-    playback.queue[next],
+    target,
     queue: playback.queue,
-    queueIndex: next,
+    queueIndex: index,
     queueLoader: playback.queueLoader,
     onToggleLike: playback.onToggleLike,
+    queueResolver: playback.queueResolver,
   );
+}
+
+/// §624/§635: step the queue context — next/back from
+/// the bar and the phone's media controls. At the loaded
+/// end the context pages first (where the source
+/// allows); shuffle picks another track, repeat-all
+/// wraps, and the loader/like/resolver callbacks travel
+/// with the queue. Every dead end says so.
+Future<void> playlistStep(BuildContext context, int delta) async {
+  final PlaylistPlayback playback = PlaylistPlayback.instance;
+  if (playback.queueStepping) return;
+  if (playback.queue.isEmpty || playback.queueIndex < 0) {
+    _queueStepFeedback(
+      context,
+      'No queue here — open this from a Music or Video list to step through it.',
+    );
+    return;
+  }
+  playback.setQueueStepping(true);
+  try {
+    int next;
+    if (delta > 0 &&
+        playback.mode == PlaylistPlaybackMode.shuffle &&
+        playback.queue.length > 1) {
+      next = playback.completionIndex() ?? playback.queueIndex;
+    } else if (delta > 0 &&
+        playback.queueIndex + 1 >= playback.queue.length &&
+        playback.queueLoader != null) {
+      final int added = await playback.loadMoreQueue();
+      if (!context.mounted) return;
+      if (added > 0 && playback.queueIndex + 1 < playback.queue.length) {
+        next = playback.queueIndex + 1;
+      } else if (playback.queue.length > 1) {
+        next = 0;
+      } else {
+        _queueStepFeedback(context, 'No more items in this list.');
+        return;
+      }
+    } else {
+      if (playback.queue.length < 2) {
+        _queueStepFeedback(context, 'No more items in this list.');
+        return;
+      }
+      next = (playback.queueIndex + delta) % playback.queue.length;
+    }
+    if (!context.mounted) return;
+    await playQueueIndexAt(context, next);
+  } finally {
+    playback.setQueueStepping(false);
+  }
 }
 
 void _playlistStep(BuildContext context, int delta) =>
@@ -1286,6 +1412,11 @@ class _MarqueeTitleState extends State<_MarqueeTitle>
 /// instead of up (expand).
 final ValueNotifier<bool> playbackExpanded = ValueNotifier<bool>(false);
 
+/// §648: generation guard so a stale fullscreen page
+/// disposing after a quick minimize->expand cannot flip
+/// the flag back to false under the new page.
+int _playbackExpandedGeneration = 0;
+
 /// §626: marker for detail/fullscreen routes.
 class PlaybackExpandedMarker extends StatefulWidget {
   const PlaybackExpandedMarker({super.key, required this.child});
@@ -1297,18 +1428,24 @@ class PlaybackExpandedMarker extends StatefulWidget {
 }
 
 class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker> {
+  late final int _generation = ++_playbackExpandedGeneration;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      playbackExpanded.value = true;
+      if (_generation == _playbackExpandedGeneration) {
+        playbackExpanded.value = true;
+      }
     });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      playbackExpanded.value = false;
+      if (_generation == _playbackExpandedGeneration) {
+        playbackExpanded.value = false;
+      }
     });
     super.dispose();
   }
@@ -1324,12 +1461,20 @@ class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker> {
 /// media) pops back. Tap on the media pauses/resumes
 /// and shows the controls; controls/progress taps never
 /// reach these gestures (the bar overlays above).
-void expandPlaybackFullscreen(BuildContext context) {
+void expandPlaybackFullscreen(
+  BuildContext context, {
+  NavigatorState? navigator,
+}) {
   final PlaylistPlayback playback = PlaylistPlayback.instance;
   final PlaylistItem? item = playback.item;
   final String? key = playback.playerKey;
   if (item == null || key == null) return;
-  final NavigatorState? navigator =
+  // §648: the bar rides in MaterialApp.builder, above
+  // the Navigator and outside MenuNavigatorScope, so
+  // both lookups returned null on the phone and the
+  // arrow did nothing. The shell passes its real
+  // NavigatorState explicitly.
+  navigator ??=
       MenuNavigatorScope.maybeOf(context) ?? Navigator.maybeOf(context);
   if (navigator == null) return;
   navigator.push(
@@ -1351,6 +1496,7 @@ class _PlaybackFullscreenPage extends StatefulWidget {
 }
 
 class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
+  late final int _generation = ++_playbackExpandedGeneration;
   double _dragDy = 0;
   bool? _flashPlaying;
   Timer? _hideTimer;
@@ -1360,7 +1506,9 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      playbackExpanded.value = true;
+      if (_generation == _playbackExpandedGeneration) {
+        playbackExpanded.value = true;
+      }
       _scheduleHide();
     });
   }
@@ -1370,10 +1518,12 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
     _hideTimer?.cancel();
     _flashTimer?.cancel();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      playbackExpanded.value = false;
-      // §603: leaving fullscreen always restores the
-      // interface (menu + bar) underneath.
-      fullscreenMenuHiddenCount.value = 0;
+      if (_generation == _playbackExpandedGeneration) {
+        playbackExpanded.value = false;
+        // §603: leaving fullscreen always restores the
+        // interface (menu + bar) underneath.
+        fullscreenMenuHiddenCount.value = 0;
+      }
     });
     super.dispose();
   }
@@ -1403,6 +1553,7 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
   }
 
   void _minimize() {
+    playbackExpanded.value = false;
     fullscreenMenuHiddenCount.value = 0;
     // §626: this page was pushed by expand; pop it
     // directly (maybePop can be vetoed by scopes in
@@ -1449,10 +1600,14 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Center(
-              child: isVideo
-                  ? _FullscreenVideo(player: player)
-                  : _FullscreenCover(item: item),
+            // §648: media surface must not absorb the
+            // tap-pause / drag-minimize gestures.
+            IgnorePointer(
+              child: Center(
+                child: isVideo
+                    ? _FullscreenVideo(player: player)
+                    : _FullscreenCover(item: item),
+              ),
             ),
             if (_flashPlaying != null)
               Center(
@@ -1540,23 +1695,175 @@ class _FullscreenCover extends StatelessWidget {
   );
 }
 
+/// §648: bar like on the exact origin account. No heart
+/// (and no empty circle) when the source cannot like or
+/// its exact account has no session; failure reverts
+/// with a visible error instead of silence. Local items
+/// keep the local Playlist favourite.
+class _BarLikeButton extends StatefulWidget {
+  const _BarLikeButton({required this.item});
+  final PlaylistItem item;
+  @override
+  State<_BarLikeButton> createState() => _BarLikeButtonState();
+}
+
+class _BarLikeButtonState extends State<_BarLikeButton> {
+  Client? _exact;
+  bool _resolved = false;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(covariant _BarLikeButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.sourceHost != widget.item.sourceHost ||
+        oldWidget.item.sourcePostId != widget.item.sourcePostId) {
+      _resolved = false;
+      _exact = null;
+      _resolve();
+    }
+  }
+
+  Future<void> _resolve() async {
+    final PlaylistItem item = widget.item;
+    if (item.sourcePostId == null || item.sourceHost.isEmpty) {
+      if (mounted) setState(() => _resolved = true);
+      return;
+    }
+    final Client? exact = await exactSourceClient(context, item.sourceHost);
+    if (!mounted) return;
+    setState(() {
+      _exact = exact;
+      _resolved = true;
+    });
+  }
+
+  Future<void> _tap() async {
+    if (_busy) return;
+    final PlaylistItem item = widget.item;
+    final PlaylistPlayback playback = PlaylistPlayback.instance;
+    final bool liked = !item.liked;
+    final ScaffoldMessengerState? messenger = ScaffoldMessenger.maybeOf(
+      context,
+    );
+    setState(() => _busy = true);
+    playback.setItemLiked(liked);
+    try {
+      final toggle = playback.onToggleLike;
+      if (toggle != null) {
+        await toggle(item, liked);
+      } else if (item.sourcePostId != null && item.sourceHost.isNotEmpty) {
+        final Client? client =
+            _exact ?? await exactSourceClient(context, item.sourceHost);
+        if (client == null || !canShowTileFavorite(client)) {
+          throw StateError('no session');
+        }
+        if (liked) {
+          await client.posts.addFavorite(item.sourcePostId!);
+        } else {
+          await client.posts.removeFavorite(item.sourcePostId!);
+        }
+      }
+      if (item.id != null && mounted) {
+        try {
+          await PlaylistRepository(
+            database: context.read<AppStorage>().sqlite,
+          ).setLiked(item.id!, liked);
+        } on Object {
+          // Bar/source state already updated.
+        }
+      }
+    } on Object {
+      playback.setItemLiked(!liked);
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            item.sourceHost.isEmpty
+                ? 'Could not update favourite.'
+                : 'Could not like on ${item.sourceHost}. '
+                      'Check that account session and try again.',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final PlaylistItem item = widget.item;
+    final bool remote = item.sourcePostId != null && item.sourceHost.isNotEmpty;
+    if (remote && !supportsPostFavorite(item.sourceHost)) {
+      return const SizedBox.shrink();
+    }
+    if (remote &&
+        _resolved &&
+        PlaylistPlayback.instance.onToggleLike == null &&
+        (_exact == null || !canShowTileFavorite(_exact!))) {
+      return const SizedBox.shrink();
+    }
+    if (remote &&
+        _resolved &&
+        _exact != null &&
+        !canShowTileFavorite(_exact!)) {
+      return const SizedBox.shrink();
+    }
+    return IconButton(
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 46, minHeight: 48),
+      iconSize: 27,
+      icon: Icon(
+        item.liked ? Icons.favorite : Icons.favorite_border,
+        color: item.liked ? Theme.of(context).colorScheme.primary : null,
+      ),
+      tooltip: item.liked ? 'Remove from favourites' : 'Add to favourites',
+      onPressed: _busy ? null : _tap,
+    );
+  }
+}
+
 class PlaylistPlaybackBar extends StatelessWidget {
-  const PlaylistPlaybackBar({super.key, this.mediaSessionSender});
+  const PlaylistPlaybackBar({
+    super.key,
+    this.mediaSessionSender,
+    this.navigatorKey,
+  });
+
+  /// §648: shell Navigator (bar is above it in builder).
+  final GlobalKey<NavigatorState>? navigatorKey;
 
   /// §620 test seam for the media-session payloads.
   final void Function(Map<String, Object?>? payload)? mediaSessionSender;
 
   @override
-  Widget build(BuildContext context) =>
-      // §426: the bar rides in the app-shell Stack, outside
-      // the Navigator, so it has no Overlay ancestor and
-      // the Slider's OverlayPortal painted "No Overlay
-      // widget found" under Bronies Radio. It brings its
-      // own Overlay; empty areas pass taps through.
-      _MediaNotificationSync(
-        sender: mediaSessionSender,
-        child: _BarOverlay(builder: _buildBar),
-      );
+  Widget build(BuildContext context) {
+    // §426: the bar rides in the app-shell Stack, outside
+    // the Navigator, so it has no Overlay ancestor and
+    // the Slider's OverlayPortal painted "No Overlay
+    // widget found" under Bronies Radio. It brings its
+    // own Overlay; empty areas pass taps through.
+    // §648: same placement left the bar outside
+    // MenuNavigatorScope too, so the expand arrow and
+    // the title tap (open original post / Multimedia
+    // element, exact origin, no restart) found no
+    // Navigator and did nothing. Re-expose the shell
+    // Navigator to every bar action.
+    final Widget bar = _MediaNotificationSync(
+      sender: mediaSessionSender,
+      child: _BarOverlay(builder: _buildBar),
+    );
+    final GlobalKey<NavigatorState>? key = navigatorKey;
+    return key == null
+        ? bar
+        : MenuNavigatorScope(navigatorKey: key, child: bar);
+  }
 
   Widget _buildBar(BuildContext context) {
     // §386: the menu is ALWAYS above the player. The bar
@@ -1770,8 +2077,12 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                       // when it does not fit —
                                       // never cut with ellipsis.
                                       _MarqueeTitle(
-                                        PlaylistPlayback.instance.nowPlaying ??
-                                            item.title,
+                                        cleanMediaSessionTitle(
+                                          PlaylistPlayback
+                                                  .instance
+                                                  .nowPlaying ??
+                                              item.title,
+                                        ),
                                       ),
                                       if (PlaylistPlayback.instance.error !=
                                           null)
@@ -1838,13 +2149,18 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                     : context.tr('Expand'),
                                 onPressed: () {
                                   if (expanded) {
+                                    playbackExpanded.value = false;
                                     fullscreenMenuHiddenCount.value = 0;
                                     final NavigatorState? navigator =
+                                        navigatorKey?.currentState ??
                                         MenuNavigatorScope.maybeOf(context) ??
                                         Navigator.maybeOf(context);
-                                    navigator?.maybePop();
+                                    navigator?.pop(); // §648: maybePop can be vetoed by shell scopes
                                   } else {
-                                    expandPlaybackFullscreen(context);
+                                    expandPlaybackFullscreen(
+                                      context,
+                                      navigator: navigatorKey?.currentState,
+                                    );
                                   }
                                 },
                               ),
@@ -1884,80 +2200,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                 // §470: like (Playlist favourite) and
                                 // local bookmark of what is playing,
                                 // in the same row, bar unchanged.
-                                barButton(
-                                  icon: item.liked
-                                      ? Icons.favorite
-                                      : Icons.favorite_border,
-                                  tooltip: item.liked
-                                      ? 'Remove from favourites'
-                                      : 'Add to favourites',
-                                  color: item.liked
-                                      ? Theme.of(context).colorScheme.primary
-                                      : null,
-                                  onPressed: () {
-                                    final bool liked = !item.liked;
-                                    playback.setItemLiked(liked);
-                                    // §624: Gallery queue like
-                                    // syncs with the exact
-                                    // source account.
-                                    final Future<void> Function(
-                                      PlaylistItem,
-                                      bool,
-                                    )?
-                                    toggleLike = playback.onToggleLike;
-                                    if (toggleLike != null) {
-                                      unawaited(
-                                        toggleLike(item, liked).catchError((
-                                          Object _,
-                                        ) {
-                                          playback.setItemLiked(!liked);
-                                        }),
-                                      );
-                                    } else if (item.sourcePostId != null &&
-                                        item.sourceHost.isNotEmpty) {
-                                      // §627: bar like acts on
-                                      // the playing item's exact
-                                      // source account (SoFurry
-                                      // song while Gallery is
-                                      // WildDream), never ambient.
-                                      unawaited(
-                                        exactSourceClient(
-                                              context,
-                                              item.sourceHost,
-                                            )
-                                            .then((client) async {
-                                              if (client == null) return;
-                                              if (liked) {
-                                                await client.posts.addFavorite(
-                                                  item.sourcePostId!,
-                                                );
-                                              } else {
-                                                await client.posts
-                                                    .removeFavorite(
-                                                      item.sourcePostId!,
-                                                    );
-                                              }
-                                            })
-                                            .catchError((Object _) {
-                                              playback.setItemLiked(!liked);
-                                            }),
-                                      );
-                                    }
-                                    if (item.id != null) {
-                                      try {
-                                        unawaited(
-                                          PlaylistRepository(
-                                            database: context
-                                                .read<AppStorage>()
-                                                .sqlite,
-                                          ).setLiked(item.id!, liked),
-                                        );
-                                      } on Object {
-                                        // Bar state already updated.
-                                      }
-                                    }
-                                  },
-                                ),
+                                _BarLikeButton(item: item),
                                 LocalBookmarkButton(
                                   post: playlistItemPost(item),
                                   host: item.sourceHost.isNotEmpty
@@ -1974,9 +2217,14 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                 barButton(
                                   icon: Icons.skip_previous,
                                   tooltip: context.tr('Previous'),
-                                  onPressed: hasQueue
-                                      ? () => _playlistStep(context, -1)
-                                      : null,
+                                  color: hasQueue
+                                      ? null
+                                      : Theme.of(context).disabledColor,
+                                  // §635: always tappable;
+                                  // a dead end explains itself
+                                  // instead of looking enabled
+                                  // and doing nothing.
+                                  onPressed: () => _playlistStep(context, -1),
                                 ),
                                 StreamBuilder<bool>(
                                   stream: player.stream.playing,
@@ -1998,9 +2246,10 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                 barButton(
                                   icon: Icons.skip_next,
                                   tooltip: context.tr('Next'),
-                                  onPressed: hasQueue
-                                      ? () => _playlistStep(context, 1)
-                                      : null,
+                                  color: hasQueue
+                                      ? null
+                                      : Theme.of(context).disabledColor,
+                                  onPressed: () => _playlistStep(context, 1),
                                 ),
                                 // §470: playback mode cycles normal →
                                 // repeat queue → repeat one → shuffle.
@@ -2053,15 +2302,8 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                                 .completionIndex();
                                             if (next != null &&
                                                 next < playback.queue.length) {
-                                              playPlaylistQueueItem(
-                                                context,
-                                                playback.queue[next],
-                                                queue: playback.queue,
-                                                queueIndex: next,
-                                                queueLoader:
-                                                    playback.queueLoader,
-                                                onToggleLike:
-                                                    playback.onToggleLike,
+                                              unawaited(
+                                                playQueueIndexAt(context, next),
                                               );
                                             } else if (playback.queueLoader !=
                                                 null) {
@@ -2143,6 +2385,12 @@ class _PlaybackBarBackground extends StatelessWidget {
             // songs (media_kit pauses video surfaces
             // on background by default).
             pauseUponEnteringBackgroundMode: false,
+            // §636: the bar background covers the whole
+            // bar width/height like the song cover image
+            // below — contain left a vertical strip in
+            // the middle of the bar (phone screenshot).
+            fit: BoxFit.cover,
+            alignment: Alignment.topCenter,
           );
         },
       );
@@ -2193,7 +2441,14 @@ class _BarOverlay extends StatefulWidget {
 class _BarOverlayState extends State<_BarOverlay> {
   late final OverlayEntry _entry = OverlayEntry(
     canSizeOverlay: true,
-    builder: (context) => widget.builder(context),
+    // §648: never size/absorb the whole screen — the
+    // fullscreen tap-pause and drag-minimize under the
+    // bar were swallowed by this overlay entry.
+    builder: (context) => Align(
+      alignment: Alignment.bottomCenter,
+      heightFactor: 1,
+      child: SizedBox(width: double.infinity, child: widget.builder(context)),
+    ),
   );
 
   @override

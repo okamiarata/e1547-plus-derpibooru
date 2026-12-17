@@ -290,6 +290,14 @@ class _LocalPoolTile extends StatelessWidget {
       title: pool.title,
       subtitle: '${pool.posts.length} posts · ${pool.host}',
       sectionIcon: Icons.collections,
+      topLeftAction: PoolSubscribeBubble(
+        host: pool.host,
+        poolKey: 'local:${pool.id}',
+        title: pool.title,
+        cover: coverUrl,
+        coverExt: cover?.ext,
+        count: pool.posts.length,
+      ),
       sourceIcon: SiteFavicon(url: 'https://${pool.host}', size: 18),
       menuWidget: IconTheme(
         data: const IconThemeData(color: Colors.white),

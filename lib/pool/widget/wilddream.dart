@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:e1547/client/client.dart';
+import 'package:e1547/pool/widget/tile.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/widget/element_tile.dart';
@@ -204,6 +205,12 @@ class _WildDreamFolderTile extends StatelessWidget {
       title: folder.name,
       subtitle: folder.username,
       sectionIcon: Icons.auto_stories,
+      topLeftAction: PoolSubscribeBubble(
+        host: context.read<Client>().identity.host,
+        poolKey: folder.poolKey,
+        title: folder.name,
+        artist: folder.username,
+      ),
       onSubtitleTap: () => Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => preserveClientRoute(
