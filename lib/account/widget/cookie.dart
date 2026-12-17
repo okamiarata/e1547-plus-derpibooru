@@ -935,113 +935,123 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(leading: const PageCloseButton(), title: widget.title),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (widget.instructions != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: widget.instructions!,
-            ),
-          if (widget.navigationShortcuts.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final shortcut in widget.navigationShortcuts)
-                    OutlinedButton(
+      // §604: the playback bar overlays the Navigator, so
+      // it covered the check button and the WebView's
+      // bottom rows. Body ends above the bar (web content
+      // scrolls clear) and the check rests above it.
+      body: PlaybackBodyPadding(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (widget.instructions != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: widget.instructions!,
+              ),
+            if (widget.navigationShortcuts.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final shortcut in widget.navigationShortcuts)
+                      OutlinedButton(
+                        onPressed: () => unawaited(
+                          controller.loadRequest(Uri.parse(shortcut.url)),
+                        ),
+                        child: Text(shortcut.label),
+                      ),
+                  ],
+                ),
+              ),
+            if (isPixivHost(_targetHost) ||
+                isBoothHost(_targetHost) ||
+                isFanboxHost(_targetHost))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final (label, done) in [
+                      ('Pixiv', _familyStatus.pixiv),
+                      ('FANBOX', _familyStatus.fanbox),
+                      ('BOOTH', _familyStatus.booth),
+                    ])
+                      // §135: the page being signed in is not a
+                      // saved session. Nothing reads "signed
+                      // in" until the check button saves it;
+                      // before that it is only ready to save.
+                      Chip(
+                        avatar: Icon(
+                          done
+                              ? Icons.schedule_outlined
+                              : Icons.circle_outlined,
+                          size: 18,
+                        ),
+                        label: Text(
+                          done ? '$label ready to save' : '$label pending',
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            if (_loadProgress < 100)
+              LinearProgressIndicator(value: _loadProgress / 100),
+            if (_loadError != null)
+              MaterialBanner(
+                content: Text(context.tr(_loadError!)),
+                actions: [
+                  if (isRule34Host(_targetHost))
+                    TextButton(
+                      onPressed: () {
+                        // §527: a manual retry earns a fresh
+                        // automatic grey-page recovery cycle.
+                        _rule34RecoveryTried = false;
+                        _rule34BlankPolls = 0;
+                        unawaited(
+                          controller.loadRequest(
+                            Uri.parse(rule34ReactPreferencesUrl),
+                          ),
+                        );
+                      },
+                      child: Text(context.tr('Preferences')),
+                    ),
+                  if (isWildDreamHost(_targetHost))
+                    TextButton(
                       onPressed: () => unawaited(
-                        controller.loadRequest(Uri.parse(shortcut.url)),
+                        controller.loadRequest(Uri.parse(wildDreamHomeUrl)),
                       ),
-                      child: Text(shortcut.label),
+                      child: Text(context.tr('WildDream Home')),
                     ),
-                ],
-              ),
-            ),
-          if (isPixivHost(_targetHost) ||
-              isBoothHost(_targetHost) ||
-              isFanboxHost(_targetHost))
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Wrap(
-                spacing: 8,
-                children: [
-                  for (final (label, done) in [
-                    ('Pixiv', _familyStatus.pixiv),
-                    ('FANBOX', _familyStatus.fanbox),
-                    ('BOOTH', _familyStatus.booth),
-                  ])
-                    // §135: the page being signed in is not a
-                    // saved session. Nothing reads "signed
-                    // in" until the check button saves it;
-                    // before that it is only ready to save.
-                    Chip(
-                      avatar: Icon(
-                        done ? Icons.schedule_outlined : Icons.circle_outlined,
-                        size: 18,
-                      ),
-                      label: Text(
-                        done ? '$label ready to save' : '$label pending',
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          if (_loadProgress < 100)
-            LinearProgressIndicator(value: _loadProgress / 100),
-          if (_loadError != null)
-            MaterialBanner(
-              content: Text(context.tr(_loadError!)),
-              actions: [
-                if (isRule34Host(_targetHost))
                   TextButton(
                     onPressed: () {
-                      // §527: a manual retry earns a fresh
-                      // automatic grey-page recovery cycle.
                       _rule34RecoveryTried = false;
                       _rule34BlankPolls = 0;
-                      unawaited(
-                        controller.loadRequest(
-                          Uri.parse(rule34ReactPreferencesUrl),
-                        ),
-                      );
+                      unawaited(_clearThenLoad(controller));
                     },
-                    child: Text(context.tr('Preferences')),
+                    child: Text(context.tr('Reload')),
                   ),
-                if (isWildDreamHost(_targetHost))
-                  TextButton(
-                    onPressed: () => unawaited(
-                      controller.loadRequest(Uri.parse(wildDreamHomeUrl)),
-                    ),
-                    child: Text(context.tr('WildDream Home')),
-                  ),
-                TextButton(
-                  onPressed: () {
-                    _rule34RecoveryTried = false;
-                    _rule34BlankPolls = 0;
-                    unawaited(_clearThenLoad(controller));
-                  },
-                  child: Text(context.tr('Reload')),
-                ),
-              ],
-            ),
-          Expanded(child: WebViewWidget(controller: controller)),
-        ],
+                ],
+              ),
+            Expanded(child: WebViewWidget(controller: controller)),
+          ],
+        ),
       ),
       floatingActionButtonLocation: Handedness.of(
         context,
       ).floatingActionButtonLocation,
-      floatingActionButton: Opacity(
-        // Opaque while the session/clearance are incomplete, full
-        // color once they are ready to save.
-        opacity: _sessionReady && !_saving ? 1 : 0.35,
-        child: FloatingActionButton(
-          onPressed: _sessionReady && !_saving
-              ? () => unawaited(_saveFromCheckButton())
-              : null,
-          child: const Icon(Icons.check),
+      floatingActionButton: PlaybackFabPadding(
+        child: Opacity(
+          // Opaque while the session/clearance are incomplete, full
+          // color once they are ready to save.
+          opacity: _sessionReady && !_saving ? 1 : 0.35,
+          child: FloatingActionButton(
+            onPressed: _sessionReady && !_saving
+                ? () => unawaited(_saveFromCheckButton())
+                : null,
+            child: const Icon(Icons.check),
+          ),
         ),
       ),
     );

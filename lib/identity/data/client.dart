@@ -5,15 +5,9 @@ import 'package:drift/drift.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:flutter/foundation.dart';
 
-/// §465: the Gallery account a Multimedia source page is
-/// currently showing (e.g. Bluesky Video while FurAffinity
-/// is the active Gallery account). The menu header/rail and
-/// the source selector mark THIS account while the page is
-/// open, and its detail like/bookmark act on this source —
-/// never on the ambient Gallery account. Null outside a
-/// Multimedia Gallery source page.
-final ValueNotifier<Identity?> multimediaCurrentIdentity =
-    ValueNotifier<Identity?>(null);
+/// §627: one source state per panel/tab — the panel's
+/// IdentityClient. No hidden global Multimedia identity
+/// fighting the selector/menu/content/actions.
 
 class IdentityClient extends IdentityRepository with ChangeNotifier {
   IdentityClient({required GeneratedDatabase database, this.onCreate})

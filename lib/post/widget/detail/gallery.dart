@@ -2,6 +2,7 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_sub/flutter_sub.dart';
 
@@ -117,53 +118,99 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
           create: () => PageController(initialPage: index),
           builder: (context, pageController) => GalleryButtons(
             controller: pageController,
-            child: PagedPageView(
-              pageController: pageController,
-              state: state.paging,
-              fetchNextPage: query.getNextPage,
-              builderDelegate: defaultPagedChildBuilderDelegate<Post>(
-                onRetry: query.getNextPage,
-                pageBuilder: (context, child) => Scaffold(
-                  appBar: const TransparentAppBar(child: DefaultAppBar()),
-                  body: child,
-                ),
-                onEmpty: Text(context.tr('No posts')),
-                onError: Text(context.tr('Failed to load posts')),
-                itemBuilder: (context, item, index) =>
-                    postNeedsDetailFetch(context.read<Client>(), item)
-                    ? PostLoadingPage(
-                        item.id,
-                        onTapImage: () =>
-                            _pushFullscreen(context, item, pageController),
-                      )
-                    : SubScrollController(
-                        builder: (context, scrollController) =>
-                            PrimaryScrollController(
-                              controller: scrollController,
-                              child: PostDetail(
-                                post: item,
-                                onTapImage: () => _pushFullscreen(
-                                  context,
-                                  item,
-                                  pageController,
+            child: SidewaysPageScope(
+              showArrows: false,
+              controller: pageController,
+              // §624: bar next/back step through this
+              // search/filter context in visible order,
+              // paging it at the loaded end.
+              child: MediaQueueScope(
+                posts: items ?? const [],
+                host: context.read<Client>().identity.host,
+                loader: () async {
+                  final Client client = context.read<Client>();
+                  final Set<int> before = {
+                    for (final Post post in items ?? const <Post>[]) post.id,
+                  };
+                  query.getNextPage();
+                  for (int i = 0; i < 100; i++) {
+                    await Future<void>.delayed(
+                      const Duration(milliseconds: 100),
+                    );
+                    final List<int> ids = [
+                      for (final List<int> page
+                          in query.state.data?.pages ?? const <List<int>>[])
+                        ...page,
+                    ];
+                    final List<Post> fresh = [
+                      for (final int id in ids)
+                        if (!before.contains(id) &&
+                            client.posts.postCache.get(id) != null)
+                          client.posts.postCache.get(id)!,
+                    ];
+                    if (fresh.isNotEmpty) return fresh;
+                    if (query.state.isError) return const [];
+                  }
+                  return const [];
+                },
+                onToggleLike: (item, liked) async {
+                  final Client client = context.read<Client>();
+                  if (item.sourcePostId == null) return;
+                  if (liked) {
+                    await client.posts.addFavorite(item.sourcePostId!);
+                  } else {
+                    await client.posts.removeFavorite(item.sourcePostId!);
+                  }
+                },
+                child: PagedPageView(
+                  pageController: pageController,
+                  state: state.paging,
+                  fetchNextPage: query.getNextPage,
+                  builderDelegate: defaultPagedChildBuilderDelegate<Post>(
+                    onRetry: query.getNextPage,
+                    pageBuilder: (context, child) => Scaffold(
+                      appBar: const TransparentAppBar(child: DefaultAppBar()),
+                      body: child,
+                    ),
+                    onEmpty: Text(context.tr('No posts')),
+                    onError: Text(context.tr('Failed to load posts')),
+                    itemBuilder: (context, item, index) =>
+                        postNeedsDetailFetch(context.read<Client>(), item)
+                        ? PostLoadingPage(
+                            item.id,
+                            onTapImage: () =>
+                                _pushFullscreen(context, item, pageController),
+                          )
+                        : SubScrollController(
+                            builder: (context, scrollController) =>
+                                PrimaryScrollController(
+                                  controller: scrollController,
+                                  child: PostDetail(
+                                    post: item,
+                                    onTapImage: () => _pushFullscreen(
+                                      context,
+                                      item,
+                                      pageController,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
-                      ),
+                          ),
+                  ),
+                  onPageChanged: (index) {
+                    final items = state.paging.items;
+                    if (items != null && index < items.length) {
+                      postId = items[index].id;
+                    }
+                    widget.onPageChanged?.call(index);
+                    preloadPostImages(
+                      context: context,
+                      index: index,
+                      posts: items ?? [],
+                      size: PostImageSize.sample,
+                    );
+                  },
+                ),
               ),
-              onPageChanged: (index) {
-                final items = state.paging.items;
-                if (items != null && index < items.length) {
-                  postId = items[index].id;
-                }
-                widget.onPageChanged?.call(index);
-                preloadPostImages(
-                  context: context,
-                  index: index,
-                  posts: items ?? [],
-                  size: PostImageSize.sample,
-                );
-              },
             ),
           ),
         );
@@ -207,10 +254,17 @@ class PostListDetailGallery extends StatefulWidget {
     super.key,
     required this.posts,
     required this.initialIndex,
+    this.queueLoader,
+    this.queueOnToggleLike,
   });
 
   final List<Post> posts;
   final int initialIndex;
+
+  /// §624: page the opened-from context (Multimedia
+  /// source section) and sync bar like with its account.
+  final Future<List<Post>> Function()? queueLoader;
+  final Future<void> Function(PlaylistItem item, bool liked)? queueOnToggleLike;
 
   @override
   State<PostListDetailGallery> createState() => _PostListDetailGalleryState();
@@ -250,33 +304,56 @@ class _PostListDetailGalleryState extends State<PostListDetailGallery> {
   Widget build(BuildContext context) {
     return GalleryButtons(
       controller: _controller,
-      child: PageView.builder(
+      child: SidewaysPageScope(
+        showArrows: false,
         controller: _controller,
-        itemCount: widget.posts.length,
-        onPageChanged: (index) => preloadPostImages(
-          context: context,
-          index: index,
+        // §624: queue = this visible list (folder, pool,
+        // Multimedia New/Follows/Subscriptions/Favourites)
+        // in visible order.
+        child: MediaQueueScope(
           posts: widget.posts,
-          size: PostImageSize.sample,
-        ),
-        itemBuilder: (context, index) {
-          final Post post = widget.posts[index];
-          if (postNeedsDetailFetch(context.read<Client?>(), post)) {
-            return PostLoadingPage(
-              post.id,
-              onTapImage: () => _pushFullscreen(context, index),
-            );
-          }
-          return SubScrollController(
-            builder: (context, scrollController) => PrimaryScrollController(
-              controller: scrollController,
-              child: PostDetail(
-                post: post,
-                onTapImage: () => _pushFullscreen(context, index),
-              ),
+          host: context.read<Client?>()?.identity.host ?? '',
+          loader: widget.queueLoader,
+          onToggleLike:
+              widget.queueOnToggleLike ??
+              (item, liked) async {
+                final Client? client = context.read<Client?>();
+                if (client == null || item.sourcePostId == null) return;
+                if (liked) {
+                  await client.posts.addFavorite(item.sourcePostId!);
+                } else {
+                  await client.posts.removeFavorite(item.sourcePostId!);
+                }
+              },
+          child: PageView.builder(
+            controller: _controller,
+            itemCount: widget.posts.length,
+            onPageChanged: (index) => preloadPostImages(
+              context: context,
+              index: index,
+              posts: widget.posts,
+              size: PostImageSize.sample,
             ),
-          );
-        },
+            itemBuilder: (context, index) {
+              final Post post = widget.posts[index];
+              if (postNeedsDetailFetch(context.read<Client?>(), post)) {
+                return PostLoadingPage(
+                  post.id,
+                  onTapImage: () => _pushFullscreen(context, index),
+                );
+              }
+              return SubScrollController(
+                builder: (context, scrollController) => PrimaryScrollController(
+                  controller: scrollController,
+                  child: PostDetail(
+                    post: post,
+                    onTapImage: () => _pushFullscreen(context, index),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
       ),
     );
   }
@@ -326,21 +403,25 @@ class _PostListFullscreenGalleryState extends State<PostListFullscreenGallery> {
             }
             return false;
           },
-          child: PageView.builder(
+          child: SidewaysPageScope(
+            showArrows: false,
             controller: _controller,
-            itemCount: widget.posts.length,
-            onPageChanged: (index) => preloadPostImages(
-              context: context,
-              index: index,
-              posts: widget.posts,
-              size: PostImageSize.file,
+            child: PageView.builder(
+              controller: _controller,
+              itemCount: widget.posts.length,
+              onPageChanged: (index) => preloadPostImages(
+                context: context,
+                index: index,
+                posts: widget.posts,
+                size: PostImageSize.file,
+              ),
+              itemBuilder: (context, index) {
+                final Post post = widget.posts[index];
+                return postNeedsDetailFetch(context.read<Client?>(), post)
+                    ? PostFullscreenLoadingPage(post.id)
+                    : PostFullscreen(post: post);
+              },
             ),
-            itemBuilder: (context, index) {
-              final Post post = widget.posts[index];
-              return postNeedsDetailFetch(context.read<Client?>(), post)
-                  ? PostFullscreenLoadingPage(post.id)
-                  : PostFullscreen(post: post);
-            },
           ),
         ),
       ),
@@ -356,6 +437,8 @@ void pushPostListDetailGallery(
   required List<Post> posts,
   required int initialIndex,
   Client? clientOverride,
+  Future<List<Post>> Function()? queueLoader,
+  Future<void> Function(PlaylistItem item, bool liked)? queueOnToggleLike,
 }) {
   if (posts.isEmpty) return;
   final int? cacheSize = context.read<ImageCacheSize?>()?.size;
@@ -376,6 +459,8 @@ void pushPostListDetailGallery(
           child: PostListDetailGallery(
             posts: snapshot,
             initialIndex: initialIndex,
+            queueLoader: queueLoader,
+            queueOnToggleLike: queueOnToggleLike,
           ),
         ),
       ),

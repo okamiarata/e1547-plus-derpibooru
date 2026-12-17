@@ -703,6 +703,12 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Folder': 'Carpeta',
   'Folders': 'Carpetas',
   'Follow devlog in Feeds': 'Seguir devlog en Feeds',
+  'Private': 'Privado',
+  'Private follow': 'Seguir en privado',
+  'Private follow on SoFurry — the artist is not '
+          'shown that you follow them':
+      'Seguir en privado en SoFurry: no se le muestra '
+      'al artista que le sigues',
   'Follow privately on SoFurry': 'Seguir en privado en SoFurry',
   'Follow syncs with the source; Subscribe is ':
       'Seguir se sincroniza con la fuente; Suscribirse es ',
@@ -917,6 +923,7 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Manage Gallery Accounts': 'Administrar cuentas de Gallery',
   'Manage Subscriptions': 'Gestionar suscripciones',
   'Manage accounts': 'Gestionar cuentas',
+  'Selected source': 'Fuente elegida',
   'Manage categories': 'Gestionar categorías',
   'Manage feeds': 'Administrar feeds',
   'Manage follows': 'Gestionar seguidos',

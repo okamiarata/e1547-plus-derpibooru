@@ -1535,12 +1535,17 @@ class _FanboxProfileFollowButtonState extends State<FanboxProfileFollowButton> {
   }
 
   Widget _button() {
-    return IconButton(
-      icon: Icon(_followed ? Icons.how_to_reg : Icons.person_add),
-      tooltip: _followed
+    // §623: labeled like every other Follow — a bare
+    // person icon with only a tooltip was ambiguous.
+    return Tooltip(
+      message: _followed
           ? 'Following on FANBOX — tap to unfollow'
           : 'Follow on FANBOX',
-      onPressed: _busy ? null : _toggle,
+      child: FilledButton.tonalIcon(
+        onPressed: _busy ? null : _toggle,
+        icon: Icon(_followed ? Icons.how_to_reg : Icons.person_add),
+        label: Text(_followed ? 'Following' : 'Follow'),
+      ),
     );
   }
 }
@@ -4267,7 +4272,11 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
                 subtitle: item.feedTitle,
                 trailing: IconTheme(
                   data: const IconThemeData(color: Colors.white),
-                  child: FeedItemActions(key: ValueKey(item.link), item: item),
+                  child: FeedItemActions(
+                    direction: Axis.horizontal,
+                    key: ValueKey(item.link),
+                    item: item,
+                  ),
                 ),
                 details: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -4564,6 +4573,7 @@ class _FeedItemActionsState extends State<FeedItemActions>
       children: [
         PopupMenuButton<String>(
           icon: const Icon(Icons.add),
+          padding: EdgeInsets.zero,
           tooltip: context.tr('Save options'),
           onSelected: (String action) async {
             switch (action) {
@@ -4962,6 +4972,9 @@ class _FeedItemActionsState extends State<FeedItemActions>
           ],
         ),
         IconButton(
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 36, height: 36),
           icon: Icon(
             favorite ? Icons.favorite : Icons.favorite_border,
             color: favorite ? Colors.pinkAccent : null,

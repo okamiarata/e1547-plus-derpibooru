@@ -771,14 +771,21 @@ class ArtistFollowButton extends StatefulWidget {
 class _ArtistFollowButtonState extends State<ArtistFollowButton> {
   bool? _following;
   bool _busy = false;
-  bool _loaded = false;
+
+  /// §627: the exact source/account this artist came
+  /// from, captured once. Watching the ambient Client
+  /// let a later global/panel account change (split,
+  /// tab, last-used source) retarget Follow/private
+  /// follow of a SoFurry song to another account and
+  /// 403 — origin is immutable, never active/last.
+  Client? _client;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_loaded) return;
-    _loaded = true;
+    if (_client != null) return;
     final Client client = context.read<Client>();
+    _client = client;
     if (!client.users.supportsArtistFollow) return;
     client.users
         .artistFollowState(widget.user)
@@ -791,8 +798,28 @@ class _ArtistFollowButtonState extends State<ArtistFollowButton> {
   }
 
   @override
+  void didUpdateWidget(ArtistFollowButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.user.name != widget.user.name ||
+        oldWidget.user.id != widget.user.id) {
+      _following = null;
+      final Client? client = _client;
+      if (client != null && client.users.supportsArtistFollow) {
+        client.users
+            .artistFollowState(widget.user)
+            .then((value) {
+              if (mounted) setState(() => _following = value);
+            })
+            .catchError((Object _) {
+              if (mounted) setState(() => _following = null);
+            });
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final Client client = context.watch<Client>();
+    final Client client = _client ?? context.read<Client>();
     // §345: Follow only on follow-compatible sources and
     // only signed in; guests see Subscribe (local) alone.
     // §423: signed in means a stored follow session, not
@@ -873,22 +900,73 @@ class _ArtistFollowButtonState extends State<ArtistFollowButton> {
               label: Text(following ? 'Following' : 'Follow'),
             ),
     );
-    // §338 SoFurry also offers a private follow (the artist
-    // is not shown who follows them); lock button beside
-    // Follow, only while not following.
+    // §338/§623 SoFurry also offers a private follow
+    // (the artist is not shown who follows them). The
+    // bare lock beside Follow read as a lock, not as an
+    // action (Okami): it now carries a visible Private
+    // label like Follow itself, a tooltip explaining it,
+    // and long-press shows that explanation — without
+    // touching the function or looking like Subscribe
+    // (local), which keeps its own labeled button.
     if (!following && isSoFurryHost(client.identity.host)) {
+      final String privateTooltip = context.tr(
+        'Private follow on SoFurry — the artist is not '
+        'shown that you follow them',
+      );
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           button,
-          IconButton(
-            tooltip: context.tr('Follow privately on SoFurry'),
-            constraints: widget.compact
-                ? const BoxConstraints.tightFor(width: 28, height: 44)
-                : null,
-            padding: widget.compact ? EdgeInsets.zero : null,
-            onPressed: _busy ? null : () => toggle(privateFollow: true),
-            icon: Icon(Icons.lock_outline, size: widget.compact ? 18 : null),
+          const SizedBox(width: 6),
+          Tooltip(
+            message: privateTooltip,
+            child: Semantics(
+              button: true,
+              label: privateTooltip,
+              child: widget.compact
+                  ? FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        minimumSize: const Size(54, 44),
+                        maximumSize: const Size(54, 44),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: _busy
+                          ? null
+                          : () => toggle(privateFollow: true),
+                      onLongPress: () => ScaffoldMessenger.of(
+                        context,
+                      ).showSnackBar(SnackBar(content: Text(privateTooltip))),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.lock_outline, size: 18),
+                          Text(
+                            context.tr('Private'),
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.fade,
+                            style: const TextStyle(fontSize: 10, height: 1.1),
+                          ),
+                        ],
+                      ),
+                    )
+                  : OutlinedButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () => toggle(privateFollow: true),
+                      onLongPress: () => ScaffoldMessenger.of(
+                        context,
+                      ).showSnackBar(SnackBar(content: Text(privateTooltip))),
+                      icon: const Icon(Icons.lock_outline),
+                      label: Text(context.tr('Private follow')),
+                    ),
+            ),
           ),
         ],
       );

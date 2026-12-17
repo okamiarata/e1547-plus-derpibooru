@@ -401,7 +401,7 @@ class PostTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return PostImageTile(
+    final Widget tile = PostImageTile(
       post: post,
       onTap: onTap ?? () => defaultPushPostDetail(context, post),
       bottomBar: ValueListenableBuilder<bool>(
@@ -409,6 +409,34 @@ class PostTile extends StatelessWidget {
         builder: (context, value, child) =>
             value ? PostInfoBar(post: post) : const SizedBox(),
       ),
+    );
+    // §606: on desktop / large tablet a post tile can be
+    // dragged (press-hold, so click and long-press menus
+    // stay intact) onto a tab, the split panel or a
+    // compatible section. It carries its panel's exact
+    // mode + source/account.
+    if (MediaQuery.sizeOf(context).width < 1024) return tile;
+    final DrawerModeScope? scope = DrawerModeScope.maybeOf(context);
+    return LongPressDraggable<FluffyDragItem>(
+      data: FluffyDragItem(
+        post: post,
+        mode: scope?.mode ?? DrawerMode.viewer,
+        identityId: scope?.identityId ?? 0,
+      ),
+      feedback: Material(
+        elevation: 8,
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          width: 120,
+          height: 120,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: PostImageTile(post: post),
+          ),
+        ),
+      ),
+      childWhenDragging: Opacity(opacity: 0.4, child: tile),
+      child: tile,
     );
   }
 }

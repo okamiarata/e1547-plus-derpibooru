@@ -81,6 +81,8 @@ class DrawerModeScope extends InheritedWidget {
     required this.mode,
     required this.onModeChanged,
     this.isSecondaryPanel = false,
+    this.identityId = 0,
+    this.onIdentityChanged,
     required super.child,
   });
 
@@ -92,10 +94,43 @@ class DrawerModeScope extends InheritedWidget {
   /// menu belongs to the primary panel).
   final bool isSecondaryPanel;
 
+  /// §605/§609: this panel/tab's own source (identity id;
+  /// 0 = the primary source) and how a source switch
+  /// inside it is stored. When [onIdentityChanged] is set,
+  /// switching source here never touches the primary
+  /// panel, other tabs, or the split panel: each keeps
+  /// its exact account for like/bookmark.
+  final int identityId;
+  final ValueChanged<int>? onIdentityChanged;
+
   static DrawerModeScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<DrawerModeScope>();
 
   @override
   bool updateShouldNotify(DrawerModeScope oldWidget) =>
-      mode != oldWidget.mode || isSecondaryPanel != oldWidget.isSecondaryPanel;
+      mode != oldWidget.mode ||
+      isSecondaryPanel != oldWidget.isSecondaryPanel ||
+      identityId != oldWidget.identityId;
+}
+
+/// §609: launch arguments of a detached tab window.
+class DetachedTabArgs {
+  static DrawerMode? mode;
+  static int identityId = 0;
+  static String route = '/';
+  static bool isDetached = false;
+
+  static void parse(List<String> args) {
+    final int i = args.indexOf('--fluffyhoofs-tab');
+    if (i < 0) return;
+    isDetached = true;
+    if (i + 1 < args.length) {
+      mode = DrawerMode.values.firstWhere(
+        (m) => m.name == args[i + 1],
+        orElse: () => DrawerMode.viewer,
+      );
+    }
+    if (i + 2 < args.length) identityId = int.tryParse(args[i + 2]) ?? 0;
+    if (i + 3 < args.length) route = args[i + 3];
+  }
 }

@@ -3,6 +3,8 @@ import 'package:e1547/post/data/local_bookmarks.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/feed.dart';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:notified_preferences/notified_preferences.dart';
 
@@ -28,6 +30,11 @@ class Settings extends NotifiedSettings {
     drawerCollapsed.addListener(syncDrawerCollapsed);
     syncDrawerCollapsed();
     setDrawerCollapsed = (collapsed) => drawerCollapsed.value = collapsed;
+    void syncDrawerHoverPinned() =>
+        drawerHoverPinnedSwitch.value = drawerHoverPinned.value;
+    drawerHoverPinned.addListener(syncDrawerHoverPinned);
+    syncDrawerHoverPinned();
+    setDrawerHoverPinned = (pinned) => drawerHoverPinned.value = pinned;
     void syncSplitView() => splitViewSwitch.value = splitViewEnabled.value;
     splitViewEnabled.addListener(syncSplitView);
     syncSplitView();
@@ -99,6 +106,13 @@ class Settings extends NotifiedSettings {
     initialValue: false,
   );
 
+  /// §630: pin the collapsed menu against hover unroll
+  /// on desktop (hamburger only, like Android).
+  late final ValueNotifier<bool> drawerHoverPinned = createSetting<bool>(
+    key: 'drawerHoverPinned',
+    initialValue: false,
+  );
+
   late final ValueNotifier<DrawerMode> drawerMode = createEnumSetting(
     key: 'drawerMode',
     initialValue: DrawerMode.viewer,
@@ -151,6 +165,35 @@ class Settings extends NotifiedSettings {
   );
 
   bool get splitViewHorizontal => splitViewOrientation.value == 'horizontal';
+
+  /// §614: panels swapped (secondary first). Each panel
+  /// keeps its mode/source/navigation and its divider
+  /// share; only the order inverts.
+  late final ValueNotifier<bool> splitViewSwapped = createSetting<bool>(
+    key: 'splitViewSwapped',
+    initialValue: false,
+  );
+
+  /// §609: extra workspace tabs (desktop / large tablet).
+  /// JSON list of {mode, identity, route}; the first tab is
+  /// always the primary app (drawerMode + identity), each
+  /// extra tab keeps its own mode, source/account and
+  /// navigation stack. [activeWorkspaceTab] 0 = primary.
+  late final ValueNotifier<String> workspaceTabs = createSetting<String>(
+    key: 'workspaceTabs',
+    initialValue: '[]',
+  );
+
+  late final ValueNotifier<int> activeWorkspaceTab = createSetting<int>(
+    key: 'activeWorkspaceTab',
+    initialValue: 0,
+  );
+
+  List<WorkspaceTabSpec> get workspaceTabSpecs =>
+      WorkspaceTabSpec.decodeList(workspaceTabs.value);
+
+  set workspaceTabSpecs(List<WorkspaceTabSpec> specs) =>
+      workspaceTabs.value = WorkspaceTabSpec.encodeList(specs);
 
   DrawerMode get effectiveSplitViewMode {
     final List<DrawerMode> enabled = enabledDrawerModes;
@@ -550,4 +593,66 @@ class Settings extends NotifiedSettings {
     key: 'fuzzySearchApiKey',
     initialValue: '',
   );
+}
+
+/// §609: one extra workspace tab's persisted state: its
+/// mode, its exact source/account (identity id, 0 = share
+/// primary at open time) and its starting section route.
+/// The live navigation stack is kept in memory per tab.
+@immutable
+class WorkspaceTabSpec {
+  const WorkspaceTabSpec({
+    required this.mode,
+    this.identityId = 0,
+    this.route = '/',
+  });
+
+  final DrawerMode mode;
+  final int identityId;
+  final String route;
+
+  WorkspaceTabSpec copyWith({
+    DrawerMode? mode,
+    int? identityId,
+    String? route,
+  }) => WorkspaceTabSpec(
+    mode: mode ?? this.mode,
+    identityId: identityId ?? this.identityId,
+    route: route ?? this.route,
+  );
+
+  Map<String, Object?> toJson() => {
+    'mode': mode.name,
+    'identity': identityId,
+    'route': route,
+  };
+
+  static WorkspaceTabSpec? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final DrawerMode mode = DrawerMode.values.firstWhere(
+      (m) => m.name == json['mode'],
+      orElse: () => DrawerMode.viewer,
+    );
+    return WorkspaceTabSpec(
+      mode: mode,
+      identityId: (json['identity'] as num?)?.toInt() ?? 0,
+      route: json['route'] as String? ?? '/',
+    );
+  }
+
+  static List<WorkspaceTabSpec> decodeList(String raw) {
+    try {
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return [
+        for (final Object? item in decoded)
+          if (fromJson(item) case final WorkspaceTabSpec spec) spec,
+      ];
+    } on Object {
+      return const [];
+    }
+  }
+
+  static String encodeList(List<WorkspaceTabSpec> specs) =>
+      jsonEncode([for (final WorkspaceTabSpec s in specs) s.toJson()]);
 }

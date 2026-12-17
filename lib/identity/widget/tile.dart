@@ -50,92 +50,82 @@ class CurrentIdentityTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Identity active = context.watch<IdentityClient>().identity;
-    // §465: inside a Multimedia Gallery source the menu
-    // marks that account (Bluesky), not the Gallery one
-    // (FurAffinity).
-    return ValueListenableBuilder<Identity?>(
-      valueListenable: multimediaCurrentIdentity,
-      builder: (context, multimedia, _) {
-        final Identity identity = multimedia ?? active;
-        return IntrinsicHeight(
-          child: Row(
-            children: [
-              Expanded(
-                child: InkWell(
-                  borderRadius: const BorderRadius.all(Radius.circular(4)),
-                  // §418: header lives above the Navigator in
-                  // the unrolled menu; navigate via its scope.
-                  onTap: identity.username != null
-                      ? () => MenuNavigatorScope.maybeOf(context)?.push(
-                          MaterialPageRoute(
-                            builder: (context) =>
-                                UserLoadingPage.name(identity.username!),
+    // §627: menu header = this panel's account, the same
+    // state the selector, content and actions use.
+    final Identity identity = context.watch<IdentityClient>().identity;
+    return IntrinsicHeight(
+      child: Row(
+        children: [
+          Expanded(
+            // §629: profile section hover, whole zone.
+            child: HoverInkWell(
+              // §418: header lives above the Navigator in
+              // the unrolled menu; navigate via its scope.
+              onTap: identity.username != null
+                  ? () => MenuNavigatorScope.maybeOf(context)?.push(
+                      MaterialPageRoute(
+                        builder: (context) =>
+                            UserLoadingPage.name(identity.username!),
+                      ),
+                    )
+                  : null,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Row(
+                  children: [
+                    IdentityAvatar(identity, radius: 32),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            identity.usernameOrAnon,
+                            style: Theme.of(context).textTheme.titleLarge,
                           ),
-                        )
-                      : null,
-                  child: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Row(
-                      children: [
-                        IdentityAvatar(identity, radius: 32),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
+                          Row(
                             mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                identity.usernameOrAnon,
-                                style: Theme.of(context).textTheme.titleLarge,
+                              SiteFavicon(url: identity.host, size: 16),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  linkToDisplay(identity.host),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
                               ),
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  SiteFavicon(url: identity.host, size: 16),
-                                  const SizedBox(width: 6),
-                                  Flexible(
-                                    child: Text(
-                                      linkToDisplay(identity.host),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.bodySmall,
-                                    ),
-                                  ),
-                                  if (identitySourceKind(identity)
-                                      case final kind?) ...[
-                                    const SizedBox(width: 6),
-                                    DevSourceLabel(kind: kind),
-                                  ],
-                                ],
-                              ),
+                              if (identitySourceKind(identity)
+                                  case final kind?) ...[
+                                const SizedBox(width: 6),
+                                DevSourceLabel(kind: kind),
+                              ],
                             ],
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ),
-              InkWell(
-                borderRadius: const BorderRadius.all(Radius.circular(4)),
-                // §418: swap arrows open the source selector
-                // (they pushed Accounts through a Navigator
-                // that does not exist above the menu: no-op).
-                onTap: () => showIdentitySwitcherSheet(context),
-                child: const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Icon(Icons.swap_horiz),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
-        );
-      },
+          HoverInkWell(
+            // §418: swap arrows open the source selector
+            // (they pushed Accounts through a Navigator
+            // that does not exist above the menu: no-op).
+            onTap: () => showIdentitySwitcherSheet(context),
+            child: const Center(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Icon(Icons.swap_horiz),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

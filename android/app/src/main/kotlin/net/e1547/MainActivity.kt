@@ -94,8 +94,20 @@ class MainActivity : FlutterFragmentActivity() {
                         this,
                         title = args?.get("title") as? String ?: "",
                         artist = args?.get("artist") as? String ?: "",
+                        album = args?.get("album") as? String ?: "",
                         playing = args?.get("playing") as? Boolean ?: false,
-                        hasQueue = args?.get("hasQueue") as? Boolean ?: false,
+                        buffering = args?.get("buffering") as? Boolean ?: false,
+                        live = args?.get("live") as? Boolean ?: false,
+                        seekable = args?.get("seekable") as? Boolean ?: false,
+                        positionMs = (args?.get("positionMs") as? Number)
+                            ?.toLong() ?: -1L,
+                        durationMs = (args?.get("durationMs") as? Number)
+                            ?.toLong() ?: -1L,
+                        rate = (args?.get("rate") as? Number)
+                            ?.toFloat() ?: 0f,
+                        hasPrevious = args?.get("hasPrevious") as? Boolean
+                            ?: false,
+                        hasNext = args?.get("hasNext") as? Boolean ?: false,
                         artwork = args?.get("artwork") as? String ?: "",
                     )
                     result.success(true)

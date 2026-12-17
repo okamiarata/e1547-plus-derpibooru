@@ -1,0 +1,525 @@
+import 'dart:io';
+
+import 'package:e1547/app/data/drag_item.dart';
+import 'package:e1547/app/data/drawer_mode.dart';
+import 'package:e1547/app/widget/split_view.dart';
+import 'package:e1547/logs/logs.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/settings/settings.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+/// §609: workspace tabs on desktop / large tablets.
+///
+/// The first tab is the primary app (its menu, Navigator
+/// and split view, untouched). Every extra tab is its own
+/// Navigator under its own [DrawerModeScope] +
+/// [PanelSourceScope]: mode, section, source/account,
+/// navigation and search are independent of the primary
+/// tab, of other tabs and of the split panel, and a
+/// source switch inside a tab only moves that tab
+/// (like/bookmark use its exact account). Tabs can be
+/// created, closed, duplicated, reordered by dragging,
+/// moved to the split panel, or detached into an
+/// independent FluffyHoofs window (a new process of this
+/// same executable — §608 identity — carrying the tab's
+/// mode/source/section; the live stack/scroll do not
+/// transfer, that is the honest Flutter limit).
+///
+/// Below [SplitViewLayout.breakpoint] no tab bar shows
+/// and the primary app renders exactly as before.
+class WorkspaceTabsLayout extends StatefulWidget {
+  const WorkspaceTabsLayout({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<WorkspaceTabsLayout> createState() => _WorkspaceTabsLayoutState();
+}
+
+class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
+  final Map<int, GlobalKey<NavigatorState>> _keys = {};
+  final Map<int, AnyRouteObserver> _observers = {};
+  final Map<int, HeroController> _heroes = {};
+  int _nextId = 1;
+  final List<int> _ids = [];
+
+  GlobalKey<NavigatorState> _keyFor(int id) =>
+      _keys.putIfAbsent(id, GlobalKey<NavigatorState>.new);
+  AnyRouteObserver _observerFor(int id) =>
+      _observers.putIfAbsent(id, AnyRouteObserver.new);
+  HeroController _heroFor(int id) =>
+      _heroes.putIfAbsent(id, MaterialApp.createMaterialHeroController);
+
+  void _syncIds(int count) {
+    while (_ids.length < count) {
+      _ids.add(_nextId++);
+    }
+    while (_ids.length > count) {
+      final int id = _ids.removeLast();
+      _keys.remove(id);
+      _observers.remove(id);
+      _heroes.remove(id);
+    }
+  }
+
+  void _save(Settings settings, List<WorkspaceTabSpec> specs) {
+    settings.workspaceTabSpecs = specs;
+    if (settings.activeWorkspaceTab.value > specs.length) {
+      settings.activeWorkspaceTab.value = specs.length;
+    }
+  }
+
+  void _newTab(Settings settings, {WorkspaceTabSpec? spec, Post? post}) {
+    final List<WorkspaceTabSpec> specs = [...settings.workspaceTabSpecs];
+    specs.add(
+      spec ??
+          WorkspaceTabSpec(
+            mode: settings.drawerMode.value,
+            identityId: settings.identity.value,
+          ),
+    );
+    _save(settings, specs);
+    settings.activeWorkspaceTab.value = specs.length;
+    if (post != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final BuildContext? ctx = _keyFor(_ids.last).currentContext;
+        if (ctx != null && ctx.mounted) defaultPushPostDetail(ctx, post);
+      });
+    }
+  }
+
+  void _closeTab(Settings settings, int index) {
+    final List<WorkspaceTabSpec> specs = [...settings.workspaceTabSpecs];
+    if (index < 0 || index >= specs.length) return;
+    specs.removeAt(index);
+    if (index < _ids.length) {
+      final int id = _ids.removeAt(index);
+      _keys.remove(id);
+      _observers.remove(id);
+      _heroes.remove(id);
+    }
+    _save(settings, specs);
+    if (settings.activeWorkspaceTab.value > index) {
+      settings.activeWorkspaceTab.value--;
+    }
+  }
+
+  void _reorder(Settings settings, int from, int to) {
+    final List<WorkspaceTabSpec> specs = [...settings.workspaceTabSpecs];
+    if (from == to || from < 0 || to < 0 || from >= specs.length) return;
+    final WorkspaceTabSpec spec = specs.removeAt(from);
+    specs.insert(to.clamp(0, specs.length), spec);
+    final int id = _ids.removeAt(from);
+    _ids.insert(to.clamp(0, _ids.length), id);
+    _save(settings, specs);
+    settings.activeWorkspaceTab.value = to + 1;
+  }
+
+  void _moveToSplit(Settings settings, WorkspaceTabSpec spec) {
+    settings.splitViewMode.value = spec.mode;
+    settings.splitViewIdentity.value = spec.identityId;
+    settings.splitViewEnabled.value = true;
+    settings.activeWorkspaceTab.value = 0;
+  }
+
+  Future<void> _detach(
+    BuildContext context,
+    Settings settings,
+    int index,
+    WorkspaceTabSpec spec,
+  ) async {
+    if (kIsWeb ||
+        !(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Independent windows are desktop-only.')),
+      );
+      return;
+    }
+    try {
+      await Process.start(Platform.resolvedExecutable, [
+        '--fluffyhoofs-tab',
+        spec.mode.name,
+        '${spec.identityId}',
+        spec.route,
+      ], mode: ProcessStartMode.detached);
+      _closeTab(settings, index);
+    } on Object catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open a new window: $e')),
+        );
+      }
+    }
+  }
+
+  Widget _tabContent(
+    BuildContext context,
+    Settings settings,
+    int index,
+    WorkspaceTabSpec spec,
+  ) {
+    final RouterDrawerController controller = context
+        .watch<RouterDrawerController>();
+    final int id = _ids[index];
+    return ScaffoldMessenger(
+      child: DrawerModeScope(
+        mode: spec.mode,
+        isSecondaryPanel: true,
+        identityId: spec.identityId,
+        onIdentityChanged: (identityId) {
+          final List<WorkspaceTabSpec> specs = [...settings.workspaceTabSpecs];
+          if (index < specs.length) {
+            specs[index] = specs[index].copyWith(identityId: identityId);
+            _save(settings, specs);
+          }
+        },
+        onModeChanged: (mode) {
+          final List<WorkspaceTabSpec> specs = [...settings.workspaceTabSpecs];
+          if (index < specs.length) {
+            specs[index] = specs[index].copyWith(mode: mode);
+            _save(settings, specs);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _keyFor(
+                id,
+              ).currentState?.pushNamedAndRemoveUntil('/', (_) => false);
+            });
+          }
+        },
+        child: PanelSourceScope(
+          key: ValueKey('tab-source-$id-${spec.identityId}'),
+          identityId: spec.identityId,
+          primaryIdentityId: settings.identity.value,
+          child: Provider<AnyRouteObserver>.value(
+            value: _observerFor(id),
+            child: HeroControllerScope(
+              controller: _heroFor(id),
+              child: Navigator(
+                key: _keyFor(id),
+                initialRoute: spec.route,
+                observers: [
+                  _observerFor(id),
+                  RouteLoggerObserver(),
+                  ModalMenuObserver(),
+                ],
+                onGenerateRoute: (routeSettings) {
+                  final WidgetBuilder? builder =
+                      controller.routes[routeSettings.name];
+                  if (builder == null) return null;
+                  return MaterialPageRoute<dynamic>(
+                    settings: routeSettings,
+                    builder: builder,
+                  );
+                },
+                onUnknownRoute: (routeSettings) => MaterialPageRoute<dynamic>(
+                  settings: routeSettings,
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(title: Text(spec.mode.label)),
+                    body: const Center(child: Text('Unknown section')),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tabChip(
+    BuildContext context,
+    Settings settings, {
+    required int tabIndex,
+    required String label,
+    required IconData icon,
+    WorkspaceTabSpec? spec,
+  }) {
+    final bool active = settings.activeWorkspaceTab.value == tabIndex;
+    final ThemeData theme = Theme.of(context);
+    final Widget chip = Material(
+      color: active
+          ? theme.colorScheme.surfaceContainerHighest
+          : Colors.transparent,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+      child: InkWell(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+        onTap: () => settings.activeWorkspaceTab.value = tabIndex,
+        onSecondaryTapDown: spec == null
+            ? null
+            : (details) async {
+                final String? choice = await showMenu<String>(
+                  context: context,
+                  position: RelativeRect.fromLTRB(
+                    details.globalPosition.dx,
+                    details.globalPosition.dy,
+                    details.globalPosition.dx,
+                    details.globalPosition.dy,
+                  ),
+                  items: const [
+                    PopupMenuItem(
+                      value: 'duplicate',
+                      child: Text('Duplicate tab'),
+                    ),
+                    PopupMenuItem(
+                      value: 'split',
+                      child: Text('Move to split view'),
+                    ),
+                    PopupMenuItem(
+                      value: 'detach',
+                      child: Text('Open in independent window'),
+                    ),
+                    PopupMenuItem(value: 'close', child: Text('Close tab')),
+                  ],
+                );
+                if (!context.mounted || choice == null) return;
+                switch (choice) {
+                  case 'duplicate':
+                    _newTab(settings, spec: spec);
+                  case 'split':
+                    _moveToSplit(settings, spec);
+                  case 'detach':
+                    await _detach(context, settings, tabIndex - 1, spec);
+                  case 'close':
+                    _closeTab(settings, tabIndex - 1);
+                }
+              },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: theme.colorScheme.primary),
+              const SizedBox(width: 6),
+              Text(label, style: theme.textTheme.labelLarge),
+              if (spec != null) ...[
+                const SizedBox(width: 4),
+                InkWell(
+                  onTap: () => _closeTab(settings, tabIndex - 1),
+                  child: const Icon(Icons.close, size: 16),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+    if (spec == null) return chip;
+    // §606/§609: drag a tab to reorder it; drag it well
+    // below the bar to detach it into its own window.
+    // Dropping a post on a tab opens it in that tab.
+    return DragTarget<FluffyDragItem>(
+      onAcceptWithDetails: (details) {
+        settings.activeWorkspaceTab.value = tabIndex;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final BuildContext? ctx = _keyFor(_ids[tabIndex - 1]).currentContext;
+          if (ctx != null && ctx.mounted) {
+            defaultPushPostDetail(ctx, details.data.post);
+          }
+        });
+      },
+      builder: (context, candidate, rejected) => Container(
+        decoration: candidate.isNotEmpty
+            ? BoxDecoration(
+                border: Border.all(color: theme.colorScheme.primary, width: 2),
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(10),
+                ),
+              )
+            : null,
+        child: LongPressDraggable<int>(
+          data: tabIndex - 1,
+          feedback: Material(elevation: 6, child: chip),
+          onDragEnd: (details) {
+            if (details.offset.dy > 120) {
+              _detach(context, settings, tabIndex - 1, spec);
+            }
+          },
+          child: DragTarget<int>(
+            onAcceptWithDetails: (details) =>
+                _reorder(settings, details.data, tabIndex - 1),
+            builder: (context, candidate, rejected) => chip,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Settings settings = context.watch<Settings>();
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        settings.workspaceTabs,
+        settings.activeWorkspaceTab,
+        settings.drawerMode,
+        settings.identity,
+      ]),
+      builder: (context, _) {
+        final List<WorkspaceTabSpec> specs = settings.workspaceTabSpecs;
+        _syncIds(specs.length);
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            if (!SplitViewLayout.isWide(constraints.maxWidth)) {
+              return widget.child;
+            }
+            final int active = settings.activeWorkspaceTab.value.clamp(
+              0,
+              specs.length,
+            );
+            return Column(
+              children: [
+                Material(
+                  color: Theme.of(context).colorScheme.surfaceContainerLow,
+                  child: SizedBox(
+                    height: 40,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                _tabChip(
+                                  context,
+                                  settings,
+                                  tabIndex: 0,
+                                  label: settings.drawerMode.value.label,
+                                  icon: settings.drawerMode.value.icon,
+                                ),
+                                for (int i = 0; i < specs.length; i++)
+                                  _tabChip(
+                                    context,
+                                    settings,
+                                    tabIndex: i + 1,
+                                    label: specs[i].mode.label,
+                                    icon: specs[i].mode.icon,
+                                    spec: specs[i],
+                                  ),
+                                IconButton(
+                                  tooltip: 'New tab',
+                                  icon: const Icon(Icons.add),
+                                  onPressed: () => _newTab(settings),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        // §606: drop a post here to open it in
+                        // a new tab with its panel's source.
+                        DragTarget<FluffyDragItem>(
+                          onAcceptWithDetails: (details) => _newTab(
+                            settings,
+                            spec: WorkspaceTabSpec(
+                              mode: details.data.mode,
+                              identityId: details.data.identityId,
+                            ),
+                            post: details.data.post,
+                          ),
+                          builder: (context, candidate, rejected) => Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: Icon(
+                              Icons.open_in_new,
+                              color: candidate.isNotEmpty
+                                  ? Theme.of(context).colorScheme.primary
+                                  : Theme.of(context).disabledColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: IndexedStack(
+                    index: active,
+                    children: [
+                      MoveSplitToTabScope(
+                        onMove: (mode, identityId, routes) {
+                          _newTab(
+                            settings,
+                            spec: WorkspaceTabSpec(
+                              mode: mode,
+                              identityId: identityId,
+                              route: routes.isEmpty ? '/' : routes.first,
+                            ),
+                          );
+                          if (routes.length > 1) {
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              final NavigatorState? nav = _keyFor(
+                                _ids.last,
+                              ).currentState;
+                              for (final String route in routes.skip(1)) {
+                                nav?.pushNamed(route);
+                              }
+                            });
+                          }
+                        },
+                        child: widget.child,
+                      ),
+                      for (int i = 0; i < specs.length; i++)
+                        _tabContent(context, settings, i, specs[i]),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// §606: external files dragged from the desktop (Linux
+/// GTK drag & drop, see linux/runner). Audio/video files
+/// import into Playlist/Multimedia with the shared
+/// importer; anything else is rejected honestly.
+class ExternalDropHandler extends StatefulWidget {
+  const ExternalDropHandler({super.key, required this.child});
+
+  final Widget child;
+
+  /// Set by the app shell (studio owns the shared
+  /// importer, §606/§607); returns the honest result
+  /// message to show.
+  static Future<String> Function(BuildContext, List<String>)? handler;
+
+  @override
+  State<ExternalDropHandler> createState() => _ExternalDropHandlerState();
+}
+
+class _ExternalDropHandlerState extends State<ExternalDropHandler> {
+  static const MethodChannel _channel = MethodChannel(
+    'fluffyhoof/external_drop',
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onFiles' && call.arguments is List) {
+        final List<String> paths = [
+          for (final Object? path in call.arguments as List)
+            if (path is String) path,
+        ];
+        if (mounted && paths.isNotEmpty) await _import(paths);
+      }
+    });
+  }
+
+  Future<void> _import(List<String> paths) async {
+    final handler = ExternalDropHandler.handler;
+    if (handler == null) return;
+    final String result = await handler(context, paths);
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(result)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}

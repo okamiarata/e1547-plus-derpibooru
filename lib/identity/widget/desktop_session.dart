@@ -678,100 +678,106 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         leading: const PageCloseButton(),
         title: Text('Sign in on $_host'),
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: _creating
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(_error!, style: Theme.of(context).textTheme.bodyMedium),
-                  const SizedBox(height: 16),
-                  OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(false),
-                    child: Text(context.tr('Close')),
-                  ),
-                ],
-              )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    widget.instructions,
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Icon(
-                        _signedIn ? Icons.check_circle : Icons.warning_amber,
-                        size: 18,
-                        color: _signedIn
-                            ? Theme.of(context).colorScheme.primary
-                            : Theme.of(context).colorScheme.error,
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          _signedIn
-                              ? 'Signed in — tap Confirm to keep the session'
-                              // §527: a grey/blank r34-react
-                              // Preferences page says so instead
-                              // of sitting at "Not signed in".
-                              : isRule34Host(widget.identity.host) &&
-                                    rule34CaptureNeedsFallback(
-                                      pageHtml: _pageHtml,
-                                      pageUrl: _pageUrl,
-                                    )
-                              ? 'r34-react Preferences did not load '
-                                    '(grey page) — reload it in the '
-                                    'browser window, enter or save '
-                                    'your user_id and api_key there, '
-                                    'or paste them manually in Edit '
-                                    'account. Nothing was saved.'
-                              : 'Not signed in yet',
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-                  if (_browserClosed) ...[
+      // §604: Confirm rests above the playback bar.
+      body: PlaybackBodyPadding(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: _creating
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                     Text(
-                      context.tr(
-                        'The browser window was closed without saving. Reopen it, finish signing in, and tap Confirm when it lights up.',
-                      ),
+                      _error!,
                       style: Theme.of(context).textTheme.bodyMedium,
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16),
                     OutlinedButton(
-                      onPressed: _saving
-                          ? null
-                          : () => unawaited(_openBrowser()),
-                      child: Text(context.tr('Reopen sign-in window')),
+                      onPressed: () => Navigator.of(context).pop(false),
+                      child: Text(context.tr('Close')),
+                    ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      widget.instructions,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Icon(
+                          _signedIn ? Icons.check_circle : Icons.warning_amber,
+                          size: 18,
+                          color: _signedIn
+                              ? Theme.of(context).colorScheme.primary
+                              : Theme.of(context).colorScheme.error,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            _signedIn
+                                ? 'Signed in — tap Confirm to keep the session'
+                                // §527: a grey/blank r34-react
+                                // Preferences page says so instead
+                                // of sitting at "Not signed in".
+                                : isRule34Host(widget.identity.host) &&
+                                      rule34CaptureNeedsFallback(
+                                        pageHtml: _pageHtml,
+                                        pageUrl: _pageUrl,
+                                      )
+                                ? 'r34-react Preferences did not load '
+                                      '(grey page) — reload it in the '
+                                      'browser window, enter or save '
+                                      'your user_id and api_key there, '
+                                      'or paste them manually in Edit '
+                                      'account. Nothing was saved.'
+                                : 'Not signed in yet',
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    if (_browserClosed) ...[
+                      Text(
+                        context.tr(
+                          'The browser window was closed without saving. Reopen it, finish signing in, and tap Confirm when it lights up.',
+                        ),
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        onPressed: _saving
+                            ? null
+                            : () => unawaited(_openBrowser()),
+                        child: Text(context.tr('Reopen sign-in window')),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    // Confirm indicator, same contract as the
+                    // mobile check button: opaque/disabled while
+                    // no valid session is detected, lit when it
+                    // is ready, and only the user's tap saves.
+                    Opacity(
+                      opacity: _signedIn && !_saving ? 1 : 0.35,
+                      child: FilledButton.icon(
+                        onPressed: _signedIn && !_saving ? _save : null,
+                        icon: const Icon(Icons.check),
+                        label: Text(_saving ? 'Saving…' : 'Confirm session'),
+                      ),
                     ),
                     const SizedBox(height: 8),
-                  ],
-                  // Confirm indicator, same contract as the
-                  // mobile check button: opaque/disabled while
-                  // no valid session is detected, lit when it
-                  // is ready, and only the user's tap saves.
-                  Opacity(
-                    opacity: _signedIn && !_saving ? 1 : 0.35,
-                    child: FilledButton.icon(
-                      onPressed: _signedIn && !_saving ? _save : null,
-                      icon: const Icon(Icons.check),
-                      label: Text(_saving ? 'Saving…' : 'Confirm session'),
+                    OutlinedButton(
+                      onPressed: _saving ? null : _cancel,
+                      child: Text(context.tr('Cancel')),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton(
-                    onPressed: _saving ? null : _cancel,
-                    child: Text(context.tr('Cancel')),
-                  ),
-                ],
-              ),
+                  ],
+                ),
+        ),
       ),
     );
   }

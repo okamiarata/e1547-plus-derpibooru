@@ -23,8 +23,7 @@ class TagGesture extends StatelessWidget {
   Widget build(BuildContext context) {
     void sheet() => showTagSearchPrompt(context: context, tag: tag);
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(4),
+    return HoverInkWell(
       onTap: () async {
         final Client client = context.read<Client>();
         Traits traits = client.traits.value;

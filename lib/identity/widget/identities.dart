@@ -14,154 +14,136 @@ class IdentitiesPage extends StatelessWidget {
     bool selected = context.watch<IdentityClient>().identity == identity;
     return ValueListenableBuilder<int>(
       valueListenable: ContentMarks.instance.version,
-      builder: (context, _, _) => Row(
-        children: [
-          Container(
-            height: 8,
-            width: 8,
-            decoration: BoxDecoration(
-              color: selected ? Theme.of(context).colorScheme.primary : null,
-              shape: BoxShape.circle,
+      // §619: chosen source = the mini menu's accent
+      // check, not the nearly invisible 8px dot.
+      builder: (context, _, _) => ListTile(
+        selected: selected,
+        leading: IdentityAvatar(identity),
+        title: Text(identity.usernameOrAnon),
+        subtitle: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SiteFavicon(url: identity.host, size: 16),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                linkToDisplay(identity.host),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-          ),
-          Expanded(
-            child: ListTile(
-              leading: IdentityAvatar(identity),
-              title: Text(identity.usernameOrAnon),
-              subtitle: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SiteFavicon(url: identity.host, size: 16),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      linkToDisplay(identity.host),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+            if (identitySourceKind(identity) case final kind?) ...[
+              const SizedBox(width: 6),
+              DevSourceLabel(kind: kind),
+            ],
+          ],
+        ),
+        onTap: () {
+          activateIdentityForPanel(context, identity.id);
+          Navigator.of(context).maybePop();
+        },
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (selected) const SelectedSourceCheck(),
+            IdentitySessionWarning(identity: identity),
+            PopupMenuButton<VoidCallback>(
+              icon: const Dimmed(child: Icon(Icons.more_vert)),
+              onSelected: (value) => value(),
+              itemBuilder: (context) => [
+                // §273: Pin at top puts the source in the
+                // Pinned section above the categories, in
+                // Manage accounts and the source selector.
+                PopupMenuTile(
+                  title: context.read<Settings>().isIdentityPinned(identity.id)
+                      ? 'Unpin'
+                      : 'Pin at top',
+                  icon: Icons.push_pin_outlined,
+                  value: () => context.read<Settings>().toggleIdentityPinned(
+                    identity.id,
+                  ),
+                ),
+                if (!identityIsGuest(identity))
+                  PopupMenuTile(
+                    title: context.tr('Refresh profile image'),
+                    icon: Icons.refresh,
+                    value: () => IdentityAvatarRefresh.ensure(context, [
+                      identity,
+                    ], force: true),
+                  ),
+                PopupMenuTile(
+                  title: context.tr('Add shortcut to home screen / desktop'),
+                  icon: Icons.add_to_home_screen,
+                  value: () => createSourceShortcut(context, identity),
+                ),
+                PopupMenuTile(
+                  title: context.tr('Edit'),
+                  icon: Icons.edit,
+                  value: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => IdentityPage(identity: identity),
                     ),
                   ),
-                  if (identitySourceKind(identity) case final kind?) ...[
-                    const SizedBox(width: 6),
-                    DevSourceLabel(kind: kind),
-                  ],
-                ],
-              ),
-              onTap: () {
-                context.read<IdentityClient>().activate(identity.id);
-                Navigator.of(context).maybePop();
-              },
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IdentitySessionWarning(identity: identity),
-                  PopupMenuButton<VoidCallback>(
-                    icon: const Dimmed(child: Icon(Icons.more_vert)),
-                    onSelected: (value) => value(),
-                    itemBuilder: (context) => [
-                      // §273: Pin at top puts the source in the
-                      // Pinned section above the categories, in
-                      // Manage accounts and the source selector.
-                      PopupMenuTile(
-                        title:
-                            context.read<Settings>().isIdentityPinned(
-                              identity.id,
-                            )
-                            ? 'Unpin'
-                            : 'Pin at top',
-                        icon: Icons.push_pin_outlined,
-                        value: () => context
-                            .read<Settings>()
-                            .toggleIdentityPinned(identity.id),
-                      ),
-                      if (!identityIsGuest(identity))
-                        PopupMenuTile(
-                          title: context.tr('Refresh profile image'),
-                          icon: Icons.refresh,
-                          value: () => IdentityAvatarRefresh.ensure(context, [
-                            identity,
-                          ], force: true),
-                        ),
-                      PopupMenuTile(
-                        title: context.tr(
-                          'Add shortcut to home screen / desktop',
-                        ),
-                        icon: Icons.add_to_home_screen,
-                        value: () => createSourceShortcut(context, identity),
-                      ),
-                      PopupMenuTile(
-                        title: context.tr('Edit'),
-                        icon: Icons.edit,
-                        value: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) =>
-                                IdentityPage(identity: identity),
-                          ),
-                        ),
-                      ),
-                      // The two source checkboxes (§119): NSFW
-                      // and AI, defaults by source, either one
-                      // switchable by hand.
-                      CheckedPopupMenuItem<VoidCallback>(
-                        checked: sourceNsfwChecked(identity.host),
-                        value: () => ContentMarks.instance.setSourceMark(
-                          identity.host,
-                          ai: false,
-                          marked: !sourceNsfwChecked(identity.host),
-                        ),
-                        child: const Text('NSFW'),
-                      ),
-                      CheckedPopupMenuItem<VoidCallback>(
-                        checked: sourceAiChecked(identity.host),
-                        value: () => ContentMarks.instance.setSourceMark(
-                          identity.host,
-                          ai: true,
-                          marked: !sourceAiChecked(identity.host),
-                        ),
-                        child: Text(context.tr('AI')),
-                      ),
-                      PopupMenuTile(
-                        title: context.tr('Remove'),
-                        icon: Icons.delete,
-                        value: () => showDialog(
-                          context: context,
-                          builder: (context) => AlertDialog(
-                            title: Text(context.tr('Remove account?')),
-                            content: Text(
-                              context.tr(
-                                'All its data will be permanently removed, including history and follows.',
-                              ),
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: Navigator.of(context).maybePop,
-                                child: Text(context.tr('CANCEL')),
-                              ),
-                              ElevatedButton(
-                                child: Text(context.tr('REMOVE')),
-                                onPressed: () {
-                                  Navigator.of(context).maybePop();
-                                  final storage = context.read<AppStorage>();
-                                  context.read<IdentityClient>().remove(
-                                    identity,
-                                  );
-                                  removeIdentityQueries(
-                                    cache: storage.queryCache,
-                                    database: storage.sqlite,
-                                    identity: identity.id,
-                                  );
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
+                ),
+                // The two source checkboxes (§119): NSFW
+                // and AI, defaults by source, either one
+                // switchable by hand.
+                CheckedPopupMenuItem<VoidCallback>(
+                  checked: sourceNsfwChecked(identity.host),
+                  value: () => ContentMarks.instance.setSourceMark(
+                    identity.host,
+                    ai: false,
+                    marked: !sourceNsfwChecked(identity.host),
                   ),
-                ],
-              ),
+                  child: const Text('NSFW'),
+                ),
+                CheckedPopupMenuItem<VoidCallback>(
+                  checked: sourceAiChecked(identity.host),
+                  value: () => ContentMarks.instance.setSourceMark(
+                    identity.host,
+                    ai: true,
+                    marked: !sourceAiChecked(identity.host),
+                  ),
+                  child: Text(context.tr('AI')),
+                ),
+                PopupMenuTile(
+                  title: context.tr('Remove'),
+                  icon: Icons.delete,
+                  value: () => showDialog(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      title: Text(context.tr('Remove account?')),
+                      content: Text(
+                        context.tr(
+                          'All its data will be permanently removed, including history and follows.',
+                        ),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: Navigator.of(context).maybePop,
+                          child: Text(context.tr('CANCEL')),
+                        ),
+                        ElevatedButton(
+                          child: Text(context.tr('REMOVE')),
+                          onPressed: () {
+                            Navigator.of(context).maybePop();
+                            final storage = context.read<AppStorage>();
+                            context.read<IdentityClient>().remove(identity);
+                            removeIdentityQueries(
+                              cache: storage.queryCache,
+                              database: storage.sqlite,
+                              identity: identity.id,
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

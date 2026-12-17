@@ -41,6 +41,23 @@ class FakePlatformPlayer extends PlatformPlayer {
     positionController.add(duration);
   }
 
+  /// §620: drive the media-session timestamp state.
+  void setDuration(Duration duration) {
+    state = state.copyWith(duration: duration);
+    durationController.add(duration);
+  }
+
+  void setPosition(Duration position) {
+    state = state.copyWith(position: position);
+    positionController.add(position);
+  }
+
+  @override
+  Future<void> setRate(double rate) async {
+    state = state.copyWith(rate: rate);
+    rateController.add(rate);
+  }
+
   @override
   Future<void> setPlaylistMode(PlaylistMode playlistMode) async {
     this.playlistMode = playlistMode;

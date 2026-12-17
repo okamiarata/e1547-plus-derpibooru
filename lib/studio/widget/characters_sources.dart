@@ -98,11 +98,14 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
     required String title,
     required String subtitle,
     Widget? trailing,
+    bool selected = false,
   }) {
     return SourceMenuTile(
       leading: SiteFavicon(url: url, size: 32),
       title: title,
       subtitle: subtitle,
+      // §619: same accent check as the mini menu.
+      selected: selected,
       trailing: trailing,
     );
   }
@@ -137,6 +140,8 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
           _sourceTile(
             url: url,
             title: title,
+            selected:
+                context.watch<IdentityClient?>()?.identity.id == identity.id,
             subtitle: signedIn(identity.headers)
                 ? '$signedNote (${identity.usernameOrAnon})'
                 : '$guestNote (${identity.usernameOrAnon})',
@@ -168,44 +173,51 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
           _sourceTile(
             url: 'https://www.fimfiction.net',
             title: 'Fimfiction',
-            subtitle:
-                context.tr('Guest — metadata, tags, chapter text and search by public pages. No session needed.'),
+            subtitle: context.tr(
+              'Guest — metadata, tags, chapter text and search by public pages. No session needed.',
+            ),
           ),
           _sourceTile(
             url: 'https://mlpfictions.com',
             title: 'MLP Fictions',
-            subtitle:
-                context.tr('Guest static archive — import by link, then Download EPUB in the chapter selector.'),
+            subtitle: context.tr(
+              'Guest static archive — import by link, then Download EPUB in the chapter selector.',
+            ),
           ),
           _sourceTile(
             url: 'https://www.wilddream.net',
             title: 'WildDream',
-            subtitle:
-                context.tr('Guest articles zone — import by article link; search when the site answers.'),
+            subtitle: context.tr(
+              'Guest articles zone — import by article link; search when the site answers.',
+            ),
           ),
           _sourceTile(
             url: 'https://www.wattpad.com',
             title: 'Wattpad',
-            subtitle:
-                context.tr('Link import only (not in search); Update refreshes chapters.'),
+            subtitle: context.tr(
+              'Link import only (not in search); Update refreshes chapters.',
+            ),
           ),
           _sourceTile(
             url: 'https://m.fanfiction.net',
             title: 'FanFiction.net',
-            subtitle:
-                context.tr('Link import only (not in search), guest — chapters read one by one; Update refreshes.'),
+            subtitle: context.tr(
+              'Link import only (not in search), guest — chapters read one by one; Update refreshes.',
+            ),
           ),
           _sourceTile(
             url: 'https://archiveofourown.org',
             title: 'Archive of Our Own',
-            subtitle:
-                context.tr('Guest — import by work link and search public works; locked works cannot import.'),
+            subtitle: context.tr(
+              'Guest — import by work link and search public works; locked works cannot import.',
+            ),
           ),
           _sourceTile(
             url: 'https://fse.anthro.fr',
             title: 'Furry Search Engine',
-            subtitle:
-                context.tr('Guest full-text search over SoFurry stories; imports reuse your SoFurry session.'),
+            subtitle: context.tr(
+              'Guest full-text search over SoFurry stories; imports reuse your SoFurry session.',
+            ),
           ),
           FutureBuilder<List<Identity>>(
             future: _identitiesFuture,
@@ -360,8 +372,9 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
           _sourceTile(
             url: 'https://www.dndbeyond.com',
             title: 'D&D Beyond',
-            subtitle:
-                context.tr('Public character sheet by link — privacy must be Public, no login needed.'),
+            subtitle: context.tr(
+              'Public character sheet by link — privacy must be Public, no login needed.',
+            ),
             trailing: TextButton(
               onPressed: () => showCharacterProfileSyncDialog(
                 context,
@@ -373,8 +386,9 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
           _sourceTile(
             url: 'https://kilnrpg.com',
             title: context.tr('Kiln'),
-            subtitle:
-                context.tr('Shared/public sheet by link — private characters need sharing first.'),
+            subtitle: context.tr(
+              'Shared/public sheet by link — private characters need sharing first.',
+            ),
             trailing: TextButton(
               onPressed: () => showCharacterProfileSyncDialog(
                 context,
@@ -397,8 +411,9 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
                     _sourceTile(
                       url: 'https://${spec.host}',
                       title: spec.name,
-                      subtitle:
-                          context.tr('Guest characters.json — search and import profiles.'),
+                      subtitle: context.tr(
+                        'Guest characters.json — search and import profiles.',
+                      ),
                       trailing: TextButton(
                         onPressed: () => Navigator.of(context).push(
                           MaterialPageRoute(

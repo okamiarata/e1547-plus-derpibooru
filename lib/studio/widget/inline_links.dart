@@ -363,8 +363,10 @@ Future<Client?> exactSourceClient(BuildContext context, String host) async {
     if (active != null) {
       final String h =
           Uri.tryParse(active.identity.host)?.host ?? active.identity.host;
-      if (h.toLowerCase().replaceFirst(RegExp(r'^www\.'), '') == wanted &&
-          signed(active.identity)) {
+      // §627: the panel's chosen account on this host is
+      // the exact account, signed or not — never swap it
+      // for another saved account on the same host.
+      if (h.toLowerCase().replaceFirst(RegExp(r'^www\.'), '') == wanted) {
         return active;
       }
     }

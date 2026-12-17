@@ -425,8 +425,7 @@ class _ArtistNameState extends State<ArtistName> {
         ),
       );
       if (slug == null) return row;
-      return InkWell(
-        borderRadius: BorderRadius.circular(4),
+      return HoverInkWell(
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(
             builder: (context) => Provider<Client>.value(
@@ -514,8 +513,7 @@ class _ArtistNameState extends State<ArtistName> {
       if (handle.isEmpty && !isPixivHost(host)) {
         return row;
       }
-      return InkWell(
-        borderRadius: BorderRadius.circular(4),
+      return HoverInkWell(
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(
             builder: (context) => Provider<Client>.value(

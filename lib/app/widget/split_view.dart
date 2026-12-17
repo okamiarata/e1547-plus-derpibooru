@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:e1547/app/data/drag_item.dart';
 import 'package:e1547/app/data/drawer_mode.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/app/data/storage.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/files/files.dart';
@@ -28,6 +30,66 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 /// Below [breakpoint] (phones, small tablets, narrow
 /// windows) the setting stays saved but only the primary
 /// panel shows, exactly as before.
+
+/// §614: move the secondary split panel into a new
+/// workspace tab. Provided by WorkspaceTabsLayout.
+class MoveSplitToTabScope extends InheritedWidget {
+  const MoveSplitToTabScope({
+    super.key,
+    required this.onMove,
+    required super.child,
+  });
+
+  final void Function(DrawerMode mode, int identityId, List<String> routes)
+  onMove;
+
+  static MoveSplitToTabScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<MoveSplitToTabScope>();
+
+  @override
+  bool updateShouldNotify(MoveSplitToTabScope oldWidget) =>
+      onMove != oldWidget.onMove;
+}
+
+class _SplitRouteObserver extends AnyRouteObserver {
+  final List<String> routes = [];
+
+  void _sync(Route<dynamic>? route, {bool pop = false}) {
+    final String? name = route?.settings.name;
+    if (name == null) return;
+    if (pop) {
+      if (routes.isNotEmpty && routes.last == name) routes.removeLast();
+    } else {
+      routes.add(name);
+    }
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _sync(route);
+    super.didPush(route, previousRoute);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _sync(route, pop: true);
+    super.didPop(route, previousRoute);
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    _sync(oldRoute, pop: true);
+    _sync(newRoute);
+    super.didReplace(newRoute: newRoute, oldRoute: oldRoute);
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _sync(route, pop: true);
+    super.didRemove(route, previousRoute);
+  }
+}
+
 class SplitViewLayout extends StatefulWidget {
   const SplitViewLayout({super.key, required this.child});
 
@@ -50,7 +112,7 @@ class SplitViewLayout extends StatefulWidget {
 
 class _SplitViewLayoutState extends State<SplitViewLayout> {
   final GlobalKey<NavigatorState> _secondaryKey = GlobalKey<NavigatorState>();
-  final AnyRouteObserver _secondaryObserver = AnyRouteObserver();
+  final _SplitRouteObserver _secondaryObserver = _SplitRouteObserver();
   final HeroController _heroController =
       MaterialApp.createMaterialHeroController();
 
@@ -94,6 +156,7 @@ class _SplitViewLayoutState extends State<SplitViewLayout> {
         settings.splitViewMode,
         settings.splitViewRatio,
         settings.splitViewOrientation,
+        settings.splitViewSwapped,
         settings.splitViewIdentity,
         settings.identity,
         settings.drawerMode,
@@ -102,10 +165,17 @@ class _SplitViewLayoutState extends State<SplitViewLayout> {
       ]),
       builder: (context, _) {
         final DrawerMode primaryMode = settings.drawerMode.value;
-        final Widget primary = DrawerModeScope(
-          mode: primaryMode,
-          onModeChanged: (mode) => settings.drawerMode.value = mode,
-          child: widget.child,
+        // §612: each panel/tab/window owns its
+        // ScaffoldMessenger, so action SnackBars
+        // (Bookmarked locally, like, follow, export,
+        // errors) show only where the action happened,
+        // never duplicated in the other panel.
+        final Widget primary = ScaffoldMessenger(
+          child: DrawerModeScope(
+            mode: primaryMode,
+            onModeChanged: (mode) => settings.drawerMode.value = mode,
+            child: widget.child,
+          ),
         );
         // §394: one enabled mode is enough when the second
         // panel shows that same mode on another source.
@@ -143,148 +213,196 @@ class _SplitViewLayoutState extends State<SplitViewLayout> {
                 .watch<RouterDrawerController>();
             final ThemeData theme = Theme.of(context);
             final bool rtl = Directionality.of(context) == TextDirection.rtl;
-            return Flex(
-              direction: horizontal ? Axis.vertical : Axis.horizontal,
-              children: [
-                SizedBox(
-                  width: primaryWidth,
-                  height: primaryHeight,
-                  child: _panelMedia(
-                    context,
-                    primaryWidth,
-                    primaryHeight,
-                    primary,
+            final Widget primaryPanel = SizedBox(
+              key: const ValueKey('split-primary-panel'),
+              width: primaryWidth,
+              height: primaryHeight,
+              child: _panelMedia(context, primaryWidth, primaryHeight, primary),
+            );
+            // §393: draggable divider. Dragging resizes
+            // both panels; the ratio persists.
+            final Widget divider = MouseRegion(
+              cursor: horizontal
+                  ? SystemMouseCursors.resizeRow
+                  : SystemMouseCursors.resizeColumn,
+              child: GestureDetector(
+                key: const ValueKey('split-view-divider'),
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragUpdate: horizontal
+                    ? null
+                    : (details) {
+                        final double delta =
+                            ((rtl ? -details.delta.dx : details.delta.dx) /
+                                available) *
+                            (settings.splitViewSwapped.value ? -1 : 1);
+                        settings.splitViewRatio.value =
+                            SplitViewLayout.clampRatio(ratio + delta);
+                      },
+                onVerticalDragUpdate: horizontal
+                    ? (details) {
+                        settings
+                            .splitViewRatio
+                            .value = SplitViewLayout.clampRatio(
+                          ratio +
+                              details.delta.dy /
+                                  available *
+                                  (settings.splitViewSwapped.value ? -1 : 1),
+                        );
+                      }
+                    : null,
+                onDoubleTap: () => settings.splitViewRatio.value = 0.5,
+                child: Container(
+                  width: horizontal ? width : SplitViewLayout.dividerWidth,
+                  height: horizontal ? SplitViewLayout.dividerWidth : height,
+                  color: theme.dividerColor.withValues(alpha: 0.35),
+                  child: Icon(
+                    horizontal ? Icons.drag_handle : Icons.drag_indicator,
+                    size: 14,
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
-                // §393: draggable divider. Dragging resizes
-                // both panels; the ratio persists.
-                MouseRegion(
-                  cursor: horizontal
-                      ? SystemMouseCursors.resizeRow
-                      : SystemMouseCursors.resizeColumn,
-                  child: GestureDetector(
-                    key: const ValueKey('split-view-divider'),
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragUpdate: horizontal
-                        ? null
-                        : (details) {
-                            final double delta =
-                                (rtl ? -details.delta.dx : details.delta.dx) /
-                                available;
-                            settings.splitViewRatio.value =
-                                SplitViewLayout.clampRatio(ratio + delta);
-                          },
-                    onVerticalDragUpdate: horizontal
-                        ? (details) {
-                            settings.splitViewRatio.value =
-                                SplitViewLayout.clampRatio(
-                                  ratio + details.delta.dy / available,
-                                );
-                          }
-                        : null,
-                    onDoubleTap: () => settings.splitViewRatio.value = 0.5,
-                    child: Container(
-                      width: horizontal ? width : SplitViewLayout.dividerWidth,
-                      height: horizontal
-                          ? SplitViewLayout.dividerWidth
-                          : height,
-                      color: theme.dividerColor.withValues(alpha: 0.35),
-                      child: Icon(
-                        horizontal ? Icons.drag_handle : Icons.drag_indicator,
-                        size: 14,
-                        color: theme.colorScheme.onSurfaceVariant,
+              ),
+            );
+            final Widget secondaryPanel = SizedBox(
+              key: const ValueKey('split-secondary-panel'),
+              width: secondaryWidth,
+              height: secondaryHeight,
+              child: _panelMedia(
+                context,
+                secondaryWidth,
+                secondaryHeight,
+                ScaffoldMessenger(
+                  child: DrawerModeScope(
+                    mode: secondaryMode,
+                    isSecondaryPanel: true,
+                    identityId: settings.splitViewIdentity.value,
+                    onIdentityChanged: (id) =>
+                        settings.splitViewIdentity.value = id,
+                    onModeChanged: (mode) => _setSecondaryMode(settings, mode),
+                    child: PanelSourceScope(
+                      key: ValueKey(
+                        'split-source-${settings.splitViewIdentity.value}',
                       ),
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: secondaryWidth,
-                  height: secondaryHeight,
-                  child: _panelMedia(
-                    context,
-                    secondaryWidth,
-                    secondaryHeight,
-                    DrawerModeScope(
-                      mode: secondaryMode,
-                      isSecondaryPanel: true,
-                      onModeChanged: (mode) =>
-                          _setSecondaryMode(settings, mode),
-                      child: _SecondarySourceScope(
-                        key: ValueKey(
-                          'split-source-${settings.splitViewIdentity.value}',
-                        ),
-                        identityId: settings.splitViewIdentity.value,
-                        primaryIdentityId: settings.identity.value,
-                        child: Column(
-                          children: [
-                            _SplitPanelHeader(
-                              mode: secondaryMode,
-                              // §394: every enabled mode, the
-                              // primary one included (same mode,
-                              // another source via the picker
-                              // beside Collapse menu).
-                              modes: settings.enabledDrawerModes,
-                              onModeChanged: (mode) =>
-                                  _setSecondaryMode(settings, mode),
-                              horizontal: horizontal,
-                              onToggleOrientation: () =>
-                                  settings.splitViewOrientation.value =
-                                      horizontal ? 'vertical' : 'horizontal',
-                              onClose: () =>
-                                  settings.splitViewEnabled.value = false,
-                            ),
-                            Expanded(
-                              child: Provider<AnyRouteObserver>.value(
-                                value: _secondaryObserver,
-                                child: HeroControllerScope(
-                                  controller: _heroController,
-                                  child: Navigator(
-                                    key: _secondaryKey,
-                                    initialRoute: '/',
-                                    observers: [
-                                      _secondaryObserver,
-                                      RouteLoggerObserver(),
-                                      // §441: menus above the player.
-                                      ModalMenuObserver(),
-                                    ],
-                                    onGenerateRoute: (routeSettings) {
-                                      final WidgetBuilder? builder =
-                                          controller.routes[routeSettings.name];
-                                      if (builder == null) return null;
-                                      return MaterialPageRoute<dynamic>(
-                                        settings: routeSettings,
-                                        builder: builder,
-                                      );
-                                    },
-                                    onUnknownRoute: (routeSettings) =>
-                                        MaterialPageRoute<dynamic>(
+                      identityId: settings.splitViewIdentity.value,
+                      primaryIdentityId: settings.identity.value,
+                      child: DragTarget<FluffyDragItem>(
+                        // §606: drop a post on the second
+                        // panel to open it there, with the
+                        // panel's own source/account.
+                        onAcceptWithDetails: (details) {
+                          final BuildContext? ctx =
+                              _secondaryKey.currentContext;
+                          if (ctx != null && ctx.mounted) {
+                            defaultPushPostDetail(ctx, details.data.post);
+                          }
+                        },
+                        builder: (context, candidate, rejected) => Container(
+                          decoration: candidate.isNotEmpty
+                              ? BoxDecoration(
+                                  border: Border.all(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.primary,
+                                    width: 2,
+                                  ),
+                                )
+                              : null,
+                          child: Column(
+                            children: [
+                              _SplitPanelHeader(
+                                mode: secondaryMode,
+                                // §394: every enabled mode, the
+                                // primary one included (same mode,
+                                // another source via the picker
+                                // beside Collapse menu).
+                                modes: settings.enabledDrawerModes,
+                                onModeChanged: (mode) =>
+                                    _setSecondaryMode(settings, mode),
+                                horizontal: horizontal,
+                                onToggleOrientation: () =>
+                                    settings.splitViewOrientation.value =
+                                        horizontal ? 'vertical' : 'horizontal',
+                                onClose: () =>
+                                    settings.splitViewEnabled.value = false,
+                                onSwap: () => settings.splitViewSwapped.value =
+                                    !settings.splitViewSwapped.value,
+                                onMoveToTab: () {
+                                  final MoveSplitToTabScope? scope =
+                                      MoveSplitToTabScope.maybeOf(context);
+                                  if (scope == null) return;
+                                  scope.onMove(
+                                    secondaryMode,
+                                    settings.splitViewIdentity.value == 0
+                                        ? settings.identity.value
+                                        : settings.splitViewIdentity.value,
+                                    List<String>.of(_secondaryObserver.routes),
+                                  );
+                                  // Close origin split, no duplicate.
+                                  settings.splitViewEnabled.value = false;
+                                  settings.splitViewSwapped.value = false;
+                                },
+                              ),
+                              Expanded(
+                                child: Provider<AnyRouteObserver>.value(
+                                  value: _secondaryObserver,
+                                  child: HeroControllerScope(
+                                    controller: _heroController,
+                                    child: Navigator(
+                                      key: _secondaryKey,
+                                      initialRoute: '/',
+                                      observers: [
+                                        _secondaryObserver,
+                                        RouteLoggerObserver(),
+                                        // §441: menus above the player.
+                                        ModalMenuObserver(),
+                                      ],
+                                      onGenerateRoute: (routeSettings) {
+                                        final WidgetBuilder? builder =
+                                            controller.routes[routeSettings
+                                                .name];
+                                        if (builder == null) return null;
+                                        return MaterialPageRoute<dynamic>(
                                           settings: routeSettings,
-                                          builder: (_) => Scaffold(
-                                            appBar: AppBar(
-                                              title: Text(
-                                                context.tr('Split view'),
+                                          builder: builder,
+                                        );
+                                      },
+                                      onUnknownRoute: (routeSettings) =>
+                                          MaterialPageRoute<dynamic>(
+                                            settings: routeSettings,
+                                            builder: (_) => Scaffold(
+                                              appBar: AppBar(
+                                                title: Text(
+                                                  context.tr('Split view'),
+                                                ),
                                               ),
-                                            ),
-                                            body: Center(
-                                              child: Text(
-                                                context.tr(
-                                                  'Unknown route: ${routeSettings.name}',
+                                              body: Center(
+                                                child: Text(
+                                                  context.tr(
+                                                    'Unknown route: ${routeSettings.name}',
+                                                  ),
                                                 ),
                                               ),
                                             ),
                                           ),
-                                        ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ],
+              ),
+            );
+            final bool swapped = settings.splitViewSwapped.value;
+            return Flex(
+              direction: horizontal ? Axis.vertical : Axis.horizontal,
+              children: swapped
+                  ? [secondaryPanel, divider, primaryPanel]
+                  : [primaryPanel, divider, secondaryPanel],
             );
           },
         );
@@ -304,6 +422,8 @@ class _SplitPanelHeader extends StatelessWidget {
     required this.horizontal,
     required this.onToggleOrientation,
     required this.onClose,
+    required this.onSwap,
+    required this.onMoveToTab,
   });
 
   final DrawerMode mode;
@@ -312,6 +432,8 @@ class _SplitPanelHeader extends StatelessWidget {
   final bool horizontal;
   final VoidCallback onToggleOrientation;
   final VoidCallback onClose;
+  final VoidCallback onSwap;
+  final VoidCallback onMoveToTab;
 
   @override
   Widget build(BuildContext context) {
@@ -380,6 +502,18 @@ class _SplitPanelHeader extends StatelessWidget {
               onPressed: onToggleOrientation,
             ),
             IconButton(
+              key: const ValueKey('split-swap-button'),
+              tooltip: context.tr('Swap split panels'),
+              icon: Icon(horizontal ? Icons.swap_vert : Icons.swap_horiz),
+              onPressed: onSwap,
+            ),
+            IconButton(
+              key: const ValueKey('split-move-to-tab-button'),
+              tooltip: context.tr('Move split to new tab'),
+              icon: const Icon(Icons.tab),
+              onPressed: onMoveToTab,
+            ),
+            IconButton(
               tooltip: context.tr('Close split view'),
               icon: const Icon(Icons.close),
               onPressed: onClose,
@@ -402,8 +536,8 @@ class _SplitPanelHeader extends StatelessWidget {
 /// therefore never moves the other panel. With no source
 /// chosen (0) or the primary source itself, the primary
 /// providers are shared as before (§393).
-class _SecondarySourceScope extends StatefulWidget {
-  const _SecondarySourceScope({
+class PanelSourceScope extends StatefulWidget {
+  const PanelSourceScope({
     super.key,
     required this.identityId,
     required this.primaryIdentityId,
@@ -415,10 +549,10 @@ class _SecondarySourceScope extends StatefulWidget {
   final Widget child;
 
   @override
-  State<_SecondarySourceScope> createState() => _SecondarySourceScopeState();
+  State<PanelSourceScope> createState() => _PanelSourceScopeState();
 }
 
-class _SecondarySourceScopeState extends State<_SecondarySourceScope> {
+class _PanelSourceScopeState extends State<PanelSourceScope> {
   IdentityClient? _identities;
   TraitsClient? _traits;
   Client? _client;

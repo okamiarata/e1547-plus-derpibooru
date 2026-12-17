@@ -90,7 +90,21 @@ class TraitsClientProvider
 class SettingsProvider extends SubProvider<AppStorage, Settings> {
   SettingsProvider({super.child, TransitionBuilder? builder})
     : super(
-        create: (context, databases) => Settings(databases.preferences),
+        create: (context, databases) {
+          final Settings settings = Settings(databases.preferences);
+          // §609: detached tab window starts on its tab's
+          // mode + exact source, in this process only.
+          if (DetachedTabArgs.isDetached) {
+            if (DetachedTabArgs.mode != null) {
+              settings.drawerMode.value = DetachedTabArgs.mode!;
+            }
+            if (DetachedTabArgs.identityId != 0) {
+              settings.identity.value = DetachedTabArgs.identityId;
+            }
+            settings.activeWorkspaceTab.value = 0;
+          }
+          return settings;
+        },
         builder: (context, child) => PrivateTextFields(
           child: HandednessScope(
             child: DismissScope(

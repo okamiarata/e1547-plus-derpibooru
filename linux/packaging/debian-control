@@ -1,8 +1,8 @@
-Package: e1547
+Package: fluffyhoofs
 Version: APPVER
 Section: web
 Priority: optional
 Architecture: amd64
 Maintainer: clragon <clragon@clynamic.net>
 Depends: libgtk-3-0, libmpv2, libegl1, libgles2, hicolor-icon-theme, libwebkit2gtk-4.1-0
-Description: A sophisticated e621 browser
+Description: FluffyHoofs — furry and brony art sources in one place

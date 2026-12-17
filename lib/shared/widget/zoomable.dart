@@ -19,6 +19,50 @@ class ZoomController extends ChangeNotifier {
 
   bool get isZoomed => _scale > _zoomMin + 0.08;
 
+  Size _viewport = Size.zero;
+  Size _content = Size.zero;
+
+  void _register(Size viewport, Size content) {
+    _viewport = viewport;
+    _content = content;
+  }
+
+  double get _limit {
+    final Rect? rect = containedRect(_content, _viewport);
+    if (rect == null || rect.isEmpty) return _zoomReach;
+    final double cover = max(
+      _viewport.width / rect.width,
+      _viewport.height / rect.height,
+    );
+    return cover * _zoomReach;
+  }
+
+  /// §613 desktop zoom buttons: step around the centre,
+  /// same clamp as scroll/pinch zoom; the Zoomable clamp
+  /// listener keeps the image inside the viewport.
+  void zoomBy(double factor) {
+    final double current = transformation.value.getMaxScaleOnAxis();
+    final double target = (current * factor).clamp(_zoomMin, _limit);
+    if (target == current) return;
+    final Offset focal = _viewport.center(Offset.zero);
+    final Offset before = transformation.toScene(focal);
+    transformation.value = transformation.value.clone()
+      ..scaleByDouble(target / current, target / current, 1, 1);
+    final Offset after = transformation.toScene(focal);
+    transformation.value = transformation.value.clone()
+      ..translateByDouble(after.dx - before.dx, after.dy - before.dy, 0, 1);
+    _read();
+  }
+
+  void zoomIn() => zoomBy(1.4);
+  void zoomOut() => zoomBy(1 / 1.4);
+
+  /// Back to fit (identity), like double-tap reset.
+  void resetZoom() {
+    transformation.value = Matrix4.identity();
+    _read();
+  }
+
   void _read() {
     final double next = transformation.value.getMaxScaleOnAxis();
     if ((next - _scale).abs() < 0.001) return;
@@ -412,6 +456,7 @@ class _ZoomableState extends State<Zoomable> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
+    widget.controller._register(_viewport, widget.content);
     return GestureDetector(
       onTap: widget.onTap,
       onDoubleTapDown: (details) => _lastTap = details,
@@ -492,5 +537,43 @@ class ZoomGestureRecognizer extends ScaleGestureRecognizer {
   void didStopTrackingLastPointer(int pointer) {
     _positions.clear();
     super.didStopTrackingLastPointer(pointer);
+  }
+}
+
+/// §613: desktop zoom buttons (out / fit / in), same row
+/// as the sideways arrows beside the page counter.
+class ZoomButtons extends StatelessWidget {
+  const ZoomButtons({super.key, required this.controller});
+
+  final ZoomController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      type: MaterialType.transparency,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: context.tr('Zoom out'),
+            icon: const Icon(Icons.zoom_out, shadows: [Shadow(blurRadius: 9)]),
+            onPressed: controller.zoomOut,
+          ),
+          IconButton(
+            tooltip: context.tr('Fit to screen'),
+            icon: const Icon(
+              Icons.fit_screen,
+              shadows: [Shadow(blurRadius: 9)],
+            ),
+            onPressed: controller.resetZoom,
+          ),
+          IconButton(
+            tooltip: context.tr('Zoom in'),
+            icon: const Icon(Icons.zoom_in, shadows: [Shadow(blurRadius: 9)]),
+            onPressed: controller.zoomIn,
+          ),
+        ],
+      ),
+    );
   }
 }

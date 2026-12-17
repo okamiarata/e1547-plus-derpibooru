@@ -17,10 +17,15 @@ import 'package:flutter_sub/flutter_sub.dart';
 import 'package:relative_time/relative_time.dart';
 
 class App extends StatelessWidget {
+  static bool _externalDropWired = false;
   const App({super.key});
 
   @override
   Widget build(BuildContext context) {
+    if (!_externalDropWired) {
+      _externalDropWired = true;
+      ExternalDropHandler.handler = importExternalFiles;
+    }
     return AppInit(
       child: MultiProvider(
         providers: [
@@ -182,21 +187,26 @@ class App extends StatelessWidget {
                                                                       // Navigator); the secondary
                                                                       // panel gets its own mode
                                                                       // scope and Navigator.
-                                                                      child: SplitViewLayout(
-                                                                        child: RouterDrawerMenuLayout(
-                                                                          navigatorKey:
-                                                                              navigatorKey,
-                                                                          child: Stack(
-                                                                            children: [
-                                                                              child!,
-                                                                              const Positioned(
-                                                                                left: 0,
-                                                                                right: 0,
-                                                                                bottom: 0,
-                                                                                child: PlaylistPlaybackBar(),
+                                                                      child: ExternalDropHandler(
+                                                                        child: Stack(
+                                                                          children: [
+                                                                            PlaybackShellPadding(
+                                                                              child: WorkspaceTabsLayout(
+                                                                                child: SplitViewLayout(
+                                                                                  child: RouterDrawerMenuLayout(
+                                                                                    navigatorKey: navigatorKey,
+                                                                                    child: child!,
+                                                                                  ),
+                                                                                ),
                                                                               ),
-                                                                            ],
-                                                                          ),
+                                                                            ),
+                                                                            const Positioned(
+                                                                              left: 0,
+                                                                              right: 0,
+                                                                              bottom: 0,
+                                                                              child: PlaylistPlaybackBar(),
+                                                                            ),
+                                                                          ],
                                                                         ),
                                                                       ),
                                                                     ),

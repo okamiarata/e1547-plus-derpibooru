@@ -135,6 +135,27 @@ void main() {
       );
     });
 
+    displayTest('§616 synthetic Downloads/Multimedia: no empty like circle', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        env.app(
+          Scaffold(
+            body: MultimediaDetailScope(
+              synthetic: true,
+              child: PostDetailActions(post: testPost()),
+            ),
+          ),
+          providers: [Provider<AppStorage>.value(value: storage)],
+        ),
+      );
+      await tester.pump();
+      expect(find.byIcon(Icons.favorite), findsNothing);
+      expect(find.byIcon(Icons.add), findsOneWidget);
+      // Only + and bookmark FABs, reflowed with no gap circle.
+      expect(find.byType(FloatingActionButton), findsNWidgets(2));
+    });
+
     displayTest('tapping "+" expands the quick-save actions', (tester) async {
       await pumpActions(tester, testPost());
       await openMenu(tester);

@@ -65,31 +65,24 @@ class UserRailAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Identity active = context.watch<IdentityClient>().identity;
-    // §465: rail photo follows the Multimedia source
-    // account while its page is open.
-    return ValueListenableBuilder<Identity?>(
-      valueListenable: multimediaCurrentIdentity,
-      builder: (context, multimedia, _) {
-        final Identity identity = multimedia ?? active;
-        return Tooltip(
-          message: identity.usernameOrAnon,
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: () => MenuNavigatorScope.maybeOf(context)?.push(
-              MaterialPageRoute(
-                builder: (context) => identity.username != null
-                    ? UserLoadingPage.name(identity.username!)
-                    : const IdentitiesPage(),
-              ),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: IdentityAvatar(identity, radius: 16),
-            ),
+    // §627: rail photo = this panel's account.
+    final Identity identity = context.watch<IdentityClient>().identity;
+    return Tooltip(
+      message: identity.usernameOrAnon,
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: () => MenuNavigatorScope.maybeOf(context)?.push(
+          MaterialPageRoute(
+            builder: (context) => identity.username != null
+                ? UserLoadingPage.name(identity.username!)
+                : const IdentitiesPage(),
           ),
-        );
-      },
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: IdentityAvatar(identity, radius: 16),
+        ),
+      ),
     );
   }
 }
@@ -222,13 +215,17 @@ class DrawerModeSwitcher extends StatelessWidget {
                   // opens the source picker). Click still
                   // switches mode as before.
                   final bool canDrag =
-                      Theme.of(context).isDesktop &&
+                      Theme.of(context).isDesktop ||
                       MediaQuery.sizeOf(context).width >= 1024;
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: canDrag
                         ? Draggable<DrawerMode>(
                             data: value,
+                            // §605: keep menu open + drop
+                            // target reachable during drag.
+                            onDragStarted: () =>
+                                splitModeDragActive.value = true,
                             feedback: Material(
                               color: Colors.transparent,
                               child: Chip(
@@ -244,6 +241,7 @@ class DrawerModeSwitcher extends StatelessWidget {
                               child: button,
                             ),
                             onDragEnd: (details) {
+                              splitModeDragActive.value = false;
                               // Fallback for the overlay drawer,
                               // where the content drop target
                               // sits behind the barrier: ending

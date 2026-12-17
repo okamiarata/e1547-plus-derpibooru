@@ -1,3 +1,4 @@
+import 'package:e1547/shared/widget/ontap.dart';
 import 'package:flutter/material.dart';
 
 class ActionButton extends StatelessWidget {
@@ -36,6 +37,10 @@ class ActionButton extends StatelessWidget {
     // light palettes — so all sheets sweep together.
     final Color foreground = color ?? Theme.of(context).colorScheme.onSurface;
     return MaterialButton(
+      // §629: whitish desktop hover (Subscribe included);
+      // foreground stays white unsubscribed / accent
+      // yellow subscribed.
+      hoverColor: HoverInkWell.hoverTone(context),
       textColor: foreground,
       onPressed: onTap,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),

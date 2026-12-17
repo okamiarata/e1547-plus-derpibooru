@@ -83,6 +83,7 @@ class PostList extends StatelessWidget {
                         ? (state.error! as PixivChallengeException).diagnostic
                         : null,
                     onSignedIn: () => query.invalidate(),
+                    onRetry: () => query.invalidate(),
                   ),
                 ),
               ),
@@ -155,11 +156,28 @@ class PostList extends StatelessWidget {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(_readablePostError(state.error)!),
+                  // §621: readable source errors get the
+                  // grey alert with Retry, plus direct
+                  // Sign in when the message asks for a
+                  // session — never text alone.
+                  child: SessionErrorCard(
+                    title: context.tr('Failed to load posts'),
+                    message: friendlySourceError(
+                      _readablePostError(state.error)!,
                     ),
+                    onRetry: () => query.invalidate(),
+                    onSignIn:
+                        sessionErrorNeedsSignIn(
+                          _readablePostError(state.error)!,
+                        )
+                        ? () async {
+                            final Identity identity = context
+                                .read<IdentityClient>()
+                                .identity;
+                            await openIdentitySignIn(context, identity);
+                            await query.invalidate();
+                          }
+                        : null,
                   ),
                 ),
               ),
@@ -236,9 +254,12 @@ class _BlueskySignInBanner extends StatelessWidget {
 class _FurAffinityChallengeBanner extends StatelessWidget {
   const _FurAffinityChallengeBanner({
     required this.onSignedIn,
+    this.onRetry,
     this.pixiv = false,
     this.diagnostic,
   });
+
+  final VoidCallback? onRetry;
 
   final bool pixiv;
 
@@ -251,47 +272,32 @@ class _FurAffinityChallengeBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              pixiv
-                  ? 'Pixiv asked for a browser check'
-                  : 'FurAffinity asked for a browser check',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              context.tr(
-                'Your sign-in is still there, but the browser check it came with expired. Sign in on the website again to refresh it.',
-              ),
-            ),
-            if (diagnostic != null) ...[
-              const SizedBox(height: 8),
-              Text(diagnostic!, style: Theme.of(context).textTheme.bodySmall),
-            ],
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: () async {
-                final Identity identity = context
-                    .read<IdentityClient>()
-                    .identity;
-                await Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) =>
-                        hostSessionCapturePage(context, identity),
-                  ),
-                );
-                if (context.mounted) await onSignedIn();
-              },
-              child: Text(context.tr('Sign in again')),
-            ),
-          ],
+    // §621: same grey alert as everywhere (§618), Retry
+    // beside the direct Website-session Sign in for the
+    // exact active account; the stored clearance is only
+    // replaced when the user confirms the fresh capture,
+    // never deleted by the failed check itself.
+    return SessionErrorCard(
+      title: pixiv
+          ? 'Pixiv asked for a browser check'
+          : 'FurAffinity asked for a browser check',
+      message: [
+        context.tr(
+          'Your sign-in is still there, but the browser check it came with expired. Sign in on the website again to refresh it.',
         ),
-      ),
+        if (diagnostic != null) diagnostic!,
+      ].join('\n'),
+      onRetry: onRetry,
+      signInLabel: 'Sign in again',
+      onSignIn: () async {
+        final Identity identity = context.read<IdentityClient>().identity;
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => hostSessionCapturePage(context, identity),
+          ),
+        );
+        if (context.mounted) await onSignedIn();
+      },
     );
   }
 }
@@ -682,27 +688,35 @@ class _PostLateralReaderState extends State<_PostLateralReader> {
     final int index = _index.clamp(0, widget.posts.length - 1);
     return Stack(
       children: [
-        PageView.builder(
+        SidewaysPageScope(
           controller: _controller,
-          itemCount: widget.posts.length,
-          onPageChanged: (i) {
-            setState(() => _index = i);
-            if (widget.hasNextPage && i >= widget.posts.length - 3) {
-              widget.fetchNextPage();
-            }
-          },
-          itemBuilder: (context, i) => LateralComicPage(
-            pageKey: widget.posts[i].id,
-            child: ImageCacheSizeProvider(
-              size: 1600,
-              child: PostComicTile(post: widget.posts[i], keepAlive: true),
+          counterCount: widget.posts.length,
+          child: PageView.builder(
+            controller: _controller,
+            itemCount: widget.posts.length,
+            onPageChanged: (i) {
+              setState(() => _index = i);
+              if (widget.hasNextPage && i >= widget.posts.length - 3) {
+                widget.fetchNextPage();
+              }
+            },
+            itemBuilder: (context, i) => LateralComicPage(
+              pageKey: widget.posts[i].id,
+              child: ImageCacheSizeProvider(
+                size: 1600,
+                child: PostComicTile(post: widget.posts[i], keepAlive: true),
+              ),
             ),
           ),
         ),
         Positioned(
           right: 12,
           bottom: 12,
-          child: LateralPageCounter(index: index, count: widget.posts.length),
+          child: LayoutBuilder(
+            builder: (context, constraints) => constraints.maxWidth >= 700
+                ? const SizedBox.shrink()
+                : LateralPageCounter(index: index, count: widget.posts.length),
+          ),
         ),
       ],
     );

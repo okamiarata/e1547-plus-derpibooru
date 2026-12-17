@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:e1547/app/data/drawer_mode.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/settings/settings.dart';
@@ -7,6 +8,33 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_sub/flutter_sub.dart';
+
+/// §605/606: source is independent per split panel.
+/// Switching in the secondary panel only sets its own
+/// source; switching in the primary panel pins the
+/// secondary to its current source first when it was
+/// sharing, so neither panel moves the other. Like/
+/// bookmark then act with the panel's exact account
+/// (its own IdentityClient/Client providers).
+void activateIdentityForPanel(BuildContext context, int identityId) {
+  final Settings settings = context.read<Settings>();
+  final DrawerModeScope? scope = DrawerModeScope.maybeOf(context);
+  if (scope?.onIdentityChanged != null) {
+    scope!.onIdentityChanged!(identityId);
+    return;
+  }
+  if (scope?.isSecondaryPanel ?? false) {
+    settings.splitViewIdentity.value = identityId;
+    return;
+  }
+  if (settings.splitViewEnabled.value &&
+      settings.splitViewIdentity.value == 0 &&
+      settings.identity.value != 0 &&
+      settings.identity.value != identityId) {
+    settings.splitViewIdentity.value = settings.identity.value;
+  }
+  context.read<IdentityClient>().activate(identityId);
+}
 
 /// The colored setup-state dot shown on an identity's favicon.
 class IdentityStatusDot extends StatelessWidget {
@@ -214,8 +242,15 @@ String identitySwitcherLabel(Identity identity) {
 /// Used as the Home page's app-bar title (where the app icon used to
 /// be) and as an app-bar action on the other pages (see
 /// [DefaultAppBar.showIdentitySwitcher]).
-class IdentitySwitcherButton extends StatelessWidget {
+class IdentitySwitcherButton extends StatefulWidget {
   const IdentitySwitcherButton({super.key});
+
+  @override
+  State<IdentitySwitcherButton> createState() => _IdentitySwitcherButtonState();
+}
+
+class _IdentitySwitcherButtonState extends State<IdentitySwitcherButton> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
@@ -226,71 +261,86 @@ class IdentitySwitcherButton extends StatelessWidget {
       identity = null;
     }
     if (identity == null) return const SizedBox.shrink();
-    // Desktop/wide: name the source and user next to the icon
-    // (Okami 2026-12-08); narrow/mobile keeps icon-only so the
-    // app bar does not saturate. The label ellipsizes instead
-    // of overflowing the actions row.
     final bool showLabel =
         Theme.of(context).isDesktop || MediaQuery.sizeOf(context).width >= 600;
     final String label = identitySwitcherLabel(identity);
+    final ThemeData theme = Theme.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Tooltip(
-          message: label,
-          // §425: the whole top-end zone is the button —
-          // favicon, chevron and the padding around them —
-          // with a large hit area (at least 76×56, the full
-          // app-bar height), never just the little icon.
-          // Ripple is a faint circle like the ⋮ button,
-          // never a small rectangle over the icon.
-          child: InkResponse(
-            key: const Key('identity-switcher-button'),
-            highlightShape: BoxShape.circle,
-            onTap: () => showIdentitySwitcherSheet(context),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 76, minHeight: 56),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 8,
-                ),
-                child: Center(
-                  widthFactor: 1,
-                  heightFactor: 1,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IdentityStatusBadgeForIdentity(
-                        identity: identity,
-                        child: SiteFavicon(url: identity.host, size: 26),
-                      ),
-                      if (showLabel) ...[
-                        const SizedBox(width: 8),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 240),
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+          // §611: tooltip names the action, below the bar,
+          // never covering the button.
+          message: context.tr('Sources'),
+          preferBelow: true,
+          child: MouseRegion(
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            child: InkWell(
+              key: const Key('identity-switcher-button'),
+              // §611: the whole icon+text+chevron zone is
+              // clickable, but the faint hover circle is
+              // centered on the source icon/avatar only —
+              // InkResponse centered it on the whole wide
+              // button, landing over the text (blep.art).
+              hoverColor: Colors.transparent,
+              splashColor: Colors.transparent,
+              highlightColor: Colors.transparent,
+              onTap: () => showIdentitySwitcherSheet(context),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 76, minHeight: 56),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  child: Center(
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          key: const Key('identity-switcher-hover-circle'),
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: _hovered
+                                ? theme.colorScheme.onSurface.withValues(
+                                    alpha: 0.08,
+                                  )
+                                : Colors.transparent,
+                          ),
+                          alignment: Alignment.center,
+                          child: IdentityStatusBadgeForIdentity(
+                            identity: identity,
+                            child: SiteFavicon(url: identity.host, size: 26),
                           ),
                         ),
+                        if (showLabel) ...[
+                          const SizedBox(width: 8),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 240),
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: 2),
+                        const Dimmed(
+                          child: Icon(Icons.keyboard_arrow_down, size: 18),
+                        ),
                       ],
-                      const SizedBox(width: 2),
-                      const Dimmed(
-                        child: Icon(Icons.keyboard_arrow_down, size: 18),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
             ),
           ),
         ),
-        // Reddit is not a single source: which subreddit it
-        // reads varies, so a second dropdown next to the source
-        // switcher picks among the saved subreddits (add with an
-        // optional NSFW mark, delete per entry).
         if (isRedditHost(identity.host))
           RedditSubredditSwitcherButton(identity: identity),
       ],
@@ -669,12 +719,9 @@ class IdentitySwitcherSheet extends StatelessWidget {
     Set<String> pins,
     Identity identity,
   ) {
-    // §465: in a Multimedia source, that account is the
-    // marked one, not the active Gallery account.
+    // §627: selected = this panel's account only.
     final bool selected =
-        (multimediaCurrentIdentity.value ??
-            context.watch<IdentityClient>().identity) ==
-        identity;
+        context.watch<IdentityClient>().identity.id == identity.id;
     final bool pinned = pins.contains(identity.id.toString());
     return SourceMenuTile(
       leading: IdentityStatusBadgeForIdentity(
@@ -726,7 +773,7 @@ class IdentitySwitcherSheet extends StatelessWidget {
         ],
       ),
       onTap: () {
-        context.read<IdentityClient>().activate(identity.id);
+        activateIdentityForPanel(context, identity.id);
         Navigator.of(context).pop();
       },
       // §363: long-press a source to pin a home-screen /

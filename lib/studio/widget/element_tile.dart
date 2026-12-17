@@ -151,7 +151,7 @@ class ElementTile extends StatelessWidget {
                   6,
                 ),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     if (sourceIcon != null) ...[
                       Padding(
@@ -289,7 +289,7 @@ class TranslucentCoverStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       color: Colors.black54,
-      padding: EdgeInsets.fromLTRB(8, 6, trailing == null ? 8 : 0, 6),
+      padding: EdgeInsets.fromLTRB(8, 4, trailing == null ? 8 : 0, 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [

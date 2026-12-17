@@ -150,6 +150,7 @@ class _WikiArticleCardState extends State<WikiArticleCard> {
         ? IconTheme(
             data: const IconThemeData(color: Colors.white),
             child: FeedItemActions(
+              direction: Axis.horizontal,
               key: ValueKey(widget.markKeyOverride ?? widget.url),
               item: item,
               markKeyOverride: widget.markKeyOverride,

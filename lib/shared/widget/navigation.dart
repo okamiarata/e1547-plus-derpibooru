@@ -22,6 +22,12 @@ import 'package:provider/provider.dart';
 /// bottom rows; playback continues underneath.
 final ValueNotifier<int> modalMenuCount = ValueNotifier<int>(0);
 
+/// §605: a mode icon is being dragged out of the menu.
+/// While true the hover-collapse and the tap-outside
+/// overlay step aside, or the menu unrolls/rolls under
+/// the drag and the drop target never receives it.
+final ValueNotifier<bool> splitModeDragActive = ValueNotifier<bool>(false);
+
 /// §453: fullscreen hides the menu too. While a fullscreen
 /// frame is hidden (immersive, tap to show), the collapsed
 /// rail steps aside completely and the content takes the
@@ -51,8 +57,10 @@ const double playbackBarGap = 16;
 
 /// Bottom padding scrollable content needs so its end
 /// rests [playbackBarGap] above the playback bar.
-double get playbackBottomInset =>
-    playbackBarHeight.value <= 0 ? 0 : playbackBarHeight.value + playbackBarGap;
+/// §615: the app shell reserves the bar's real height
+/// (see [PlaybackShellPadding]), so pages already end
+/// above the bar; inner insets must not double-pad.
+double get playbackBottomInset => 0;
 
 /// Rebuilds [builder] with the current
 /// [playbackBottomInset] whenever the bar appears,
@@ -105,6 +113,39 @@ class _PlaybackBarHeightReporterState extends State<PlaybackBarHeightReporter> {
 /// scroll/slide fully clear above the player instead of
 /// ending covered underneath it. Zero padding while no
 /// player is open.
+/// §615: real bottom limit. The whole app (menu,
+/// split, tabs, every section incl. plain-Scaffold
+/// Journal/Notes/Downloads) ends exactly above the
+/// open playback bar's dynamic height; closing the bar
+/// leaves no gap.
+class PlaybackShellPadding extends StatelessWidget {
+  const PlaybackShellPadding({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([
+      playbackBarHeight,
+      fullscreenMenuHiddenCount,
+      drawerExpandedSwitch,
+      modalMenuCount,
+    ]),
+    builder: (context, _) {
+      // Bar hidden behind menu/fullscreen: no gap.
+      // §633: a modal menu keeps the bar (and its
+      // reserved height) painted underneath, so no
+      // black strip or jump when options open/close.
+      final bool hidden =
+          fullscreenMenuHiddenCount.value > 0 || drawerExpandedSwitch.value;
+      return Padding(
+        padding: EdgeInsets.only(bottom: hidden ? 0 : playbackBarHeight.value),
+        child: child,
+      );
+    },
+  );
+}
+
 class PlaybackBodyPadding extends StatelessWidget {
   const PlaybackBodyPadding({super.key, required this.child});
 
@@ -509,7 +550,10 @@ Widget _collapseSplitRow(
   required VoidCallback close,
   double? iconSize,
 }) {
-  final bool wide = MediaQuery.sizeOf(context).width >= 1024;
+  // §605: button on desktop at any window size (split
+  // engages at >=1024); never a dead/error button.
+  final bool wide =
+      Theme.of(context).isDesktop || MediaQuery.sizeOf(context).width >= 1024;
   return Row(
     children: [
       Expanded(
@@ -558,8 +602,29 @@ Future<void> showSplitViewPicker(
   final IdentityClient identities = context.read<IdentityClient>();
   final DrawerMode primaryMode = settings.drawerMode.value;
   bool showSources = initialShowSources;
+  void safeClose() {
+    try {
+      close();
+    } on Object {
+      // Menu already gone (drawer closed first, §605).
+    }
+  }
+
+  // §605: the collapsed menu lives OUTSIDE the Navigator
+  // (app shell), so showing the sheet from its context
+  // threw "no Navigator" and the split button errored on
+  // desktop. Show it from the menu's Navigator instead.
+  final NavigatorState? pickerNavigator =
+      MenuNavigatorScope.maybeOf(context) ??
+      Navigator.maybeOf(context, rootNavigator: true);
+  final BuildContext sheetHost = pickerNavigator?.overlay?.context ?? context;
+  // §605: roll/close the menu first — the shell menu and
+  // its tap-outside overlay sit ABOVE the Navigator, so
+  // they covered the picker sheet and ate its taps
+  // (yellow-! error / dead buttons on desktop).
+  safeClose();
   await showModalBottomSheet<void>(
-    context: context,
+    context: sheetHost,
     isScrollControlled: true,
     builder: (sheetContext) => StatefulBuilder(
       builder: (sheetContext, setSheetState) {
@@ -568,7 +633,7 @@ Future<void> showSplitViewPicker(
           settings.splitViewIdentity.value = 0;
           settings.splitViewEnabled.value = true;
           Navigator.of(sheetContext).pop();
-          close();
+          safeClose();
         }
 
         void chooseSource(Identity identity) {
@@ -576,7 +641,7 @@ Future<void> showSplitViewPicker(
           settings.splitViewIdentity.value = identity.id;
           settings.splitViewEnabled.value = true;
           Navigator.of(sheetContext).pop();
-          close();
+          safeClose();
         }
 
         return SafeArea(
@@ -589,28 +654,30 @@ Future<void> showSplitViewPicker(
               children: [
                 ListTile(
                   leading: Icon(Icons.view_column_outlined),
-                  title: Text(context.tr('Split view')),
+                  title: Text(sheetContext.tr('Split view')),
                   subtitle: Text(
-                    context.tr(
-                      'Second panel: another mode, or the same mode on another source',
-                    ),
+                    MediaQuery.sizeOf(sheetContext).width < 1024
+                        ? 'Split view engages at window width 1024 or more; your choice is saved'
+                        : sheetContext.tr(
+                            'Second panel: another mode, or the same mode on another source',
+                          ),
                   ),
                 ),
                 if (settings.splitViewEnabled.value)
                   ListTile(
                     leading: const Icon(Icons.close),
-                    title: Text(context.tr('Close split view')),
+                    title: Text(sheetContext.tr('Close split view')),
                     onTap: () {
                       settings.splitViewEnabled.value = false;
                       Navigator.of(sheetContext).pop();
-                      close();
+                      safeClose();
                     },
                   ),
                 const Divider(),
                 for (final DrawerMode mode in settings.enabledDrawerModes)
                   ListTile(
                     leading: Icon(mode.icon),
-                    title: Text(context.tr(mode.label)),
+                    title: Text(sheetContext.tr(mode.label)),
                     subtitle: Text(
                       mode == primaryMode
                           ? 'Same mode, another source'
@@ -635,14 +702,16 @@ Future<void> showSplitViewPicker(
                   const Divider(),
                   ListTile(
                     leading: Icon(Icons.swap_horiz),
-                    title: Text(context.tr('Source for second panel')),
+                    title: Text(sheetContext.tr('Source for second panel')),
                   ),
                   FutureBuilder<List<Identity>>(
                     future: identities.all(),
                     builder: (context, snapshot) {
                       if (snapshot.hasError) {
                         return ListTile(
-                          title: Text(context.tr('Failed to load sources')),
+                          title: Text(
+                            sheetContext.tr('Failed to load sources'),
+                          ),
                           subtitle: Text('${snapshot.error}'),
                         );
                       }
@@ -655,9 +724,9 @@ Future<void> showSplitViewPicker(
                       }
                       if (sources.length < 2) {
                         return ListTile(
-                          title: Text(context.tr('No other source yet')),
+                          title: Text(sheetContext.tr('No other source yet')),
                           subtitle: Text(
-                            context.tr(
+                            sheetContext.tr(
                               'Add another account / source first, then open it in the second panel',
                             ),
                           ),
@@ -670,7 +739,7 @@ Future<void> showSplitViewPicker(
                             IdentityTile(
                               identity: identity,
                               trailing: identity.id == settings.identity.value
-                                  ? Text(context.tr('Current source'))
+                                  ? Text(sheetContext.tr('Current source'))
                                   : settings.splitViewIdentity.value ==
                                         identity.id
                                   ? const Icon(Icons.check)
@@ -1075,6 +1144,8 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
   void _onHoverEnter() {
     _hoveringMenu = true;
     _hoverTimer?.cancel();
+    // §630: pinned = hover never unrolls, hamburger only.
+    if (drawerHoverPinnedSwitch.value) return;
     if (!drawerCollapsedSwitch.value || drawerExpandedSwitch.value) return;
     _hoverTimer = Timer(RouterDrawerMenuLayout.hoverExpandDelay, () {
       if (!mounted || !_hoveringMenu) return;
@@ -1089,6 +1160,8 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
     _hoverTimer?.cancel();
     if (!_hoverOpened) return;
     _hoverTimer = Timer(RouterDrawerMenuLayout.hoverCollapseDelay, () {
+      // §605: never roll the menu up mid mode-drag.
+      if (splitModeDragActive.value) return;
       if (!mounted || _hoveringMenu || !_hoverOpened) return;
       _hoverOpened = false;
       _setExpandedFromHover(false);
@@ -1165,7 +1238,11 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
             ) +
             startInset;
         return AnimatedBuilder(
-          animation: _curve,
+          animation: Listenable.merge([
+            _curve,
+            splitModeDragActive,
+            modalMenuCount,
+          ]),
           builder: (context, _) {
             final double t = _curve.value;
             final double menuWidth = collapsed
@@ -1239,7 +1316,10 @@ class _RouterDrawerMenuLayoutState extends State<RouterDrawerMenuLayout>
                   // §418: tapping outside the unrolled menu
                   // rolls it back to the rail, like tapping
                   // outside a normal drawer closes it.
-                  if (collapsed && t > 0)
+                  if (collapsed &&
+                      t > 0 &&
+                      !splitModeDragActive.value &&
+                      modalMenuCount.value == 0)
                     PositionedDirectional(
                       start: menuWidth,
                       top: 0,
@@ -1288,7 +1368,7 @@ class _SplitDropTarget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!Theme.of(context).isDesktop ||
+    if (!Theme.of(context).isDesktop &&
         MediaQuery.sizeOf(context).width < 1024) {
       return child;
     }
@@ -1579,6 +1659,62 @@ class _RenderCollapsedScaleBox extends RenderProxyBox {
 /// to list-leading while growing, labels fade/slide in,
 /// header and Expand tile reveal by height+opacity at
 /// full original width (clipped, never reflowed).
+/// §605: wraps a mode icon in a desktop drag-to-split
+/// Draggable (rail + header share the behavior); plain
+/// child elsewhere. Feedback chip, menu stays open and
+/// the content drop target stays reachable mid-drag.
+Widget _modeDraggable(
+  BuildContext context, {
+  required DrawerMode mode,
+  required Widget child,
+}) {
+  if (!Theme.of(context).isDesktop || MediaQuery.sizeOf(context).width < 1024) {
+    return child;
+  }
+  final Color accent = Theme.of(context).colorScheme.primary;
+  return Draggable<DrawerMode>(
+    data: mode,
+    feedback: Material(
+      color: Colors.transparent,
+      child: Chip(
+        avatar: Icon(mode.icon, color: accent),
+        label: Text(mode.label),
+      ),
+    ),
+    childWhenDragging: Opacity(opacity: 0.35, child: child),
+    onDragStarted: () => splitModeDragActive.value = true,
+    onDragEnd: (details) {
+      splitModeDragActive.value = false;
+      if (details.wasAccepted) return;
+      // Fallback: dropped on content but the target was
+      // behind the menu overlay — outside menu width
+      // still opens split with that mode.
+      final Settings? settings = Provider.of<Settings?>(context, listen: false);
+      if (settings == null) return;
+      final double menuWidth = DrawerTheme.of(context).width ?? 304;
+      final bool rtl = Directionality.of(context) == TextDirection.rtl;
+      final double screenWidth = MediaQuery.sizeOf(context).width;
+      final bool outside = rtl
+          ? details.offset.dx < screenWidth - menuWidth
+          : details.offset.dx > menuWidth;
+      if (!outside) return;
+      if (mode == settings.drawerMode.value) {
+        showSplitViewPicker(
+          context,
+          close: () => drawerExpandedSwitch.value = false,
+          initialShowSources: true,
+        );
+      } else {
+        settings.splitViewMode.value = mode;
+        settings.splitViewIdentity.value = 0;
+        settings.splitViewEnabled.value = true;
+        drawerExpandedSwitch.value = false;
+      }
+    },
+    child: child,
+  );
+}
+
 class _OneMenu extends StatelessWidget {
   const _OneMenu({
     required this.navigatorKey,
@@ -1667,6 +1803,23 @@ class _OneMenu extends StatelessWidget {
                 ),
               ),
             ),
+            // §630: desktop pin beside the hamburger.
+            // Pinned: hover never unrolls, hamburger only
+            // (like Android). Unpinned: hover as before.
+            if (theme.isDesktop)
+              ValueListenableBuilder<bool>(
+                valueListenable: drawerHoverPinnedSwitch,
+                builder: (context, pinned, _) => IconButton(
+                  key: const ValueKey('drawer-hover-pin'),
+                  icon: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined),
+                  iconSize: iconSize,
+                  color: pinned ? accent : iconColor,
+                  tooltip: pinned
+                      ? 'Menu pinned: hover will not open it (tap to unpin)'
+                      : 'Pin menu: open only with the hamburger',
+                  onPressed: () => setDrawerHoverPinned?.call(!pinned),
+                ),
+              ),
           ],
         ),
       ),
@@ -1724,35 +1877,45 @@ class _OneMenu extends StatelessWidget {
                           child: Center(
                             child: Tooltip(
                               message: context.tr(mode.label),
-                              child: IconButton(
-                                icon: Icon(
-                                  mode == current
-                                      ? mode.icon
-                                      : mode.outlinedIcon,
+                              // §605: rail mode icons are
+                              // draggable out to split view
+                              // on desktop, like the header
+                              // switcher; click still switches.
+                              child: _modeDraggable(
+                                context,
+                                mode: mode,
+                                child: IconButton(
+                                  icon: Icon(
+                                    mode == current
+                                        ? mode.icon
+                                        : mode.outlinedIcon,
+                                  ),
+                                  iconSize: iconSize,
+                                  color: mode == current
+                                      ? accent
+                                      : Colors.white,
+                                  style: IconButton.styleFrom(
+                                    backgroundColor: mode == current
+                                        ? accent.withValues(alpha: 0.18)
+                                        : Colors.transparent,
+                                  ),
+                                  onPressed: () {
+                                    if (scope != null) {
+                                      scope.onModeChanged(mode);
+                                    } else {
+                                      settings.drawerMode.value = mode;
+                                    }
+                                    controller.refresh();
+                                    final NavigatorState? navigator =
+                                        navigatorKey.currentState;
+                                    if (navigator != null &&
+                                        controller.destinations.any(
+                                          (d) => d.path == '/',
+                                        )) {
+                                      resetNavigatorTo(navigator, '/');
+                                    }
+                                  },
                                 ),
-                                iconSize: iconSize,
-                                color: mode == current ? accent : Colors.white,
-                                style: IconButton.styleFrom(
-                                  backgroundColor: mode == current
-                                      ? accent.withValues(alpha: 0.18)
-                                      : Colors.transparent,
-                                ),
-                                onPressed: () {
-                                  if (scope != null) {
-                                    scope.onModeChanged(mode);
-                                  } else {
-                                    settings.drawerMode.value = mode;
-                                  }
-                                  controller.refresh();
-                                  final NavigatorState? navigator =
-                                      navigatorKey.currentState;
-                                  if (navigator != null &&
-                                      controller.destinations.any(
-                                        (d) => d.path == '/',
-                                      )) {
-                                    resetNavigatorTo(navigator, '/');
-                                  }
-                                },
                               ),
                             ),
                           ),

@@ -101,18 +101,22 @@ class _PoolPostsViewState extends State<PoolPostsView> {
         height: widget.shrinkWrap ? 560 : null,
         child: Stack(
           children: [
-            PageView.builder(
+            SidewaysPageScope(
               controller: _controller,
-              itemCount: posts.length,
-              onPageChanged: (i) => setState(() => _index = i),
-              itemBuilder: (context, i) => LateralComicPage(
-                pageKey: posts[i].id,
-                child: ImageCacheSizeProvider(
-                  size: 1600,
-                  child: PostComicTile(
-                    post: posts[i],
-                    onTap: () => widget.onTapPost(i),
-                    keepAlive: true,
+              counterCount: posts.length,
+              child: PageView.builder(
+                controller: _controller,
+                itemCount: posts.length,
+                onPageChanged: (i) => setState(() => _index = i),
+                itemBuilder: (context, i) => LateralComicPage(
+                  pageKey: posts[i].id,
+                  child: ImageCacheSizeProvider(
+                    size: 1600,
+                    child: PostComicTile(
+                      post: posts[i],
+                      onTap: () => widget.onTapPost(i),
+                      keepAlive: true,
+                    ),
                   ),
                 ),
               ),
@@ -120,9 +124,13 @@ class _PoolPostsViewState extends State<PoolPostsView> {
             Positioned(
               right: 12,
               bottom: 12,
-              child: LateralPageCounter(
-                index: _index.clamp(0, posts.length - 1),
-                count: posts.length,
+              child: LayoutBuilder(
+                builder: (context, constraints) => constraints.maxWidth >= 700
+                    ? const SizedBox.shrink()
+                    : LateralPageCounter(
+                        index: _index.clamp(0, posts.length - 1),
+                        count: posts.length,
+                      ),
               ),
             ),
           ],

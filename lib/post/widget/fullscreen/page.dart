@@ -57,6 +57,9 @@ class PostFullscreen extends StatelessWidget {
                               ),
                             )
                           : MediaAudioPlayer(
+                              // §603: shared playback bar
+                              // design overlays fullscreen.
+                              showBar: false,
                               url: post.file!,
                               cover: PostAudioCover(
                                 post: post,
@@ -167,6 +170,18 @@ class _PostFullscreenImageState extends State<_PostFullscreenImage> {
                 ),
               ),
             ),
+          ),
+        ),
+        // §613 zoom buttons in the same bottom-right row
+        // as the arrows (GalleryButtons), left of them.
+        Positioned(
+          right: 108,
+          bottom: 12,
+          child: LayoutBuilder(
+            builder: (context, constraints) =>
+                MediaQuery.sizeOf(context).width >= 700
+                ? ZoomButtons(controller: zoom)
+                : const SizedBox.shrink(),
           ),
         ),
         DismissFade(

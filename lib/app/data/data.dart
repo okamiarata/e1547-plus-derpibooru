@@ -1,6 +1,7 @@
 export 'appearance.dart';
 export 'background.dart';
 export 'capabilities.dart';
+export 'drag_item.dart';
 export 'drawer_mode.dart';
 export 'initialize.dart';
 export 'link.dart';

@@ -429,10 +429,13 @@ Future<Identity?> pickGallerySourceIdentity(
   final grouped = groupIdentitiesByCategory(
     visible.where((identity) => !isFListHost(identity.host)).toList(),
   );
+  final int? currentId = context.read<IdentityClient?>()?.identity.id;
   Widget tile(BuildContext sheetContext, Identity identity) => SourceMenuTile(
     leading: SiteFavicon(url: identity.host, size: 32),
     title: identitySwitcherLabel(identity),
     subtitle: linkToDisplay(identity.host),
+    // §619: same accent check as the mini menu.
+    selected: identity.id == currentId,
     onTap: () => Navigator.of(sheetContext).pop(identity),
   );
   return showModalBottomSheet<Identity>(

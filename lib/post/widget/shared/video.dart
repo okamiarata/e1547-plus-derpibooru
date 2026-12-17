@@ -615,7 +615,12 @@ class PostVideoRouteState extends State<PostVideoRoute> {
           if (!playing) return;
           final String? key = videos.keyOf(next);
           if (key == null) return;
-          registerGalleryMediaPlayback(post, playerKey: key, host: host);
+          registerGalleryMediaPlayback(
+            post,
+            playerKey: key,
+            host: host,
+            context: context,
+          );
         }
 
         adopt(next.state.playing);
@@ -751,6 +756,25 @@ class PostVideoWidget extends StatelessWidget {
       keys: [player],
       builder: (context, snapshot) {
         bool initialized = snapshot.data ?? player.isInitialized;
+        if (player.failed) {
+          // §631: honest error + retry, never silent black.
+          return Stack(
+            alignment: Alignment.center,
+            children: [
+              placeholder(),
+              SessionErrorCard(
+                title: 'Video did not play',
+                message:
+                    'No frame or sound on this device. '
+                    'Check libmpv/ffmpeg and audio output.',
+                onRetry: () {
+                  final String? media = player.media;
+                  if (media != null) player.load(media);
+                },
+              ),
+            ],
+          );
+        }
         if (!initialized) return placeholder();
         // §551: re-box when the player reports its real
         // size, so vertical/square videos adapt to the
@@ -768,8 +792,8 @@ class PostVideoWidget extends StatelessWidget {
                 displayHeight: videoParams.dh,
                 aspect: videoParams.aspect,
               ),
-              child: Video(
-                controller: player.controller,
+              child: LeasedVideo(
+                player: player,
                 fill: Colors.transparent,
                 controls: null,
                 // §525: videos keep sounding in the
@@ -822,8 +846,8 @@ class PostVideoThumbnail extends StatelessWidget {
         }
         return AspectRatio(
           aspectRatio: post.safeAspectRatio,
-          child: Video(
-            controller: player.controller,
+          child: LeasedVideo(
+            player: player,
             fill: Colors.transparent,
             controls: null,
             // §525: videos keep sounding in the
@@ -958,7 +982,13 @@ class MediaAudioPlayer extends StatelessWidget {
     required this.url,
     this.cover,
     this.fallback,
+    this.showBar = true,
   });
+
+  /// §603: false in fullscreen, where the shared
+  /// playback-bar design is the bottom overlay instead
+  /// of this player's own seek row.
+  final bool showBar;
 
   final String url;
 
@@ -982,7 +1012,7 @@ class MediaAudioPlayer extends StatelessWidget {
         final double width = constraints.hasBoundedWidth
             ? constraints.maxWidth
             : 400;
-        const double barReserve = 72;
+        final double barReserve = showBar ? 72 : 0;
         final double coverSize = constraints.hasBoundedHeight
             ? (constraints.maxHeight - barReserve).clamp(0.0, width)
             : width;
@@ -1029,11 +1059,12 @@ class MediaAudioPlayer extends StatelessWidget {
                   ),
                 ),
               ),
-              VideoBar(
-                player: player,
-                showFullscreen: false,
-                frameBound: false,
-              ),
+              if (showBar)
+                VideoBar(
+                  player: player,
+                  showFullscreen: false,
+                  frameBound: false,
+                ),
             ],
           ),
         );

@@ -364,86 +364,89 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
         leading: const PageCloseButton(),
         title: Text(widget.title),
       ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_loading) const LinearProgressIndicator(),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+      // §604: Confirm/WebView end above the playback bar.
+      body: PlaybackBodyPadding(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_loading) const LinearProgressIndicator(),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               ),
-            ),
-          Expanded(
-            child: desktop
-                ? Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          context.tr(
-                            'Finish signing in in the window that just opened. When FluffyHoofs detects the provider sending you back, the Confirm button lights up — tap it to complete the sign-in. Nothing is saved before you confirm. If the provider lands on its home page instead, use "Retry sign-in page" now that you are signed in there.',
-                          ),
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Icon(
-                              _pendingCallback != null
-                                  ? Icons.check_circle
-                                  : Icons.warning_amber,
-                              size: 18,
-                              color: _pendingCallback != null
-                                  ? Theme.of(context).colorScheme.primary
-                                  : Theme.of(context).colorScheme.error,
+            Expanded(
+              child: desktop
+                  ? Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            context.tr(
+                              'Finish signing in in the window that just opened. When FluffyHoofs detects the provider sending you back, the Confirm button lights up — tap it to complete the sign-in. Nothing is saved before you confirm. If the provider lands on its home page instead, use "Retry sign-in page" now that you are signed in there.',
                             ),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                          const SizedBox(height: 16),
+                          Row(
+                            children: [
+                              Icon(
                                 _pendingCallback != null
-                                    ? 'Sign-in detected — tap Confirm '
-                                          'to complete it'
-                                    : 'Waiting for the provider to '
-                                          'send you back…',
-                                style: Theme.of(context).textTheme.bodyMedium,
+                                    ? Icons.check_circle
+                                    : Icons.warning_amber,
+                                size: 18,
+                                color: _pendingCallback != null
+                                    ? Theme.of(context).colorScheme.primary
+                                    : Theme.of(context).colorScheme.error,
                               ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  _pendingCallback != null
+                                      ? 'Sign-in detected — tap Confirm '
+                                            'to complete it'
+                                      : 'Waiting for the provider to '
+                                            'send you back…',
+                                  style: Theme.of(context).textTheme.bodyMedium,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 24),
+                          Opacity(
+                            opacity: _pendingCallback != null ? 1 : 0.35,
+                            child: FilledButton.icon(
+                              onPressed: _pendingCallback == null
+                                  ? null
+                                  : () => _finish(_pendingCallback),
+                              icon: const Icon(Icons.check),
+                              label: Text(context.tr('Confirm session')),
                             ),
-                          ],
-                        ),
-                        const SizedBox(height: 24),
-                        Opacity(
-                          opacity: _pendingCallback != null ? 1 : 0.35,
-                          child: FilledButton.icon(
+                          ),
+                          const SizedBox(height: 8),
+                          OutlinedButton(
                             onPressed: _pendingCallback == null
-                                ? null
-                                : () => _finish(_pendingCallback),
-                            icon: const Icon(Icons.check),
-                            label: Text(context.tr('Confirm session')),
+                                ? () => unawaited(_retryDesktopAuthorize())
+                                : null,
+                            child: Text(
+                              _desktopClosed
+                                  ? 'Reopen sign-in window'
+                                  : 'Retry sign-in page',
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 8),
-                        OutlinedButton(
-                          onPressed: _pendingCallback == null
-                              ? () => unawaited(_retryDesktopAuthorize())
-                              : null,
-                          child: Text(
-                            _desktopClosed
-                                ? 'Reopen sign-in window'
-                                : 'Retry sign-in page',
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
+                    )
+                  : WebViewWidget(
+                      controller: _controller ??= _createController(),
                     ),
-                  )
-                : WebViewWidget(
-                    controller: _controller ??= _createController(),
-                  ),
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }

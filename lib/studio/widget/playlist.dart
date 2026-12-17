@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -103,11 +104,58 @@ class PlaylistPlayback extends ChangeNotifier {
   StreamSubscription<String?>? _titleSubscription;
 
   /// §249: Play All / Shuffle queue.
+  /// §624: the queue is the visible context the item was
+  /// opened from — source section (New/Follows/
+  /// Subscriptions/Favourites), search, folder, filter
+  /// and visible order — not a lone track. [queueLoader]
+  /// fetches the next page of that same context when
+  /// stepping past the loaded end, where the source
+  /// allows paging.
   List<PlaylistItem> queue = const [];
   int queueIndex = -1;
+  Future<List<PlaylistItem>> Function()? queueLoader;
+  bool queueLoading = false;
 
-  bool get hasNext => queueIndex >= 0 && queueIndex + 1 < queue.length;
+  /// §624: like from the bar syncs with the exact source
+  /// account for Gallery queue items (SoFurry Music…);
+  /// null keeps the local Playlist favourite behavior.
+  Future<void> Function(PlaylistItem item, bool liked)? onToggleLike;
+
+  bool get hasNext =>
+      queueIndex >= 0 && (queueIndex + 1 < queue.length || queueLoader != null);
   bool get hasPrevious => queueIndex > 0;
+  bool get hasQueue => queue.length > 1 || queueLoader != null;
+
+  /// §624: append the next page of the queue context,
+  /// deduped by source post / playable URL. Returns how
+  /// many items were added.
+  Future<int> loadMoreQueue() async {
+    final Future<List<PlaylistItem>> Function()? loader = queueLoader;
+    if (loader == null || queueLoading) return 0;
+    queueLoading = true;
+    notifyListeners();
+    try {
+      final List<PlaylistItem> more = await loader();
+      final Set<String> seen = {
+        for (final PlaylistItem item in queue)
+          '${item.sourceHost}|${item.sourcePostId}|${item.playableUrl}',
+      };
+      final List<PlaylistItem> fresh = [
+        for (final PlaylistItem item in more)
+          if (seen.add(
+            '${item.sourceHost}|${item.sourcePostId}|${item.playableUrl}',
+          ))
+            item,
+      ];
+      if (fresh.isNotEmpty) queue = [...queue, ...fresh];
+      return fresh.length;
+    } on Object {
+      return 0;
+    } finally {
+      queueLoading = false;
+      notifyListeners();
+    }
+  }
 
   /// §470: current playback mode (bar button cycles it).
   PlaylistPlaybackMode mode = PlaylistPlaybackMode.off;
@@ -181,11 +229,16 @@ class PlaylistPlayback extends ChangeNotifier {
     List<PlaylistItem> queue = const [],
     int queueIndex = -1,
     VideoPlayer? player,
+    Future<List<PlaylistItem>> Function()? queueLoader,
+    Future<void> Function(PlaylistItem item, bool liked)? onToggleLike,
   }) {
     this.item = item;
     this.playerKey = playerKey;
     this.queue = queue;
     this.queueIndex = queueIndex;
+    this.queueLoader = queueLoader;
+    this.onToggleLike = onToggleLike;
+    queueLoading = false;
     error = null;
     nowPlaying = null;
     _leasePlayer(player ?? VideoService.playerForKey(playerKey));
@@ -198,6 +251,9 @@ class PlaylistPlayback extends ChangeNotifier {
     playerKey = null;
     queue = const [];
     queueIndex = -1;
+    queueLoader = null;
+    onToggleLike = null;
+    queueLoading = false;
     error = null;
     nowPlaying = null;
     unawaited(_errorSubscription?.cancel());
@@ -328,6 +384,8 @@ bool playPlaylistQueueItem(
   PlaylistItem item, {
   List<PlaylistItem> queue = const [],
   int queueIndex = -1,
+  Future<List<PlaylistItem>> Function()? queueLoader,
+  Future<void> Function(PlaylistItem item, bool liked)? onToggleLike,
 }) {
   final String key = item.playableUrl;
   if (!playlistItemDirectlyPlayable(item)) return false;
@@ -347,6 +405,8 @@ bool playPlaylistQueueItem(
     key,
     queue: queue,
     queueIndex: queueIndex,
+    queueLoader: queueLoader,
+    onToggleLike: onToggleLike,
   );
   try {
     final VideoPlayer player = context.read<VideoService>().getVideo(
@@ -370,55 +430,197 @@ bool playPlaylistQueueItem(
   return true;
 }
 
-/// §505/§506: a Gallery song OR video playing in its
-/// detail adopts the shared playback bar (Music never
-/// activated it: only Playlist items called start, and
-/// §505 adopted audio only, so a video still stopped on
-/// leaving). Same player key, so the bar controls the
-/// very player already sounding and leases it (§506),
-/// keeping it playing in the background after leaving
-/// the detail; opening it from the bar resolves the
-/// real post again. A player already in the bar (a
-/// Playlist queue item opened in its detail) keeps its
-/// item and queue untouched.
+/// §624: one Gallery post as a queue item, with the
+/// playable file the detail player itself would pick
+/// (closest video variant), title/artist/cover/like from
+/// the post — so stepping the queue updates the bar and
+/// the media-session notification (§620) per track.
+PlaylistItem playlistItemForPost(
+  Post post, {
+  required String host,
+  String? playerKey,
+  int? targetPixels,
+}) {
+  String playable = playerKey ?? post.file ?? '';
+  if (playerKey == null &&
+      post.variants != null &&
+      post.variants!.isNotEmpty &&
+      targetPixels != null) {
+    int? closestDifference;
+    for (final MapEntry(:key, :value) in post.variants!.entries) {
+      if (value == null) continue;
+      if (!value.endsWith('mp4') &&
+          !value.endsWith('webm') &&
+          !value.endsWith('m3u8')) {
+        continue;
+      }
+      final List<String> dimensions = key.split('x');
+      if (dimensions.length != 2) continue;
+      final int? width = int.tryParse(dimensions[0]);
+      final int? height = int.tryParse(dimensions[1]);
+      if (width == null || height == null) continue;
+      final int difference = (targetPixels - width * height).abs();
+      if (closestDifference == null || difference < closestDifference) {
+        closestDifference = difference;
+        playable = value;
+      }
+    }
+  }
+  return PlaylistItem(
+    title: manualTitleFromDescription(
+      post.description,
+      host: host,
+      postId: post.id,
+    ),
+    mediaKind: post.type == PostType.video
+        ? PlaylistMediaKind.video
+        : PlaylistMediaKind.audio,
+    sourceKind: PlaylistSourceKind.gallery,
+    artist:
+        (post.tags['artist'] ?? const <String>[]).firstOrNull ??
+        post.uploaderName ??
+        '',
+    sourceHost: host,
+    sourcePostId: post.id,
+    url: postPageUrl(post: post, host: host),
+    filePath: playable,
+    thumbnailUrl: (post.preview ?? post.sample ?? '').startsWith('http')
+        ? (post.preview ?? post.sample ?? '')
+        : '',
+    coverPath: (post.preview ?? post.sample ?? '').startsWith('http')
+        ? ''
+        : (post.preview ?? post.sample ?? ''),
+    nsfw: post.rating != Rating.s,
+    liked: post.isFavorited,
+  );
+}
+
+/// §624: the visible list a detail was opened from
+/// (search, folder, pool, Multimedia source section…),
+/// in visible order, filtered to the playing kind so
+/// Music steps through music and Video through video.
+/// [loader] pages the same context; [onToggleLike] syncs
+/// the bar like with the exact source account.
+class MediaQueueScope extends InheritedWidget {
+  const MediaQueueScope({
+    super.key,
+    required this.posts,
+    required this.host,
+    this.loader,
+    this.onToggleLike,
+    required super.child,
+  });
+
+  final List<Post> posts;
+  final String host;
+  final Future<List<Post>> Function()? loader;
+  final Future<void> Function(PlaylistItem item, bool liked)? onToggleLike;
+
+  static MediaQueueScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<MediaQueueScope>();
+
+  @override
+  bool updateShouldNotify(MediaQueueScope oldWidget) =>
+      posts != oldWidget.posts || host != oldWidget.host;
+}
+
+/// §624: queue + index for [post] inside [posts], or an
+/// empty queue when the post is not a playable member.
+({List<PlaylistItem> queue, int index}) mediaQueueForPost(
+  List<Post> posts,
+  Post post, {
+  required String host,
+  String? playerKey,
+  int? targetPixels,
+}) {
+  final List<PlaylistItem> queue = [];
+  int index = -1;
+  for (final Post candidate in posts) {
+    if (candidate.type != post.type) continue;
+    if (candidate.type != PostType.audio && candidate.type != PostType.video) {
+      continue;
+    }
+    final PlaylistItem item = playlistItemForPost(
+      candidate,
+      host: host,
+      playerKey: candidate.id == post.id ? playerKey : null,
+      targetPixels: targetPixels,
+    );
+    if (!playlistItemDirectlyPlayable(item)) continue;
+    if (candidate.id == post.id) index = queue.length;
+    queue.add(item);
+  }
+  if (index < 0) return (queue: const [], index: -1);
+  return (queue: queue, index: index);
+}
+
+/// §505/§506/§624: a Gallery song OR video playing in
+/// its detail adopts the shared playback bar with the
+/// queue of the context it was opened from (visible
+/// list/order via [MediaQueueScope], paging loader and
+/// exact-account like), so bar/media-controls next/back
+/// step through that source/section. Same player key,
+/// so the bar controls the very player already sounding
+/// and leases it (§506). A player already in the bar
+/// with a queue keeps it untouched.
 void registerGalleryMediaPlayback(
   Post post, {
   required String playerKey,
   required String host,
+  BuildContext? context,
 }) {
-  if (PlaylistPlayback.instance.playerKey == playerKey &&
-      PlaylistPlayback.instance.item != null) {
-    return;
+  final PlaylistPlayback playback = PlaylistPlayback.instance;
+  if (playback.playerKey == playerKey && playback.item != null) {
+    // Already adopted (queue play opened the detail, or
+    // the detail re-registered): keep queue/context.
+    if (playback.queue.isNotEmpty) return;
+    if (context == null) return;
   }
-  PlaylistPlayback.instance.start(
-    PlaylistItem(
-      title: manualTitleFromDescription(
-        post.description,
-        host: host,
-        postId: post.id,
-      ),
-      mediaKind: post.type == PostType.video
-          ? PlaylistMediaKind.video
-          : PlaylistMediaKind.audio,
-      sourceKind: PlaylistSourceKind.gallery,
-      artist: (post.tags['artist'] ?? const <String>[]).firstOrNull ?? '',
-      sourceHost: host,
-      sourcePostId: post.id,
-      url: postPageUrl(post: post, host: host),
-      filePath: playerKey,
-      // §524: a downloaded song's cover can be a local
-      // file (embedded art); the bar paints coverPath
-      // from disk and thumbnailUrl from the network.
-      thumbnailUrl: (post.preview ?? post.sample ?? '').startsWith('http')
-          ? (post.preview ?? post.sample ?? '')
-          : '',
-      coverPath: (post.preview ?? post.sample ?? '').startsWith('http')
-          ? ''
-          : (post.preview ?? post.sample ?? ''),
-      nsfw: post.rating != Rating.s,
-      liked: post.isFavorited,
-    ),
+  final MediaQueueScope? scope = context == null
+      ? null
+      : MediaQueueScope.maybeOf(context);
+  int? targetPixels;
+  if (context != null) {
+    try {
+      targetPixels = context.read<Settings>().videoResolution.value.pixels;
+    } on Object {
+      targetPixels = null;
+    }
+  }
+  final ({List<PlaylistItem> queue, int index}) built = scope == null
+      ? (queue: const <PlaylistItem>[], index: -1)
+      : mediaQueueForPost(
+          scope.posts,
+          post,
+          host: scope.host.isNotEmpty ? scope.host : host,
+          playerKey: playerKey,
+          targetPixels: targetPixels,
+        );
+  final PlaylistItem item = built.index >= 0
+      ? built.queue[built.index]
+      : playlistItemForPost(post, host: host, playerKey: playerKey);
+  playback.start(
+    item,
     playerKey,
+    queue: built.queue,
+    queueIndex: built.index,
+    queueLoader: scope?.loader == null
+        ? null
+        : () async {
+            final List<Post> more = await scope!.loader!();
+            return [
+              for (final Post candidate in more)
+                if (candidate.type == post.type &&
+                    (candidate.type == PostType.audio ||
+                        candidate.type == PostType.video))
+                  playlistItemForPost(
+                    candidate,
+                    host: scope.host.isNotEmpty ? scope.host : host,
+                    targetPixels: targetPixels,
+                  ),
+            ].where(playlistItemDirectlyPlayable).toList();
+          },
+    onToggleLike: scope?.onToggleLike,
   );
 }
 
@@ -439,7 +641,9 @@ Post playlistItemPost(PlaylistItem item) {
       ? item.thumbnailUrl
       : item.coverPath;
   return Post(
-    id: -(item.id ?? playable.hashCode.abs() + 1),
+    // §624: a Gallery queue item bookmarks/likes the
+    // real source post, not a synthetic hash id.
+    id: item.sourcePostId ?? -(item.id ?? playable.hashCode.abs() + 1),
     file: playable.isEmpty ? null : playable,
     sample: cover.isEmpty ? null : cover,
     preview: cover.isEmpty ? null : cover,
@@ -558,7 +762,16 @@ Future<bool> openPlaylistItemInGallery(
     );
     if (!context.mounted) return true;
     if (result is PublicationLinkResolved) {
-      await pushResolvedPostDetail(context, result.post);
+      // §627: detail actions on the item's exact source
+      // account, never the ambient/active one.
+      final String host = item.sourceHost.isNotEmpty
+          ? item.sourceHost
+          : (Uri.tryParse(item.url)?.host ?? result.host);
+      final Client? exact = host.isEmpty
+          ? null
+          : await exactSourceClient(context, host);
+      if (!context.mounted) return true;
+      await pushResolvedPostDetail(context, result.post, clientOverride: exact);
       return true;
     }
   } on Object {
@@ -578,6 +791,8 @@ Future<void> openPlaylistItem(
   BuildContext context,
   PlaylistItem item, {
   void Function()? markPlayed,
+  List<PlaylistItem> queue = const [],
+  int queueIndex = -1,
 
   /// §435: tapping the playback-bar title opens the
   /// detail of what is already playing without restarting
@@ -588,7 +803,7 @@ Future<void> openPlaylistItem(
   if (!context.mounted) return;
   if (!playlistItemDirectlyPlayable(item)) markPlayed?.call();
   if (startPlayback && playlistItemDirectlyPlayable(item)) {
-    playPlaylistQueueItem(context, item);
+    playPlaylistQueueItem(context, item, queue: queue, queueIndex: queueIndex);
   }
   if (item.sourceKind == PlaylistSourceKind.gallery && item.url.isNotEmpty) {
     if (await openPlaylistItemInGallery(context, item)) return;
@@ -601,63 +816,387 @@ Future<void> openPlaylistItem(
   );
 }
 
-/// §471: system playback notification (Android media
-/// session + foreground service). Dart sends the playing
-/// item/state; the notification controls come back as
-/// actions and drive the same player/queue as the bar.
+/// §471/§620: system playback notification (Android
+/// media session + foreground service). Dart sends the
+/// playing item and the player's real position, duration,
+/// speed and queue capabilities; Android extrapolates the
+/// timestamp between updates, and controls (including
+/// seek) come back as actions driving the same shared
+/// player/queue as the bar. Every surface that registers
+/// with [PlaylistPlayback] — Music, Video, Radio,
+/// Podcasts, Streaming, Downloads and Creator/Gallery
+/// detail — therefore reports the same honest state.
 const MethodChannel _mediaNotificationChannel = MethodChannel(
   'fluffyhoof/media_notification',
 );
 
-String _lastMediaNotificationPayload = '';
-
-void _syncMediaNotification({
-  required PlaylistItem? item,
-  required bool playing,
-  required bool hasQueue,
-  String? nowPlaying,
-}) {
-  if (!Platform.isAndroid) return;
-  final String payload = item == null
-      ? ''
-      : '${nowPlaying ?? item.title}|${item.artist}|$playing|$hasQueue';
-  if (payload == _lastMediaNotificationPayload) return;
-  _lastMediaNotificationPayload = payload;
-  unawaited(() async {
-    try {
-      if (item == null) {
-        await _mediaNotificationChannel.invokeMethod('clear');
-      } else {
-        await _mediaNotificationChannel.invokeMethod('update', {
-          'title': nowPlaying ?? item.title,
-          'artist': nowPlaying != null ? item.title : item.artist,
-          'playing': playing,
-          'hasQueue': hasQueue,
-          'artwork': item.coverPath.isNotEmpty
-              ? item.coverPath
-              : item.thumbnailUrl,
-        });
-      }
-    } on Object {
-      // No notification (permission/plugin): playback
-      // itself is unaffected.
-    }
-  }());
+/// §620: downloaders leave a video-site id in brackets at
+/// the end of the file title (`Lethargy [8GVLGEJmCaQ]`).
+/// The phone's media controls show the clean song title;
+/// a bracketed phrase that is not an 11-character id is
+/// part of the real title and stays.
+String cleanMediaSessionTitle(String title) {
+  final String clean = title
+      .trim()
+      .replaceFirst(RegExp(r'\s*\[[A-Za-z0-9_-]{11}\]\s*$'), '')
+      .trim();
+  return clean.isEmpty ? title.trim() : clean;
 }
 
-void _playlistStep(BuildContext context, int delta) {
+/// §620: the exact payload handed to Android's
+/// MediaSession. Live radio/streaming is honest: no
+/// duration, no seek, position unknown — never the short
+/// buffered fragment mpv reports as a fake track length.
+/// Finite media carries real position/duration/speed so
+/// the phone shows timestamps instead of `--:--`.
+Map<String, Object?> mediaSessionPayload({
+  required PlaylistItem item,
+  required bool playing,
+  required bool buffering,
+  required Duration position,
+  required Duration duration,
+  required double rate,
+  required bool hasPrevious,
+  required bool hasNext,
+  String? nowPlaying,
+}) {
+  final bool live = item.isRadio || item.isStreaming;
+  String title = cleanMediaSessionTitle(item.title);
+  String artist = item.artist.trim();
+  String album = item.sourceHost.trim();
+  final String? liveTitle = nowPlaying?.trim();
+  if (liveTitle != null && liveTitle.isNotEmpty) {
+    // ICY `Artist - Song`: split it so the phone shows
+    // the song as title and the artist as artist, with
+    // the station as the album. No separator: the whole
+    // line is the title and the station is the artist.
+    final int split = liveTitle.indexOf(' - ');
+    album = title;
+    if (split > 0) {
+      artist = liveTitle.substring(0, split).trim();
+      title = cleanMediaSessionTitle(liveTitle.substring(split + 3));
+    } else {
+      artist = title;
+      title = cleanMediaSessionTitle(liveTitle);
+    }
+  }
+  if (artist.isEmpty) artist = album;
+  if (album.isEmpty || album == artist) {
+    album = switch (item.sourceKind) {
+      PlaylistSourceKind.radio => 'Radio',
+      PlaylistSourceKind.podcast => 'Podcast',
+      PlaylistSourceKind.streaming => 'Streaming',
+      PlaylistSourceKind.file => 'Local file',
+      PlaylistSourceKind.gallery => 'Gallery',
+      PlaylistSourceKind.link => 'FluffyHoofs',
+    };
+  }
+  final bool seekable = !live && duration > Duration.zero;
+  final Duration clampedPosition = position < Duration.zero
+      ? Duration.zero
+      : seekable && position > duration
+      ? duration
+      : position;
+  return {
+    'title': title,
+    'artist': artist,
+    'album': album,
+    'playing': playing,
+    'buffering': buffering,
+    'live': live,
+    'seekable': seekable,
+    'positionMs': live ? -1 : clampedPosition.inMilliseconds,
+    'durationMs': seekable ? duration.inMilliseconds : -1,
+    'rate': playing && rate > 0 ? rate : 0.0,
+    'hasPrevious': hasPrevious,
+    'hasNext': hasNext,
+    'artwork': item.coverPath.isNotEmpty ? item.coverPath : item.thumbnailUrl,
+  };
+}
+
+/// §620: always-mounted sync between the shared player
+/// and Android's media controls. It lives outside the
+/// bar's hidden states (menu/modal/fullscreen), so the
+/// phone keeps receiving position/state while the bar is
+/// stepped aside, and it owns the control actions
+/// (play/pause/seek/next/previous/stop) for the same
+/// reason. Updates are sent on metadata/state/duration/
+/// rate changes and whenever the real position drifts
+/// from what Android would extrapolate (a seek), never
+/// on every position tick.
+class _MediaNotificationSync extends StatefulWidget {
+  const _MediaNotificationSync({required this.child, this.sender});
+
+  final Widget child;
+
+  /// Test seam: captures payloads (null = clear) instead
+  /// of invoking the Android channel.
+  final void Function(Map<String, Object?>? payload)? sender;
+
+  @override
+  State<_MediaNotificationSync> createState() => _MediaNotificationSyncState();
+}
+
+class _MediaNotificationSyncState extends State<_MediaNotificationSync> {
+  VideoPlayer? _player;
+  String? _playerKey;
+  final List<StreamSubscription<Object?>> _subscriptions = [];
+  Timer? _correctionTimer;
+  String _lastSignature = '';
+  int _lastPositionMs = -1;
+  DateTime? _lastSentAt;
+  bool _lastPlaying = false;
+  double _lastRate = 0;
+  bool _cleared = true;
+
+  @override
+  void initState() {
+    super.initState();
+    PlaylistPlayback.instance.addListener(_attach);
+    _mediaNotificationChannel.setMethodCallHandler(_onAction);
+    _correctionTimer = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) => _sync(force: true),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _attach());
+  }
+
+  @override
+  void dispose() {
+    PlaylistPlayback.instance.removeListener(_attach);
+    _correctionTimer?.cancel();
+    for (final StreamSubscription<Object?> sub in _subscriptions) {
+      unawaited(sub.cancel());
+    }
+    super.dispose();
+  }
+
+  Future<Object?> _onAction(MethodCall call) async {
+    if (call.method != 'action' || !mounted) return null;
+    final PlaylistPlayback playback = PlaylistPlayback.instance;
+    final PlaylistItem? current = playback.item;
+    final String? currentKey = playback.playerKey;
+    if (current == null || currentKey == null) return null;
+    final Object? raw = call.arguments;
+    final String action = raw is Map ? '${raw['action'] ?? ''}' : '$raw';
+    final int positionMs = raw is Map
+        ? (raw['positionMs'] as num?)?.toInt() ?? -1
+        : -1;
+    final VideoPlayer player = context.read<VideoService>().getVideo(
+      currentKey,
+      live: current.isRadio || current.isStreaming,
+    );
+    switch (action) {
+      case 'play':
+        await player.play();
+      case 'pause':
+        await player.pause();
+      case 'playPause':
+        if (player.state.playing) {
+          await player.pause();
+        } else {
+          await player.play();
+        }
+      case 'seek':
+        if (positionMs >= 0 && !current.isRadio && !current.isStreaming) {
+          await player.seek(Duration(milliseconds: positionMs));
+        }
+      case 'fastForward':
+        await player.seek(player.state.position + const Duration(seconds: 10));
+      case 'rewind':
+        final Duration target =
+            player.state.position - const Duration(seconds: 10);
+        await player.seek(target < Duration.zero ? Duration.zero : target);
+      case 'next':
+        _playlistStep(context, 1);
+      case 'previous':
+        _playlistStep(context, -1);
+      case 'stop':
+        await player.pause();
+        PlaylistPlayback.instance.clear();
+    }
+    _sync(force: true);
+    return null;
+  }
+
+  void _attach() {
+    if (!mounted) return;
+    final PlaylistPlayback playback = PlaylistPlayback.instance;
+    final String? key = playback.playerKey;
+    if (playback.item == null || key == null) {
+      _detachPlayer();
+      _clear();
+      return;
+    }
+    VideoPlayer? player = VideoService.playerForKey(key);
+    if (player == null) {
+      // The bar/detail creates the player in the same
+      // frame; retry once it exists instead of loading a
+      // second one here.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _attach());
+      _sync();
+      return;
+    }
+    if (!identical(player, _player) || key != _playerKey) {
+      _detachPlayer();
+      _player = player;
+      _playerKey = key;
+      _lastSignature = '';
+      void onEvent(Object? _) => _sync();
+      _subscriptions.addAll([
+        player.stream.playing.listen(onEvent),
+        player.stream.position.listen(onEvent),
+        player.stream.duration.listen(onEvent),
+        player.stream.rate.listen(onEvent),
+        player.stream.buffering.listen(onEvent),
+        player.stream.completed.listen(onEvent),
+      ]);
+    }
+    _sync();
+  }
+
+  void _detachPlayer() {
+    for (final StreamSubscription<Object?> sub in _subscriptions) {
+      unawaited(sub.cancel());
+    }
+    _subscriptions.clear();
+    _player = null;
+    _playerKey = null;
+  }
+
+  void _send(Map<String, Object?>? payload) {
+    if (widget.sender != null) {
+      widget.sender!(payload);
+      return;
+    }
+    if (!Platform.isAndroid) return;
+    unawaited(() async {
+      try {
+        if (payload == null) {
+          await _mediaNotificationChannel.invokeMethod('clear');
+        } else {
+          await _mediaNotificationChannel.invokeMethod('update', payload);
+        }
+      } on Object {
+        // No notification (permission/plugin): playback
+        // itself is unaffected.
+      }
+    }());
+  }
+
+  void _clear() {
+    if (_cleared) return;
+    _cleared = true;
+    _lastSignature = '';
+    _lastPositionMs = -1;
+    _send(null);
+  }
+
+  void _sync({bool force = false}) {
+    if (!mounted) return;
+    final PlaylistPlayback playback = PlaylistPlayback.instance;
+    final PlaylistItem? item = playback.item;
+    final VideoPlayer? player = _player;
+    if (item == null || playback.playerKey == null) {
+      _clear();
+      return;
+    }
+    if (player == null) return;
+    final Map<String, Object?> payload = mediaSessionPayload(
+      item: item,
+      playing: player.state.playing,
+      buffering: player.state.buffering,
+      position: player.state.position,
+      duration: player.state.duration,
+      rate: player.state.rate,
+      // The bar wraps around the queue ends (§470), so a
+      // real queue can always step both ways; a single
+      // item honestly disables prev/next on the phone.
+      hasPrevious: playback.queue.length > 1,
+      hasNext: playback.hasNext,
+      nowPlaying: playback.nowPlaying,
+    );
+    final int positionMs = payload['positionMs']! as int;
+    final Map<String, Object?> signatureMap = {...payload}
+      ..remove('positionMs');
+    final String signature = signatureMap.toString();
+    final DateTime now = DateTime.now();
+    bool drifted = false;
+    if (positionMs >= 0 && _lastPositionMs >= 0 && _lastSentAt != null) {
+      final double elapsedMs = now
+          .difference(_lastSentAt!)
+          .inMilliseconds
+          .toDouble();
+      final double expected = _lastPlaying
+          ? _lastPositionMs + elapsedMs * _lastRate
+          : _lastPositionMs.toDouble();
+      drifted = (positionMs - expected).abs() > 1500;
+    }
+    if (!force &&
+        !_cleared &&
+        signature == _lastSignature &&
+        !drifted &&
+        positionMs >= 0) {
+      return;
+    }
+    if (!force && !_cleared && signature == _lastSignature && positionMs < 0) {
+      return;
+    }
+    _cleared = false;
+    _lastSignature = signature;
+    _lastPositionMs = positionMs;
+    _lastSentAt = now;
+    _lastPlaying = payload['playing']! as bool;
+    _lastRate = (payload['rate']! as num).toDouble();
+    _send(payload);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// §624: step the queue context — next/back from the
+/// bar and the phone's media controls. At the loaded end
+/// the context pages first (where the source allows);
+/// shuffle picks another track, repeat-all wraps, and
+/// the loader/like callbacks travel with the queue.
+Future<void> playlistStep(BuildContext context, int delta) async {
   final PlaylistPlayback playback = PlaylistPlayback.instance;
-  if (playback.queue.length < 2 || playback.queueIndex < 0) return;
-  // §470: previous/next always work with a queue, wrapping
-  // around the ends.
-  final int next = (playback.queueIndex + delta) % playback.queue.length;
+  if (playback.queue.isEmpty || playback.queueIndex < 0) return;
+  int next;
+  if (delta > 0 &&
+      playback.mode == PlaylistPlaybackMode.shuffle &&
+      playback.queue.length > 1) {
+    next = playback.completionIndex() ?? playback.queueIndex;
+  } else if (delta > 0 &&
+      playback.queueIndex + 1 >= playback.queue.length &&
+      playback.queueLoader != null) {
+    final int added = await playback.loadMoreQueue();
+    if (!context.mounted) return;
+    if (added > 0 && playback.queueIndex + 1 < playback.queue.length) {
+      next = playback.queueIndex + 1;
+    } else if (playback.queue.length > 1) {
+      next = 0;
+    } else {
+      return;
+    }
+  } else {
+    if (playback.queue.length < 2) return;
+    next = (playback.queueIndex + delta) % playback.queue.length;
+  }
+  if (!context.mounted) return;
   playPlaylistQueueItem(
     context,
     playback.queue[next],
     queue: playback.queue,
     queueIndex: next,
+    queueLoader: playback.queueLoader,
+    onToggleLike: playback.onToggleLike,
   );
 }
+
+void _playlistStep(BuildContext context, int delta) =>
+    unawaited(playlistStep(context, delta));
 
 /// Bottom playback bar for Playlist (§247): cover/icon,
 /// title/artist, play/pause, seek (shared [VideoBar]),
@@ -741,8 +1280,271 @@ class _MarqueeTitleState extends State<_MarqueeTitle>
   }
 }
 
+/// §626: true while the playing item is expanded to
+/// fullscreen (from the bar or a detail fullscreen), so
+/// the bar's title-row arrow points down (minimize)
+/// instead of up (expand).
+final ValueNotifier<bool> playbackExpanded = ValueNotifier<bool>(false);
+
+/// §626: marker for detail/fullscreen routes.
+class PlaybackExpandedMarker extends StatefulWidget {
+  const PlaybackExpandedMarker({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<PlaybackExpandedMarker> createState() => _PlaybackExpandedMarkerState();
+}
+
+class _PlaybackExpandedMarkerState extends State<PlaybackExpandedMarker> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      playbackExpanded.value = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      playbackExpanded.value = false;
+    });
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// §626: expand the playing video/song image to
+/// fullscreen on the same player — position, queue and
+/// the page underneath (scroll) are untouched; minimize
+/// (arrow down beside the X, or drag up/down on the
+/// media) pops back. Tap on the media pauses/resumes
+/// and shows the controls; controls/progress taps never
+/// reach these gestures (the bar overlays above).
+void expandPlaybackFullscreen(BuildContext context) {
+  final PlaylistPlayback playback = PlaylistPlayback.instance;
+  final PlaylistItem? item = playback.item;
+  final String? key = playback.playerKey;
+  if (item == null || key == null) return;
+  final NavigatorState? navigator =
+      MenuNavigatorScope.maybeOf(context) ?? Navigator.maybeOf(context);
+  if (navigator == null) return;
+  navigator.push(
+    MaterialPageRoute<void>(
+      builder: (_) => _PlaybackFullscreenPage(item: item, playerKey: key),
+    ),
+  );
+}
+
+class _PlaybackFullscreenPage extends StatefulWidget {
+  const _PlaybackFullscreenPage({required this.item, required this.playerKey});
+
+  final PlaylistItem item;
+  final String playerKey;
+
+  @override
+  State<_PlaybackFullscreenPage> createState() =>
+      _PlaybackFullscreenPageState();
+}
+
+class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
+  double _dragDy = 0;
+  bool? _flashPlaying;
+  Timer? _hideTimer;
+  Timer? _flashTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      playbackExpanded.value = true;
+      _scheduleHide();
+    });
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    _flashTimer?.cancel();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      playbackExpanded.value = false;
+      // §603: leaving fullscreen always restores the
+      // interface (menu + bar) underneath.
+      fullscreenMenuHiddenCount.value = 0;
+    });
+    super.dispose();
+  }
+
+  void _scheduleHide() {
+    _hideTimer?.cancel();
+    // §603: while playing, the interface (bar + menu)
+    // auto-hides; tap on the media brings it back.
+    _hideTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
+      final VideoPlayer? player = _player();
+      if (player?.state.playing ?? false) {
+        fullscreenMenuHiddenCount.value = 1;
+      }
+    });
+  }
+
+  VideoPlayer? _player() {
+    try {
+      return context.read<VideoService>().getVideo(
+        widget.playerKey,
+        live: widget.item.isRadio || widget.item.isStreaming,
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  void _minimize() {
+    fullscreenMenuHiddenCount.value = 0;
+    // §626: this page was pushed by expand; pop it
+    // directly (maybePop can be vetoed by scopes in
+    // the shell and leave fullscreen stuck).
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final PlaylistItem item = PlaylistPlayback.instance.item ?? widget.item;
+    final VideoPlayer? player = _player();
+    final bool isVideo =
+        item.mediaKind == PlaylistMediaKind.video && player != null;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        // §626: tap media = pause/resume + show controls.
+        onTap: () {
+          if (player == null) return;
+          final bool playing = player.state.playing;
+          if (playing) {
+            player.pause();
+          } else {
+            player.play();
+          }
+          fullscreenMenuHiddenCount.value = 0;
+          setState(() => _flashPlaying = !playing);
+          _flashTimer?.cancel();
+          _flashTimer = Timer(const Duration(milliseconds: 700), () {
+            if (mounted) setState(() => _flashPlaying = null);
+          });
+          if (!playing) _scheduleHide();
+        },
+        // §626: drag up or down on the media minimizes.
+        onVerticalDragStart: (_) => _dragDy = 0,
+        onVerticalDragUpdate: (details) => _dragDy += details.delta.dy,
+        onVerticalDragEnd: (details) {
+          final double velocity = details.primaryVelocity ?? 0;
+          if (_dragDy.abs() > 80 || velocity.abs() > 300) {
+            _minimize();
+          }
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Center(
+              child: isVideo
+                  ? _FullscreenVideo(player: player)
+                  : _FullscreenCover(item: item),
+            ),
+            if (_flashPlaying != null)
+              Center(
+                child: DecoratedBox(
+                  decoration: const BoxDecoration(
+                    color: Colors.black45,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Icon(
+                      _flashPlaying! ? Icons.play_arrow : Icons.pause,
+                      color: Colors.white,
+                      size: 56,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FullscreenVideo extends StatefulWidget {
+  const _FullscreenVideo({required this.player});
+
+  final VideoPlayer player;
+
+  @override
+  State<_FullscreenVideo> createState() => _FullscreenVideoState();
+}
+
+class _FullscreenVideoState extends State<_FullscreenVideo> {
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+    stream: widget.player.stream.videoParams,
+    builder: (context, snapshot) {
+      final videoParams = snapshot.data ?? widget.player.state.videoParams;
+      final double aspect = videoDisplayAspectRatio(
+        fallback: 16 / 9,
+        width: widget.player.state.width,
+        height: widget.player.state.height,
+        displayWidth: videoParams.dw,
+        displayHeight: videoParams.dh,
+        aspect: videoParams.aspect,
+      );
+      return AspectRatio(
+        aspectRatio: aspect,
+        child: LeasedVideo(player: widget.player, controls: NoVideoControls),
+      );
+    },
+  );
+}
+
+class _FullscreenCover extends StatelessWidget {
+  const _FullscreenCover({required this.item});
+
+  final PlaylistItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    if (item.coverPath.isNotEmpty) {
+      return Image.file(File(item.coverPath), fit: BoxFit.contain);
+    }
+    if (item.thumbnailUrl.isNotEmpty) {
+      return Image.network(
+        item.thumbnailUrl,
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => _icon(context),
+      );
+    }
+    return _icon(context);
+  }
+
+  Widget _icon(BuildContext context) => Icon(
+    item.isRadio
+        ? Icons.radio
+        : item.mediaKind == PlaylistMediaKind.video
+        ? Icons.movie_outlined
+        : Icons.music_note,
+    color: Colors.white54,
+    size: 160,
+  );
+}
+
 class PlaylistPlaybackBar extends StatelessWidget {
-  const PlaylistPlaybackBar({super.key});
+  const PlaylistPlaybackBar({super.key, this.mediaSessionSender});
+
+  /// §620 test seam for the media-session payloads.
+  final void Function(Map<String, Object?>? payload)? mediaSessionSender;
 
   @override
   Widget build(BuildContext context) =>
@@ -751,25 +1553,40 @@ class PlaylistPlaybackBar extends StatelessWidget {
       // the Slider's OverlayPortal painted "No Overlay
       // widget found" under Bronies Radio. It brings its
       // own Overlay; empty areas pass taps through.
-      _BarOverlay(builder: _buildBar);
+      _MediaNotificationSync(
+        sender: mediaSessionSender,
+        child: _BarOverlay(builder: _buildBar),
+      );
 
   Widget _buildBar(BuildContext context) {
     // §386: the menu is ALWAYS above the player. The bar
     // rides over the Navigator, so while the drawer/menu
     // is open or unrolled it steps aside entirely (playback
     // continues) instead of covering the menu and its ☰.
-    return ValueListenableBuilder<bool>(
-      valueListenable: drawerExpandedSwitch,
-      builder: (context, menuOpen, _) {
-        if (menuOpen) return const SizedBox.shrink();
-        // §441: menus always above content/player — any
-        // open modal menu (sources sheet, dialog, popup)
-        // hides the bar until it closes.
-        return ValueListenableBuilder<int>(
-          valueListenable: modalMenuCount,
-          builder: (context, modalMenus, _) {
-            if (modalMenus > 0) return const SizedBox.shrink();
-            return _buildBarContent(context);
+    // §603: fullscreen interface hidden = bar hidden too
+    // (like the menu, §453); tapping the fullscreen
+    // content shows frame, menu and bar again.
+    return ValueListenableBuilder<int>(
+      valueListenable: fullscreenMenuHiddenCount,
+      builder: (context, fullscreenHidden, _) {
+        if (fullscreenHidden > 0) return const SizedBox.shrink();
+        return ValueListenableBuilder<bool>(
+          valueListenable: drawerExpandedSwitch,
+          builder: (context, menuOpen, _) {
+            if (menuOpen) return const SizedBox.shrink();
+            // §633: an open options/modal menu keeps the
+            // bar painted normally underneath it — hiding
+            // it left a black strip where the bar was
+            // (Linux screenshot). It only stops taking
+            // taps while the modal is up; the menu itself
+            // renders above the content as before.
+            return ValueListenableBuilder<int>(
+              valueListenable: modalMenuCount,
+              builder: (context, modalMenus, _) => IgnorePointer(
+                ignoring: modalMenus > 0,
+                child: _buildBarContent(context),
+              ),
+            );
           },
         );
       },
@@ -782,42 +1599,10 @@ class PlaylistPlaybackBar extends StatelessWidget {
       builder: (context, _) {
         final PlaylistItem? item = PlaylistPlayback.instance.item;
         final String? key = PlaylistPlayback.instance.playerKey;
-        // §471: notification controls drive this player.
-        _mediaNotificationChannel.setMethodCallHandler((call) async {
-          if (call.method != 'action' || !context.mounted) return;
-          final PlaylistItem? current = PlaylistPlayback.instance.item;
-          final String? currentKey = PlaylistPlayback.instance.playerKey;
-          switch (call.arguments) {
-            case 'playPause':
-              if (current == null || currentKey == null) return;
-              final VideoPlayer player = context.read<VideoService>().getVideo(
-                currentKey,
-                live: current.isRadio || current.isStreaming,
-              );
-              if (player.state.playing) {
-                await player.pause();
-              } else {
-                await player.play();
-              }
-            case 'next':
-              _playlistStep(context, 1);
-            case 'previous':
-              _playlistStep(context, -1);
-            case 'stop':
-              if (current != null && currentKey != null) {
-                await context
-                    .read<VideoService>()
-                    .getVideo(
-                      currentKey,
-                      live: current.isRadio || current.isStreaming,
-                    )
-                    .pause();
-              }
-              PlaylistPlayback.instance.clear();
-          }
-        });
+        // §620: media-session sync/actions live in
+        // _MediaNotificationSync, mounted outside the
+        // bar's hidden states.
         if (item == null || key == null) {
-          _syncMediaNotification(item: null, playing: false, hasQueue: false);
           // §496: nothing playing, no bottom inset.
           if (playbackBarHeight.value != 0) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -878,17 +1663,21 @@ class PlaylistPlaybackBar extends StatelessWidget {
           required String tooltip,
           required VoidCallback? onPressed,
           Color? color,
+          double iconSize = 27,
         }) => IconButton(
+          // §625: the X left the controls row, so every
+          // remaining control gets a bigger icon and a
+          // bigger touch zone in the same bar height.
           visualDensity: VisualDensity.compact,
           padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 34, minHeight: 40),
-          iconSize: 20,
+          constraints: const BoxConstraints(minWidth: 46, minHeight: 48),
+          iconSize: iconSize,
           icon: Icon(icon, color: color),
           tooltip: tooltip,
           onPressed: onPressed,
         );
         final PlaylistPlayback playback = PlaylistPlayback.instance;
-        final bool hasQueue = playback.queue.length > 1;
+        final bool hasQueue = playback.hasQueue;
         // §495: content slides underneath the floating
         // player bar (overlay, translucent) instead of the
         // bar pushing the page up. §496: the bar reports
@@ -966,9 +1755,12 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                 // §469: full-height tap zone for
                                 // the name, not just the text line.
                                 child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 10,
-                                  ),
+                                  // §602: no bottom padding —
+                                  // it counted into the visual
+                                  // gap under the artist and
+                                  // pushed the controls off
+                                  // the middle of the height.
+                                  padding: const EdgeInsets.only(top: 10),
                                   child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
@@ -1022,6 +1814,57 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                 ),
                               ),
                             ),
+                            // §625/§626: expand/minimize arrow
+                            // beside the close X, both in the
+                            // title row — never in the
+                            // controls row.
+                            ValueListenableBuilder<bool>(
+                              valueListenable: playbackExpanded,
+                              builder: (context, expanded, _) => IconButton(
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 40,
+                                  minHeight: 40,
+                                ),
+                                iconSize: 26,
+                                icon: Icon(
+                                  expanded
+                                      ? Icons.keyboard_arrow_down
+                                      : Icons.keyboard_arrow_up,
+                                ),
+                                tooltip: expanded
+                                    ? context.tr('Minimize')
+                                    : context.tr('Expand'),
+                                onPressed: () {
+                                  if (expanded) {
+                                    fullscreenMenuHiddenCount.value = 0;
+                                    final NavigatorState? navigator =
+                                        MenuNavigatorScope.maybeOf(context) ??
+                                        Navigator.maybeOf(context);
+                                    navigator?.maybePop();
+                                  } else {
+                                    expandPlaybackFullscreen(context);
+                                  }
+                                },
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 40,
+                                minHeight: 40,
+                              ),
+                              iconSize: 24,
+                              icon: const Icon(Icons.close),
+                              tooltip: context.tr('Stop'),
+                              onPressed: () {
+                                player.pause();
+                                PlaylistPlayback.instance.clear();
+                              },
+                            ),
+                            const SizedBox(width: 4),
                           ],
                         ),
                         // §522 (Okami): controls below the
@@ -1054,6 +1897,52 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                   onPressed: () {
                                     final bool liked = !item.liked;
                                     playback.setItemLiked(liked);
+                                    // §624: Gallery queue like
+                                    // syncs with the exact
+                                    // source account.
+                                    final Future<void> Function(
+                                      PlaylistItem,
+                                      bool,
+                                    )?
+                                    toggleLike = playback.onToggleLike;
+                                    if (toggleLike != null) {
+                                      unawaited(
+                                        toggleLike(item, liked).catchError((
+                                          Object _,
+                                        ) {
+                                          playback.setItemLiked(!liked);
+                                        }),
+                                      );
+                                    } else if (item.sourcePostId != null &&
+                                        item.sourceHost.isNotEmpty) {
+                                      // §627: bar like acts on
+                                      // the playing item's exact
+                                      // source account (SoFurry
+                                      // song while Gallery is
+                                      // WildDream), never ambient.
+                                      unawaited(
+                                        exactSourceClient(
+                                              context,
+                                              item.sourceHost,
+                                            )
+                                            .then((client) async {
+                                              if (client == null) return;
+                                              if (liked) {
+                                                await client.posts.addFavorite(
+                                                  item.sourcePostId!,
+                                                );
+                                              } else {
+                                                await client.posts
+                                                    .removeFavorite(
+                                                      item.sourcePostId!,
+                                                    );
+                                              }
+                                            })
+                                            .catchError((Object _) {
+                                              playback.setItemLiked(!liked);
+                                            }),
+                                      );
+                                    }
                                     if (item.id != null) {
                                       try {
                                         unawaited(
@@ -1080,6 +1969,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                       ? Uri.parse(item.url).host
                                       : 'fluffyhoofs',
                                   compact: true,
+                                  size: 27,
                                 ),
                                 barButton(
                                   icon: Icons.skip_previous,
@@ -1093,18 +1983,11 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                   initialData: player.state.playing,
                                   builder: (context, snapshot) {
                                     final bool playing = snapshot.data ?? false;
-                                    // §471 keep the system notification
-                                    // in step with play/pause + title.
-                                    _syncMediaNotification(
-                                      item: item,
-                                      playing: playing,
-                                      hasQueue: hasQueue,
-                                      nowPlaying: playback.nowPlaying,
-                                    );
                                     return barButton(
                                       icon: playing
                                           ? Icons.pause
                                           : Icons.play_arrow,
+                                      iconSize: 34,
                                       tooltip: playing ? 'Pause' : 'Play',
                                       onPressed: () => playing
                                           ? player.pause()
@@ -1175,33 +2058,42 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                                 playback.queue[next],
                                                 queue: playback.queue,
                                                 queueIndex: next,
+                                                queueLoader:
+                                                    playback.queueLoader,
+                                                onToggleLike:
+                                                    playback.onToggleLike,
                                               );
+                                            } else if (playback.queueLoader !=
+                                                null) {
+                                              // §624: page the
+                                              // context at the end.
+                                              _playlistStep(context, 1);
                                             }
                                           });
                                     }
                                     return const SizedBox.shrink();
                                   },
                                 ),
-                                barButton(
-                                  icon: Icons.close,
-                                  tooltip: context.tr('Stop'),
-                                  onPressed: () {
-                                    player.pause();
-                                    PlaylistPlayback.instance.clear();
-                                  },
-                                ),
                               ],
                             ),
                           ),
                         ),
-                        // §587: the outer SafeArea already
-                        // keeps the progress line above the
-                        // gesture bar; VideoBar's own
-                        // SafeArea added the inset a second
-                        // time and pushed the controls off
-                        // the middle of the height.
+                        // §602: the outer SafeArea already
+                        // handles every inset. VideoBar's own
+                        // SafeArea must see none of them:
+                        // §587 removed only the bottom inset,
+                        // so the status-bar (top) inset was
+                        // added inside the bar above the
+                        // progress row, shrinking the
+                        // Expanded controls area and pinning
+                        // the controls under the artist with
+                        // a big empty gap down to the
+                        // progress line (Okami's phone shot).
                         MediaQuery.removePadding(
                           context: context,
+                          removeLeft: true,
+                          removeTop: true,
+                          removeRight: true,
                           removeBottom: true,
                           child: VideoBar(
                             player: player,
@@ -1242,8 +2134,8 @@ class _PlaybackBarBackground extends StatelessWidget {
         initialData: player.isInitialized,
         builder: (context, snapshot) {
           if (!(snapshot.data ?? false)) return const SizedBox.shrink();
-          return Video(
-            controller: player.controller,
+          return LeasedVideo(
+            player: player,
             fill: Colors.transparent,
             controls: null,
             // §525: videos keep sounding in the
@@ -1251,7 +2143,6 @@ class _PlaybackBarBackground extends StatelessWidget {
             // songs (media_kit pauses video surfaces
             // on background by default).
             pauseUponEnteringBackgroundMode: false,
-            fit: BoxFit.cover,
           );
         },
       );
@@ -1670,11 +2561,25 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
     );
   }
 
-  void _play(PlaylistItem item) {
+  void _play(PlaylistItem item, [List<PlaylistItem> sectionItems = const []]) {
+    // §624: queue = this section's visible items, same
+    // kind, in visible order.
+    final List<PlaylistItem> queue = [
+      for (final PlaylistItem candidate in sectionItems)
+        if (candidate.mediaKind == item.mediaKind &&
+            playlistItemDirectlyPlayable(candidate))
+          candidate,
+    ];
     unawaited(
       openPlaylistItem(
         context,
         item,
+        queue: queue,
+        queueIndex: queue.indexWhere(
+          (candidate) =>
+              candidate.id == item.id &&
+              candidate.playableUrl == item.playableUrl,
+        ),
         markPlayed: item.id == null
             ? null
             : () => unawaited(_repository.markPlayed(item.id!)),
@@ -1728,7 +2633,7 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
           // §428: sources button at the top of Multimedia
           // Home too, same bottom sheet as the sections
           // (§427) — it was only inside the sections.
-          actions: [MultimediaSourcesButton()],
+          actions: [MultimediaSourcesButton(personal: true)],
         ),
       ),
       drawer: routerDrawerFor(context),
@@ -1810,7 +2715,7 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
                       onLike: item.id == null
                           ? null
                           : () => _repository.setLiked(item.id!, !item.liked),
-                      onTap: () => _play(item),
+                      onTap: () => _play(item, items),
                       onMenu: () => _openSection(section),
                     );
                   },
@@ -1867,6 +2772,15 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
                     ),
                 ],
               ),
+              if (!anyLocal)
+                PlaylistEmptyState(
+                  icon: Icons.library_music_outlined,
+                  title: 'No music or video yet',
+                  body:
+                      'Add a song or video from a file, a URL or a Gallery source post.',
+                  buttonLabel: 'Add music',
+                  onAdd: () => showAddMultimediaMenu(context),
+                ),
               const SizedBox(height: 24),
               for (final PlaylistSection section in order)
                 sectionBlock(section),
@@ -1915,6 +2829,221 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
     );
   }
 }
+
+/// §606/§607: shared local-file import for Playlist /
+/// Multimedia — used by the file picker AND by external
+/// drag & drop from the desktop. Any audio/video imports
+/// (extension or magic bytes, FLAC included); each file is
+/// copied in, embedded cover extracted, and a failure is
+/// counted and reported, never a silent disappearance.
+typedef PlaylistImportResult = ({
+  int added,
+  int skipped,
+  int failed,
+  Set<PlaylistMediaKind> kinds,
+});
+
+Future<PlaylistImportResult> importPlaylistFiles(
+  PlaylistRepository repository,
+  List<({String name, String? path, List<int>? bytes})> files, {
+  int? folderId,
+}) async {
+  final Directory dir = Directory(
+    p.join(
+      (await getApplicationSupportDirectory()).path,
+      'studio_playlist_files',
+    ),
+  );
+  if (!dir.existsSync()) await dir.create(recursive: true);
+  int added = 0;
+  int skipped = 0;
+  int failed = 0;
+  final Set<PlaylistMediaKind> kinds = {};
+  for (final file in files) {
+    try {
+      PlaylistMediaKind? kind = playlistMediaKindFor(file.name);
+      if (kind == null && file.path != null) {
+        kind = await playlistMediaKindForFile(file.path!);
+      }
+      if (kind == null && file.bytes != null && file.bytes!.length >= 4) {
+        kind = playlistMediaKindForMagic(file.bytes!.take(16).toList());
+      }
+      if (kind == null) {
+        skipped++;
+        continue;
+      }
+      final String safe = file.name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final String stored = p.join(
+        dir.path,
+        '${DateTime.now().microsecondsSinceEpoch}_$safe',
+      );
+      if (file.bytes != null) {
+        await File(stored).writeAsBytes(file.bytes!);
+      } else if (file.path != null) {
+        await File(file.path!).copy(stored);
+      } else {
+        failed++;
+        continue;
+      }
+      final String cover =
+          await saveEmbeddedMediaCover(
+            stored,
+            video: kind == PlaylistMediaKind.video,
+          ) ??
+          '';
+      await repository.addItem(
+        PlaylistItem(
+          folderId: folderId,
+          title: p.basenameWithoutExtension(file.name),
+          mediaKind: kind,
+          sourceKind: PlaylistSourceKind.file,
+          filePath: stored,
+          coverPath: cover,
+        ),
+      );
+      added++;
+      kinds.add(kind);
+    } on Object {
+      failed++;
+    }
+  }
+  return (added: added, skipped: skipped, failed: failed, kinds: kinds);
+}
+
+String playlistImportMessage(PlaylistImportResult result) {
+  final List<String> notes = [
+    if (result.skipped > 0) '${result.skipped} skipped: not audio/video',
+    if (result.failed > 0) '${result.failed} could not be imported',
+  ];
+  final String suffix = notes.isEmpty ? '' : ' (${notes.join('; ')})';
+  return result.added > 0
+      ? 'Added ${result.added} to Playlist$suffix'
+      : 'No audio or video files were added$suffix.';
+}
+
+/// §606: external desktop drop entry point. Audio/video
+/// files import into Playlist/Multimedia; anything else
+/// is rejected honestly in the returned message.
+Future<String> importExternalFiles(
+  BuildContext context,
+  List<String> paths,
+) async {
+  final PlaylistRepository repository = PlaylistRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+  final PlaylistImportResult result = await importPlaylistFiles(repository, [
+    for (final String path in paths)
+      (name: p.basename(path), path: path, bytes: null),
+  ]);
+  return playlistImportMessage(result);
+}
+
+/// §610: Multimedia empty state, same design as Feeds
+/// ("No feeds yet" + Add a feed): icon, title, body and a
+/// filled add button opening the existing "+" menu —
+/// Music had no button at all when empty (Heronite test).
+class PlaylistEmptyState extends StatelessWidget {
+  const PlaylistEmptyState({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.body,
+    this.buttonLabel,
+    this.onAdd,
+  });
+
+  final IconData icon;
+  final String title;
+  final String body;
+  final String? buttonLabel;
+  final VoidCallback? onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 48),
+            const SizedBox(height: 16),
+            Text(
+              context.tr(title),
+              style: const TextStyle(fontSize: 20),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(context.tr(body), textAlign: TextAlign.center),
+            if (buttonLabel != null && onAdd != null) ...[
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: onAdd,
+                icon: const Icon(Icons.add),
+                label: Text(context.tr(buttonLabel!)),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// §610: per-section empty copy + add button. Favourites/
+/// History/Watch Later keep guidance without a button
+/// (nothing to add directly there).
+({IconData icon, String title, String body, String? button})
+playlistSectionEmpty(PlaylistSection section) => switch (section) {
+  PlaylistSection.audio => (
+    icon: Icons.library_music_outlined,
+    title: 'No music yet',
+    body: 'Add a song from a file, a URL or a Gallery source post.',
+    button: 'Add music',
+  ),
+  PlaylistSection.video => (
+    icon: Icons.video_library_outlined,
+    title: 'No videos yet',
+    body: 'Add a video from a file, a URL or a Gallery source post.',
+    button: 'Add video',
+  ),
+  PlaylistSection.radio => (
+    icon: Icons.radio_outlined,
+    title: 'No radio stations yet',
+    body: 'Add a station by its stream URL or player page link.',
+    button: 'Add radio station',
+  ),
+  PlaylistSection.podcast => (
+    icon: Icons.podcasts_outlined,
+    title: 'No podcasts yet',
+    body: 'Add a podcast episode by URL or file.',
+    button: 'Add podcast',
+  ),
+  PlaylistSection.streaming => (
+    icon: Icons.live_tv_outlined,
+    title: 'No streaming yet',
+    body: 'Add a video stream URL with your own name and logo.',
+    button: 'Add streaming',
+  ),
+  PlaylistSection.favourites => (
+    icon: Icons.favorite_border,
+    title: 'No favourites yet',
+    body: 'Tap the heart on a song, video, radio, podcast or stream.',
+    button: null,
+  ),
+  PlaylistSection.history => (
+    icon: Icons.history,
+    title: 'Nothing played yet',
+    body: 'What you play in Multimedia appears here.',
+    button: null,
+  ),
+  PlaylistSection.watchLater => (
+    icon: Icons.watch_later_outlined,
+    title: 'Nothing in Watch Later',
+    body: 'Use a tile menu to save it for later.',
+    button: null,
+  ),
+};
 
 class PlaylistPage extends StatefulWidget {
   const PlaylistPage({
@@ -2391,17 +3520,17 @@ class _PlaylistPageState extends State<PlaylistPage> {
   }
 
   Future<void> _addFiles() async {
-    // §283 (Okami 2026-12-13): no extension filter — the
-    // Android picker greys out files whose MIME it cannot map
-    // (e.g. .opus in Lost & Found), so any file can be picked
-    // and the audio/video check happens here instead.
+    // §283/§607: no extension filter, and on desktop the
+    // picker returns paths (withData loads whole songs —
+    // a large FLAC — into memory and can fail silently).
+    // Any audio/video imports; failures are reported.
     final FilePickerResult? result;
     try {
       result = await FilePicker.platform.pickFiles(
         dialogTitle: 'Add audio or video files',
         type: FileType.any,
         allowMultiple: true,
-        withData: true,
+        withData: Platform.isAndroid || Platform.isIOS,
       );
     } on Object catch (e) {
       if (mounted) {
@@ -2412,73 +3541,18 @@ class _PlaylistPageState extends State<PlaylistPage> {
       return;
     }
     if (result == null || !mounted) return;
-    final Directory dir = Directory(
-      p.join(
-        (await getApplicationSupportDirectory()).path,
-        'studio_playlist_files',
-      ),
-    );
-    if (!dir.existsSync()) await dir.create(recursive: true);
-    int added = 0;
-    int skipped = 0;
-    final Set<PlaylistMediaKind> addedKinds = {};
-    for (final PlatformFile file in result.files) {
-      final PlaylistMediaKind? kind = playlistMediaKindFor(file.name);
-      if (kind == null) {
-        skipped++;
-        continue;
-      }
-      // Copy into the app (Android picker paths are content
-      // URIs that do not survive), like Attach File.
-      final String safe = file.name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-      final String stored = p.join(
-        dir.path,
-        '${DateTime.now().microsecondsSinceEpoch}_$safe',
-      );
-      if (file.bytes != null) {
-        await File(stored).writeAsBytes(file.bytes!);
-      } else if (file.path != null) {
-        await File(file.path!).copy(stored);
-      } else {
-        skipped++;
-        continue;
-      }
-      // §319: embedded album art at import (isolate parse,
-      // quiet null on failure — the file still imports).
-      final String cover =
-          await saveEmbeddedMediaCover(
-            stored,
-            video: kind == PlaylistMediaKind.video,
-          ) ??
-          '';
-      await _repository.addItem(
-        PlaylistItem(
-          folderId: widget.folderId,
-          title: p.basenameWithoutExtension(file.name),
-          mediaKind: kind,
-          sourceKind: PlaylistSourceKind.file,
-          filePath: stored,
-          coverPath: cover,
-        ),
-      );
-      added++;
-      addedKinds.add(kind);
+    final PlaylistImportResult imported =
+        await importPlaylistFiles(_repository, [
+          for (final PlatformFile file in result.files)
+            (name: file.name, path: file.path, bytes: file.bytes),
+        ], folderId: widget.folderId);
+    if (mounted && widget.folderId == null && imported.kinds.length == 1) {
+      setState(() => _section = _sectionFor(imported.kinds.single));
     }
-    if (mounted && widget.folderId == null && addedKinds.length == 1) {
-      setState(() => _section = _sectionFor(addedKinds.single));
-    }
-    if (mounted && (added > 0 || skipped > 0)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            added > 0
-                ? 'Added $added to Playlist'
-                      '${skipped > 0 ? ' ($skipped skipped: not audio/video)' : ''}'
-                : 'No audio or video files were added '
-                      '($skipped skipped).',
-          ),
-        ),
-      );
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(playlistImportMessage(imported))));
     }
   }
 
@@ -3532,11 +4606,27 @@ class _PlaylistPageState extends State<PlaylistPage> {
     );
   }
 
-  void _play(PlaylistItem item) {
+  void _play(PlaylistItem item, [List<PlaylistItem> visible = const []]) {
+    // §624: queue = the folder/search/filter visible
+    // list in its current sort order, same kind only.
+    final List<PlaylistItem> queue = [
+      for (final PlaylistItem candidate in visible)
+        if (candidate.mediaKind == item.mediaKind &&
+            !candidate.isRadio &&
+            !candidate.isStreaming &&
+            playlistItemDirectlyPlayable(candidate))
+          candidate,
+    ];
     unawaited(
       openPlaylistItem(
         context,
         item,
+        queue: queue,
+        queueIndex: queue.indexWhere(
+          (candidate) =>
+              candidate.id == item.id &&
+              candidate.playableUrl == item.playableUrl,
+        ),
         markPlayed: item.id == null
             ? null
             : () => unawaited(_repository.markPlayed(item.id!)),
@@ -3559,6 +4649,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
             // section it only lists that section's sources;
             // Home lists every compatible source.
             MultimediaSourcesButton(
+              personal: true,
               category: switch (_section) {
                 PlaylistSection.audio => MultimediaSourceCategory.music,
                 PlaylistSection.video => MultimediaSourceCategory.video,
@@ -3728,7 +4819,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
                       ),
                       onMenu: () => _folderMenu(folder),
                     );
-                    Widget itemTile(PlaylistItem item) => ListenableBuilder(
+                    Widget itemTile(
+                      PlaylistItem item,
+                      List<PlaylistItem> visible,
+                    ) => ListenableBuilder(
                       listenable: PlaylistPlayback.instance,
                       builder: (context, _) => _PlaylistTile(
                         // §250: playing indicator on the track.
@@ -3766,7 +4860,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         onLike: item.id == null
                             ? null
                             : () => _repository.setLiked(item.id!, !item.liked),
-                        onTap: () => _play(item),
+                        onTap: () => _play(item, visible),
                         onMenu: () => _itemMenu(item),
                       ),
                     );
@@ -3786,7 +4880,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
                       itemBuilder: (context, index) =>
                           index < gridFolders.length
                           ? folderTile(gridFolders[index])
-                          : itemTile(gridItems[index - gridFolders.length]),
+                          : itemTile(
+                              gridItems[index - gridFolders.length],
+                              gridItems,
+                            ),
                     );
                     // §369: Multimedia categories live in
                     // the mode drawer, not segmented buttons.
@@ -3950,36 +5047,30 @@ class _PlaylistPageState extends State<PlaylistPage> {
                           Expanded(
                             child:
                                 selectedFolders.isEmpty && selectedItems.isEmpty
-                                ? Center(
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(24),
-                                      child: Text(
-                                        searching
-                                            ? 'No ${_section.label} matches '
-                                                  'this search.'
-                                            : switch (_section) {
-                                                PlaylistSection.favourites =>
-                                                  'No favourites yet. Tap '
-                                                      'the heart on a song, '
-                                                      'video, radio, podcast or stream.',
-                                                PlaylistSection.history =>
-                                                  'Nothing played yet. '
-                                                      'What you play in '
-                                                      'Multimedia appears here.',
-                                                PlaylistSection.watchLater =>
-                                                  'Nothing in Watch Later. '
-                                                      'Use a tile menu to '
-                                                      'save it for later.',
-                                                _ =>
-                                                  'No ${_section.label} '
-                                                      'folders or items yet. '
-                                                      'Add one with the "+" '
-                                                      'menu.',
-                                              },
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ),
-                                  )
+                                ? searching
+                                      ? Center(
+                                          child: Text(
+                                            'No ${_section.label} matches '
+                                            'this search.',
+                                            textAlign: TextAlign.center,
+                                          ),
+                                        )
+                                      : Builder(
+                                          builder: (context) {
+                                            final empty = playlistSectionEmpty(
+                                              _section,
+                                            );
+                                            return PlaylistEmptyState(
+                                              icon: empty.icon,
+                                              title: empty.title,
+                                              body: empty.body,
+                                              buttonLabel: empty.button,
+                                              onAdd: empty.button == null
+                                                  ? null
+                                                  : _showAddMenu,
+                                            );
+                                          },
+                                        )
                                 : grid(selectedFolders, selectedItems),
                           ),
                         ],
@@ -4015,16 +5106,13 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         const Divider(height: 1),
                         Expanded(
                           child: folders.isEmpty && items.isEmpty
-                              ? Center(
-                                  child: Padding(
-                                    padding: EdgeInsets.all(24),
-                                    child: Text(
-                                      context.tr(
-                                        'This folder is empty. Add an audio/video file, a link, a Gallery post or a radio station with the "+" menu.',
-                                      ),
-                                      textAlign: TextAlign.center,
-                                    ),
-                                  ),
+                              ? PlaylistEmptyState(
+                                  icon: Icons.folder_open_outlined,
+                                  title: 'This folder is empty',
+                                  body:
+                                      'Add an audio/video file, a link, a Gallery post or a radio station.',
+                                  buttonLabel: 'Add to folder',
+                                  onAdd: _showAddMenu,
                                 )
                               : grid(folders, items),
                         ),

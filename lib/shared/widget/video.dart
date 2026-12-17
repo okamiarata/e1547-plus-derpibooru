@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/settings/settings.dart';
@@ -218,7 +219,10 @@ class VideoPlayer extends Player {
   }
 
   bool _rendered = false;
+  bool get rendered => _rendered;
   bool _hasParams = false;
+  bool _softwareDecodeRetry = false;
+  Timer? _frameWatchdog;
   bool _hasDuration = false;
   bool _failed = false;
 
@@ -231,10 +235,47 @@ class VideoPlayer extends Player {
 
   void _update() {
     if (_initialized.isClosed) return;
-    bool value = _failed || (_rendered && _hasParams) || _hasDuration;
+    // §631: a video with duration/params but no rendered
+    // frame is NOT initialized — on Linux it painted
+    // black with progress running and no sound. Audio
+    // (no params) still initializes on duration.
+    bool value =
+        _failed || (_rendered && _hasParams) || (_hasDuration && !_hasParams);
     if (value) _loadWatchdog?.cancel();
+    if (_hasParams && !_rendered && !_failed) _armFrameWatchdog();
     if (_initialized.value == value) return;
     _initialized.add(value);
+  }
+
+  /// §631: Linux black-video watchdog. Progress ran
+  /// (demuxer fine) but no frame/sound: retry once with
+  /// software decode + PulseAudio/ALSA, then fail
+  /// honestly instead of a silent black surface.
+  void _armFrameWatchdog() {
+    if (_frameWatchdog?.isActive ?? false) return;
+    _frameWatchdog = Timer(const Duration(seconds: 6), () async {
+      if (_rendered || _failed || _media == null) return;
+      if (!_softwareDecodeRetry) {
+        _softwareDecodeRetry = true;
+        final String media = _media!;
+        final Duration position = state.position;
+        final bool playing = state.playing;
+        await load(media, live: _live);
+        if (_media != media) return;
+        if (position > Duration.zero) await seek(position);
+        if (playing) await play();
+        _armFrameWatchdog();
+        return;
+      }
+      _failed = true;
+      _update();
+      if (!_loadErrors.isClosed) {
+        _loadErrors.add(
+          'Video did not render on this device (no frame or sound). '
+          'Check libmpv/ffmpeg and audio output, then retry.',
+        );
+      }
+    });
   }
 
   Future<void> load(String media, {bool live = false}) async {
@@ -245,6 +286,7 @@ class VideoPlayer extends Player {
     _rendered = false;
     _hasParams = false;
     _hasDuration = false;
+    if (!_softwareDecodeRetry) _frameWatchdog?.cancel();
     _update();
     _loadWatchdog?.cancel();
     // §404: only web media can stall on the network; a
@@ -265,6 +307,16 @@ class VideoPlayer extends Player {
     try {
       if (platform case NativePlayer native) {
         await native.setProperty('stream-buffer-size', '32MiB');
+        if (Platform.isLinux) {
+          // §631: blep video on Linux was black with no
+          // sound while progress ran — hardware decode /
+          // audio-output selection. Software decode and
+          // explicit PulseAudio/ALSA, unmuted.
+          await native.setProperty('hwdec', 'no');
+          await native.setProperty('ao', 'pulse,alsa');
+          await native.setProperty('mute', 'no');
+          await native.setProperty('volume', '100');
+        }
         if (_live) {
           // §438: continuous live playback — never loop
           // the buffered fragment, never treat the stream
@@ -305,6 +357,8 @@ class VideoPlayer extends Player {
 
   Future<void> unload() async {
     _loadWatchdog?.cancel();
+    _frameWatchdog?.cancel();
+    _softwareDecodeRetry = false;
     _reconnectTimer?.cancel();
     _wantPlaying = false;
     _live = false;
@@ -320,6 +374,7 @@ class VideoPlayer extends Player {
   @override
   Future<void> dispose() async {
     _loadWatchdog?.cancel();
+    _frameWatchdog?.cancel();
     _reconnectTimer?.cancel();
     await _loadErrors.close();
     for (final subscription in _subscriptions) {
@@ -506,4 +561,70 @@ enum VideoResolution {
     VideoResolution.ultra => 3840 * 2160,
     VideoResolution.source => 4096 * 2160,
   };
+}
+
+/// §632: a mounted video surface leases its player.
+/// Sideways pool pages build neighbours too; eviction
+/// unloading a player whose Video texture was still
+/// mounted closed the Windows/Heronite exe outright.
+/// Leased players are never evicted/unloaded.
+class LeasedVideo extends StatefulWidget {
+  const LeasedVideo({
+    super.key,
+    required this.player,
+    this.fill = Colors.transparent,
+    this.controls,
+    this.pauseUponEnteringBackgroundMode = false,
+  });
+
+  final VideoPlayer player;
+  final Color fill;
+  final dynamic controls;
+  final bool pauseUponEnteringBackgroundMode;
+
+  @override
+  State<LeasedVideo> createState() => _LeasedVideoState();
+}
+
+class _LeasedVideoState extends State<LeasedVideo> {
+  @override
+  void initState() {
+    super.initState();
+    VideoService.acquirePlayer(widget.player);
+  }
+
+  @override
+  void didUpdateWidget(LeasedVideo oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.player, widget.player)) {
+      VideoService.releasePlayer(oldWidget.player);
+      VideoService.acquirePlayer(widget.player);
+    }
+  }
+
+  @override
+  void dispose() {
+    VideoService.releasePlayer(widget.player);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    try {
+      return Video(
+        controller: widget.player.controller,
+        fill: widget.fill,
+        controls: widget.controls,
+        pauseUponEnteringBackgroundMode: widget.pauseUponEnteringBackgroundMode,
+      );
+    } on Object {
+      // §632: honest placeholder, never take the app down.
+      return const ColoredBox(
+        color: Colors.black,
+        child: Center(
+          child: Icon(Icons.videocam_off_outlined, color: Colors.white54),
+        ),
+      );
+    }
+  }
 }

@@ -97,6 +97,35 @@ void main() {
     expect(find.text('Extra footer'), findsNothing);
   });
 
+  testWidgets('§617 wiki like and + same row, thin strip', (tester) async {
+    await tester.pumpWidget(
+      wrap(
+        Scaffold(
+          body: SizedBox(
+            width: 320,
+            child: WikiArticleCard(
+              title: 'A very long wiki article title that wraps',
+              wikiName: 'A Long Wiki Source Name',
+              url: 'https://en.wikifur.com/wiki/Wolf617',
+              onTap: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    final Offset like = tester.getCenter(
+      inStrip(find.byIcon(Icons.favorite_border)),
+    );
+    final Offset plus = tester.getCenter(inStrip(find.byIcon(Icons.add)));
+    expect((like.dy - plus.dy).abs(), lessThan(4));
+    expect(
+      tester.getSize(find.byType(TranslucentCoverStrip)).height,
+      lessThan(96),
+    );
+    expect(inStrip(find.textContaining('Long Wiki Source')), findsOneWidget);
+  });
+
   testWidgets('§596 feed info rides inside the translucent box', (
     tester,
   ) async {

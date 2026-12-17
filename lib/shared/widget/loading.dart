@@ -52,10 +52,20 @@ class IconMessage extends StatelessWidget {
 /// never only an error text telling the user to go sign
 /// in somewhere else. Non-session errors render nothing.
 class SignInErrorButton extends StatelessWidget {
-  const SignInErrorButton({super.key, required this.errorText, this.onRetry});
+  const SignInErrorButton({
+    super.key,
+    required this.errorText,
+    this.onRetry,
+    this.identity,
+  });
 
   final String errorText;
   final VoidCallback? onRetry;
+
+  /// §621: the exact account whose load failed (a
+  /// Multimedia source page can differ from the active
+  /// Gallery account). Null = the panel's active identity.
+  final Identity? identity;
 
   /// The plain text of an error title widget, when it is a
   /// [Text]; anything else cannot be classified.
@@ -67,23 +77,95 @@ class SignInErrorButton extends StatelessWidget {
     if (!sessionErrorNeedsSignIn(errorText)) {
       return const SizedBox.shrink();
     }
-    Identity? identity;
-    try {
-      identity = context.read<IdentityClient>().identity;
-    } on Object {
-      identity = null;
+    Identity? identity = this.identity;
+    if (identity == null) {
+      try {
+        identity = context.read<IdentityClient>().identity;
+      } on Object {
+        identity = null;
+      }
     }
     if (identity == null) return const SizedBox.shrink();
     final Identity target = identity;
     return Padding(
       padding: const EdgeInsets.only(top: 8),
-      child: FilledButton.icon(
+      child: FilledButton.tonalIcon(
         onPressed: () async {
           await openIdentitySignIn(context, target);
           onRetry?.call();
         },
         icon: const Icon(Icons.login),
         label: Text(context.tr('Sign in')),
+      ),
+    );
+  }
+}
+
+/// §618: unified grey session/error alert — theme grey
+/// surface, vector icon, direct Sign in action. Never a
+/// red alert for an expired session.
+class SessionErrorCard extends StatelessWidget {
+  const SessionErrorCard({
+    super.key,
+    required this.title,
+    required this.message,
+    this.onRetry,
+    this.onSignIn,
+    this.signInLabel = 'Sign in',
+  });
+
+  final String title;
+  final String message;
+  final VoidCallback? onRetry;
+  final VoidCallback? onSignIn;
+  final String signInLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return Card(
+      color: scheme.surfaceContainerHighest,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            leading: Icon(
+              Icons.warning_amber_outlined,
+              color: scheme.onSurfaceVariant,
+            ),
+            title: Text(title),
+            subtitle: Text(message),
+          ),
+          // §621: Retry and the direct Sign in sit side
+          // by side — never Retry alone with instructions
+          // to go sign in somewhere else.
+          if (onRetry != null || onSignIn != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Row(
+                children: [
+                  if (onRetry != null)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: onRetry,
+                        icon: const Icon(Icons.refresh),
+                        label: Text(context.tr('Retry')),
+                      ),
+                    ),
+                  if (onRetry != null && onSignIn != null)
+                    const SizedBox(width: 8),
+                  if (onSignIn != null)
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: onSignIn,
+                        icon: const Icon(Icons.login),
+                        label: Text(context.tr(signInLabel)),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }

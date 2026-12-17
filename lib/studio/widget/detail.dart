@@ -466,6 +466,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
       .storiesForCharacter(widget.characterId);
 
   int _imagePage = 0;
+  final PageController _imageController = PageController();
 
   /// Character column shown: profile, roleplay or nsfw.
   /// Roleplay and NSFW are their own columns, never stacked
@@ -485,6 +486,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
   @override
   void dispose() {
     CharacterRepository.version.removeListener(_refresh);
+    _imageController.dispose();
     super.dispose();
   }
 
@@ -792,16 +794,20 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
               if (character.images.isNotEmpty) ...[
                 SizedBox(
                   height: 320,
-                  child: PageView.builder(
-                    itemCount: character.images.length,
-                    onPageChanged: (index) =>
-                        setState(() => _imagePage = index),
-                    itemBuilder: (context, index) => ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: CharacterImageView(
-                        repository: _repository,
-                        image: character.images[index],
-                        interactive: true,
+                  child: SidewaysPageScope(
+                    controller: _imageController,
+                    child: PageView.builder(
+                      controller: _imageController,
+                      itemCount: character.images.length,
+                      onPageChanged: (index) =>
+                          setState(() => _imagePage = index),
+                      itemBuilder: (context, index) => ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: CharacterImageView(
+                          repository: _repository,
+                          image: character.images[index],
+                          interactive: true,
+                        ),
                       ),
                     ),
                   ),

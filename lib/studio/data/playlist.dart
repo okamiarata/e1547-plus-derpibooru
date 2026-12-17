@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:e1547/app/app.dart';
@@ -248,6 +249,14 @@ PlaylistMediaKind? playlistMediaKindFor(String nameOrUrl) {
     '.ac3',
     '.dts',
     '.3ga',
+    '.weba',
+    '.caf',
+    '.ape',
+    '.wv',
+    '.tta',
+    '.dsf',
+    '.dff',
+    '.spx',
   };
   const Set<String> video = {
     '.mp4',
@@ -272,9 +281,77 @@ PlaylistMediaKind? playlistMediaKindFor(String nameOrUrl) {
     '.asf',
     '.rm',
     '.rmvb',
+    '.divx',
+    '.3gpp',
+    '.m2v',
+    '.mxf',
   };
   if (audio.any(path.endsWith)) return PlaylistMediaKind.audio;
   if (video.any(path.endsWith)) return PlaylistMediaKind.video;
+  return null;
+}
+
+/// §607: media kind from the file's magic bytes, for files
+/// whose name has no (or a wrong) extension — a FLAC song
+/// must import however it is named. Returns null when the
+/// header is not a known audio/video container.
+Future<PlaylistMediaKind?> playlistMediaKindForFile(String path) async {
+  final PlaylistMediaKind? byName = playlistMediaKindFor(path);
+  if (byName != null) return byName;
+  try {
+    final File file = File(path);
+    if (!file.existsSync()) return null;
+    final RandomAccessFile raf = await file.open();
+    try {
+      final List<int> head = await raf.read(16);
+      return playlistMediaKindForMagic(head);
+    } finally {
+      await raf.close();
+    }
+  } on Object {
+    return null;
+  }
+}
+
+/// Magic-byte sniffing seam (testable): FLAC `fLaC`, Ogg
+/// `OggS` (Vorbis/Opus), ID3 / MP3 frame sync, WAV `RIFF`,
+/// AAC ADTS sync, MP4/MOV `ftyp`, WebM/Matroska EBML,
+/// AVI `RIFF....AVI `, FLV, ASF/WMV GUID.
+PlaylistMediaKind? playlistMediaKindForMagic(List<int> b) {
+  bool starts(String ascii, [int offset = 0]) {
+    if (b.length < offset + ascii.length) return false;
+    for (int i = 0; i < ascii.length; i++) {
+      if (b[offset + i] != ascii.codeUnitAt(i)) return false;
+    }
+    return true;
+  }
+
+  if (starts('fLaC') || starts('OggS') || starts('ID3')) {
+    return PlaylistMediaKind.audio;
+  }
+  if (b.length >= 2 && b[0] == 0xFF && (b[1] & 0xE0) == 0xE0) {
+    return PlaylistMediaKind.audio; // MP3 / AAC ADTS sync
+  }
+  if (starts('RIFF')) {
+    return starts('AVI ', 8)
+        ? PlaylistMediaKind.video
+        : PlaylistMediaKind.audio;
+  }
+  if (starts('ftyp', 4) || starts('FLV')) return PlaylistMediaKind.video;
+  if (b.length >= 4 &&
+      b[0] == 0x1A &&
+      b[1] == 0x45 &&
+      b[2] == 0xDF &&
+      b[3] == 0xA3) {
+    return PlaylistMediaKind.video; // WebM / Matroska
+  }
+  if (b.length >= 4 &&
+      b[0] == 0x30 &&
+      b[1] == 0x26 &&
+      b[2] == 0xB2 &&
+      b[3] == 0x75) {
+    return PlaylistMediaKind.video; // ASF / WMV
+  }
   return null;
 }
 

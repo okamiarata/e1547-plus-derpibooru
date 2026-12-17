@@ -7,6 +7,52 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+// §606: external file drag & drop from the desktop. GTK
+// delivers file URIs; they are forwarded to Dart over the
+// fluffyhoof/external_drop channel, which imports audio/
+// video into Playlist and rejects anything else honestly.
+static FlMethodChannel* external_drop_channel = nullptr;
+
+static void external_drop_data_received(GtkWidget* widget,
+                                        GdkDragContext* context, gint x,
+                                        gint y, GtkSelectionData* data,
+                                        guint info, guint time,
+                                        gpointer user_data) {
+  gchar** uris = gtk_selection_data_get_uris(data);
+  gboolean success = FALSE;
+  if (uris != nullptr && external_drop_channel != nullptr) {
+    g_autoptr(FlValue) list = fl_value_new_list();
+    for (gchar** uri = uris; *uri != nullptr; uri++) {
+      g_autofree gchar* path = g_filename_from_uri(*uri, nullptr, nullptr);
+      if (path != nullptr) {
+        fl_value_append_take(list, fl_value_new_string(path));
+      }
+    }
+    if (fl_value_get_length(list) > 0) {
+      fl_method_channel_invoke_method(external_drop_channel, "onFiles", list,
+                                      nullptr, nullptr, nullptr);
+      success = TRUE;
+    }
+    g_strfreev(uris);
+  }
+  gtk_drag_finish(context, success, FALSE, time);
+}
+
+static void setup_external_drop(GtkWindow* window, FlView* view) {
+  FlEngine* engine = fl_view_get_engine(view);
+  FlBinaryMessenger* messenger = fl_engine_get_binary_messenger(engine);
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  external_drop_channel = fl_method_channel_new(
+      messenger, "fluffyhoof/external_drop", FL_METHOD_CODEC(codec));
+  static const GtkTargetEntry targets[] = {
+      {(gchar*)"text/uri-list", 0, 0},
+  };
+  gtk_drag_dest_set(GTK_WIDGET(window), GTK_DEST_DEFAULT_ALL, targets, 1,
+                    GDK_ACTION_COPY);
+  g_signal_connect(window, "drag-data-received",
+                   G_CALLBACK(external_drop_data_received), nullptr);
+}
+
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
@@ -45,11 +91,11 @@ static void my_application_activate(GApplication* application) {
   if (use_header_bar) {
     GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
     gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "e1547");
+    gtk_header_bar_set_title(header_bar, "FluffyHoofs");
     gtk_header_bar_set_show_close_button(header_bar, TRUE);
     gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
   } else {
-    gtk_window_set_title(window, "e1547");
+    gtk_window_set_title(window, "FluffyHoofs");
   }
 
   gtk_window_set_default_size(window, 1280, 720);
@@ -74,6 +120,7 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+  setup_external_drop(window, view);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

@@ -24,7 +24,26 @@ import 'package:flutter/material.dart';
 /// alike — opening the bottom sheet below. One shared
 /// button so Home never drifts from the sections.
 class MultimediaSourcesButton extends StatelessWidget {
-  const MultimediaSourcesButton({super.key, this.category});
+  const MultimediaSourcesButton({
+    super.key,
+    this.category,
+    this.identity,
+    this.replaceCurrent = false,
+    this.personal = false,
+  });
+
+  /// §628: Multimedia Home and the personal sections
+  /// are always the personal/manual source — never a
+  /// Gallery account (the hidden WildDream state).
+  /// Gallery accounts only appear as Music/Video sources
+  /// once opened in their section.
+  final bool personal;
+
+  /// §622: the source already open on this page, so the
+  /// button shows that source (not the ambient Gallery
+  /// account) and picking another replaces this page.
+  final Identity? identity;
+  final bool replaceCurrent;
 
   /// §431: inside a Multimedia section only that
   /// section's sources show (Music in Music, Video in
@@ -40,12 +59,10 @@ class MultimediaSourcesButton extends StatelessWidget {
     // outlined icon. When the active Gallery source cannot
     // answer this section, the section icon stands in,
     // like Feeds' Journals/Stories buttons.
-    Identity? identity;
-    try {
-      identity = context.watch<IdentityClient?>()?.identity;
-    } on Object catch (_) {
-      identity = null;
-    }
+    // §628: only an opened Gallery source page passes
+    // its identity; Home/personal/streaming never borrow
+    // the panel's Gallery account as their source.
+    final Identity? identity = personal ? null : this.identity;
     final ({bool music, bool video})? caps = identity == null
         ? null
         : sourceAudioVideoCapabilities(
@@ -64,11 +81,18 @@ class MultimediaSourcesButton extends StatelessWidget {
         Theme.of(context).isDesktop || MediaQuery.sizeOf(context).width >= 600;
     return DropdownZoneButton(
       tooltip: context.tr('Sources'),
-      onTap: () => showMultimediaSourcesSheet(context, category: category),
+      onTap: () => showMultimediaSourcesSheet(
+        context,
+        category: category,
+        replaceCurrent: replaceCurrent,
+        currentIdentity: identity,
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (identityFits)
+          if (personal)
+            const Icon(Icons.folder_outlined, size: 26)
+          else if (identityFits)
             IdentityStatusBadgeForIdentity(
               identity: identity!,
               child: SiteFavicon(url: identity.host, size: 26),
@@ -81,12 +105,14 @@ class MultimediaSourcesButton extends StatelessWidget {
               MultimediaSourceCategory.podcast => Icons.podcasts,
               _ => Icons.source,
             }, size: 26),
-          if (showLabel && identityFits) ...[
+          if (showLabel && (personal || identityFits)) ...[
             const SizedBox(width: 8),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 240),
               child: Text(
-                identitySwitcherLabel(identity!),
+                personal
+                    ? context.tr('Personal')
+                    : identitySwitcherLabel(identity!),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -103,41 +129,51 @@ class MultimediaSourcesButton extends StatelessWidget {
 Future<void> showMultimediaSourcesSheet(
   BuildContext context, {
   MultimediaSourceCategory? category,
+  bool replaceCurrent = false,
+  Identity? currentIdentity,
 }) async {
   final _SourcesPick? pick = await showModalBottomSheet<_SourcesPick>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (_) => _MultimediaSourcesSheet(category: category),
+    builder: (_) => _MultimediaSourcesSheet(
+      category: category,
+      currentIdentity: currentIdentity,
+    ),
   );
   if (pick == null || !context.mounted) return;
+  // §622: from inside an opened source, picking another
+  // source replaces that page instead of stacking source
+  // pages the back button has to unwind one by one.
+  Future<void> open(Widget page) {
+    final MaterialPageRoute<void> route = MaterialPageRoute(
+      builder: (_) => page,
+    );
+    return replaceCurrent
+        ? Navigator.of(context).pushReplacement(route)
+        : Navigator.of(context).push(route);
+  }
+
   switch (pick) {
     case _PickStreaming(:final StreamingSource source):
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => StreamingSourceBrowsePage(source: source),
-        ),
-      );
+      await open(StreamingSourceBrowsePage(source: source));
     case _PickGallery(:final Identity identity, :final category):
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => MultimediaGallerySourcePage(
-            identity: identity,
-            category: category,
-          ),
-        ),
+      // §627/§628: Multimedia Music/Video keep their own
+      // source state per panel/tab; picking one never
+      // overwrites the Gallery account (WildDream stays
+      // Gallery's, SoFurry is Music's).
+      await open(
+        MultimediaGallerySourcePage(identity: identity, category: category),
       );
     case _PickPersonal(:final category):
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => PlaylistPage(
-            title: category == MultimediaSourceCategory.music
-                ? 'Music'
-                : 'Video',
-            initialSection: category == MultimediaSourceCategory.music
-                ? PlaylistSection.audio
-                : PlaylistSection.video,
-          ),
+      // §628: Personal on Home is already Home's source.
+      if (category == null) return;
+      await open(
+        PlaylistPage(
+          title: category == MultimediaSourceCategory.music ? 'Music' : 'Video',
+          initialSection: category == MultimediaSourceCategory.music
+              ? PlaylistSection.audio
+              : PlaylistSection.video,
         ),
       );
   }
@@ -160,7 +196,7 @@ class _PickGallery extends _SourcesPick {
 
 class _PickPersonal extends _SourcesPick {
   const _PickPersonal(this.category);
-  final MultimediaSourceCategory category;
+  final MultimediaSourceCategory? category;
 }
 
 /// §463: while the Add-from-gallery-accounts switch list
@@ -175,9 +211,13 @@ bool multimediaShowActivatedGallery({
 }) => !(adding && galleryExpanded);
 
 class _MultimediaSourcesSheet extends StatefulWidget {
-  const _MultimediaSourcesSheet({this.category});
+  const _MultimediaSourcesSheet({this.category, this.currentIdentity});
 
   final MultimediaSourceCategory? category;
+
+  /// §627: the Gallery source open in this section, for
+  /// the check — never the Gallery-mode account.
+  final Identity? currentIdentity;
 
   @override
   State<_MultimediaSourcesSheet> createState() =>
@@ -331,17 +371,19 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
                               'Add one below.',
                   ),
                 ),
-              if (widget.category == MultimediaSourceCategory.music ||
+              if (widget.category == null ||
+                  widget.category == MultimediaSourceCategory.music ||
                   widget.category == MultimediaSourceCategory.video)
                 SourceMenuTile(
+                  // §628: Home's source is Personal.
+                  selected: widget.category == null,
                   leading: const Icon(Icons.folder_outlined, size: 32),
                   title: 'Personal',
                   subtitle: context.tr(
                     'Added by hand, file, link or imported from Gallery',
                   ),
-                  onTap: () => Navigator.of(
-                    context,
-                  ).pop(_PickPersonal(widget.category!)),
+                  onTap: () =>
+                      Navigator.of(context).pop(_PickPersonal(widget.category)),
                 ),
               // §429: source categories with the same
               // headings as Gallery sources; every row
@@ -401,6 +443,14 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
                     for (final group in hosts.values) ...group,
                   ])
                     SourceMenuTile(
+                      // §619: chosen Gallery account gets
+                      // the same accent check as the mini menu.
+                      // §628: no Gallery check on Home —
+                      // Home is Personal, Gallery lives in
+                      // Music/Video.
+                      selected:
+                          widget.category != null &&
+                          widget.currentIdentity?.id == identity.id,
                       leading: IdentityStatusBadgeForIdentity(
                         identity: identity,
                         child: IdentityAvatar(identity, radius: 16),
@@ -457,20 +507,87 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
                           ),
                         ],
                       ),
-                      onTap: () => Navigator.of(context).pop(
-                        _PickGallery(
-                          identity,
-                          widget.category ??
-                              (active.contains(
-                                    MultimediaGalleryActivations.key(
-                                      identity.id,
-                                      MultimediaSourceCategory.music,
+                      onTap: () async {
+                        // §628: from Home, a Gallery source
+                        // opens in its section; with both
+                        // Music and Video, choose which.
+                        // §628: SoFurry, FurAffinity,
+                        // Inkbunny and any future source
+                        // with both Music and Video asks
+                        // which section, from Home.
+                        final capabilities = sourceAudioVideoCapabilities(
+                          identity.host,
+                          headers: identity.headers,
+                        );
+                        final bool musicActive =
+                            capabilities?.music ??
+                            active.contains(
+                              MultimediaGalleryActivations.key(
+                                identity.id,
+                                MultimediaSourceCategory.music,
+                              ),
+                            );
+                        final bool videoActive =
+                            capabilities?.video ??
+                            active.contains(
+                              MultimediaGalleryActivations.key(
+                                identity.id,
+                                MultimediaSourceCategory.video,
+                              ),
+                            );
+                        MultimediaSourceCategory? chosen = widget.category;
+                        if (chosen == null && musicActive && videoActive) {
+                          chosen =
+                              await showModalBottomSheet<
+                                MultimediaSourceCategory
+                              >(
+                                context: context,
+                                showDragHandle: true,
+                                builder: (context) => SourceMenuSheet(
+                                  title: identity.usernameOrAnon,
+                                  children: [
+                                    SourceMenuTile(
+                                      leading: const Icon(
+                                        Icons.music_note,
+                                        size: 32,
+                                      ),
+                                      title: 'Music',
+                                      subtitle: linkToDisplay(identity.host),
+                                      onTap: () => Navigator.of(
+                                        context,
+                                      ).pop(MultimediaSourceCategory.music),
                                     ),
-                                  )
-                                  ? MultimediaSourceCategory.music
-                                  : MultimediaSourceCategory.video),
-                        ),
-                      ),
+                                    SourceMenuTile(
+                                      leading: const Icon(
+                                        Icons.video_library_outlined,
+                                        size: 32,
+                                      ),
+                                      title: 'Video',
+                                      subtitle: linkToDisplay(identity.host),
+                                      onTap: () => Navigator.of(
+                                        context,
+                                      ).pop(MultimediaSourceCategory.video),
+                                    ),
+                                  ],
+                                ),
+                              );
+                          if (chosen == null || !context.mounted) return;
+                        }
+                        chosen ??= musicActive
+                            ? MultimediaSourceCategory.music
+                            : MultimediaSourceCategory.video;
+                        if (widget.category == null) {
+                          await MultimediaGalleryActivations().setActive(
+                            identity.id,
+                            chosen,
+                            true,
+                          );
+                          if (!context.mounted) return;
+                        }
+                        Navigator.of(
+                          context,
+                        ).pop(_PickGallery(identity, chosen));
+                      },
                     ),
                 ],
             ],
@@ -1161,10 +1278,16 @@ class StreamingSourceBrowsePage extends StatefulWidget {
 }
 
 class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
-  late final Future<List<StreamingEntry>> _future = browseStreamingSource(
+  late Future<List<StreamingEntry>> _future = browseStreamingSource(
     widget.source,
     path: widget.path,
   );
+
+  void _retry() {
+    setState(() {
+      _future = browseStreamingSource(widget.source, path: widget.path);
+    });
+  }
 
   // §464: NSFW filter applies live here too.
   void _nsfwChanged() {
@@ -1265,7 +1388,18 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   Widget build(BuildContext context) {
     final bool hideNsfw = nsfwHiddenSwitch.value;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.source.name)),
+      appBar: AppBar(
+        title: Text(widget.source.name),
+        actions: [
+          // §622: change source from inside the opened
+          // source, filtered to its section, visible
+          // even when the load fails.
+          MultimediaSourcesButton(
+            category: widget.source.category,
+            replaceCurrent: true,
+          ),
+        ],
+      ),
       drawer: routerDrawerFor(context),
       body: FutureBuilder<List<StreamingEntry>>(
         future: _future,
@@ -1274,10 +1408,12 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text(
-                  'Could not browse ${widget.source.name}. Check the '
-                  'server, auth and connection.\n\n${snapshot.error}',
-                  textAlign: TextAlign.center,
+                child: SessionErrorCard(
+                  title: 'Could not browse ${widget.source.name}',
+                  message:
+                      'Check the server, auth and connection.\n\n'
+                      '${friendlySourceError('${snapshot.error}')}',
+                  onRetry: _retry,
                 ),
               ),
             );
@@ -1614,13 +1750,14 @@ class _MultimediaGallerySourcePageState
     extends State<MultimediaGallerySourcePage> {
   MultimediaGalleryMode _mode = MultimediaGalleryMode.newPosts;
 
-  // §465: the account this page shows. It starts as the
-  // picked source (Bluesky) even when another account
-  // (FurAffinity) is active in Gallery, and follows later
-  // Gallery account changes that fit this section.
-  late Identity _identity = widget.identity;
-  IdentityClient? _identities;
-  int? _lastActiveIdentityId;
+  // §465/§627: the account this page shows is the picked
+  // source, immutable for the page's life. It used to
+  // follow later global Gallery account changes, so a
+  // split/tab/last-used change could retarget this
+  // page's posts, detail and Follow to another account.
+  // Changing source goes through the Sources button
+  // (§622), which replaces the page.
+  Identity get _identity => widget.identity;
   List<Post> _posts = const [];
   Object? _error;
   bool _loading = true;
@@ -1648,39 +1785,7 @@ class _MultimediaGallerySourcePageState
     // (Okami: "Filtro NSFW Multimedia no funciona").
     nsfwHiddenSwitch.addListener(_nsfwChanged);
     // §465: menu marks this account, not the Gallery one.
-    multimediaCurrentIdentity.value = _identity;
-    try {
-      _identities = context.read<IdentityClient>();
-      _lastActiveIdentityId = _identities!.identity.id;
-      _identities!.addListener(_activeIdentityChanged);
-    } on Object {
-      _identities = null;
-    }
     _load(reset: true);
-  }
-
-  /// §465: changing the Gallery account changes this
-  /// Multimedia source too (when the new account fits the
-  /// section); opening the page never snaps to the Gallery
-  /// account — only a later change counts.
-  void _activeIdentityChanged() {
-    if (!mounted || _identities == null) return;
-    final Identity active = _identities!.identity;
-    if (active.id == _lastActiveIdentityId) return;
-    _lastActiveIdentityId = active.id;
-    if (active.id == _identity.id) return;
-    final ({bool music, bool video})? capabilities =
-        sourceAudioVideoCapabilities(active.host, headers: active.headers);
-    final bool fits =
-        capabilities != null &&
-        (_music ? capabilities.music : capabilities.video);
-    if (!fits) return;
-    setState(() {
-      _identity = active;
-      _posts = const [];
-    });
-    multimediaCurrentIdentity.value = _identity;
-    unawaited(_load(reset: true));
   }
 
   /// §465: detail like/bookmark act on THIS source's
@@ -1714,10 +1819,6 @@ class _MultimediaGallerySourcePageState
   @override
   void dispose() {
     nsfwHiddenSwitch.removeListener(_nsfwChanged);
-    _identities?.removeListener(_activeIdentityChanged);
-    if (multimediaCurrentIdentity.value?.id == _identity.id) {
-      multimediaCurrentIdentity.value = null;
-    }
     _source.dispose();
     super.dispose();
   }
@@ -1859,6 +1960,18 @@ class _MultimediaGallerySourcePageState
         title: Text(
           '${linkToDisplay(_identity.host)} • ${widget.category.label}',
         ),
+        actions: [
+          // §622: change source from inside the opened
+          // source (Okami: FurAffinity Music open, no way
+          // to switch), same Sources sheet as
+          // Feeds/Gallery — never chips — filtered to
+          // this section and visible on load failure too.
+          MultimediaSourcesButton(
+            category: widget.category,
+            identity: _identity,
+            replaceCurrent: true,
+          ),
+        ],
       ),
       drawer: routerDrawerFor(context),
       body: Column(
@@ -1868,6 +1981,26 @@ class _MultimediaGallerySourcePageState
             mode: _mode,
             onModeChanged: _setMode,
           ),
+          // §621: a later page failing (session/browser
+          // check) keeps the loaded grid and still offers
+          // Retry + Sign in for this exact account.
+          if (_error != null && _posts.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: SessionErrorCard(
+                title:
+                    'Could not load more from '
+                    '${linkToDisplay(_identity.host)}',
+                message: friendlySourceError('$_error'),
+                onRetry: () => _load(reset: false),
+                onSignIn: sessionErrorNeedsSignIn('$_error')
+                    ? () async {
+                        await openIdentitySignIn(context, _identity);
+                        if (mounted) await _load(reset: true);
+                      }
+                    : null,
+              ),
+            ),
           Expanded(
             child: _loading && _posts.isEmpty
                 ? const Center(child: HexagonalLoadingIndicator())
@@ -1875,16 +2008,28 @@ class _MultimediaGallerySourcePageState
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text('Could not load this source.\n\n$_error'),
-                          const SizedBox(height: 12),
-                          FilledButton(
-                            onPressed: () => _load(reset: true),
-                            child: Text(context.tr('Retry')),
-                          ),
-                        ],
+                      // §621: grey alert (§618) with Retry
+                      // and the direct Website-session
+                      // Sign in for THIS exact account side
+                      // by side; returning reloads Music.
+                      // A failed browser check never deletes
+                      // the stored clearance — it is only
+                      // replaced when the user confirms the
+                      // fresh session capture.
+                      child: SessionErrorCard(
+                        title:
+                            'Could not load '
+                            '${linkToDisplay(_identity.host)}',
+                        message: friendlySourceError('$_error'),
+                        onRetry: () => _load(reset: true),
+                        onSignIn: sessionErrorNeedsSignIn('$_error')
+                            ? () async {
+                                await openIdentitySignIn(context, _identity);
+                                if (mounted) {
+                                  await _load(reset: true);
+                                }
+                              }
+                            : null,
                       ),
                     ),
                   )
@@ -1960,12 +2105,48 @@ class _MultimediaGallerySourcePageState
                         // §467: swipe to the previous/next post
                         // of this source list, like Gallery,
                         // keeping this source's client (§465).
-                        onTap: () => pushPostListDetailGallery(
-                          context,
-                          posts: _posts,
-                          initialIndex: index,
-                          clientOverride: _detailClient(),
-                        ),
+                        onTap: () {
+                          // §627: capture this page's exact
+                          // account once; detail, queue
+                          // paging and like all stay on it.
+                          final Client? exactClient = _detailClient();
+                          pushPostListDetailGallery(
+                            context,
+                            posts: _posts,
+                            initialIndex: index,
+                            clientOverride: exactClient,
+                            // §624: bar next/back stay in this
+                            // source/section/mode context and
+                            // page it at the loaded end; like
+                            // syncs with this exact account.
+                            queueLoader: () async {
+                              if (!mounted || !_hasMore) return const [];
+                              final Set<int> before = {
+                                for (final Post post in _posts) post.id,
+                              };
+                              await _load(reset: false);
+                              return [
+                                for (final Post post in _posts)
+                                  if (!before.contains(post.id)) post,
+                              ];
+                            },
+                            queueOnToggleLike: (item, liked) async {
+                              final Client? client = exactClient;
+                              if (client == null || item.sourcePostId == null) {
+                                return;
+                              }
+                              if (liked) {
+                                await client.posts.addFavorite(
+                                  item.sourcePostId!,
+                                );
+                              } else {
+                                await client.posts.removeFavorite(
+                                  item.sourcePostId!,
+                                );
+                              }
+                            },
+                          );
+                        },
                       );
                     },
                   ),

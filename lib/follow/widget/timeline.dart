@@ -1002,31 +1002,11 @@ class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
     final bool needsSignIn = sessionErrorNeedsSignIn(error.value);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: Card(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.warning_amber),
-              title: Text('Could not load ${error.key}'),
-              subtitle: Text(friendlySourceError(error.value)),
-              trailing: IconButton(
-                icon: const Icon(Icons.refresh),
-                tooltip: context.tr('Retry'),
-                onPressed: _refresh,
-              ),
-            ),
-            if (needsSignIn)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: FilledButton.icon(
-                  onPressed: () => _signInAgain(error.key),
-                  icon: const Icon(Icons.login),
-                  label: Text(context.tr('Sign in')),
-                ),
-              ),
-          ],
-        ),
+      child: SessionErrorCard(
+        title: 'Could not load ${error.key}',
+        message: friendlySourceError(error.value),
+        onRetry: _refresh,
+        onSignIn: needsSignIn ? () => _signInAgain(error.key) : null,
       ),
     );
   }

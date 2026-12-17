@@ -258,6 +258,13 @@ class CommentMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
     return PopupMenuButton<VoidCallback>(
+      style: ButtonStyle(
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.hovered)
+              ? HoverInkWell.hoverTone(context)
+              : null,
+        ),
+      ),
       icon: const Dimmed(child: Icon(Icons.more_vert)),
       onSelected: (value) => value(),
       itemBuilder: (context) => [

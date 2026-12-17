@@ -443,8 +443,8 @@ class _DirectVideoPlayer extends StatelessWidget {
                 alignment: Alignment.center,
                 fit: StackFit.expand,
                 children: [
-                  Video(
-                    controller: player.controller,
+                  LeasedVideo(
+                    player: player,
                     fill: Colors.transparent,
                     controls: null,
                     // §525: videos keep sounding in the

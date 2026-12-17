@@ -468,11 +468,15 @@ class _CreatorDetailGalleryState extends State<CreatorDetailGallery> {
   Widget build(BuildContext context) {
     return GalleryButtons(
       controller: _controller,
-      child: PageView.builder(
+      child: SidewaysPageScope(
+        showArrows: false,
         controller: _controller,
-        itemCount: widget.siblings.length,
-        itemBuilder: (context, index) => widget.siblings[index].detailPage(
-          onTapImage: () => _pushFullscreen(index),
+        child: PageView.builder(
+          controller: _controller,
+          itemCount: widget.siblings.length,
+          itemBuilder: (context, index) => widget.siblings[index].detailPage(
+            onTapImage: () => _pushFullscreen(index),
+          ),
         ),
       ),
     );
@@ -520,11 +524,15 @@ class _CreatorFullscreenGalleryState extends State<_CreatorFullscreenGallery> {
             }
             return false;
           },
-          child: PageView.builder(
+          child: SidewaysPageScope(
+            showArrows: false,
             controller: _controller,
-            itemCount: widget.siblings.length,
-            itemBuilder: (context, index) =>
-                widget.siblings[index].fullscreenPage(),
+            child: PageView.builder(
+              controller: _controller,
+              itemCount: widget.siblings.length,
+              itemBuilder: (context, index) =>
+                  widget.siblings[index].fullscreenPage(),
+            ),
           ),
         ),
       ),

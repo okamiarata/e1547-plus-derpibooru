@@ -60,28 +60,32 @@ class _PostFullscreenGalleryState extends State<PostFullscreenGallery>
                   }
                   return false;
                 },
-                child: PagedPageView<int, Post>(
-                  pageController: pageController,
-                  state: state.paging,
-                  fetchNextPage: query.getNextPage,
-                  onPageChanged: (index) {
-                    final items = state.paging.items;
-                    if (items != null && index < items.length) {
-                      postId = items[index].id;
-                    }
-                    preloadPostImages(
-                      context: context,
-                      index: index,
-                      posts: items ?? [],
-                      size: PostImageSize.file,
-                    );
-                  },
-                  builderDelegate: defaultPagedChildBuilderDelegate(
-                    onRetry: query.getNextPage,
-                    itemBuilder: (context, item, index) =>
-                        postNeedsDetailFetch(context.read<Client>(), item)
-                        ? PostFullscreenLoadingPage(item.id)
-                        : PostFullscreen(post: item),
+                child: SidewaysPageScope(
+                  showArrows: false,
+                  controller: pageController,
+                  child: PagedPageView<int, Post>(
+                    pageController: pageController,
+                    state: state.paging,
+                    fetchNextPage: query.getNextPage,
+                    onPageChanged: (index) {
+                      final items = state.paging.items;
+                      if (items != null && index < items.length) {
+                        postId = items[index].id;
+                      }
+                      preloadPostImages(
+                        context: context,
+                        index: index,
+                        posts: items ?? [],
+                        size: PostImageSize.file,
+                      );
+                    },
+                    builderDelegate: defaultPagedChildBuilderDelegate(
+                      onRetry: query.getNextPage,
+                      itemBuilder: (context, item, index) =>
+                          postNeedsDetailFetch(context.read<Client>(), item)
+                          ? PostFullscreenLoadingPage(item.id)
+                          : PostFullscreen(post: item),
+                    ),
                   ),
                 ),
               ),

@@ -44,3 +44,10 @@ final ValueNotifier<bool> splitViewSwitch = ValueNotifier<bool>(false);
 /// Sets the stored split-view setting, assigned by Settings
 /// so shared chrome (the menu tile) can toggle it.
 void Function(bool enabled)? setSplitViewEnabled;
+
+/// §630: desktop pin for the collapsed menu. When true,
+/// hover never unrolls it — only the hamburger, like
+/// Android. Persisted in Settings.drawerHoverPinned.
+final ValueNotifier<bool> drawerHoverPinnedSwitch = ValueNotifier<bool>(false);
+
+void Function(bool pinned)? setDrawerHoverPinned;

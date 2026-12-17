@@ -148,14 +148,14 @@ platform :linux do
   lane :install do
     Dir.chdir("../") do
       destdir = fetch_destdir
-      FileUtils.mkdir_p("#{destdir}/opt/e1547")
+      FileUtils.mkdir_p("#{destdir}/opt/fluffyhoofs")
       FileUtils.mkdir_p("#{destdir}/usr/bin")
 
-      FileUtils.cp_r(Dir.glob("build/linux/x64/release/bundle/*"), "#{destdir}/opt/e1547")
-      FileUtils.chmod(0755, "#{destdir}/opt/e1547/e1547")
-      FileUtils.ln_sf("/opt/e1547/e1547", "#{destdir}/usr/bin/e1547")
-      sh("install -Dm644 linux/packaging/e1547.png '#{destdir}/usr/share/icons/hicolor/256x256/apps/e1547.png'")
-      sh("install -Dm644 linux/packaging/net.e1547.desktop '#{destdir}/usr/share/applications/net.e1547.desktop'")
+      FileUtils.cp_r(Dir.glob("build/linux/x64/release/bundle/*"), "#{destdir}/opt/fluffyhoofs")
+      FileUtils.chmod(0755, "#{destdir}/opt/fluffyhoofs/fluffyhoofs")
+      FileUtils.ln_sf("/opt/fluffyhoofs/fluffyhoofs", "#{destdir}/usr/bin/fluffyhoofs")
+      sh("install -Dm644 linux/packaging/fluffyhoofs.png '#{destdir}/usr/share/icons/hicolor/256x256/apps/fluffyhoofs.png'")
+      sh("install -Dm644 linux/packaging/xyz.okamiarata.fluffyhoofs.desktop '#{destdir}/usr/share/applications/xyz.okamiarata.fluffyhoofs.desktop'")
     end
   end
 
@@ -169,7 +169,7 @@ platform :linux do
       File.write("#{destdir}/DEBIAN/control", control)
 
       FileUtils.mkdir_p("dist/linux")
-      sh("dpkg-deb --root-owner-group --build '#{destdir}' 'dist/linux/e1547-#{version}.deb'")
+      sh("dpkg-deb --root-owner-group --build '#{destdir}' 'dist/linux/fluffyhoofs-#{version}.deb'")
     end
   end
 end

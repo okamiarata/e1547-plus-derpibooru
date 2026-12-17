@@ -1,4 +1,3 @@
-import 'package:e1547/shared/data/l10n.dart';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -36,8 +35,45 @@ Future<String> getTemporaryAppDirectory() => getTemporaryDirectory().then(
   (dir) => join(dir.path, AppInfo.instance.appName),
 );
 
-Future<String> getAppDatabasePath() =>
-    getApplicationSupportDirectory().then((dir) => join(dir.path, 'app.db'));
+Future<String> getAppDatabasePath() async {
+  final Directory dir = await getApplicationSupportDirectory();
+  await migrateLegacyLinuxData(dir);
+  return join(dir.path, 'app.db');
+}
+
+/// §608: FluffyHoofs now has its own Linux identity
+/// (xyz.okamiarata.fluffyhoofs / binary fluffyhoofs),
+/// distinct from the original e1547, so the taskbar
+/// new-window action opens FluffyHoofs. The support
+/// directory follows the identity, so on first launch
+/// copy the previous e1547-named data over (never move,
+/// never overwrite): no accounts or local data are lost,
+/// and the original app keeps its own directory.
+Future<void> migrateLegacyLinuxData(Directory support) async {
+  if (!Platform.isLinux) return;
+  try {
+    if (File(join(support.path, 'app.db')).existsSync()) return;
+    final Directory parent = support.parent;
+    for (final String legacy in ['net.e1547', 'e1547']) {
+      final Directory old = Directory(join(parent.path, legacy));
+      if (!File(join(old.path, 'app.db')).existsSync()) continue;
+      await support.create(recursive: true);
+      await for (final FileSystemEntity entity in old.list(recursive: true)) {
+        final String relative = entity.path.substring(old.path.length + 1);
+        final String target = join(support.path, relative);
+        if (entity is Directory) {
+          await Directory(target).create(recursive: true);
+        } else if (entity is File && !File(target).existsSync()) {
+          await Directory(dirname(target)).create(recursive: true);
+          await entity.copy(target);
+        }
+      }
+      return;
+    }
+  } on Object {
+    // Migration is best-effort; a fresh database still opens.
+  }
+}
 
 /// Initializes the logger used by the app with default production values.
 Future<Logs> initializeLogger({
@@ -189,6 +225,15 @@ Future<AppStorage> initializeAppStorage() async {
       ),
     ),
   );
+  // §608/§609: detached tab windows are separate processes
+  // sharing this database; WAL + a busy timeout keep
+  // concurrent windows from locking each other out.
+  try {
+    await sqlite.customStatement('PRAGMA journal_mode=WAL');
+    await sqlite.customStatement('PRAGMA busy_timeout=5000');
+  } on Object {
+    // In-memory/test databases may not accept pragmas.
+  }
   await discardLegacyFileCache();
   return AppStorage(
     preferences: await SharedPreferences.getInstance(),

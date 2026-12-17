@@ -14,6 +14,15 @@ class CommentListDropdown extends StatelessWidget {
     final postId = controller.value.postId;
 
     return PopupMenuButton<VoidCallback>(
+      // §629: whitish desktop hover like every other
+      // clickable detail surface.
+      style: ButtonStyle(
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.hovered)
+              ? HoverInkWell.hoverTone(context)
+              : null,
+        ),
+      ),
       icon: const Icon(Icons.more_vert),
       onSelected: (value) => value(),
       itemBuilder: (context) => [

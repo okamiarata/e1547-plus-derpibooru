@@ -26,6 +26,10 @@ void main() {
     expect(find.text('Sources'), findsOneWidget);
     expect(find.byIcon(Icons.close), findsOneWidget);
     expect(find.byIcon(Icons.check), findsOneWidget);
+    // §619: the shared chosen-source check, same widget
+    // Manage accounts and every selector show.
+    expect(find.byKey(const Key('selected-source-check')), findsOneWidget);
+    expect(find.byType(SelectedSourceCheck), findsOneWidget);
     expect(find.text('Pixiv · Anonymous'), findsOneWidget);
   });
 

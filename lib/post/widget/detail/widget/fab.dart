@@ -27,17 +27,21 @@ class PostDetailFab extends StatelessWidget {
   final Post post;
 
   @override
-  Widget build(BuildContext context) => FloatingActionButton(
-    heroTag: null,
-    clipBehavior: Clip.antiAlias,
-    backgroundColor: Theme.of(context).cardColor,
-    foregroundColor: Theme.of(context).iconTheme.color,
-    onPressed: () {},
-    child: Padding(
-      padding: const EdgeInsets.only(left: 2),
-      child: FavoriteButton(post: post),
-    ),
-  );
+  Widget build(BuildContext context) {
+    // §616: no like possible = no empty circle.
+    if (!canShowFavoriteButton(context)) return const SizedBox.shrink();
+    return FloatingActionButton(
+      heroTag: null,
+      clipBehavior: Clip.antiAlias,
+      backgroundColor: Theme.of(context).cardColor,
+      foregroundColor: Theme.of(context).iconTheme.color,
+      onPressed: () {},
+      child: Padding(
+        padding: const EdgeInsets.only(left: 2),
+        child: FavoriteButton(post: post),
+      ),
+    );
+  }
 }
 
 /// The post detail's floating actions: the quick-save "+" directly
@@ -79,10 +83,7 @@ class PostDetailActions extends StatelessWidget {
         // may carry only the website session, no username.
         if ((context.read<Client>().hasLogin ||
                 hasFListSession(context.read<Client>().identity.headers)) &&
-            supportsPostFavorite(
-              context.read<Client>().identity.host,
-              headers: context.read<Client>().identity.headers,
-            )) ...[
+            canShowFavoriteButton(context)) ...[
           const SizedBox(height: 12),
           PostDetailFab(post: post),
         ],

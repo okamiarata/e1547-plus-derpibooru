@@ -6,8 +6,8 @@ name: Build Philomena desktop apps
 # Windows gets an InnoSetup EXE installer (fastforge) plus a
 # portable ZIP of the release bundle (§493, no install), Linux gets
 # a DEB and a tarball of the release bundle, plus an AppImage, an
-# RPM (linux/packaging/e1547.spec) and a Flatpak bundle
-# (linux/packaging/net.e1547.yaml, prebuilt bundle module).
+# RPM (linux/packaging/fluffyhoofs.spec) and a Flatpak bundle
+# (linux/packaging/xyz.okamiarata.fluffyhoofs.yaml, prebuilt bundle module).
 # All build in release mode: unlike the Android profile APK, desktop
 # release builds need no signing secrets to compile, but an
 # unsigned bundle can be blocked by Smart App Control with
@@ -17,7 +17,7 @@ name: Build Philomena desktop apps
 # and libmpv2 for video; the RPM declares them as Requires; the
 # Flatpak builds mpv (libmpv only) from source against the GNOME
 # runtime's ffmpeg (libplacebo + mpv modules in
-# linux/packaging/net.e1547.yaml), so video works there too.
+# linux/packaging/xyz.okamiarata.fluffyhoofs.yaml), so video works there too.
 # Run it manually from Actions; the release workflow (tag push)
 # builds the same jobs and attaches the files to the Release.
 on:
@@ -139,39 +139,39 @@ jobs:
 
       - name: package release
         run: |
-          mv dist/linux/*.deb e1547-philomena-linux.deb
-          cp -r build/linux/x64/release/bundle e1547
-          tar czf e1547-philomena-linux.tar.gz e1547
+          mv dist/linux/*.deb fluffyhoofs-linux.deb
+          cp -r build/linux/x64/release/bundle fluffyhoofs
+          tar czf fluffyhoofs-linux.tar.gz fluffyhoofs
 
       - name: upload DEB to artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: e1547-philomena-linux-deb
-          path: e1547-philomena-linux.deb
+          name: fluffyhoofs-linux-deb
+          path: fluffyhoofs-linux.deb
 
       - name: upload tarball to artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: e1547-philomena-linux-tar
-          path: e1547-philomena-linux.tar.gz
+          name: fluffyhoofs-linux-tar
+          path: fluffyhoofs-linux.tar.gz
 
       - name: build AppImage
         run: |
-          mkdir -p e1547.AppDir/usr
-          cp -r build/linux/x64/release/bundle/* e1547.AppDir/usr/
-          printf '#!/bin/sh\nexec "$APPDIR/usr/e1547" "$@"\n' > e1547.AppDir/AppRun
-          chmod +x e1547.AppDir/AppRun
-          cp linux/packaging/e1547.png e1547.AppDir/e1547.png
-          cp linux/packaging/net.e1547.desktop e1547.AppDir/net.e1547.desktop
+          mkdir -p FluffyHoofs.AppDir/usr
+          cp -r build/linux/x64/release/bundle/* FluffyHoofs.AppDir/usr/
+          printf '#!/bin/sh\nexec "$APPDIR/usr/fluffyhoofs" "$@"\n' > FluffyHoofs.AppDir/AppRun
+          chmod +x FluffyHoofs.AppDir/AppRun
+          cp linux/packaging/fluffyhoofs.png FluffyHoofs.AppDir/fluffyhoofs.png
+          cp linux/packaging/xyz.okamiarata.fluffyhoofs.desktop FluffyHoofs.AppDir/xyz.okamiarata.fluffyhoofs.desktop
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
-          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool e1547.AppDir e1547-philomena-linux.AppImage
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool FluffyHoofs.AppDir fluffyhoofs-linux.AppImage
 
       - name: upload AppImage to artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: e1547-philomena-linux-appimage
-          path: e1547-philomena-linux.AppImage
+          name: fluffyhoofs-linux-appimage
+          path: fluffyhoofs-linux.AppImage
 
       - name: build RPM
         # RPM versions and releases may not contain '-', but the
@@ -188,14 +188,14 @@ jobs:
           rpmbuild -bb --define "_topdir $PWD/rpmbuild" \
             --define "version $RPMVER" --define "release $RPMREL" \
             --define "root $PWD/dist/linux/root" \
-            linux/packaging/e1547.spec
-          mv rpmbuild/RPMS/x86_64/*.rpm e1547-philomena-linux.rpm
+            linux/packaging/fluffyhoofs.spec
+          mv rpmbuild/RPMS/x86_64/*.rpm fluffyhoofs-linux.rpm
 
       - name: upload RPM to artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: e1547-philomena-linux-rpm
-          path: e1547-philomena-linux.rpm
+          name: fluffyhoofs-linux-rpm
+          path: fluffyhoofs-linux.rpm
 
       - name: install GNOME runtime and SDK
         run: |
@@ -205,14 +205,14 @@ jobs:
       - name: build Flatpak
         run: |
           mkdir -p flatpak-build-src
-          cp linux/packaging/net.e1547.yaml flatpak-build-src/
-          cp e1547-philomena-linux.tar.gz flatpak-build-src/
-          cp linux/packaging/net.e1547.desktop linux/packaging/e1547.png flatpak-build-src/
-          flatpak-builder --user --force-clean --repo=repo flatpak-build flatpak-build-src/net.e1547.yaml
-          flatpak build-bundle repo e1547-philomena-linux.flatpak net.e1547.e1547
+          cp linux/packaging/xyz.okamiarata.fluffyhoofs.yaml flatpak-build-src/
+          cp fluffyhoofs-linux.tar.gz flatpak-build-src/
+          cp linux/packaging/xyz.okamiarata.fluffyhoofs.desktop linux/packaging/fluffyhoofs.png flatpak-build-src/
+          flatpak-builder --user --force-clean --repo=repo flatpak-build flatpak-build-src/xyz.okamiarata.fluffyhoofs.yaml
+          flatpak build-bundle repo fluffyhoofs-linux.flatpak xyz.okamiarata.fluffyhoofs
 
       - name: upload Flatpak to artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: e1547-philomena-linux-flatpak
-          path: e1547-philomena-linux.flatpak
+          name: fluffyhoofs-linux-flatpak
+          path: fluffyhoofs-linux.flatpak

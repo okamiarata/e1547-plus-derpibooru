@@ -15,11 +15,12 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.net.URL
 
-// §471: system playback notification with media controls.
+// §471/§620: system playback notification with media controls.
 // A foreground service (mediaPlayback) owns a MediaSession
 // and a MediaStyle notification: previous / play-pause /
 // next / stop, title, artist and cover, on the lock screen
@@ -30,8 +31,16 @@ class PlaybackNotificationService : Service() {
     private var session: MediaSession? = null
     private var title: String = ""
     private var artist: String = ""
+    private var album: String = ""
     private var playing: Boolean = false
-    private var hasQueue: Boolean = false
+    private var buffering: Boolean = false
+    private var live: Boolean = false
+    private var seekable: Boolean = false
+    private var positionMs: Long = -1L
+    private var durationMs: Long = -1L
+    private var rate: Float = 0f
+    private var hasPrevious: Boolean = false
+    private var hasNext: Boolean = false
     private var artworkKey: String = ""
     private var artwork: Bitmap? = null
 
@@ -51,11 +60,18 @@ class PlaybackNotificationService : Service() {
         }
         session = MediaSession(this, "FluffyHoofsPlayback").apply {
             setCallback(object : MediaSession.Callback() {
-                override fun onPlay() = forward("playPause")
-                override fun onPause() = forward("playPause")
+                override fun onPlay() = forward("play")
+                override fun onPause() = forward("pause")
                 override fun onSkipToNext() = forward("next")
                 override fun onSkipToPrevious() = forward("previous")
                 override fun onStop() = forward("stop")
+                // §620: the phone's progress bar seeks the
+                // real player; live streams never advertise
+                // ACTION_SEEK_TO, so this only fires for
+                // finite media.
+                override fun onSeekTo(pos: Long) = forward("seek", pos)
+                override fun onFastForward() = forward("fastForward")
+                override fun onRewind() = forward("rewind")
             })
             isActive = true
         }
@@ -66,14 +82,24 @@ class PlaybackNotificationService : Service() {
             ACTION_UPDATE -> {
                 title = intent.getStringExtra("title") ?: ""
                 artist = intent.getStringExtra("artist") ?: ""
+                album = intent.getStringExtra("album") ?: ""
                 playing = intent.getBooleanExtra("playing", false)
-                hasQueue = intent.getBooleanExtra("hasQueue", false)
+                buffering = intent.getBooleanExtra("buffering", false)
+                live = intent.getBooleanExtra("live", false)
+                seekable = intent.getBooleanExtra("seekable", false)
+                positionMs = intent.getLongExtra("positionMs", -1L)
+                durationMs = intent.getLongExtra("durationMs", -1L)
+                rate = intent.getFloatExtra("rate", 0f)
+                hasPrevious = intent.getBooleanExtra("hasPrevious", false)
+                hasNext = intent.getBooleanExtra("hasNext", false)
                 val art = intent.getStringExtra("artwork") ?: ""
-                showNotification()
-                if (art.isNotEmpty() && art != artworkKey) {
+                if (art != artworkKey) {
+                    // Never keep the previous track's cover.
+                    artwork = null
                     artworkKey = art
-                    loadArtwork(art)
+                    if (art.isNotEmpty()) loadArtwork(art)
                 }
+                showNotification()
             }
             ACTION_PLAY_PAUSE -> forward("playPause")
             ACTION_NEXT -> forward("next")
@@ -94,7 +120,7 @@ class PlaybackNotificationService : Service() {
         super.onDestroy()
     }
 
-    private fun forward(action: String) {
+    private fun forward(action: String, positionMs: Long = -1L) {
         // Flutter may be gone (swiped away): then there is
         // nothing playing to control; drop the notification.
         val channel = flutterChannel
@@ -103,7 +129,10 @@ class PlaybackNotificationService : Service() {
             stopSelf()
             return
         }
-        channel.invokeMethod("action", action)
+        channel.invokeMethod(
+            "action",
+            mapOf("action" to action, "positionMs" to positionMs),
+        )
     }
 
     private fun loadArtwork(source: String) {
@@ -139,32 +168,67 @@ class PlaybackNotificationService : Service() {
 
     private fun showNotification() {
         val mediaSession = session ?: return
+        // §620: full metadata + real timestamp state.
+        // Without METADATA_KEY_DURATION and a real
+        // position the phone showed --:-- and a dead
+        // progress bar (Okami's Lethargy shot). Live
+        // radio/streaming keeps duration/position
+        // unknown and no seek action: honest live, not
+        // the buffered fragment as a fake track.
         mediaSession.setMetadata(
             MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
-                .apply { artwork?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) } }
+                .putString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST, artist)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, artist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION, album)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+                .apply {
+                    artwork?.let {
+                        putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it)
+                        putBitmap(MediaMetadata.METADATA_KEY_ART, it)
+                    }
+                    if (artworkKey.startsWith("http://") ||
+                        artworkKey.startsWith("https://")
+                    ) {
+                        putString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI, artworkKey)
+                        putString(MediaMetadata.METADATA_KEY_ART_URI, artworkKey)
+                    }
+                }
                 .build(),
         )
+        var actions = PlaybackState.ACTION_PLAY or
+            PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_PLAY_PAUSE or
+            PlaybackState.ACTION_STOP
+        if (hasNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
+        if (hasPrevious) {
+            actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        }
+        if (seekable) {
+            actions = actions or PlaybackState.ACTION_SEEK_TO or
+                PlaybackState.ACTION_FAST_FORWARD or
+                PlaybackState.ACTION_REWIND
+        }
         mediaSession.setPlaybackState(
             PlaybackState.Builder()
                 .setState(
-                    if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-                    PlaybackState.PLAYBACK_POSITION_UNKNOWN,
-                    if (playing) 1f else 0f,
+                    when {
+                        buffering -> PlaybackState.STATE_BUFFERING
+                        playing -> PlaybackState.STATE_PLAYING
+                        else -> PlaybackState.STATE_PAUSED
+                    },
+                    if (live || positionMs < 0) {
+                        PlaybackState.PLAYBACK_POSITION_UNKNOWN
+                    } else {
+                        positionMs
+                    },
+                    if (playing) rate.coerceAtLeast(0.1f) else 0f,
+                    SystemClock.elapsedRealtime(),
                 )
-                .setActions(
-                    PlaybackState.ACTION_PLAY or
-                        PlaybackState.ACTION_PAUSE or
-                        PlaybackState.ACTION_PLAY_PAUSE or
-                        PlaybackState.ACTION_STOP or
-                        if (hasQueue) {
-                            PlaybackState.ACTION_SKIP_TO_NEXT or
-                                PlaybackState.ACTION_SKIP_TO_PREVIOUS
-                        } else {
-                            0L
-                        },
-                )
+                .setActions(actions)
                 .build(),
         )
         val openApp = PendingIntent.getActivity(
@@ -185,46 +249,71 @@ class PlaybackNotificationService : Service() {
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(artist)
+            .setSubText(album)
             .setContentIntent(openApp)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(playing)
-            .apply { artwork?.let { setLargeIcon(it) } }
-            .addAction(
-                Notification.Action.Builder(
-                    android.R.drawable.ic_media_previous,
-                    "Previous",
-                    actionIntent(ACTION_PREVIOUS, 1),
-                ).build(),
-            )
-            .addAction(
-                Notification.Action.Builder(
-                    if (playing) {
-                        android.R.drawable.ic_media_pause
-                    } else {
-                        android.R.drawable.ic_media_play
-                    },
-                    if (playing) "Pause" else "Play",
-                    actionIntent(ACTION_PLAY_PAUSE, 2),
-                ).build(),
-            )
-            .addAction(
-                Notification.Action.Builder(
-                    android.R.drawable.ic_media_next,
-                    "Next",
-                    actionIntent(ACTION_NEXT, 3),
-                ).build(),
-            )
-            .addAction(
-                Notification.Action.Builder(
-                    android.R.drawable.ic_menu_close_clear_cancel,
-                    "Stop",
-                    actionIntent(ACTION_STOP, 4),
-                ).build(),
-            )
+            .apply {
+                artwork?.let { setLargeIcon(it) }
+                // §620: progress only for finite media;
+                // live shows indeterminate, never a fake
+                // buffered-fragment bar.
+                if (seekable && durationMs > 0) {
+                    setProgress(
+                        durationMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                        positionMs.coerceIn(0L, durationMs)
+                            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                        false,
+                    )
+                } else if (live) {
+                    setProgress(0, 0, true)
+                }
+                // §620: prev/next only when the queue can
+                // really step that way (a single song
+                // showed them greyed in Okami's shot).
+                if (hasPrevious) {
+                    addAction(
+                        Notification.Action.Builder(
+                            android.R.drawable.ic_media_previous,
+                            "Previous",
+                            actionIntent(ACTION_PREVIOUS, 1),
+                        ).build(),
+                    )
+                }
+                addAction(
+                    Notification.Action.Builder(
+                        if (playing) {
+                            android.R.drawable.ic_media_pause
+                        } else {
+                            android.R.drawable.ic_media_play
+                        },
+                        if (playing) "Pause" else "Play",
+                        actionIntent(ACTION_PLAY_PAUSE, 2),
+                    ).build(),
+                )
+                if (hasNext) {
+                    addAction(
+                        Notification.Action.Builder(
+                            android.R.drawable.ic_media_next,
+                            "Next",
+                            actionIntent(ACTION_NEXT, 3),
+                        ).build(),
+                    )
+                }
+                addAction(
+                    Notification.Action.Builder(
+                        android.R.drawable.ic_menu_close_clear_cancel,
+                        "Stop",
+                        actionIntent(ACTION_STOP, 4),
+                    ).build(),
+                )
+            }
             .setStyle(
                 Notification.MediaStyle()
                     .setMediaSession(mediaSession.sessionToken)
-                    .setShowActionsInCompactView(0, 1, 2),
+                    .setShowActionsInCompactView(
+                        *compactActionIndices(),
+                    ),
             )
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -236,6 +325,17 @@ class PlaybackNotificationService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+    }
+
+    // Compact view: previous (when present), play/pause,
+    // next (when present) — indices shift with the queue.
+    private fun compactActionIndices(): IntArray {
+        val indices = mutableListOf<Int>()
+        var index = 0
+        if (hasPrevious) indices.add(index++)
+        indices.add(index++)
+        if (hasNext) indices.add(index)
+        return indices.toIntArray()
     }
 
     companion object {
@@ -256,16 +356,32 @@ class PlaybackNotificationService : Service() {
             context: Context,
             title: String,
             artist: String,
+            album: String,
             playing: Boolean,
-            hasQueue: Boolean,
+            buffering: Boolean,
+            live: Boolean,
+            seekable: Boolean,
+            positionMs: Long,
+            durationMs: Long,
+            rate: Float,
+            hasPrevious: Boolean,
+            hasNext: Boolean,
             artwork: String,
         ) {
             val intent = Intent(context, PlaybackNotificationService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra("title", title)
                 putExtra("artist", artist)
+                putExtra("album", album)
                 putExtra("playing", playing)
-                putExtra("hasQueue", hasQueue)
+                putExtra("buffering", buffering)
+                putExtra("live", live)
+                putExtra("seekable", seekable)
+                putExtra("positionMs", positionMs)
+                putExtra("durationMs", durationMs)
+                putExtra("rate", rate)
+                putExtra("hasPrevious", hasPrevious)
+                putExtra("hasNext", hasNext)
                 putExtra("artwork", artwork)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

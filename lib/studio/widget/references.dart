@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/traits/traits.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
@@ -800,9 +802,13 @@ class _ReferencesPageState extends State<ReferencesPage> {
                             return TileLayout(
                               child: Builder(
                                 builder: (context) => GridView.builder(
-                                  padding: LimitedWidthLayout.of(
-                                    context,
-                                  ).padding.add(defaultActionListPadding),
+                                  // §634: full-width desktop
+                                  // grid like Creator posts —
+                                  // the 600dp limited padding
+                                  // with full-width column
+                                  // count made tiny centred
+                                  // tiles on Linux.
+                                  padding: defaultActionListPadding,
                                   // §591: every reference element
                                   // is exactly the same size
                                   // (standard 1/1.2 post tile),
@@ -1107,9 +1113,8 @@ class _ReferencePickerPageState extends State<ReferencePickerPage> {
                         : TileLayout(
                             child: Builder(
                               builder: (context) => GridView.builder(
-                                padding: LimitedWidthLayout.of(
-                                  context,
-                                ).padding.add(defaultActionListPadding),
+                                // §634: picker full width too.
+                                padding: defaultActionListPadding,
                                 // §591: picker tiles match the
                                 // library size exactly.
                                 gridDelegate:
@@ -1390,11 +1395,14 @@ Future<void> openLocalReferenceFile(
 /// opens the same way (the parsed post is already complete — the
 /// loading page would need the FurAffinity client).
 ///
-/// Same-host posts behave exactly like in the gallery. On a
-/// foreign-host post the page still renders fully from the
-/// resolved post, but its live actions (favorites, votes,
-/// comments) go through the active source, like any gallery page
-/// opened without its own source.
+/// §627: live actions (Follow/private, like, profile,
+/// tags, pool) always go through the post's own
+/// source/account — the caller's client only when it IS
+/// that source, otherwise the saved identity for the
+/// post's host, otherwise a guest client for that host.
+/// Never the active/last/global account: a SoFurry song
+/// opened while another account was ambient followed
+/// through the wrong account and 403'd.
 ///
 /// Public so the manual published-works tile can open its
 /// resolved posts the same way instead of duplicating the route
@@ -1424,7 +1432,44 @@ Future<void> pushResolvedPostDetail(
     }
   }
 
-  final Client? client = clientOverride ?? readOrNull<Client?>();
+  Client? client = clientOverride;
+  if (client == null && !syntheticMultimedia) {
+    final String postHost = post.sources
+        .map((source) => Uri.tryParse(source)?.host ?? '')
+        .firstWhere((host) => host.isNotEmpty, orElse: () => '');
+    final Client? ambient = readOrNull<Client?>();
+    final String ambientHost =
+        Uri.tryParse(ambient?.identity.host ?? '')?.host ??
+        ambient?.identity.host ??
+        '';
+    if (postHost.isEmpty ||
+        ambientHost.toLowerCase().replaceFirst(RegExp(r'^www\.'), '') ==
+            postHost.toLowerCase().replaceFirst(RegExp(r'^www\.'), '')) {
+      client = ambient;
+    } else {
+      client = await exactSourceClient(context, postHost);
+      if (!context.mounted) return;
+      if (client == null) {
+        try {
+          client = context.read<ClientFactory>().create(
+            ClientConfig(
+              identity: Identity(
+                id: -postHost.hashCode.abs(),
+                host: postHost,
+                username: null,
+                headers: null,
+              ),
+              traits: context.read<TraitsClient>().notifier,
+              storage: context.read<AppStorage>(),
+            ),
+          );
+        } on Object {
+          client = null;
+        }
+      }
+    }
+  }
+  client ??= readOrNull<Client?>();
   if (client != null &&
       isFurAffinityHost(client.identity.host) &&
       isFurAffinityPartialPost(post)) {
@@ -2191,8 +2236,8 @@ class _VideoFirstFrame extends StatelessWidget {
           return _referenceMediaPlaceholder(context, Icons.video_library);
         }
         return SizedBox.expand(
-          child: Video(
-            controller: player.controller,
+          child: LeasedVideo(
+            player: player,
             fill: Colors.transparent,
             controls: null,
             // §525: videos keep sounding in the
@@ -2550,8 +2595,8 @@ class _ReferenceVideoPlayer extends StatelessWidget {
           alignment: Alignment.center,
           fit: StackFit.expand,
           children: [
-            Video(
-              controller: player.controller,
+            LeasedVideo(
+              player: player,
               fill: Colors.transparent,
               controls: null,
               // §525: videos keep sounding in the

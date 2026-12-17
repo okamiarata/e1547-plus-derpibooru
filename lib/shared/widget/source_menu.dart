@@ -64,6 +64,27 @@ class SourceMenuSection extends StatelessWidget {
   }
 }
 
+/// §619: the one chosen-source indicator everywhere —
+/// the mini menu's accent check (Okami: the Manage
+/// accounts dot was nearly invisible). Manage accounts,
+/// Gallery/Multimedia/Feeds/Fiction/Creator selectors
+/// and split/tab panels all show this, never a dot.
+class SelectedSourceCheck extends StatelessWidget {
+  const SelectedSourceCheck({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: context.tr('Selected source'),
+      child: Icon(
+        Icons.check,
+        key: const Key('selected-source-check'),
+        color: Theme.of(context).colorScheme.primary,
+      ),
+    );
+  }
+}
+
 /// One source row: icon, name, user/host or description,
 /// selection check and the section's own action
 /// (Add/Edit/Sync/pin/…) as [trailing].
@@ -101,11 +122,7 @@ class SourceMenuTile extends StatelessWidget {
               : Text(subtitle!, maxLines: 2, overflow: TextOverflow.ellipsis)),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
-        children: [
-          if (selected)
-            Icon(Icons.check, color: Theme.of(context).colorScheme.primary),
-          ?trailing,
-        ],
+        children: [if (selected) const SelectedSourceCheck(), ?trailing],
       ),
       selected: selected,
       onTap: onTap,

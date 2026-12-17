@@ -132,6 +132,7 @@ class PressBuilder extends StatefulWidget {
 
 class _PressBuilderState extends State<PressBuilder> {
   bool _pressed = false;
+  bool _hovered = false;
   bool _held = false;
   int _pressToken = 0;
 
@@ -159,24 +160,31 @@ class _PressBuilderState extends State<PressBuilder> {
 
   @override
   Widget build(BuildContext context) {
-    final Widget child = widget.builder(context, _pressed);
+    // §629: desktop hover gets the same whitish tone as
+    // a press, over the whole card/tag zone.
+    final Widget child = widget.builder(context, _pressed || _hovered);
     final bool tap = widget.onTap != null;
     final bool hold = widget.onLongPress != null;
     final bool secondary = widget.onSecondaryTap != null;
     if (!tap && !hold && !secondary) return child;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: widget.onTap,
-      onTapDown: tap ? (_) => _press() : null,
-      onTapCancel: tap ? _cancel : null,
-      onLongPress: widget.onLongPress,
-      onLongPressDown: hold ? (_) => _hold() : null,
-      onLongPressUp: hold ? _release : null,
-      onLongPressCancel: hold ? _release : null,
-      onSecondaryTap: widget.onSecondaryTap,
-      onSecondaryTapDown: secondary ? (_) => _press() : null,
-      onSecondaryTapCancel: secondary ? _cancel : null,
-      child: child,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onTapDown: tap ? (_) => _press() : null,
+        onTapCancel: tap ? _cancel : null,
+        onLongPress: widget.onLongPress,
+        onLongPressDown: hold ? (_) => _hold() : null,
+        onLongPressUp: hold ? _release : null,
+        onLongPressCancel: hold ? _release : null,
+        onSecondaryTap: widget.onSecondaryTap,
+        onSecondaryTapDown: secondary ? (_) => _press() : null,
+        onSecondaryTapCancel: secondary ? _cancel : null,
+        child: child,
+      ),
     );
   }
 }

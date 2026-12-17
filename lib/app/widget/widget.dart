@@ -10,3 +10,4 @@ export 'pin.dart';
 export 'provider.dart';
 export 'split_view.dart';
 export 'window.dart';
+export 'workspace_tabs.dart';

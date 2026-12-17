@@ -3276,19 +3276,23 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
     _lateralController ??= PageController(initialPage: index);
     return Stack(
       children: [
-        PageView.builder(
+        SidewaysPageScope(
           controller: _lateralController,
-          itemCount: pages.length,
-          onPageChanged: (i) => setState(() => _lateralIndex = i),
-          itemBuilder: (context, i) => _KeepAliveComicItem(
-            key: ValueKey(
-              'comic-lateral-${pages[i].host ?? ''}-${pages[i].sourcePostId ?? pages[i].fileName ?? pages[i].fullUrl ?? i}',
-            ),
-            child: InkWell(
-              onTap: () => _openReader(context, i),
-              child: LateralComicPage(
-                pageKey: i,
-                child: _readerPageImage(pages[i]),
+          counterCount: pages.length,
+          child: PageView.builder(
+            controller: _lateralController,
+            itemCount: pages.length,
+            onPageChanged: (i) => setState(() => _lateralIndex = i),
+            itemBuilder: (context, i) => _KeepAliveComicItem(
+              key: ValueKey(
+                'comic-lateral-${pages[i].host ?? ''}-${pages[i].sourcePostId ?? pages[i].fileName ?? pages[i].fullUrl ?? i}',
+              ),
+              child: InkWell(
+                onTap: () => _openReader(context, i),
+                child: LateralComicPage(
+                  pageKey: i,
+                  child: _readerPageImage(pages[i]),
+                ),
               ),
             ),
           ),
@@ -3296,7 +3300,11 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
         Positioned(
           right: 12,
           bottom: 12,
-          child: LateralPageCounter(index: index, count: pages.length),
+          child: LayoutBuilder(
+            builder: (context, constraints) => constraints.maxWidth >= 700
+                ? const SizedBox.shrink()
+                : LateralPageCounter(index: index, count: pages.length),
+          ),
         ),
       ],
     );
@@ -3954,34 +3962,38 @@ class _ComicPoolReaderPageState extends State<_ComicPoolReaderPage> {
       // §496: page ends above the playback bar, only
       // while the player is open.
       body: PlaybackBodyPadding(
-        child: PageView.builder(
+        child: SidewaysPageScope(
           controller: _controller,
-          itemCount: widget.pages.length,
-          onPageChanged: (i) => setState(() => _index = i),
-          itemBuilder: (context, i) {
-            final CreatorComicPage page = widget.pages[i];
-            return _KeepAliveComicItem(
-              key: ValueKey(
-                'comic-full-${page.host ?? ''}-${page.sourcePostId ?? page.fileName ?? page.fullUrl ?? i}',
-              ),
-              child: InteractiveViewer(
-                minScale: 1,
-                maxScale: 5,
-                child: MediaKindOverlay(
-                  kind: mediaKindForNames([
-                    page.fileName,
-                    page.fullUrl,
-                    page.sampleUrl,
-                    page.imageUrl,
-                    page.previewUrl,
-                    page.postUrl,
-                  ]),
-                  prominentVideo: true,
-                  child: Center(child: _readerImage(page)),
+          counterCount: widget.pages.length,
+          child: PageView.builder(
+            controller: _controller,
+            itemCount: widget.pages.length,
+            onPageChanged: (i) => setState(() => _index = i),
+            itemBuilder: (context, i) {
+              final CreatorComicPage page = widget.pages[i];
+              return _KeepAliveComicItem(
+                key: ValueKey(
+                  'comic-full-${page.host ?? ''}-${page.sourcePostId ?? page.fileName ?? page.fullUrl ?? i}',
                 ),
-              ),
-            );
-          },
+                child: InteractiveViewer(
+                  minScale: 1,
+                  maxScale: 5,
+                  child: MediaKindOverlay(
+                    kind: mediaKindForNames([
+                      page.fileName,
+                      page.fullUrl,
+                      page.sampleUrl,
+                      page.imageUrl,
+                      page.previewUrl,
+                      page.postUrl,
+                    ]),
+                    prominentVideo: true,
+                    child: Center(child: _readerImage(page)),
+                  ),
+                ),
+              );
+            },
+          ),
         ),
       ),
     );

@@ -36,6 +36,23 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
         // §286: EH/EX heart = gallery Favorites.
         isEhentaiFamilyHost(host));
 
+/// §616: whether a like button may render at all.
+/// Synthetic Multimedia/Downloads posts (FurryAPI etc.),
+/// Creator locals and read-only sources cannot be liked:
+/// no heart and no empty FAB circle either.
+bool canShowFavoriteButton(BuildContext context) {
+  if (MultimediaDetailScope.isSynthetic(context)) return false;
+  final CreatorDetailData? creator = CreatorDetailScope.of(context);
+  if (creator != null && (!creator.publishedLink || !creator.clientMatches)) {
+    return false;
+  }
+  final Client client = context.read<Client>();
+  return supportsPostFavorite(
+    client.identity.host,
+    headers: client.identity.headers,
+  );
+}
+
 class LikeDisplay extends StatelessWidget {
   const LikeDisplay({super.key, required this.post});
 
@@ -443,11 +460,15 @@ class LocalBookmarkButton extends StatelessWidget {
     required this.post,
     this.host,
     this.compact = false,
+    this.size,
   });
 
   final Post post;
   final String? host;
   final bool compact;
+
+  /// §625: explicit touch target/icon size (playback bar).
+  final double? size;
 
   @override
   Widget build(BuildContext context) {
@@ -462,10 +483,12 @@ class LocalBookmarkButton extends StatelessWidget {
         return IconButton(
           visualDensity: compact ? VisualDensity.compact : null,
           padding: compact ? EdgeInsets.zero : null,
-          constraints: compact
+          constraints: size != null
+              ? BoxConstraints(minWidth: size! + 16, minHeight: size! + 16)
+              : compact
               ? const BoxConstraints(minWidth: 28, minHeight: 28)
               : null,
-          iconSize: compact ? 18 : null,
+          iconSize: size ?? (compact ? 18 : null),
           icon: Icon(
             bookmarked ? Icons.bookmark : Icons.bookmark_border,
             color: bookmarked ? Theme.of(context).colorScheme.primary : null,
