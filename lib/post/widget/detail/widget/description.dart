@@ -535,9 +535,9 @@ class _RadioNowPlayingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: PlaylistPlayback.instance,
+      listenable: PlaylistPlayback.of(context),
       builder: (context, _) {
-        final PlaylistPlayback playback = PlaylistPlayback.instance;
+        final PlaylistPlayback playback = PlaylistPlayback.of(context);
         final String? song = playback.nowPlaying;
         final PlaylistItem? item = playback.item;
         if (song == null || item == null || !item.isRadio) {

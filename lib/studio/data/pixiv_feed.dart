@@ -447,7 +447,8 @@ Future<List<FeedItem>> enrichPixivFeedThumbnails(
                 'Accept': 'application/json',
                 'X-Requested-With': 'XMLHttpRequest',
                 'User-Agent':
-                    philomenaBrowserUserAgent(headers) ?? pixivBrowserUserAgent,
+                    philomenaBrowserUserAgent(headers) ??
+                    browserUserAgentForPlatform,
                 if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
               },
               validateStatus: (status) => status != null && status < 500,
@@ -626,7 +627,7 @@ Future<List<FeedItem>> _fetchPixivFeed({
             'sec-fetch-site': 'same-origin',
             if (!ajax) 'sec-fetch-user': '?1',
             if (!ajax) 'Upgrade-Insecure-Requests': '1',
-            'User-Agent': browserAgent ?? pixivBrowserUserAgent,
+            'User-Agent': browserAgent ?? browserUserAgentForPlatform,
             if ((cookieOverride ?? cookie)?.isNotEmpty ?? false)
               'Cookie': cookieOverride ?? cookie,
           },

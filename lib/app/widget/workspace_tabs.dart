@@ -7,6 +7,7 @@ import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/playlist.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -164,60 +165,72 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
     final RouterDrawerController controller = context
         .watch<RouterDrawerController>();
     final int id = _ids[index];
-    return ScaffoldMessenger(
-      child: DrawerModeScope(
-        mode: spec.mode,
-        isSecondaryPanel: true,
-        identityId: spec.identityId,
-        onIdentityChanged: (identityId) {
-          final List<WorkspaceTabSpec> specs = [...settings.workspaceTabSpecs];
-          if (index < specs.length) {
-            specs[index] = specs[index].copyWith(identityId: identityId);
-            _save(settings, specs);
-          }
-        },
-        onModeChanged: (mode) {
-          final List<WorkspaceTabSpec> specs = [...settings.workspaceTabSpecs];
-          if (index < specs.length) {
-            specs[index] = specs[index].copyWith(mode: mode);
-            _save(settings, specs);
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              _keyFor(
-                id,
-              ).currentState?.pushNamedAndRemoveUntil('/', (_) => false);
-            });
-          }
-        },
-        child: PanelSourceScope(
-          key: ValueKey('tab-source-$id-${spec.identityId}'),
+    // §653: each tab its own playback session/bar/queue/
+    // origin like; keyed by tab id so reordering keeps it.
+    return PanelPlaybackShell(
+      key: ValueKey('tab-playback-$id'),
+      navigatorKey: _keyFor(id),
+      child: ScaffoldMessenger(
+        child: DrawerModeScope(
+          mode: spec.mode,
+          isSecondaryPanel: true,
           identityId: spec.identityId,
-          primaryIdentityId: settings.identity.value,
-          child: Provider<AnyRouteObserver>.value(
-            value: _observerFor(id),
-            child: HeroControllerScope(
-              controller: _heroFor(id),
-              child: Navigator(
-                key: _keyFor(id),
-                initialRoute: spec.route,
-                observers: [
-                  _observerFor(id),
-                  RouteLoggerObserver(),
-                  ModalMenuObserver(),
-                ],
-                onGenerateRoute: (routeSettings) {
-                  final WidgetBuilder? builder =
-                      controller.routes[routeSettings.name];
-                  if (builder == null) return null;
-                  return MaterialPageRoute<dynamic>(
+          onIdentityChanged: (identityId) {
+            final List<WorkspaceTabSpec> specs = [
+              ...settings.workspaceTabSpecs,
+            ];
+            if (index < specs.length) {
+              specs[index] = specs[index].copyWith(identityId: identityId);
+              _save(settings, specs);
+            }
+          },
+          onModeChanged: (mode) {
+            final List<WorkspaceTabSpec> specs = [
+              ...settings.workspaceTabSpecs,
+            ];
+            if (index < specs.length) {
+              specs[index] = specs[index].copyWith(mode: mode);
+              _save(settings, specs);
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                _keyFor(
+                  id,
+                ).currentState?.pushNamedAndRemoveUntil('/', (_) => false);
+              });
+            }
+          },
+          child: PanelSourceScope(
+            // §650: stable per tab — switching source keeps
+            // the tab Navigator and its current section.
+            key: ValueKey('tab-source-$id'),
+            identityId: spec.identityId,
+            primaryIdentityId: settings.identity.value,
+            child: Provider<AnyRouteObserver>.value(
+              value: _observerFor(id),
+              child: HeroControllerScope(
+                controller: _heroFor(id),
+                child: Navigator(
+                  key: _keyFor(id),
+                  initialRoute: spec.route,
+                  observers: [
+                    _observerFor(id),
+                    RouteLoggerObserver(),
+                    ModalMenuObserver(),
+                  ],
+                  onGenerateRoute: (routeSettings) {
+                    final WidgetBuilder? builder =
+                        controller.routes[routeSettings.name];
+                    if (builder == null) return null;
+                    return MaterialPageRoute<dynamic>(
+                      settings: routeSettings,
+                      builder: builder,
+                    );
+                  },
+                  onUnknownRoute: (routeSettings) => MaterialPageRoute<dynamic>(
                     settings: routeSettings,
-                    builder: builder,
-                  );
-                },
-                onUnknownRoute: (routeSettings) => MaterialPageRoute<dynamic>(
-                  settings: routeSettings,
-                  builder: (_) => Scaffold(
-                    appBar: AppBar(title: Text(spec.mode.label)),
-                    body: const Center(child: Text('Unknown section')),
+                    builder: (_) => Scaffold(
+                      appBar: AppBar(title: Text(spec.mode.label)),
+                      body: const Center(child: Text('Unknown section')),
+                    ),
                   ),
                 ),
               ),

@@ -1005,6 +1005,12 @@ class _LoreEntryDetailPageState extends State<LoreEntryDetailPage> {
             child: DefaultAppBar(
               title: Text(entry.title),
               actions: [
+                // §654: same shared like as section/Home.
+                if (entry.id != null)
+                  FictionLikeButton(
+                    markKey: loreMarkKey(entry.id!),
+                    title: entry.title,
+                  ),
                 // §495: everything lives in the "+" (the
                 // Lore/Wiki rule — no ⋮): Share/Export of
                 // the complete entry beside Edit/Delete.

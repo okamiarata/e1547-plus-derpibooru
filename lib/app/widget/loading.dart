@@ -159,6 +159,17 @@ class _LoadingLayerState<T> extends State<LoadingLayer<T>> {
   late Future<T>? future = widget.future;
   AsyncSnapshot<T>? lastSnapshot;
 
+  /// §650: once the first load completed, a reload (the
+  /// traits of a newly switched source) must keep the
+  /// built child mounted. The child wraps the Navigator;
+  /// swapping it for a blank container unmounted the
+  /// Navigator, and remounting replayed MaterialApp's
+  /// initialRoute — switching source from Home landed on
+  /// the restored section (Subscriptions) instead of
+  /// staying in the current section on the new source.
+  bool _completedOnce = false;
+  T? _lastValue;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -220,13 +231,19 @@ class _LoadingLayerState<T> extends State<LoadingLayer<T>> {
       future: widget.future,
       builder: (context, snapshot) {
         onSnapshotChanged(snapshot);
-        if (snapshot.connectionState != ConnectionState.done) {
-          return Container(color: Theme.of(context).colorScheme.surface);
-        } else if (snapshot.hasError) {
-          return Container(color: Theme.of(context).colorScheme.surface);
-        } else {
+        if (snapshot.connectionState == ConnectionState.done &&
+            !snapshot.hasError) {
+          _completedOnce = true;
+          _lastValue = snapshot.data;
           return widget.builder(context, snapshot.data as T);
         }
+        if (_completedOnce) {
+          // Reloading (or a reload error, already surfaced
+          // through the loading shell): keep the previous
+          // child — and its Navigator stack — mounted.
+          return widget.builder(context, _lastValue as T);
+        }
+        return Container(color: Theme.of(context).colorScheme.surface);
       },
     );
   }

@@ -431,7 +431,7 @@ String customHostProfileUrl(CustomHostSource source, String username) {
       'https://portfolio.commishes.com/user/$encoded/',
     CustomHostSourceId.commissIo => '${source.baseUrl}/$encoded',
     CustomHostSourceId.vgen => '${source.baseUrl}/$encoded',
-    CustomHostSourceId.furForge => '${source.baseUrl}/store/$encoded',
+    CustomHostSourceId.furForge => '${source.baseUrl}/store/$encoded/',
     CustomHostSourceId.furTrack =>
       '${source.baseUrl}/user/$encoded/photography',
     // §482: profile at /<username>; uploads read through
@@ -450,7 +450,8 @@ String customHostBrowseUrl(CustomHostSource source) => switch (source.id) {
   CustomHostSourceId.furYch => '${source.baseUrl}/en/listings',
   CustomHostSourceId.commissionsGg =>
     '${source.baseUrl}/commissions/illustrations',
-  CustomHostSourceId.furForge => '${source.baseUrl}/listings/',
+  // §660: public home lists featured/recent; /listings/ 404s guest.
+  CustomHostSourceId.furForge => '${source.baseUrl}/',
   // §482: newest first through the site's own search.
   CustomHostSourceId.sheezy =>
     '${source.baseUrl}/browse?q=${Uri.encodeQueryComponent('>date')}',
@@ -1016,7 +1017,7 @@ CustomHostSearchPlan customHostSearchPlan(
         'literature' => '${source.baseUrl}/categories/literature',
         null when plain.isNotEmpty =>
           '${source.baseUrl}/search/?q=${Uri.encodeQueryComponent(plain.join(' '))}',
-        null => '${source.baseUrl}/listings/',
+        null => '${source.baseUrl}/',
         _ => '${source.baseUrl}/category/$category/',
       },
       _ => '${source.baseUrl}/',

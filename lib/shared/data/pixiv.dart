@@ -310,8 +310,41 @@ const String boothHomeUrl = 'https://booth.pm/en/';
 
 const String pixivChallengeHelp =
     'Pixiv answered with a bot check instead of content. '
-    'Sign in on the website (Edit account → Website session) '
-    'so the app carries your session, then try again.';
+    'Public guest browsing is not login-forced, but Pixiv can '
+    'challenge this device/network; sign in on the website '
+    '(Edit account → Website session) so the app carries '
+    'your session, then try again.';
+
+/// §660: Referer of the page that issues a Pixiv ajax read
+/// (HAR pixiv-discovery.har, desktop Linux): Discovery ajax
+/// is issued from /discovery (novels from
+/// /novel/discovery), search from /tags/<word>, ranking
+/// from /ranking.php. A bare home Referer plus an Android
+/// UA from Linux desktop is a fingerprint Pixiv challenged
+/// for the Anonymous identity while the same public
+/// Discovery answered 200 in the desktop browser.
+String pixivAjaxReferer(String path) {
+  if (path.startsWith('/ajax/discovery/novels')) {
+    return '$pixivBaseUrl/novel/discovery?mode=all';
+  }
+  if (path.startsWith('/ajax/discovery/')) {
+    return '$pixivBaseUrl/discovery';
+  }
+  if (path.startsWith('/ajax/search/')) {
+    final String word = path.split('/').last;
+    return '$pixivBaseUrl/tags/$word';
+  }
+  if (path == '/ranking.php' || path.startsWith('/ajax/ranking/')) {
+    return '$pixivBaseUrl/ranking.php';
+  }
+  if (path.startsWith('/ajax/illust/new')) {
+    return '$pixivBaseUrl/new_illust.php';
+  }
+  if (path.startsWith('/ajax/novel/new')) {
+    return '$pixivBaseUrl/novel/new.php';
+  }
+  return '$pixivBaseUrl/';
+}
 
 /// Challenge wording when a session IS saved: never tell the
 /// user to sign in as if there were none (Okami 2026-12-11,

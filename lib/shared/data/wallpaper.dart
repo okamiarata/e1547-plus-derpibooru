@@ -1,6 +1,5 @@
-import 'package:e1547/shared/data/l10n.dart';
 import 'dart:io';
-import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:e1547/shared/data/media_headers.dart';
@@ -115,12 +114,22 @@ Future<WallpaperResult> setBackgroundFromUrl(
   }
 }
 
-Future<WallpaperResult> setBackgroundFromFile(String path) async {
+Future<WallpaperResult> setBackgroundFromFile(
+  String path, {
+  String target = 'both',
+  String fit = 'cover',
+  double blur = 0,
+  double dim = 0,
+}) async {
   try {
     final Uint8List bytes = await File(path).readAsBytes();
     return await setBackgroundFromBytes(
       bytes,
       filename: path.split(Platform.pathSeparator).last,
+      target: target,
+      fit: fit,
+      blur: blur,
+      dim: dim,
     );
   } on Object catch (error) {
     return WallpaperResult(
@@ -133,16 +142,30 @@ Future<WallpaperResult> setBackgroundFromFile(String path) async {
 Future<WallpaperResult> setBackgroundFromBytes(
   Uint8List bytes, {
   required String filename,
+  String target = 'both',
+  String fit = 'cover',
+  double blur = 0,
+  double dim = 0,
 }) async {
   if (Platform.isAndroid) {
     try {
       final bool ok =
-          await _wallpaperChannel.invokeMethod<bool>('setWallpaper', bytes) ??
+          await _wallpaperChannel.invokeMethod<bool>('setWallpaper', {
+            'bytes': bytes,
+            'target': target,
+            'fit': fit,
+            'blur': blur,
+            'dim': dim,
+          }) ??
           false;
       return WallpaperResult(
         success: ok,
         message: ok
-            ? 'Background set (home and lock screen).'
+            ? switch (target) {
+                'home' => 'Background set (home screen).',
+                'lock' => 'Background set (lock screen).',
+                _ => 'Background set (home and lock screen).',
+              }
             : 'Android refused to set the wallpaper.',
       );
     } on Object catch (error) {
@@ -164,6 +187,23 @@ Future<WallpaperResult> setBackgroundFromBytes(
       message: wallpaperUnsupportedMessage(defaultTargetPlatform),
     );
   }
+  // Desktop blur/dim are baked into a PNG copy; fit is the
+  // desktop environment's own setting (honest limit), and
+  // animated GIF/video need a per-desktop live helper, so
+  // they are not faked here.
+  Uint8List desktopBytes = bytes;
+  String desktopFilename = filename;
+  if (blur > 0 || dim > 0) {
+    final Uint8List? processed = await _processDesktopWallpaper(
+      bytes,
+      blur: blur,
+      dim: dim,
+    );
+    if (processed != null) {
+      desktopBytes = processed;
+      desktopFilename = '${filename.split('.').first}.png';
+    }
+  }
   // Desktop: save under Pictures/FluffyHoofs first, so the
   // file survives and the honest fallback can name it.
   final String home =
@@ -174,11 +214,11 @@ Future<WallpaperResult> setBackgroundFromBytes(
     '$home${Platform.pathSeparator}Pictures'
     '${Platform.pathSeparator}FluffyHoofs',
   );
-  final String safe = filename.replaceAll(RegExp(r'[^\w.\-]+'), '_');
+  final String safe = desktopFilename.replaceAll(RegExp(r'[^\w.\-]+'), '_');
   final File file = File('${dir.path}${Platform.pathSeparator}$safe');
   try {
     await dir.create(recursive: true);
-    await file.writeAsBytes(bytes, flush: true);
+    await file.writeAsBytes(desktopBytes, flush: true);
   } on Object catch (error) {
     return WallpaperResult(
       success: false,
@@ -194,6 +234,47 @@ Future<WallpaperResult> setBackgroundFromBytes(
               'accept it automatically. Set it from your '
               'system background settings.',
   );
+}
+
+Future<Uint8List?> _processDesktopWallpaper(
+  Uint8List bytes, {
+  required double blur,
+  required double dim,
+}) async {
+  try {
+    final ui.Codec codec = await ui.instantiateImageCodec(bytes);
+    final ui.FrameInfo frame = await codec.getNextFrame();
+    final ui.Image image = frame.image;
+    final ui.PictureRecorder recorder = ui.PictureRecorder();
+    final ui.Canvas canvas = ui.Canvas(recorder);
+    final ui.Paint paint = ui.Paint();
+    if (blur > 0) {
+      final double sigma = blur.clamp(0, 1) * 24;
+      paint.imageFilter = ui.ImageFilter.blur(
+        sigmaX: sigma,
+        sigmaY: sigma,
+        tileMode: ui.TileMode.clamp,
+      );
+    }
+    canvas.drawImage(image, ui.Offset.zero, paint);
+    if (dim > 0) {
+      canvas.drawRect(
+        ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+        ui.Paint()
+          ..color = ui.Color.fromRGBO(0, 0, 0, dim.clamp(0, 0.85).toDouble()),
+      );
+    }
+    final ui.Image output = await recorder.endRecording().toImage(
+      image.width,
+      image.height,
+    );
+    final ByteData? data = await output.toByteData(
+      format: ui.ImageByteFormat.png,
+    );
+    return data?.buffer.asUint8List();
+  } on Object {
+    return null;
+  }
 }
 
 Future<bool> _applyDesktopWallpaper(String path) async {
@@ -237,6 +318,94 @@ Future<bool> _applyDesktopWallpaper(String path) async {
     return false;
   }
   return false;
+}
+
+/// §653 FluffyHoofs live wallpaper (Android): GIF/video/
+/// still from a local file, muted + loop, paused when the
+/// wallpaper is not visible / screen off. Android asks the
+/// user to confirm the live wallpaper; home vs lock is the
+/// system picker's choice there, not something the app can
+/// force. Desktop/iOS have no equivalent in-app service.
+Future<WallpaperResult> setLiveWallpaper({
+  required String filePath,
+  required String kind,
+  String fit = 'cover',
+  double blur = 0,
+  double dim = 0,
+}) async {
+  if (!Platform.isAndroid) {
+    return WallpaperResult(
+      success: false,
+      message: Platform.isIOS
+          ? wallpaperUnsupportedMessage(TargetPlatform.iOS)
+          : 'Animated wallpapers need the Android live '
+                'wallpaper service. On desktop, apply a still '
+                'image as the background instead.',
+    );
+  }
+  try {
+    final Object? raw = await _wallpaperChannel.invokeMethod<Object?>(
+      'setLiveWallpaper',
+      {
+        'filePath': filePath,
+        'kind': kind,
+        'fit': fit,
+        'blur': blur,
+        'dim': dim,
+      },
+    );
+    final Map<Object?, Object?> result = raw is Map
+        ? raw.cast<Object?, Object?>()
+        : const {};
+    final bool active = result['active'] == true;
+    final bool pickerOpened = result['pickerOpened'] == true;
+    return WallpaperResult(
+      success: active,
+      message: active
+          ? 'Live wallpaper updated. It stays muted, loops '
+                'and pauses when not visible.'
+          : pickerOpened
+          ? 'Confirm FluffyHoofs in the Android wallpaper '
+                'picker (home/lock is chosen there), then '
+                'apply again to mark it current. It stays '
+                'muted and pauses when not visible.'
+          : 'Android could not open the live wallpaper picker.',
+    );
+  } on Object catch (error) {
+    return WallpaperResult(
+      success: false,
+      message: 'Could not set the live wallpaper: $error',
+    );
+  }
+}
+
+/// §653 optional Muzei provider: still images from the
+/// active Wallpapers folder are published to Muzei when it
+/// asks. Muzei controls order/advance for its own live
+/// wallpaper; GIF/video stay in FluffyHoofs' own service.
+Future<WallpaperResult> refreshMuzeiProvider() async {
+  if (!Platform.isAndroid) {
+    return const WallpaperResult(
+      success: false,
+      message: 'Muzei is Android-only.',
+    );
+  }
+  try {
+    final bool ok =
+        await _wallpaperChannel.invokeMethod<bool>('refreshMuzei') ?? false;
+    return WallpaperResult(
+      success: ok,
+      message: ok
+          ? 'Muzei provider updated with the active folder '
+                'still images. Choose FluffyHoofs inside Muzei.'
+          : 'Muzei provider could not be updated.',
+    );
+  } on Object catch (error) {
+    return WallpaperResult(
+      success: false,
+      message: 'Muzei provider could not be updated: $error',
+    );
+  }
 }
 
 /// Menu row shared by Gallery/Creator/Feeds image menus.

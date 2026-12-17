@@ -110,6 +110,77 @@ void main() {
       expect(detail?.uploaderName, 'sphynxofvenus');
     });
 
+    test('§660 guest matrix: public stays, forced sign-in hides guest', () {
+      // Public guest evidence: Pixiv Discovery/ranking,
+      // Sheezy indexed public artworks, SoFurry not proven
+      // login-forced (§659).
+      expect(sourceGuestAllowed('https://www.pixiv.net'), isTrue);
+      expect(sourceGuestAllowed('https://sheezy.art'), isTrue);
+      expect(sourceGuestAllowed('https://sofurry.com'), isTrue);
+      expect(sourceGuestAllowed('https://deviantart.com'), isTrue);
+      // Forced sign-in: no Guest option, like FurAffinity.
+      expect(sourceGuestAllowed('https://furaffinity.net'), isFalse);
+      expect(sourceGuestAllowed('https://rule34.xxx'), isFalse);
+      expect(sourceGuestAllowed(pixivR18Host), isFalse);
+      expect(sourceGuestAllowed('https://www.pawpalz.us'), isFalse);
+    });
+
+    test('§660 Tumblr/Newgrounds guest RSS parsers', () {
+      expect(sourceGuestAllowed('https://www.tumblr.com'), isTrue);
+      expect(sourceGuestAllowed('https://www.newgrounds.com'), isTrue);
+      expect(
+        tumblrBlogName(username: null, host: 'https://www.tumblr.com'),
+        isNull,
+      );
+      expect(
+        tumblrBlogName(
+          username: null,
+          host: 'https://www.tumblr.com',
+          tags: 'user:okamiart',
+        ),
+        'okamiart',
+      );
+      final List<Post> tumblr = tumblrPostsFromRss(
+        '<rss><channel><item><title>Hi</title>'
+        '<link>https://okamiart.tumblr.com/post/1</link>'
+        '<description>&lt;img src="https://64.media.tumblr.com/a.jpg"&gt;'
+        '</description><category>furry art</category></item>'
+        '</channel></rss>',
+        blog: 'okamiart',
+      );
+      expect(tumblr.single.file, 'https://64.media.tumblr.com/a.jpg');
+      expect(tumblr.single.uploaderName, 'okamiart');
+      final List<Post> ng = newgroundsPostsFromRss(
+        '<rss><channel><item><title>Art</title>'
+        '<link>https://www.newgrounds.com/art/view/x/y</link>'
+        '<enclosure url="https://art.ngfiles.com/a.jpg"/>'
+        '<author>artist</author></item></channel></rss>',
+      );
+      expect(ng.single.file, 'https://art.ngfiles.com/a.jpg');
+      expect(ng.single.sources.single, contains('newgrounds.com/art'));
+    });
+
+    test('§660 FurForge guest public home/store, no /api/', () {
+      final CustomHostSource? source = customHostGallerySourceForHost(
+        'furforge.com',
+      );
+      expect(source, isNotNull);
+      expect(customHostBrowseUrl(source!), 'https://furforge.com/');
+      expect(
+        customHostProfileUrl(source, 'phosfur'),
+        'https://furforge.com/store/phosfur/',
+      );
+      expect(customHostBrowseUrl(source), isNot(contains('/api/')));
+    });
+
+    test('§660 NSFW sources hide when NSFW off, no sign', () {
+      expect(sourceHiddenWhenNsfwOff('https://e-hentai.org'), isTrue);
+      expect(sourceHiddenWhenNsfwOff('https://exhentai.org'), isTrue);
+      expect(sourceHiddenWhenNsfwOff('https://rule34.xxx'), isTrue);
+      expect(sourceHiddenWhenNsfwOff('https://www.pawpalz.us'), isTrue);
+      expect(sourceHiddenWhenNsfwOff('https://e926.net'), isFalse);
+    });
+
     test('read-only sections and Multimedia music+video', () {
       expect(sourceHasProfileSection('https://sheezy.art'), isFalse);
       expect(sourceHasFavouritesSection('https://sheezy.art'), isFalse);

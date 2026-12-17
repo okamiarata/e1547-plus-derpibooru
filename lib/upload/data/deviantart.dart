@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:e1547/shared/shared.dart';
 
@@ -323,3 +325,83 @@ String? validateDeviantArtMultiCount(int count) =>
           '$deviantArtMultiMaxFiles files; this series has '
           '$count.'
     : null;
+
+/// §652: the DeviantArt panel (submit type + details) as
+/// draft JSON, carried on the first draft item like the other
+/// source panels. Before §652 it was not saved at all, so a
+/// Sell/DreamUp extra draft reopened as a plain Deviation.
+String deviantArtDraftJson(
+  DeviantArtSubmitType type,
+  DeviantArtSubmissionDetails details,
+) => jsonEncode({
+  'type': type.name,
+  'title': details.title,
+  'adult': details.adult,
+  'ai_mark': details.aiMark.name,
+  'recommended_tags': details.recommendedTags,
+  'description': details.description,
+  'gallery': details.gallery,
+  'group': details.group,
+  'sell_kind': details.sellKind.name,
+  'visibility': details.visibility.name,
+  'details': details.details,
+  'license': details.license,
+  'legal': details.legal,
+  'comments': details.comments,
+  'scraps': details.scraps,
+  'download_original': details.downloadOriginal,
+  'save_to_studio': details.saveToStudio,
+  'from_studio': details.fromStudio,
+});
+
+({DeviantArtSubmitType type, DeviantArtSubmissionDetails details})?
+deviantArtDraftFromJson(String raw) {
+  if (raw.trim().isEmpty) return null;
+  try {
+    final Object? decoded = jsonDecode(raw);
+    if (decoded is! Map) return null;
+    final Map<String, dynamic> json = decoded.cast<String, dynamic>();
+    T pick<T extends Enum>(List<T> values, String? name, T fallback) =>
+        values.firstWhere((v) => v.name == name, orElse: () => fallback);
+    return (
+      type: pick(
+        DeviantArtSubmitType.values,
+        json['type'] as String?,
+        DeviantArtSubmitType.deviation,
+      ),
+      details: DeviantArtSubmissionDetails(
+        title: json['title'] as String? ?? '',
+        adult: json['adult'] as bool? ?? false,
+        aiMark: pick(
+          DeviantArtAiMark.values,
+          json['ai_mark'] as String?,
+          DeviantArtAiMark.noAi,
+        ),
+        recommendedTags: json['recommended_tags'] as String? ?? '',
+        description: json['description'] as String? ?? '',
+        gallery: json['gallery'] as String? ?? '',
+        group: json['group'] as String? ?? '',
+        sellKind: pick(
+          DeviantArtSellKind.values,
+          json['sell_kind'] as String?,
+          DeviantArtSellKind.none,
+        ),
+        visibility: pick(
+          DeviantArtVisibility.values,
+          json['visibility'] as String?,
+          DeviantArtVisibility.everyone,
+        ),
+        details: json['details'] as String? ?? '',
+        license: json['license'] as String? ?? '',
+        legal: json['legal'] as String? ?? '',
+        comments: json['comments'] as bool? ?? true,
+        scraps: json['scraps'] as bool? ?? false,
+        downloadOriginal: json['download_original'] as bool? ?? false,
+        saveToStudio: json['save_to_studio'] as bool? ?? false,
+        fromStudio: json['from_studio'] as bool? ?? false,
+      ),
+    );
+  } on FormatException {
+    return null;
+  }
+}

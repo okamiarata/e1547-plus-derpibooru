@@ -83,9 +83,17 @@ class PlaybackBottomInsetBuilder extends StatelessWidget {
 /// not reset the inset, so the page behind does not jump;
 /// stopping playback resets it explicitly.
 class PlaybackBarHeightReporter extends StatefulWidget {
-  const PlaybackBarHeightReporter({super.key, required this.child});
+  const PlaybackBarHeightReporter({
+    super.key,
+    required this.child,
+    this.heightNotifier,
+  });
 
   final Widget child;
+
+  /// §653: per-panel/tab bar height; defaults to the
+  /// primary shell's [playbackBarHeight].
+  final ValueNotifier<double>? heightNotifier;
 
   @override
   State<PlaybackBarHeightReporter> createState() =>
@@ -96,8 +104,10 @@ class _PlaybackBarHeightReporterState extends State<PlaybackBarHeightReporter> {
   void _report() {
     if (!mounted) return;
     final double height = context.size?.height ?? 0;
-    if (height > 0 && (playbackBarHeight.value - height).abs() > 0.5) {
-      playbackBarHeight.value = height;
+    final ValueNotifier<double> target =
+        widget.heightNotifier ?? playbackBarHeight;
+    if (height > 0 && (target.value - height).abs() > 0.5) {
+      target.value = height;
     }
   }
 
@@ -119,14 +129,21 @@ class _PlaybackBarHeightReporterState extends State<PlaybackBarHeightReporter> {
 /// open playback bar's dynamic height; closing the bar
 /// leaves no gap.
 class PlaybackShellPadding extends StatelessWidget {
-  const PlaybackShellPadding({super.key, required this.child});
+  const PlaybackShellPadding({
+    super.key,
+    required this.child,
+    this.heightNotifier,
+  });
 
   final Widget child;
+
+  /// §653: reserve only this panel/tab's own bar height.
+  final ValueNotifier<double>? heightNotifier;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
-      playbackBarHeight,
+      heightNotifier ?? playbackBarHeight,
       fullscreenMenuHiddenCount,
       drawerExpandedSwitch,
       modalMenuCount,
@@ -139,7 +156,9 @@ class PlaybackShellPadding extends StatelessWidget {
       final bool hidden =
           fullscreenMenuHiddenCount.value > 0 || drawerExpandedSwitch.value;
       return Padding(
-        padding: EdgeInsets.only(bottom: hidden ? 0 : playbackBarHeight.value),
+        padding: EdgeInsets.only(
+          bottom: hidden ? 0 : (heightNotifier ?? playbackBarHeight).value,
+        ),
         child: child,
       );
     },
@@ -1806,7 +1825,10 @@ class _OneMenu extends StatelessWidget {
             // §630: desktop pin beside the hamburger.
             // Pinned: hover never unrolls, hamburger only
             // (like Android). Unpinned: hover as before.
-            if (theme.isDesktop)
+            // §653: pin only once the unrolled menu has
+            // room beside the hamburger; in the rail it
+            // overflowed the header row (split shell).
+            if (theme.isDesktop && width >= leadingWidth + 48)
               ValueListenableBuilder<bool>(
                 valueListenable: drawerHoverPinnedSwitch,
                 builder: (context, pinned, _) => IconButton(
@@ -2126,7 +2148,60 @@ class _RouterDrawerEntryState<T extends Widget>
   }
 }
 
-class AnyRouteObserver extends RouteObserver<Route<Object?>> {}
+/// §650: also remembers the named-route stack of its
+/// Navigator (primary, split secondary, each tab), so a
+/// source switch knows the section currently open in
+/// that panel and can keep it — or fall back to Home
+/// only when the new source has no such section.
+class AnyRouteObserver extends RouteObserver<Route<Object?>> {
+  final List<String> routes = [];
+
+  void _push(Route<dynamic>? route) {
+    final String? name = route?.settings.name;
+    if (name != null) routes.add(name);
+  }
+
+  void _remove(Route<dynamic>? route) {
+    final String? name = route?.settings.name;
+    if (name == null) return;
+    final int index = routes.lastIndexOf(name);
+    if (index >= 0) routes.removeAt(index);
+  }
+
+  /// The topmost named route that is a drawer section,
+  /// or null when only unnamed pages are open.
+  String? currentSection(Set<String> sectionPaths) {
+    for (final String route in routes.reversed) {
+      if (sectionPaths.contains(route)) return route;
+    }
+    return null;
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _push(route);
+    super.didPush(route, previousRoute);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _remove(route);
+    super.didPop(route, previousRoute);
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _remove(route);
+    super.didRemove(route, previousRoute);
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    _remove(oldRoute);
+    _push(newRoute);
+    super.didReplace(newRoute: newRoute, oldRoute: oldRoute);
+  }
+}
 
 class DefaultRouteObserver extends Provider<AnyRouteObserver> {
   DefaultRouteObserver({super.key, super.child})

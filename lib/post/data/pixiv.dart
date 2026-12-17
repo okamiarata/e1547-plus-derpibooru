@@ -1048,7 +1048,8 @@ Future<Map<String, dynamic>> pixivAjaxGet(
       cancelToken: cancelToken,
       options: Options(
         headers: {
-          'Referer': '$pixivBaseUrl/',
+          'Referer': pixivAjaxReferer(path),
+          'Accept': 'application/json',
           if (mobile) 'User-Agent': pixivMobileUserAgent,
         },
         extra: {if (workDetail) 'pixivNoGuestFallback': true},

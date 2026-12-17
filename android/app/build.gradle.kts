@@ -116,4 +116,6 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    // §653 optional Muzei still-image provider.
+    implementation("com.google.android.apps.muzei:muzei-api:3.4.2")
 }

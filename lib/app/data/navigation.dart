@@ -1296,6 +1296,14 @@ final List<RouterDrawerDestination> rootDestintations = _orderedDestinations([
     builder: (context) => const DownloadsPage(),
     group: _drawerSettingsGroup,
   ),
+  NamedRouterDrawerDestination(
+    path: '/wallpapers',
+    name: 'Wallpapers',
+    icon: const Icon(Icons.wallpaper_outlined),
+    // §653: general in every mode, beside Downloads.
+    builder: (context) => const WallpapersPage(),
+    group: _drawerSettingsGroup,
+  ),
   // §369: legacy Playlist links/tasks land in Multimedia
   // Music over the same data; the general menu entry is
   // gone because Multimedia is its own mode now.

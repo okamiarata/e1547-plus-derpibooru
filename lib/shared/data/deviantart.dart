@@ -78,6 +78,22 @@ const int deviantArtRssPageSize = 60;
 /// Message shown when the RSS backend does not answer: it is a
 /// legacy, undocumented endpoint that third parties report as
 /// occasionally unavailable, so the fix is to try again later.
+/// §659 guest Home RSS params. Verified live 2026-12-17:
+/// the empty/general query is DeviantArt's Popular feed and
+/// `offset=60` answers an empty channel, so Home cut off
+/// after its first page ("No more posts"). A real search
+/// term paginates (`q=dragon offset=60` answers a full
+/// page), so page 1 keeps Popular and later pages continue
+/// with the broad `art` search at its own offsets.
+Map<String, dynamic> deviantArtGuestHomeRssParams(int pageNumber) =>
+    pageNumber <= 1
+    ? {'type': 'deviation', 'q': 'sort:time meta:all', 'offset': 0}
+    : {
+        'type': 'deviation',
+        'q': 'sort:time art meta:all',
+        'offset': (pageNumber - 2) * deviantArtRssPageSize,
+      };
+
 const String deviantArtRssHelp =
     'DeviantArt did not answer (its public RSS backend is '
     'occasionally unavailable). Try again later.';

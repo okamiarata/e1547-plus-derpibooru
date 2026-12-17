@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart' show QueryRow, driftRuntimeOptions;
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
@@ -215,8 +215,8 @@ void registerFlutterErrorHandler(
 /// Initializes the storages used by the app with default production values.
 Future<AppStorage> initializeAppStorage() async {
   final String temporaryFiles = await getTemporaryAppDirectory();
-  await completeDbImport();
-  final AppDatabase sqlite = AppDatabase(
+  final bool swapped = await completeDbImport();
+  AppDatabase sqlite = AppDatabase(
     driftDatabase(
       name: 'app',
       native: const DriftNativeOptions(
@@ -229,10 +229,35 @@ Future<AppStorage> initializeAppStorage() async {
   // sharing this database; WAL + a busy timeout keep
   // concurrent windows from locking each other out.
   try {
+    // Force open/migration now (§655): swallowing this error left
+    // a half-migrated database to fail later at identity load.
+    await sqlite.customSelect('SELECT 1').get();
     await sqlite.customStatement('PRAGMA journal_mode=WAL');
     await sqlite.customStatement('PRAGMA busy_timeout=5000');
   } on Object {
-    // In-memory/test databases may not accept pragmas.
+    final String dbPath = await getAppDatabasePath();
+    final File backup = File('$dbPath.pre-restore.bak');
+    if (!backup.existsSync()) rethrow;
+    // Restore incomplete/failed: put the previous local DB back.
+    await sqlite.close();
+    final File failed = File(dbPath);
+    if (failed.existsSync()) await failed.delete();
+    await backup.rename(dbPath);
+    sqlite = AppDatabase(
+      driftDatabase(
+        name: 'app',
+        native: const DriftNativeOptions(
+          shareAcrossIsolates: true,
+          databasePath: getAppDatabasePath,
+        ),
+      ),
+    );
+    await sqlite.customSelect('SELECT 1').get();
+  }
+  if (swapped) {
+    // Only now, with the restored DB proven open, drop the old one.
+    final File backup = File('${await getAppDatabasePath()}.pre-restore.bak');
+    if (backup.existsSync()) await backup.delete();
   }
   await discardLegacyFileCache();
   return AppStorage(
@@ -283,7 +308,19 @@ Future<void> stageDbImport(String source, String target) async {
   );
   try {
     await staged.customSelect('SELECT 1').get();
-  } on Exception catch (e) {
+    final List<QueryRow> check = await staged
+        .customSelect('PRAGMA integrity_check')
+        .get();
+    if (check.isEmpty || check.first.read<String>('integrity_check') != 'ok') {
+      throw StateError('Staged database failed integrity_check');
+    }
+    final List<QueryRow> version = await staged
+        .customSelect('PRAGMA user_version')
+        .get();
+    if (version.single.read<int>('user_version') != staged.schemaVersion) {
+      throw StateError('Staged database schema version misaligned');
+    }
+  } on Object catch (e) {
     await staged.close();
     await copy.delete();
     throw DatabaseImportException.from(e);
@@ -294,22 +331,30 @@ Future<void> stageDbImport(String source, String target) async {
   await copy.rename(target);
 }
 
-Future<void> completeDbImport() async {
-  final dbPath = await getAppDatabasePath();
-  final newDbPath = '$dbPath.new';
-  final newDbFile = File(newDbPath);
-
-  if (newDbFile.existsSync()) {
-    final oldDbFile = File(dbPath);
-    try {
-      if (oldDbFile.existsSync()) {
-        await oldDbFile.delete();
-      }
-      await newDbFile.rename(dbPath);
-    } on Exception {
-      await newDbFile.copy(dbPath);
-      await newDbFile.delete();
+/// §655: swap a staged restore in without deleting the local
+/// database first. The previous DB stays as `.pre-restore.bak`
+/// until the restored one proves it opens (see
+/// [initializeAppStorage]); a failed swap rolls back.
+Future<bool> completeDbImport({String? dbPath}) async {
+  final String path = dbPath ?? await getAppDatabasePath();
+  final File newDbFile = File('$path.new');
+  if (!newDbFile.existsSync()) return false;
+  final File oldDbFile = File(path);
+  final File backup = File('$path.pre-restore.bak');
+  if (backup.existsSync()) await backup.delete();
+  bool backedUp = false;
+  try {
+    if (oldDbFile.existsSync()) {
+      await oldDbFile.rename(backup.path);
+      backedUp = true;
     }
+    await newDbFile.rename(path);
+    return true;
+  } on Object {
+    if (backedUp && !oldDbFile.existsSync() && backup.existsSync()) {
+      await backup.rename(path);
+    }
+    rethrow;
   }
 }
 

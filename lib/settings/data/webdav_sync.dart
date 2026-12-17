@@ -1107,7 +1107,10 @@ Future<({String generation, Uint8List bytes})?> readNewestLocalBackup(
 /// [WebDavStorageMode.online]. Callers must only purge after a
 /// verified upload, so the online copy exists first. Returns how
 /// many files were removed.
-Future<int> purgeLocalBackupCopies(Directory supportDir) async {
+Future<int> purgeLocalBackupCopies(
+  Directory supportDir, {
+  bool preservePreRestore = false,
+}) async {
   int removed = 0;
   for (final File copy in await listLocalBackupCopies(supportDir)) {
     await copy.delete();
@@ -1117,7 +1120,8 @@ Future<int> purgeLocalBackupCopies(Directory supportDir) async {
     await for (final FileSystemEntity entity in supportDir.list(
       followLinks: false,
     )) {
-      if (entity is File &&
+      if (!preservePreRestore &&
+          entity is File &&
           p.basename(entity.path).startsWith('pre-restore-') &&
           entity.path.endsWith(backupFileExtension)) {
         await entity.delete();
@@ -1154,6 +1158,7 @@ Future<void> applyRestoredBundle({
   required int currentSchemaVersion,
   required SharedPreferences preferences,
   required Future<void> Function(String stagedDbPath) stageDb,
+  Future<void> Function()? rollbackStagedDb,
 }) async {
   if (backup.manifest.schemaVersion > currentSchemaVersion) {
     throw WebDavSyncException(
@@ -1170,36 +1175,44 @@ Future<void> applyRestoredBundle({
   await stagedDb.writeAsBytes(backup.entries['app.db']!, flush: true);
   await stageDb(stagedDb.path);
 
-  for (final MapEntry<String, Uint8List> entry in backup.entries.entries) {
-    if (!entry.key.startsWith('files/')) continue;
-    final String relative = entry.key.substring('files/'.length);
-    final String topFolder = relative.split('/').first;
-    if (!backupLocalFolders.contains(topFolder)) continue;
-    final File target = File(p.join(supportDir.path, relative));
-    await target.parent.create(recursive: true);
-    await target.writeAsBytes(entry.value, flush: true);
-  }
+  try {
+    for (final MapEntry<String, Uint8List> entry in backup.entries.entries) {
+      if (!entry.key.startsWith('files/')) continue;
+      final String relative = entry.key.substring('files/'.length);
+      final String topFolder = relative.split('/').first;
+      if (!backupLocalFolders.contains(topFolder)) continue;
+      final File target = File(p.join(supportDir.path, relative));
+      await target.parent.create(recursive: true);
+      await target.writeAsBytes(entry.value, flush: true);
+    }
 
-  final Uint8List? prefsBytes = backup.entries['preferences.json'];
-  if (prefsBytes != null) {
-    final Object? decoded = jsonDecode(utf8.decode(prefsBytes));
-    if (decoded is Map) {
-      // Re-sanitize on the way in: a hand-edited bundle must not be
-      // able to plant WebDAV credentials or tokens.
-      final Map<String, Object?> clean = sanitizePreferences(
-        decoded.map((Object? k, Object? v) => MapEntry(k.toString(), v)),
-      );
-      for (final MapEntry<String, Object?> e in clean.entries) {
-        final Object? value = e.value;
-        if (value is bool) await preferences.setBool(e.key, value);
-        if (value is int) await preferences.setInt(e.key, value);
-        if (value is double) await preferences.setDouble(e.key, value);
-        if (value is String) await preferences.setString(e.key, value);
-        if (value is List<String>) {
-          await preferences.setStringList(e.key, value);
+    final Uint8List? prefsBytes = backup.entries['preferences.json'];
+    if (prefsBytes != null) {
+      final Object? decoded = jsonDecode(utf8.decode(prefsBytes));
+      if (decoded is Map) {
+        // Re-sanitize on the way in: a hand-edited bundle must not be
+        // able to plant WebDAV credentials or tokens.
+        final Map<String, Object?> clean = sanitizePreferences(
+          decoded.map((Object? k, Object? v) => MapEntry(k.toString(), v)),
+        );
+        for (final MapEntry<String, Object?> e in clean.entries) {
+          final Object? value = e.value;
+          if (value is bool) await preferences.setBool(e.key, value);
+          if (value is int) await preferences.setInt(e.key, value);
+          if (value is double) await preferences.setDouble(e.key, value);
+          if (value is String) await preferences.setString(e.key, value);
+          if (value is List<String>) {
+            await preferences.setStringList(e.key, value);
+          }
         }
       }
     }
+  } on Object {
+    // Incomplete restore: unstage the DB so restart cannot swap
+    // it in over the still-current local database.
+    await rollbackStagedDb?.call();
+    rethrow;
+  } finally {
+    if (staging.existsSync()) await staging.delete(recursive: true);
   }
-  if (staging.existsSync()) await staging.delete(recursive: true);
 }

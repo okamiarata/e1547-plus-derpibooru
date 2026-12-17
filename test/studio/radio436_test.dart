@@ -35,6 +35,10 @@ void main() {
       'PonyvilleFM Two': 'https://luna.ponyvillefm.com/listen/pvfm2/radio.mp3',
       'PonyvilleFM Free': 'https://dj.bronyradio.com/pvfmfree.ogg',
       'Luna Radio': 'https://luna.ponyvillefm.com/listen/lunaradio/radio.mp3',
+      'Furry Refuge Radio':
+          'https://radio.furryrefuge.com/listen/furry_refuge/radio.mp3',
+      'KEXP 90.3': 'https://kexp.streamguys1.com/kexp160.aac',
+      'Nightride FM': 'https://stream.nightride.fm/nightride.mp3',
     });
     for (final StreamingPreset preset in streamingPresets.where(
       (preset) => preset.defaultUrl.isNotEmpty,
@@ -92,5 +96,32 @@ void main() {
     expect(find.text('PhonyBrony - Beyond The Stars'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pump(const Duration(seconds: 26));
+  });
+
+  test('§654 detail adopt keeps radio item and ICY info', () async {
+    final VideoService service = fakeVideoService();
+    // Section entry: no queue (radio never queues).
+    PlaylistPlayback.instance.start(item, item.playableUrl);
+    final VideoPlayer player = service.getVideo(item.playableUrl);
+    PlaylistPlayback.instance.watchErrors(player, item);
+    player.debugSetStreamTitle('Archie - 20% Cooler');
+    await Future<void>.delayed(Duration.zero);
+    expect(PlaylistPlayback.instance.nowPlaying, 'Archie - 20% Cooler');
+    // Synthetic detail starts playing and adopts itself.
+    registerGalleryMediaPlayback(
+      playlistItemPost(item),
+      playerKey: item.playableUrl,
+      host: item.sourceHost,
+    );
+    expect(PlaylistPlayback.instance.item?.isRadio, isTrue);
+    expect(PlaylistPlayback.instance.item?.id, item.id);
+    expect(PlaylistPlayback.instance.nowPlaying, 'Archie - 20% Cooler');
+    // Next song still updates the same session.
+    player.debugSetStreamTitle('PhonyBrony - Beyond The Stars');
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      PlaylistPlayback.instance.nowPlaying,
+      'PhonyBrony - Beyond The Stars',
+    );
   });
 }

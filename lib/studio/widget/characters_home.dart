@@ -4,6 +4,99 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 
+/// §650: Fiction character like mark, same FeedMark store
+/// as story likes (`story:<id>`), so Favourites can list
+/// liked characters beside stories and comics.
+String characterMarkKey(int characterId) => 'character:$characterId';
+
+/// §650: heart for one Fiction character — outline until
+/// liked, filled when liked, persisted in the FeedMark
+/// store and refreshed live wherever it shows (Home,
+/// sections, detail, Favourites).
+class CharacterLikeButton extends StatefulWidget {
+  const CharacterLikeButton({
+    super.key,
+    required this.characterId,
+    this.compact = false,
+  });
+
+  final int characterId;
+  final bool compact;
+
+  @override
+  State<CharacterLikeButton> createState() => _CharacterLikeButtonState();
+}
+
+class _CharacterLikeButtonState extends State<CharacterLikeButton> {
+  StudioRepository? _marks;
+  bool _liked = false;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    try {
+      _marks = StudioRepository(database: context.read<AppStorage>().sqlite);
+    } on Object {
+      _marks = null;
+    }
+    StudioRepository.version.addListener(_reload);
+    _reload();
+  }
+
+  @override
+  void dispose() {
+    StudioRepository.version.removeListener(_reload);
+    super.dispose();
+  }
+
+  Future<void> _reload() async {
+    final StudioRepository? marks = _marks;
+    if (marks == null) return;
+    final FeedMark? mark = await marks.getFeedMark(
+      characterMarkKey(widget.characterId),
+    );
+    if (mounted) setState(() => _liked = mark?.favorite ?? false);
+  }
+
+  Future<void> _toggle() async {
+    final StudioRepository? marks = _marks;
+    if (marks == null || _busy) return;
+    final bool liked = !_liked;
+    setState(() {
+      _liked = liked;
+      _busy = true;
+    });
+    try {
+      await marks.setFeedMarkFields(
+        characterMarkKey(widget.characterId),
+        favorite: liked,
+      );
+    } on Object {
+      if (mounted) setState(() => _liked = !liked);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      visualDensity: widget.compact ? VisualDensity.compact : null,
+      padding: widget.compact ? EdgeInsets.zero : null,
+      constraints: widget.compact
+          ? const BoxConstraints(minWidth: 36, minHeight: 36)
+          : null,
+      icon: Icon(
+        _liked ? Icons.favorite : Icons.favorite_border,
+        color: _liked ? Theme.of(context).colorScheme.primary : null,
+      ),
+      tooltip: _liked ? 'Remove from favourites' : 'Like',
+      onPressed: _busy ? null : _toggle,
+    );
+  }
+}
+
 /// One character as a list row: main image (or a paw fallback),
 /// name, and type + species. Shared by the characters-mode Search
 /// page; the gallery (`CharactersPage`) and the Home use the grid
@@ -46,10 +139,18 @@ class CharacterListTile extends StatelessWidget {
           ].join(' • '),
         ),
         // §495: Share/Export the complete character, same
-        // document as the detail page.
-        trailing: CharacterShareExportMenu(
-          character: character,
-          repository: repository,
+        // document as the detail page. §650: like heart
+        // beside it, same mark as the tile/detail.
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (character.id != null)
+              CharacterLikeButton(characterId: character.id!, compact: true),
+            CharacterShareExportMenu(
+              character: character,
+              repository: repository,
+            ),
+          ],
         ),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(
@@ -214,6 +315,23 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
       if (mark.favorite) favourites++;
       if (mark.watchLater) watchLater++;
       if (mark.read) readed++;
+    }
+    // §654: liked lore counts in Favourites too (its
+    // section card already carries the same mark).
+    for (final LoreEntry entry in loreEntries) {
+      if (entry.id == null) continue;
+      final FeedMark? mark = await _studioRepository.getFeedMark(
+        loreMarkKey(entry.id!),
+      );
+      if (mark?.favorite ?? false) favourites++;
+    }
+    // §650: liked Fiction characters count in Favourites.
+    for (final StudioCharacter character in characters) {
+      if (character.id == null) continue;
+      final FeedMark? mark = await _studioRepository.getFeedMark(
+        characterMarkKey(character.id!),
+      );
+      if (mark?.favorite ?? false) favourites++;
     }
     return _CharactersHomeData(
       characters: characters,
@@ -556,7 +674,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                     _HomeGrid(
                       tiles: [
                         for (final LoreEntry entry in loreEntries)
-                          _LoreCard(entry: entry),
+                          LorePostTile(entry: entry),
                       ],
                     ),
                   ],
@@ -749,7 +867,7 @@ class _CharacterGrid extends StatelessWidget {
 /// a tofu box for horseshoe/d20), and a white ⋮ in the
 /// strip — never a "+". Shared by Fiction Home and the
 /// Characters gallery so both stay identical.
-class CharacterPostTile extends StatelessWidget {
+class CharacterPostTile extends StatefulWidget {
   const CharacterPostTile({
     super.key,
     required this.character,
@@ -762,9 +880,59 @@ class CharacterPostTile extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
+  State<CharacterPostTile> createState() => _CharacterPostTileState();
+}
+
+class _CharacterPostTileState extends State<CharacterPostTile> {
+  StudioRepository? _marks;
+  bool _liked = false;
+
+  StudioCharacter get character => widget.character;
+  CharacterRepository get repository => widget.repository;
+
+  @override
+  void initState() {
+    super.initState();
+    _marks = StudioRepository(database: repository.database);
+    StudioRepository.version.addListener(_reload);
+    _reload();
+  }
+
+  @override
+  void dispose() {
+    StudioRepository.version.removeListener(_reload);
+    super.dispose();
+  }
+
+  Future<void> _reload() async {
+    final StudioRepository? marks = _marks;
+    final int? id = character.id;
+    if (marks == null || id == null) return;
+    final FeedMark? mark = await marks.getFeedMark(characterMarkKey(id));
+    if (mounted) setState(() => _liked = mark?.favorite ?? false);
+  }
+
+  Future<void> _toggleLike() async {
+    final StudioRepository? marks = _marks;
+    final int? id = character.id;
+    if (marks == null || id == null) return;
+    final bool liked = !_liked;
+    setState(() => _liked = liked);
+    try {
+      await marks.setFeedMarkFields(characterMarkKey(id), favorite: liked);
+    } on Object {
+      if (mounted) setState(() => _liked = !liked);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final CharacterImage? mainImage = character.mainImage;
     return ElementTile(
+      // §650: like heart on the tile (outline/filled),
+      // persisted and listed in Favourites.
+      liked: _liked,
+      onLike: character.id == null || _marks == null ? null : _toggleLike,
       cover: mainImage == null
           ? ColoredBox(
               color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -787,7 +955,7 @@ class CharacterPostTile extends StatelessWidget {
         repository: repository,
       ),
       onTap:
-          onTap ??
+          widget.onTap ??
           () => Navigator.of(context).push(
             MaterialPageRoute(
               builder: (context) =>
@@ -889,57 +1057,73 @@ class _StoryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ElementTile(
-      cover: story.cover == null
-          ? ColoredBox(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              child: const Center(child: Icon(Icons.menu_book, size: 40)),
-            )
-          : CoverImage(image: story.cover!, interactive: false),
+    // §654: same shared like as the Stories section.
+    return FictionLikeTile(
+      markKey: story.id == null ? null : storyMarkKey(story.id!),
       title: story.title,
-      subtitle: [
-        story.kind.label,
-        if (story.finished) 'Finished',
-        if (story.nsfw) 'NSFW',
-        if (story.synopsis.isNotEmpty) story.synopsis,
-      ].join(' • '),
-      sectionIcon: Icons.menu_book,
-      // §537: Fiction Home story tile carries its ⋮ options
-      // in the strip, same menu as the Stories section.
-      menuWidget: StoryOptionsButton(story: story, color: Colors.white),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => StoryDetailPage(storyId: story.id!),
+      builder: (liked, onLike) => ElementTile(
+        liked: liked,
+        onLike: onLike,
+        cover: story.cover == null
+            ? ColoredBox(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: const Center(child: Icon(Icons.menu_book, size: 40)),
+              )
+            : CoverImage(image: story.cover!, interactive: false),
+        title: story.title,
+        subtitle: [
+          story.kind.label,
+          if (story.finished) 'Finished',
+          if (story.nsfw) 'NSFW',
+          if (story.synopsis.isNotEmpty) story.synopsis,
+        ].join(' • '),
+        sectionIcon: Icons.menu_book,
+        // §537: Fiction Home story tile carries its ⋮ options
+        // in the strip, same menu as the Stories section.
+        menuWidget: StoryOptionsButton(story: story, color: Colors.white),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => StoryDetailPage(storyId: story.id!),
+          ),
         ),
       ),
     );
   }
 }
 
-class _LoreCard extends StatelessWidget {
-  const _LoreCard({required this.entry});
+/// §654: lore post tile shared by Fiction Home and
+/// Favourites, with the section's shared like.
+class LorePostTile extends StatelessWidget {
+  const LorePostTile({super.key, required this.entry});
 
   final LoreEntry entry;
 
   @override
   Widget build(BuildContext context) {
     final String? cover = entry.coverImageUrl;
-    return ElementTile(
-      cover: cover == null || cover.isEmpty
-          ? ColoredBox(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              child: const Center(child: Icon(Icons.menu_book, size: 40)),
-            )
-          : CoverImage(image: NoteImage.url(cover), interactive: false),
+    // §654: same shared like as the Lore section card.
+    return FictionLikeTile(
+      markKey: entry.id == null ? null : loreMarkKey(entry.id!),
       title: entry.title,
-      subtitle:
-          '${entry.source.label} • ${DateFormatting.named(entry.updatedAt)}'
-          '${entry.plainText.isEmpty ? '' : ' • ${entry.plainText}'}',
-      sectionIcon: Icons.psychology,
-      menuWidget: LoreOptionsButton(entry: entry),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => LoreEntryDetailPage(entryId: entry.id!),
+      builder: (liked, onLike) => ElementTile(
+        liked: liked,
+        onLike: onLike,
+        cover: cover == null || cover.isEmpty
+            ? ColoredBox(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: const Center(child: Icon(Icons.menu_book, size: 40)),
+              )
+            : CoverImage(image: NoteImage.url(cover), interactive: false),
+        title: entry.title,
+        subtitle:
+            '${entry.source.label} • ${DateFormatting.named(entry.updatedAt)}'
+            '${entry.plainText.isEmpty ? '' : ' • ${entry.plainText}'}',
+        sectionIcon: Icons.psychology,
+        menuWidget: LoreOptionsButton(entry: entry),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => LoreEntryDetailPage(entryId: entry.id!),
+          ),
         ),
       ),
     );

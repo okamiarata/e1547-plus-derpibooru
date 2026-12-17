@@ -66,6 +66,29 @@ void main() {
     expect(find.text('uploader'), findsOneWidget);
     expect(find.byIcon(Icons.add), findsOneWidget);
     expect(find.byIcon(Icons.more_vert), findsOneWidget);
+    // §649: + / ⋮ on the translucent strip wear no bubble;
+    // the top bookmark bubble stays.
+    for (final IconData icon in <IconData>[Icons.add, Icons.more_vert]) {
+      expect(
+        find.ancestor(
+          of: find.byIcon(icon),
+          matching: find.byWidgetPredicate(
+            (Widget w) => w is Material && w.shape is CircleBorder,
+          ),
+        ),
+        findsNothing,
+      );
+      expect(tester.getSize(find.byIcon(icon)), const Size(20, 20));
+    }
+    expect(
+      find.ancestor(
+        of: find.byIcon(Icons.bookmark),
+        matching: find.byWidgetPredicate(
+          (Widget w) => w is Material && w.shape is CircleBorder,
+        ),
+      ),
+      findsOneWidget,
+    );
     await tester.pump(const Duration(seconds: 3));
   });
 
@@ -83,7 +106,7 @@ void main() {
       int opened = 0;
       await pumpTile(tester, onTap: () => opened++, id: 8);
 
-      expect(find.byIcon(Icons.favorite), findsOneWidget);
+      expect(find.byIcon(Icons.favorite_border), findsOneWidget); // §649 outline until liked
       expect(find.byIcon(Icons.bookmark_border), findsOneWidget);
 
       // Menú + guardar, sin abrir el post.
@@ -119,7 +142,7 @@ void main() {
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byIcon(Icons.favorite));
+      await tester.tap(find.byIcon(Icons.favorite_border));
       await env.settle(tester);
       expect(opened, 0);
     });

@@ -54,8 +54,8 @@ class PostFullscreenFrame extends StatelessWidget {
                   final VideoService videos = context.read<VideoService>();
                   final String? key = videos.keyOf(player);
                   if (key != null &&
-                      (PlaylistPlayback.instance.item == null ||
-                          PlaylistPlayback.instance.playerKey == key)) {
+                      (PlaylistPlayback.of(context).item == null ||
+                          PlaylistPlayback.of(context).playerKey == key)) {
                     String host = '';
                     try {
                       host = context.read<Client>().identity.host;

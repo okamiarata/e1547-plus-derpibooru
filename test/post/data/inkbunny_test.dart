@@ -224,6 +224,24 @@ void main() {
       registerInkbunnyMediaSid(null);
     });
 
+    test('§659 cache key follows sid generation, never the sid', () {
+      registerInkbunnyMediaSid(null);
+      const String bare = 'https://inkbunny.net/private_files/a.jpg';
+      final String noSid = mediaCacheKeyForUrl(bare);
+      registerInkbunnyMediaSid('GUEST-A');
+      final String guest = mediaCacheKeyForUrl(bare);
+      registerInkbunnyMediaSid('GUEST-B');
+      final String fresh = mediaCacheKeyForUrl(bare);
+      expect(guest, isNot(noSid));
+      expect(fresh, isNot(guest));
+      expect(fresh, isNot(contains('GUEST')));
+      expect(
+        mediaCacheKeyForUrl('https://example.com/a.jpg'),
+        'https://example.com/a.jpg',
+      );
+      registerInkbunnyMediaSid(null);
+    });
+
     test('writing, music, video and flash get reader extensions', () {
       expect(
         inkbunnyPostsFromSubmission(

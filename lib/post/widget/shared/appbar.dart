@@ -5,6 +5,7 @@ import 'package:e1547/flag/flag.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/links.dart';
+import 'package:e1547/studio/widget/wallpapers.dart';
 import 'package:e1547/ticket/ticket.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -86,7 +87,8 @@ List<PopupMenuItem<VoidCallback>> postMenuPostActions(
         title: context.tr('Download'),
         icon: Icons.file_download,
       ),
-    // §399: still images can become the background.
+    // §399/§653: still images set directly; image/GIF/video
+    // posts can join Wallpapers folders/rotation/live.
     if (post.type == PostType.image &&
         wallpaperImageUrl(post.file ?? post.sample))
       PopupMenuTile(
@@ -99,6 +101,18 @@ List<PopupMenuItem<VoidCallback>> postMenuPostActions(
         ),
         title: context.tr('Set as background'),
         icon: Icons.wallpaper_outlined,
+      ),
+    if (post.file != null &&
+        (post.type == PostType.image || post.type == PostType.video))
+      PopupMenuTile(
+        value: () => addPostToWallpapers(
+          context,
+          post,
+          host: context.read<Client>().identity.host,
+          postUrl: shareUrl ?? '',
+        ),
+        title: context.tr('Add to Wallpapers'),
+        icon: Icons.collections_outlined,
       ),
     if (shareUrl != null)
       PopupMenuTile(

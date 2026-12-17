@@ -892,6 +892,37 @@ class AppDatabase extends $AppDatabase {
   @override
   int get schemaVersion => 58;
 
+  /// §655: idempotent schema DDL. A desktop database can carry
+  /// columns from a partially-applied migration while its
+  /// user_version still names an older schema; replaying a bare
+  /// ALTER then aborts startup with "duplicate column name"
+  /// (category_type on the AppImage). Skip ADD COLUMN when the
+  /// column already exists, preserving every existing row.
+  Future<void> _applySchemaSql(String sql) async {
+    if (!sql.contains('ALTER TABLE')) {
+      await customStatement(sql);
+      return;
+    }
+    for (final String raw in sql.split(';')) {
+      final String statement = raw.trim();
+      if (statement.isEmpty) continue;
+      final RegExpMatch? alter = RegExp(
+        r'^ALTER TABLE\s+(\w+)\s+ADD COLUMN\s+"?(\w+)"?',
+        caseSensitive: false,
+      ).firstMatch(statement);
+      if (alter != null) {
+        final List<QueryRow> columns = await customSelect(
+          'PRAGMA table_info(${alter.group(1)})',
+        ).get();
+        if (columns.isEmpty) continue;
+        if (columns.any((row) => row.read<String>('name') == alter.group(2))) {
+          continue;
+        }
+      }
+      await customStatement(statement);
+    }
+  }
+
   /// §642 (schema v58): Submit multi-upload/series on upload
   /// drafts — items JSON plus publish-immediately and
   /// apply-rating-to-all.
@@ -1036,7 +1067,7 @@ class AppDatabase extends $AppDatabase {
   }
 
   Future<void> _applyTask11() async {
-    await customStatement(task11V38Sql);
+    await _applySchemaSql(task11V38Sql);
     final List<QueryRow> columns = await customSelect(
       'PRAGMA table_info(studio_tasks_table)',
     ).get();
@@ -1206,7 +1237,7 @@ class AppDatabase extends $AppDatabase {
   /// §202–§203 (schema v48): purchase history table +
   /// task Activities column. Guarded.
   Future<void> _applyPurchaseHistoryActivities() async {
-    await customStatement(purchaseHistoryV48Sql);
+    await _applySchemaSql(purchaseHistoryV48Sql);
     final List<QueryRow> columns = await customSelect(
       'PRAGMA table_info(studio_tasks_table)',
     ).get();
@@ -1304,7 +1335,7 @@ class AppDatabase extends $AppDatabase {
   /// §188–§192 (schema v43): attendees, Playlist tables and
   /// Wishlist product type columns.
   Future<void> _applyAttendeesPlaylist() async {
-    await customStatement(playlistV43Sql);
+    await _applySchemaSql(playlistV43Sql);
     final List<QueryRow> serviceColumns = await customSelect(
       'PRAGMA table_info(studio_services_table)',
     ).get();
@@ -1338,7 +1369,7 @@ class AppDatabase extends $AppDatabase {
   }
 
   Future<void> _applyTask6() async {
-    await customStatement(task6V39Sql);
+    await _applySchemaSql(task6V39Sql);
     final List<QueryRow> columns = await customSelect(
       'PRAGMA table_info(useful_pages)',
     ).get();
@@ -1388,34 +1419,34 @@ class AppDatabase extends $AppDatabase {
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) {
       return m.createAll().then((_) async {
-        await customStatement(charactersTableSql);
-        await customStatement(studioTablesSql);
-        await customStatement(studioTablesV12Sql);
-        await customStatement(studioTablesV13Sql);
-        await customStatement(studioTablesV14Sql);
-        await customStatement(studioTablesV15Sql);
-        await customStatement(studioTablesV16Sql);
-        await customStatement(feedsTablesV16Sql);
-        await customStatement(charactersTableV17Sql);
-        await customStatement(usefulPagesV18Sql);
-        await customStatement(contactsTableV19Sql);
-        await customStatement(worksCharacterV20Sql);
-        await customStatement(characterStoriesV21Sql);
-        await customStatement(studioTablesV22Sql);
-        await customStatement(studioTablesV23Sql);
-        await customStatement(studioTablesV24Sql);
-        await customStatement(studioTablesV25Sql);
-        await customStatement(studioTablesV26Sql);
-        await customStatement(feedsNsfwV27Sql);
-        await customStatement(referenceThumbnailV28Sql);
-        await customStatement(characterBooksV29Sql);
-        await customStatement(characterExtrasV30Sql);
-        await customStatement(characterRoleplayV31Sql);
-        await customStatement(characterColumnsV32Sql);
-        await customStatement(characterLinkedItemsV34Sql);
-        await customStatement(manualContentTypeV35Sql);
-        await customStatement(publishedTitlesV36Sql);
-        await customStatement(task5V37Sql);
+        await _applySchemaSql(charactersTableSql);
+        await _applySchemaSql(studioTablesSql);
+        await _applySchemaSql(studioTablesV12Sql);
+        await _applySchemaSql(studioTablesV13Sql);
+        await _applySchemaSql(studioTablesV14Sql);
+        await _applySchemaSql(studioTablesV15Sql);
+        await _applySchemaSql(studioTablesV16Sql);
+        await _applySchemaSql(feedsTablesV16Sql);
+        await _applySchemaSql(charactersTableV17Sql);
+        await _applySchemaSql(usefulPagesV18Sql);
+        await _applySchemaSql(contactsTableV19Sql);
+        await _applySchemaSql(worksCharacterV20Sql);
+        await _applySchemaSql(characterStoriesV21Sql);
+        await _applySchemaSql(studioTablesV22Sql);
+        await _applySchemaSql(studioTablesV23Sql);
+        await _applySchemaSql(studioTablesV24Sql);
+        await _applySchemaSql(studioTablesV25Sql);
+        await _applySchemaSql(studioTablesV26Sql);
+        await _applySchemaSql(feedsNsfwV27Sql);
+        await _applySchemaSql(referenceThumbnailV28Sql);
+        await _applySchemaSql(characterBooksV29Sql);
+        await _applySchemaSql(characterExtrasV30Sql);
+        await _applySchemaSql(characterRoleplayV31Sql);
+        await _applySchemaSql(characterColumnsV32Sql);
+        await _applySchemaSql(characterLinkedItemsV34Sql);
+        await _applySchemaSql(manualContentTypeV35Sql);
+        await _applySchemaSql(publishedTitlesV36Sql);
+        await _applySchemaSql(task5V37Sql);
         await _applyTask11();
         await _applyTask6();
         await _applyTask7();
@@ -1511,44 +1542,44 @@ class AppDatabase extends $AppDatabase {
         await m.create(fileCacheTouched);
       }
       if (from < 10) {
-        await customStatement(charactersTableSql);
+        await _applySchemaSql(charactersTableSql);
       }
       if (from < 11) {
-        await customStatement(studioTablesSql);
+        await _applySchemaSql(studioTablesSql);
       }
       if (from < 12) {
-        await customStatement(studioTablesV12Sql);
+        await _applySchemaSql(studioTablesV12Sql);
       }
       if (from < 13) {
-        await customStatement(studioTablesV13Sql);
+        await _applySchemaSql(studioTablesV13Sql);
       }
       if (from < 14) {
-        await customStatement(studioTablesV14Sql);
+        await _applySchemaSql(studioTablesV14Sql);
       }
       if (from < 15) {
-        await customStatement(studioTablesV15Sql);
+        await _applySchemaSql(studioTablesV15Sql);
       }
       if (from < 16) {
-        await customStatement(studioTablesV16Sql);
-        await customStatement(feedsTablesV16Sql);
+        await _applySchemaSql(studioTablesV16Sql);
+        await _applySchemaSql(feedsTablesV16Sql);
       }
       if (from < 17) {
-        await customStatement(charactersTableV17Sql);
+        await _applySchemaSql(charactersTableV17Sql);
       }
       if (from < 18) {
-        await customStatement(usefulPagesV18Sql);
+        await _applySchemaSql(usefulPagesV18Sql);
       }
       if (from < 19) {
-        await customStatement(contactsTableV19Sql);
+        await _applySchemaSql(contactsTableV19Sql);
       }
       if (from < 20) {
-        await customStatement(worksCharacterV20Sql);
+        await _applySchemaSql(worksCharacterV20Sql);
       }
       if (from < 21) {
-        await customStatement(characterStoriesV21Sql);
+        await _applySchemaSql(characterStoriesV21Sql);
       }
       if (from < 22) {
-        await customStatement(studioTablesV22Sql);
+        await _applySchemaSql(studioTablesV22Sql);
         // Backfill the chapter blocks: each existing plain-text
         // body becomes a single text block (see the v22 SQL doc
         // above). Empty bodies stay '[]' — a text block with no
@@ -1575,16 +1606,16 @@ class AppDatabase extends $AppDatabase {
         }
       }
       if (from < 23) {
-        await customStatement(studioTablesV23Sql);
+        await _applySchemaSql(studioTablesV23Sql);
       }
       if (from < 24) {
-        await customStatement(studioTablesV24Sql);
+        await _applySchemaSql(studioTablesV24Sql);
       }
       if (from < 25) {
-        await customStatement(studioTablesV25Sql);
+        await _applySchemaSql(studioTablesV25Sql);
       }
       if (from < 26) {
-        await customStatement(studioTablesV26Sql);
+        await _applySchemaSql(studioTablesV26Sql);
       }
       if (from < 27) {
         // Guarded: a database that somehow has no feeds table
@@ -1605,7 +1636,7 @@ CREATE TABLE IF NOT EXISTS feeds (
 );
 ''');
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
-          await customStatement(feedsNsfwV27Sql);
+          await _applySchemaSql(feedsNsfwV27Sql);
         }
       }
       if (from < 58) {
@@ -1672,10 +1703,10 @@ CREATE TABLE IF NOT EXISTS feeds (
         await _applyTask11();
       }
       if (from < 37) {
-        await customStatement(task5V37Sql);
+        await _applySchemaSql(task5V37Sql);
       }
       if (from < 36) {
-        await customStatement(publishedTitlesV36Sql);
+        await _applySchemaSql(publishedTitlesV36Sql);
       }
       if (from < 35) {
         final List<QueryRow> columns = await customSelect(
@@ -1683,7 +1714,7 @@ CREATE TABLE IF NOT EXISTS feeds (
         ).get();
         if (columns.isNotEmpty &&
             !columns.any((row) => row.read<String>('name') == 'content_type')) {
-          await customStatement(manualContentTypeV35Sql);
+          await _applySchemaSql(manualContentTypeV35Sql);
         }
       }
       if (from < 34) {
@@ -1692,7 +1723,7 @@ CREATE TABLE IF NOT EXISTS feeds (
         ).get();
         if (columns.isNotEmpty &&
             !columns.any((row) => row.read<String>('name') == 'linked_items')) {
-          await customStatement(characterLinkedItemsV34Sql);
+          await _applySchemaSql(characterLinkedItemsV34Sql);
         }
       }
       if (from < 33) {
@@ -1736,7 +1767,7 @@ CREATE TABLE IF NOT EXISTS feeds (
         ).get();
         if (columns.isNotEmpty &&
             !columns.any((row) => row.read<String>('name') == 'is_nsfw')) {
-          await customStatement(characterColumnsV32Sql);
+          await _applySchemaSql(characterColumnsV32Sql);
         }
       }
       if (from < 31) {
@@ -1745,7 +1776,7 @@ CREATE TABLE IF NOT EXISTS feeds (
         ).get();
         if (columns.isNotEmpty &&
             !columns.any((row) => row.read<String>('name') == 'is_roleplay')) {
-          await customStatement(characterRoleplayV31Sql);
+          await _applySchemaSql(characterRoleplayV31Sql);
         }
       }
       if (from < 30) {
@@ -1754,7 +1785,7 @@ CREATE TABLE IF NOT EXISTS feeds (
         ).get();
         if (columns.isNotEmpty &&
             !columns.any((row) => row.read<String>('name') == 'nicknames')) {
-          await customStatement(characterExtrasV30Sql);
+          await _applySchemaSql(characterExtrasV30Sql);
         }
       }
       if (from < 29) {
@@ -1765,7 +1796,7 @@ CREATE TABLE IF NOT EXISTS feeds (
             !columns.any(
               (row) => row.read<String>('name') == 'book_attachments',
             )) {
-          await customStatement(characterBooksV29Sql);
+          await _applySchemaSql(characterBooksV29Sql);
         }
       }
       if (from < 28) {
@@ -1776,7 +1807,7 @@ CREATE TABLE IF NOT EXISTS feeds (
             !columns.any(
               (row) => row.read<String>('name') == 'thumbnail_path',
             )) {
-          await customStatement(referenceThumbnailV28Sql);
+          await _applySchemaSql(referenceThumbnailV28Sql);
         }
       }
     },

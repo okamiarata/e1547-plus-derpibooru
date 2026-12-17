@@ -187,28 +187,21 @@ class App extends StatelessWidget {
                                                                       // Navigator); the secondary
                                                                       // panel gets its own mode
                                                                       // scope and Navigator.
+                                                                      // §653: no global bar — each
+                                                                      // panel/tab/window owns its
+                                                                      // playback session + bar
+                                                                      // (SplitViewLayout panels,
+                                                                      // WorkspaceTabsLayout tabs).
                                                                       child: ExternalDropHandler(
-                                                                        child: Stack(
-                                                                          children: [
-                                                                            PlaybackShellPadding(
-                                                                              child: WorkspaceTabsLayout(
-                                                                                child: SplitViewLayout(
-                                                                                  child: RouterDrawerMenuLayout(
-                                                                                    navigatorKey: navigatorKey,
-                                                                                    child: child!,
-                                                                                  ),
-                                                                                ),
-                                                                              ),
+                                                                        child: WorkspaceTabsLayout(
+                                                                          child: SplitViewLayout(
+                                                                            primaryNavigatorKey:
+                                                                                navigatorKey,
+                                                                            child: RouterDrawerMenuLayout(
+                                                                              navigatorKey: navigatorKey,
+                                                                              child: child!,
                                                                             ),
-                                                                            Positioned(
-                                                                              left: 0,
-                                                                              right: 0,
-                                                                              bottom: 0,
-                                                                              child: PlaylistPlaybackBar(
-                                                                                navigatorKey: navigatorKey,
-                                                                              ),
-                                                                            ),
-                                                                          ],
+                                                                          ),
                                                                         ),
                                                                       ),
                                                                     ),

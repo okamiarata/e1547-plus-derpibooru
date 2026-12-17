@@ -1096,7 +1096,7 @@ void main() {
           isA<SoFurryException>().having(
             (e) => e.message,
             'message',
-            contains('browse/search did not answer'),
+            contains('guest browse did not answer'),
           ),
         ),
       );
@@ -1135,6 +1135,66 @@ void main() {
           identity: signedIn,
         ).page();
         expect(home.single.uploaderName, 'somewolf');
+      },
+    );
+
+    test('§659 guest home empty with max_rating retries site shape', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) =>
+              options.uri.path == '/browse.data' &&
+              options.uri.queryParameters.containsKey('max_rating'),
+          (_) => _json({
+            'submissions': {'data': <Object?>[], 'hasNextPage': false},
+          }),
+        ),
+        (
+          (options) => options.uri.path == '/browse.data',
+          (_) => _json({
+            'submissions': {
+              'data': [item('aaa111')],
+              'hasNextPage': false,
+            },
+          }),
+        ),
+      ]);
+      final List<Post> home = await client(adapter).page();
+      expect(home.single.uploaderName, 'somewolf');
+      expect(
+        adapter.requests.last.uri.queryParameters,
+        isNot(contains('max_rating')),
+      );
+      expect(adapter.requests.last.headers['Accept'], '*/*');
+      expect(
+        adapter.requests.last.headers['Referer'],
+        'https://sofurry.com/browse',
+      );
+    });
+
+    test(
+      '§659 guest home empty everywhere says sign-in may be needed',
+      () async {
+        final _FakeAdapter adapter = _FakeAdapter([
+          (
+            (options) =>
+                options.uri.path.contains('browse') ||
+                options.uri.path.contains('search') ||
+                options.uri.path.contains('submissions'),
+            (_) => _json({
+              'submissions': {'data': <Object?>[], 'hasNextPage': false},
+            }),
+          ),
+        ]);
+        await expectLater(
+          client(adapter).page(),
+          throwsA(
+            isA<SoFurryException>().having(
+              (e) => e.message,
+              'message',
+              contains('signed-in account'),
+            ),
+          ),
+        );
       },
     );
 

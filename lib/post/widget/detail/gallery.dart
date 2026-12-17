@@ -164,11 +164,25 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                 onToggleLike: (item, liked) async {
                   final Client client = queueClient;
                   if (item.sourcePostId == null) return;
-                  if (liked) {
-                    await client.posts.addFavorite(item.sourcePostId!);
-                  } else {
-                    await client.posts.removeFavorite(item.sourcePostId!);
+                  // §653: this callback belongs to its queue's
+                  // exact account; another source's playing
+                  // post must not like through it.
+                  if (PostFavoriteState.keyFor(
+                        host: item.sourceHost,
+                        username: null,
+                        postId: 0,
+                      ) !=
+                      PostFavoriteState.keyFor(
+                        host: client.identity.host,
+                        username: null,
+                        postId: 0,
+                      )) {
+                    throw StateError('wrong source');
                   }
+                  await client.posts.setFavorite(
+                    item.sourcePostId!,
+                    liked: liked,
+                  );
                 },
                 child: PagedPageView(
                   pageController: pageController,
@@ -332,11 +346,23 @@ class _PostListDetailGalleryState extends State<PostListDetailGallery> {
               (item, liked) async {
                 final Client? client = queueClient;
                 if (client == null || item.sourcePostId == null) return;
-                if (liked) {
-                  await client.posts.addFavorite(item.sourcePostId!);
-                } else {
-                  await client.posts.removeFavorite(item.sourcePostId!);
+                // §653: exact queue account only (see above).
+                if (PostFavoriteState.keyFor(
+                      host: item.sourceHost,
+                      username: null,
+                      postId: 0,
+                    ) !=
+                    PostFavoriteState.keyFor(
+                      host: client.identity.host,
+                      username: null,
+                      postId: 0,
+                    )) {
+                  throw StateError('wrong source');
                 }
+                await client.posts.setFavorite(
+                  item.sourcePostId!,
+                  liked: liked,
+                );
               },
           child: PageView.builder(
             controller: _controller,

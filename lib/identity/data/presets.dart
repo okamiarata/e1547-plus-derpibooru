@@ -139,6 +139,11 @@ class SourcePreset {
   /// PawPalz (§647): 18+ furry social, manual website
   /// session; feed/post prepared, HAR wires it.
   bool get isPawpalz => isPawpalzHost(host);
+
+  /// MangaDex (§661): General manga source over the public
+  /// guest API; manga pools with selectable chapter
+  /// language, scanlator credit, read-only.
+  bool get isMangaDex => isMangaDexHost(host);
 }
 
 /// The sites offered in the picker, in picker order.
@@ -269,7 +274,33 @@ const List<SourcePreset> sourcePresets = [
   // No public API/RSS found: manual website session,
   // Gallery/Feeds/Submit prepared, HAR wires it.
   SourcePreset(name: 'PawPalz', host: 'https://www.pawpalz.us'),
+  // MangaDex (§661, Okami): General source, public guest
+  // API. Manga are pools, chapters pool posts, pages
+  // reader children; pool language selectable, preferred
+  // from the app locale (en/es). Read-only, no account.
+  SourcePreset(name: 'MangaDex', host: 'https://mangadex.org'),
 ];
+
+/// §660 guest matrix (Okami rule): a source whose sign-in
+/// is forced offers no Guest option, like FurAffinity.
+/// Evidence-based only — public guest stays where it works:
+/// boorus/Philomena, DeviantArt RSS, Yerf, Bluesky public
+/// AppView, Pixiv public Discovery/ranking/search,
+/// anthro.art, Inkbunny/Weasyl APIs, Itaku public JSON,
+/// WildDream, BOOTH/itch.io shops, Sheezy public HTML
+/// (indexed public artworks), Tumblr RSS, Newgrounds
+/// public pages/RSS, F-List public characters. SoFurry
+/// stays guest: public browse is not proven login-forced
+/// (§659), only challenged/empty on one desktop read.
+/// Login-forced: FurAffinity, Rule34 API credentials,
+/// Komga own server key, Pixiv R-18 (R18 needs the Pixiv
+/// session; general Pixiv guest stays), PawPalz 18+
+/// (feed requires an account, §647).
+bool sourceGuestAllowed(String host) =>
+    !isFurAffinityHost(host) &&
+    !isRule34Host(host) &&
+    !isPixivR18Host(host) &&
+    !isPawpalzHost(host);
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`
 /// when the host is not one of the known sites.
@@ -423,6 +454,7 @@ const Map<String, SourceCategory> _sourceCategoriesByHost = {
   'sheezy.art': SourceCategory.general,
   'tumblr.com': SourceCategory.general,
   'newgrounds.com': SourceCategory.general,
+  'mangadex.org': SourceCategory.general,
 };
 
 String _bareHost(String host) {

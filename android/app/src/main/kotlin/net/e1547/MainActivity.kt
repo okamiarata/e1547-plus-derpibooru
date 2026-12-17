@@ -59,9 +59,67 @@ class MainActivity : FlutterFragmentActivity() {
                         ),
                     )
                 }
-                // §399 Set as background (home + lock).
+                // §399/§653 Set as background: bytes, or a map
+                // with target home/lock/both, fit, blur, dim.
                 "setWallpaper" -> {
-                    result.success(setWallpaper(call.arguments as? ByteArray))
+                    result.success(WallpaperNative.setStill(this, call.arguments))
+                }
+                // §653 live wallpaper: save the selected local
+                // file for the service. If FluffyHoofs is already
+                // the live wallpaper it updates in place; else
+                // Android's picker asks the user to confirm and
+                // chooses home/lock there.
+                "setLiveWallpaper" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val saved = args != null &&
+                        WallpaperNative.saveLiveConfig(this, args)
+                    if (!saved) {
+                        result.success(
+                            mapOf(
+                                "success" to false,
+                                "active" to false,
+                                "pickerOpened" to false,
+                            ),
+                        )
+                    } else if (WallpaperNative.isLiveActive(this)) {
+                        result.success(
+                            mapOf(
+                                "success" to true,
+                                "active" to true,
+                                "pickerOpened" to false,
+                            ),
+                        )
+                    } else {
+                        val opened = try {
+                            val intent = Intent(
+                                WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER,
+                            ).putExtra(
+                                WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                                WallpaperNative.liveComponent(this),
+                            )
+                            startActivity(intent)
+                            true
+                        } catch (e: Exception) {
+                            false
+                        }
+                        result.success(
+                            mapOf(
+                                "success" to false,
+                                "active" to false,
+                                "pickerOpened" to opened,
+                            ),
+                        )
+                    }
+                }
+                // §653 optional Muzei provider refresh.
+                "refreshMuzei" -> {
+                    var refreshed = false
+                    val worker = Thread {
+                        refreshed = WallpaperNative.refreshMuzei(this)
+                    }
+                    worker.start()
+                    worker.join(10_000)
+                    result.success(refreshed)
                 }
                 else -> result.notImplemented()
             }
@@ -136,31 +194,6 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 else -> result.notImplemented()
             }
-        }
-    }
-
-    // §399: decode the image bytes and set home + lock
-    // wallpaper. False when undecodable or refused.
-    private fun setWallpaper(bytes: ByteArray?): Boolean {
-        if (bytes == null || bytes.isEmpty()) return false
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            ?: return false
-        return try {
-            val manager = WallpaperManager.getInstance(this)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                manager.setBitmap(
-                    bitmap,
-                    null,
-                    true,
-                    WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK,
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                manager.setBitmap(bitmap)
-            }
-            true
-        } catch (e: Exception) {
-            false
         }
     }
 

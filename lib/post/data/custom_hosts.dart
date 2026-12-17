@@ -1210,8 +1210,14 @@ Future<String> artistAlleyBrowsePost(
             'Next-Action': '6013a083d223461639d782f9b948ce9138261b1fdd',
             'Origin': source.baseUrl,
             'Referer': url,
-            if (userAgent != null && userAgent.isNotEmpty)
-              HttpHeaders.userAgentHeader: userAgent,
+            // §660: guest HTML reads present a browser UA
+            // matching this platform; the app agent walls
+            // public pages (Sheezy guest, Okami 2026-12-17)
+            // that answer fine in a desktop browser.
+            HttpHeaders.userAgentHeader:
+                (userAgent != null && userAgent.isNotEmpty)
+                ? userAgent
+                : browserUserAgentForPlatform,
             HttpHeaders.cookieHeader: sendCookie ? cookie : '',
             HttpHeaders.authorizationHeader: '',
           },
@@ -2416,8 +2422,14 @@ Future<String> customHostHtmlGet(
           validateStatus: (status) => status != null && status < 500,
           headers: {
             'Accept': 'text/html,application/xhtml+xml',
-            if (userAgent != null && userAgent.isNotEmpty)
-              HttpHeaders.userAgentHeader: userAgent,
+            // §660: guest HTML reads present a browser UA
+            // matching this platform; the app agent walls
+            // public pages (Sheezy guest, Okami 2026-12-17)
+            // that answer fine in a desktop browser.
+            HttpHeaders.userAgentHeader:
+                (userAgent != null && userAgent.isNotEmpty)
+                ? userAgent
+                : browserUserAgentForPlatform,
             // Explicitly override any inherited base header:
             // the session only ever goes to its own host.
             HttpHeaders.cookieHeader: sendCookie ? cookie : '',
@@ -2439,7 +2451,23 @@ Future<String> customHostHtmlGet(
     final int status = response.statusCode ?? 200;
     if (status >= 400) throw _customHostStatusError(source, status);
     final Object? data = response.data;
-    if (data is String && data.isNotEmpty) return data;
+    if (data is String && data.isNotEmpty) {
+      // §660: a login wall served as 200 HTML is not an
+      // empty gallery. Sheezy public artworks are indexed
+      // guest-readable, so this only fires when the site
+      // actually gates this page behind sign-in.
+      final String lower = data.toLowerCase();
+      if ((lower.contains('sign in to ${source.name.toLowerCase()}') ||
+              lower.contains('/login?return=')) &&
+          !lower.contains('/gallery/')) {
+        throw CustomHostException(
+          '${source.name} asked for sign-in for this page. '
+          'Connect the website session from Edit account, '
+          'or browse its public pages as guest.',
+        );
+      }
+      return data;
+    }
     throw CustomHostException(
       '${source.name} answered with a page the app could not '
       'read. Try again later.',

@@ -1182,6 +1182,12 @@ Future<bool> showAddStreamingSourceDialog(
                     StreamingSourceKind.nextcloud =>
                       'WebDAV URL (…/remote.php/dav/files/<user>/)',
                     StreamingSourceKind.ftp => 'FTP URL (ftp://host/path)',
+                    StreamingSourceKind.anivexa => 'Anivexa instance URL',
+                    StreamingSourceKind.lustpress =>
+                      'Lustpress instance URL (#search terms)',
+                    StreamingSourceKind.animeav1 => 'Search terms or latest',
+                    StreamingSourceKind.youtube =>
+                      'Channel/playlist URL or search terms (API key)',
                     _ => 'Channel / page / server URL',
                   },
                   border: const OutlineInputBorder(),
@@ -1198,29 +1204,36 @@ Future<bool> showAddStreamingSourceDialog(
                 onChanged: (value) =>
                     setDialogState(() => auth = value ?? auth),
               ),
-              if (auth != 'none') ...[
+              if (auth != 'none' ||
+                  preset.kind == StreamingSourceKind.anivexa ||
+                  preset.kind == StreamingSourceKind.lustpress) ...[
                 const SizedBox(height: 12),
                 TextField(
                   controller: user,
                   decoration: InputDecoration(
-                    labelText: preset.kind == StreamingSourceKind.jellyfin
-                        ? 'User ID'
-                        : 'Username',
+                    labelText: switch (preset.kind) {
+                      StreamingSourceKind.jellyfin => 'User ID',
+                      StreamingSourceKind.anivexa => 'AniList ID',
+                      StreamingSourceKind.lustpress => 'Site',
+                      _ => 'Username',
+                    },
                     border: const OutlineInputBorder(),
                   ),
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: secret,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'API key / token / app password',
-                    helperText:
-                        'Stored only on this device; never exported. '
-                        'Use an app password where offered.',
-                    border: OutlineInputBorder(),
+                if (auth != 'none') ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: secret,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'API key / token / app password',
+                      helperText:
+                          'Stored only on this device; never exported. '
+                          'Use an app password where offered.',
+                      border: OutlineInputBorder(),
+                    ),
                   ),
-                ),
+                ],
               ],
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -2135,15 +2148,10 @@ class _MultimediaGallerySourcePageState
                               if (client == null || item.sourcePostId == null) {
                                 return;
                               }
-                              if (liked) {
-                                await client.posts.addFavorite(
-                                  item.sourcePostId!,
-                                );
-                              } else {
-                                await client.posts.removeFavorite(
-                                  item.sourcePostId!,
-                                );
-                              }
+                              await client.posts.setFavorite(
+                                item.sourcePostId!,
+                                liked: liked,
+                              );
                             },
                           );
                         },

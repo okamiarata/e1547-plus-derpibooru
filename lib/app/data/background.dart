@@ -2,6 +2,7 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/follow/follow.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/settings/settings.dart';
+import 'package:e1547/studio/data/wallpapers.dart';
 import 'package:workmanager/workmanager.dart';
 
 /// Handles all background tasks that the app registered.
@@ -33,6 +34,17 @@ void executeBackgroundTasks() => Workmanager().executeTask((
         await initializeNotifications();
 
     switch (task) {
+      case WallpapersStore.rotationTaskKey:
+        await WallpapersStore.instance.load(force: true);
+        final WallpapersState wallpapers = WallpapersStore.instance.state;
+        final DateTime? last = wallpapers.lastAppliedAt;
+        final bool due =
+            last == null ||
+            DateTime.now().difference(last).inMinutes >=
+                wallpapers.intervalMinutes - 1;
+        if (wallpapers.autoplay && due) {
+          await WallpapersStore.instance.applyNext();
+        }
       case followsBackgroundTaskKey:
         await runFollowUpdates(
           storage: storage,

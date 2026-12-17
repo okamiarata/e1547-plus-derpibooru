@@ -18,7 +18,10 @@ void main() {
     ),
   );
 
-  tearDown(() => env.dispose());
+  tearDown(() {
+    PostFavoriteState.instance.clear();
+    return env.dispose();
+  });
 
   Future<void> tapOn(WidgetTester tester, Widget child, IconData icon) async {
     await tester.pumpWidget(env.app(Scaffold(body: child)));
@@ -33,14 +36,14 @@ void main() {
     await tapOn(
       tester,
       FavoriteButton(post: samplePost(id: 999999)),
-      Icons.favorite,
+      Icons.favorite_border,
     );
 
     expect(
       find.text('Failed to add Post #999999 to favorites'),
       findsOneWidget,
     );
-    expect(colorOf(tester, Icons.favorite), isNot(Colors.pinkAccent));
+    expect(colorOf(tester, Icons.favorite_border), isNot(Colors.pinkAccent));
   });
 
   displayTest('a failed upvote shows an error and stays off', (tester) async {
@@ -93,7 +96,7 @@ void main() {
       await tapOn(
         tester,
         FavoriteButton(post: samplePost(id: 1405462866, ext: 'txt')),
-        Icons.favorite,
+        Icons.favorite_border,
       );
 
       expect(
@@ -136,7 +139,10 @@ void main() {
       expect(supportsPostFavorite('https://www.f-list.net'), isTrue);
       // LikeDisplay count, FavoriteButton and detail FAB heart,
       // next to the quick-save "+".
-      expect(find.byIcon(Icons.favorite), findsNWidgets(3));
+      expect(
+        find.byIcon(Icons.favorite_border),
+        findsNWidgets(3),
+      ); // §649 outline until liked
       expect(find.byIcon(Icons.add), findsOneWidget);
     });
   });
@@ -180,6 +186,66 @@ void main() {
       expect(find.byIcon(Icons.favorite), findsNothing);
       // The local quick-save "+" is not a server-side like.
       expect(find.byIcon(Icons.add), findsOneWidget);
+    });
+  });
+
+  group('§653 source/mode switch like state', () {
+    displayTest('heart does not carry to another post or account', (
+      tester,
+    ) async {
+      PostFavoriteState.instance.set(
+        host: env.client.identity.host,
+        username: 'tester',
+        postId: 3949965,
+        liked: true,
+      );
+      // Same post id, another account: unknown, not filled.
+      expect(
+        PostFavoriteState.instance.liked(
+          host: env.client.identity.host,
+          username: 'someone-else',
+          postId: 3949965,
+        ),
+        isNull,
+      );
+      await tester.pumpWidget(
+        env.app(Scaffold(body: FavoriteButton(post: samplePost(id: 3949965)))),
+      );
+      await tester.pump();
+      expect(find.byIcon(Icons.favorite), findsOneWidget);
+      // Switching the tile/detail to another post at the
+      // same tree position starts outline from its own
+      // state, never the previous filled heart.
+      await tester.pumpWidget(
+        env.app(Scaffold(body: FavoriteButton(post: samplePost(id: 3949966)))),
+      );
+      await tester.pump();
+      expect(find.byIcon(Icons.favorite), findsNothing);
+      expect(find.byIcon(Icons.favorite_border), findsOneWidget);
+    });
+  });
+
+  group('§653 Philomena', () {
+    setUp(() async {
+      await env.dispose();
+      env = await TestEnvironment.start(
+        credentials: const Credentials(username: 'tester', password: 'key'),
+        host: 'https://derpibooru.org',
+      );
+    });
+
+    displayTest('without web session hints, never Failed', (tester) async {
+      await tapOn(
+        tester,
+        FavoriteButton(post: samplePost(id: 3949965)),
+        Icons.favorite_border,
+      );
+      expect(find.textContaining('Sign in on the website'), findsOneWidget);
+      expect(
+        find.text('Failed to add Post #3949965 to favorites'),
+        findsNothing,
+      );
+      expect(find.byIcon(Icons.favorite_border), findsOneWidget);
     });
   });
 }

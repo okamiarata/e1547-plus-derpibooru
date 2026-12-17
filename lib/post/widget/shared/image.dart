@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -7,6 +8,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'package:saf_stream/saf_stream.dart';
 
 /// §409: a Creator/Multimedia synthetic post can carry a
 /// local file path (or file:// URI) as its image; the
@@ -25,6 +27,71 @@ File? postImageLocalFile(String? value) {
     return File(value);
   }
   return null;
+}
+
+/// §653: Android SAF downloads carry a content:// URI, not
+/// a filesystem path. Paint the complete downloaded image
+/// from SAF bytes offline instead of sending the URI to the
+/// network loader (broken triangle, then remote thumbnail).
+bool postImageIsSafContent(String? value) =>
+    value?.startsWith('content://') ?? false;
+
+final Map<String, Future<Uint8List>> _safImageBytesCache = {};
+
+Future<Uint8List> postSafImageBytes(String uri) {
+  final Future<Uint8List>? cached = _safImageBytesCache[uri];
+  if (cached != null) return cached;
+  if (_safImageBytesCache.length >= 8) {
+    _safImageBytesCache.remove(_safImageBytesCache.keys.first);
+  }
+  final Future<Uint8List> future = SafStream().readFileBytes(uri);
+  _safImageBytesCache[uri] = future;
+  future.then(
+    (_) {},
+    onError: (Object _) {
+      if (_safImageBytesCache[uri] == future) {
+        _safImageBytesCache.remove(uri);
+      }
+    },
+  );
+  return future;
+}
+
+class _SafContentImage extends StatelessWidget {
+  const _SafContentImage({
+    required this.uri,
+    required this.fit,
+    required this.load,
+  });
+
+  final String uri;
+  final BoxFit? fit;
+  final ImageLoadController? load;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Uint8List>(
+      future: postSafImageBytes(uri),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          load?.report(uri, ImageFailed(snapshot.error!));
+          return defaultErrorBuilder(context, uri, snapshot.error!);
+        }
+        final Uint8List? bytes = snapshot.data;
+        if (bytes == null) {
+          load?.report(uri, const ImageLoading(null));
+          return const Center(child: HexagonalLoadingIndicator(size: 30));
+        }
+        load?.report(uri, const ImageLoaded());
+        return Image.memory(
+          bytes,
+          fit: fit,
+          errorBuilder: (context, error, stackTrace) =>
+              defaultErrorBuilder(context, uri, error),
+        );
+      },
+    );
+  }
 }
 
 class PostImageWidget extends StatelessWidget {
@@ -272,7 +339,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       PaintingBinding.instance.imageCache.evict(
         CachedNetworkImageProvider(
           resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
-          cacheKey: mediaUrlWithoutSpriteCrop(url),
+          cacheKey: mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
           headers: _headers(url),
           cacheManager: cacheManager,
         ),
@@ -280,7 +347,9 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       unawaited(
         Future<void>(() async {
           try {
-            await cacheManager.removeFile(mediaUrlWithoutSpriteCrop(url));
+            await cacheManager.removeFile(
+              mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
+            );
           } on Object {
             // A cache that cannot evict still gets the retry.
           }
@@ -318,7 +387,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       PaintingBinding.instance.imageCache.evict(
         CachedNetworkImageProvider(
           resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
-          cacheKey: mediaUrlWithoutSpriteCrop(url),
+          cacheKey: mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
           headers: _headers(url),
           cacheManager: cacheManager,
         ),
@@ -326,7 +395,9 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       unawaited(
         Future<void>(() async {
           try {
-            await cacheManager.removeFile(mediaUrlWithoutSpriteCrop(url));
+            await cacheManager.removeFile(
+              mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
+            );
           } on Object {
             // A cache that cannot evict still gets the fallback.
           }
@@ -372,16 +443,20 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   String? get _fallbackUrl {
     final String? current = _url;
     if (current == null) return null;
-    final String? otherSize = switch (widget.size) {
-      PostImageSize.preview => widget.post.sample ?? widget.post.file,
-      // §526: a failed sample falls back to the tile-sized
-      // preview before the huge original, which left e621
-      // Home tiles black while it downloaded/failed.
-      PostImageSize.sample => widget.post.preview ?? widget.post.file,
-      PostImageSize.file => widget.post.sample ?? widget.post.preview,
-    };
+    // §658: walk every tier, not only one other size.
+    // Sample -> preview used to dead-end there: when the
+    // preview also failed (Flatpak e926 grid), the file
+    // was never tried and the tile stayed a hexagon /
+    // warning although the post itself had loaded.
     final List<String?> candidates = [
-      otherSize,
+      ...switch (widget.size) {
+        PostImageSize.preview => [widget.post.sample, widget.post.file],
+        // §526: a failed sample falls back to the tile-sized
+        // preview before the huge original, which left e621
+        // Home tiles black while it downloaded/failed.
+        PostImageSize.sample => [widget.post.preview, widget.post.file],
+        PostImageSize.file => [widget.post.sample, widget.post.preview],
+      },
       // A FurAffinity list post carries the same thumb as
       // sample and preview and no file, so there is no other
       // size URL: the same thumb at another served size
@@ -391,6 +466,14 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       // 2026-12-11: Favorites warning tiles that loaded on
       // open, where the detail @600 replaced the thumb).
       ..._furAffinityThumbSizes(current),
+      // §658: only e926 thumbs fail in the Flatpak grid
+      // while e621 and blep load (Okami, 2026-12-17):
+      // static1.e926.net sits behind a Cloudflare
+      // challenge for app requests, static1.e621.net
+      // serves the same md5 layout directly. Mirror the
+      // same tier path to the e621 CDN as last resort;
+      // the post itself stays e926.
+      ..._e926MirrorUrls(widget.post),
     ];
     for (final String? candidate in candidates) {
       if (candidate == null ||
@@ -401,6 +484,18 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       return candidate;
     }
     return null;
+  }
+
+  static Iterable<String> _e926MirrorUrls(PostSummary post) sync* {
+    for (final String? url in [post.preview, post.sample, post.file]) {
+      if (url == null) continue;
+      final Uri? uri = Uri.tryParse(url);
+      if (uri == null ||
+          !RegExp(r'^static\d+\.e926\.net$').hasMatch(uri.host)) {
+        continue;
+      }
+      yield uri.replace(host: 'static1.e621.net').toString();
+    }
   }
 
   static Iterable<String> _furAffinityThumbSizes(String url) sync* {
@@ -417,7 +512,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
 
   void _hold() {
     final String? url = _url;
-    if (postImageLocalFile(url) != null) {
+    if (postImageLocalFile(url) != null || postImageIsSafContent(url)) {
       _loaded = true;
       _timeoutTimer?.cancel();
       return;
@@ -434,7 +529,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       _wide ? widget.cacheSize : null,
       CachedNetworkImageProvider(
         resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
-        cacheKey: mediaUrlWithoutSpriteCrop(url),
+        cacheKey: mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
         headers: _headers(url),
         cacheManager: context.read<BaseCacheManager>(),
       ),
@@ -514,6 +609,9 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
             defaultErrorBuilder(context, url, error),
       );
     }
+    if (postImageIsSafContent(url)) {
+      return _SafContentImage(uri: url, fit: widget.fit, load: load);
+    }
     if (_timedOut && !_loaded) {
       return Center(
         child: Icon(
@@ -575,7 +673,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       fadeInDuration: fades,
       fadeOutDuration: fades,
       imageUrl: resolveMediaUrl(mediaUrlWithoutSpriteCrop(url)),
-      cacheKey: mediaUrlWithoutSpriteCrop(url),
+      cacheKey: mediaCacheKeyForUrl(mediaUrlWithoutSpriteCrop(url)),
       httpHeaders: _headers(url),
       cacheManager: context.read<BaseCacheManager>(),
       errorWidget: (context, url, error) {
@@ -658,7 +756,7 @@ class _SpriteCropImageState extends State<_SpriteCropImage> {
     _stream?.removeListener(_listener);
     _stream = CachedNetworkImageProvider(
       resolveMediaUrl(widget.url),
-      cacheKey: widget.url,
+      cacheKey: mediaCacheKeyForUrl(widget.url),
       headers: widget.headers,
       cacheManager: widget.cacheManager,
     ).resolve(createLocalImageConfiguration(context))..addListener(_listener);

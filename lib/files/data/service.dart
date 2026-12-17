@@ -36,6 +36,40 @@ class DioFileService extends FileService {
   /// is rebuilt per identity, but the CDN burst limit is not.
   static final Map<String, _HostSlots> _slots = {};
 
+  static bool _htmlForImage(String url, Response<ResponseBody> response) {
+    final String path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+    final bool imageUrl = const [
+      '.jpg',
+      '.jpeg',
+      '.png',
+      '.webp',
+      '.gif',
+      '.avif',
+      '.bmp',
+    ].any(path.endsWith);
+    if (!imageUrl) return false;
+    final String type =
+        response.headers.value(HttpHeaders.contentTypeHeader)?.toLowerCase() ??
+        '';
+    return type.startsWith('text/html') || type.startsWith('application/xhtml');
+  }
+
+  /// §658: the identity Dio carries API Basic auth / session
+  /// cookies for e621/e926/blep; those must not ride to the
+  /// static CDN (a different host that only wants Referer +
+  /// browser UA). Clone without them instead of sending
+  /// empty Authorization/Cookie headers.
+  Dio _dioFor(String url) {
+    final String host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    if (!RegExp(r'^static\d+\.(e621|e926)\.net$').hasMatch(host)) {
+      return dio;
+    }
+    final Map<String, dynamic> headers = Map.of(dio.options.headers)
+      ..remove(HttpHeaders.authorizationHeader)
+      ..remove(HttpHeaders.cookieHeader);
+    return dio.clone(options: dio.options.copyWith(headers: headers));
+  }
+
   static bool _transientStatus(int status) =>
       status == 403 ||
       status == 408 ||
@@ -57,21 +91,38 @@ class DioFileService extends FileService {
     try {
       for (int attempt = 0; ; attempt++) {
         try {
-          final Response<ResponseBody> response = await dio.get<ResponseBody>(
-            url,
-            options: Options(
-              responseType: ResponseType.stream,
-              headers: headers,
-              receiveTimeout: receiveTimeout,
-              validateStatus: (status) => true,
-            ),
-          );
+          final Response<ResponseBody> response = await _dioFor(url)
+              .get<ResponseBody>(
+                url,
+                options: Options(
+                  responseType: ResponseType.stream,
+                  headers: headers,
+                  receiveTimeout: receiveTimeout,
+                  validateStatus: (status) => true,
+                ),
+              );
           final int status = response.statusCode ?? 0;
-          if (_transientStatus(status) && attempt < maxRetries) {
+          // §658: a CDN challenge/error page can answer 200
+          // text/html for a .jpg/.webp thumb; caching that
+          // HTML poisons the tile (decode fails forever).
+          // Treat it as transient and never hand it to the
+          // cache as an image.
+          final bool htmlForImage =
+              status == 200 && _htmlForImage(url, response);
+          if ((_transientStatus(status) || htmlForImage) &&
+              attempt < maxRetries) {
             // Drain so the connection is reusable, then retry.
             await response.data?.stream.drain<void>().catchError((_) {});
             await Future<void>.delayed(retryDelay * (attempt + 1));
             continue;
+          }
+          if (htmlForImage) {
+            await response.data?.stream.drain<void>().catchError((_) {});
+            throw HttpExceptionWithStatus(
+              403,
+              'CDN returned an HTML page for an image URL',
+              uri: Uri.tryParse(url),
+            );
           }
           if (status != 200) {
             // The cache never reads a non-200 body (304 keeps

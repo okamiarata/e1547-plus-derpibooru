@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallpaper_description">FluffyHoofs image, GIF or video wallpaper. Muted, looping, and paused when not visible.</string>
+    <string name="muzei_provider_label">FluffyHoofs Wallpapers</string>
+    <string name="muzei_provider_description">Still images from the active FluffyHoofs Wallpapers folder</string>
+</resources>

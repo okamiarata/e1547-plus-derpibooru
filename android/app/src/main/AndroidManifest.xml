@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- §399 Set as background -->
     <uses-permission android:name="android.permission.SET_WALLPAPER"/>
+    <uses-permission android:name="android.permission.SET_WALLPAPER_HINTS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <!-- §471 system playback notification controls -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -173,6 +174,31 @@
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
             </intent-filter>
         </receiver>
+        <!-- §653 FluffyHoofs live wallpaper (GIF/video/still) -->
+        <service
+            android:name=".FluffyHoofsWallpaperService"
+            android:exported="true"
+            android:label="FluffyHoofs Wallpapers"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/wallpaper" />
+        </service>
+        <!-- §653 optional Muzei provider: active-folder stills -->
+        <provider
+            android:name=".FluffyHoofsMuzeiProvider"
+            android:authorities="net.e1547.wallpapers.muzei"
+            android:description="@string/muzei_provider_description"
+            android:exported="true"
+            android:label="@string/muzei_provider_label"
+            android:permission="com.google.android.apps.muzei.api.ACCESS_PROVIDER">
+            <intent-filter>
+                <action android:name="com.google.android.apps.muzei.api.MuzeiArtProvider" />
+            </intent-filter>
+        </provider>
         <!-- §471 playback media notification -->
         <service
             android:name=".PlaybackNotificationService"

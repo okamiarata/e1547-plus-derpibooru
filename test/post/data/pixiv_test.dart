@@ -1126,7 +1126,55 @@ void main() {
       expect(request.uri.queryParameters['mode'], 'safe');
       expect(request.uri.queryParameters['order'], 'popular_d');
       expect(request.uri.queryParameters['p'], '2');
-      expect(request.headers['Referer'], 'https://www.pixiv.net/');
+      expect(
+        request.headers['Referer'],
+        'https://www.pixiv.net/tags/furry%20art',
+      );
+    });
+
+    test('§660 guest home challenged discovery serves ranking', () async {
+      // Desktop Anonymous (Okami 2026-12-17): Discovery
+      // bot-check must not end Home in "Failed to load
+      // posts"; public daily ranking is the guest fallback.
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/ajax/discovery/artworks',
+          (_) => _html('Just a moment...', status: 403),
+        ),
+        (
+          (options) => options.uri.path == '/ranking.php',
+          (_) => _json({
+            'contents': [
+              {
+                'illust_id': 555,
+                'title': 'Guest ranking',
+                'url': thumb,
+                'width': 1200,
+                'height': 900,
+                'illust_type': 0,
+                'illust_page_count': 1,
+                'user_id': 4242,
+                'user_name': 'Artist',
+              },
+            ],
+          }),
+        ),
+      ]);
+      final List<Post> posts = await postClient(adapter).page();
+      expect(posts.single.id, 555);
+      expect(adapter.requests.map((r) => r.uri.path), [
+        '/ajax/discovery/artworks',
+        '/ranking.php',
+      ]);
+      expect(
+        adapter.requests.first.headers['Referer'],
+        'https://www.pixiv.net/discovery',
+      );
+      expect(
+        adapter.requests.last.headers['Referer'],
+        'https://www.pixiv.net/ranking.php',
+      );
+      expect(pixivChallengeHelp, contains('not login-forced'));
     });
 
     test('ranking response without error field is accepted', () async {
@@ -4388,7 +4436,7 @@ void main() {
       );
       expect(
         adapter.requests.first.headers['User-Agent'],
-        pixivBrowserUserAgent,
+        browserUserAgentForPlatform,
       );
     });
 

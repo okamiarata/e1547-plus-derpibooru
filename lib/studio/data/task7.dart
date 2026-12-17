@@ -216,8 +216,35 @@ const List<CommissionPlatform> commissionPlatforms = [
     name: 'Itaku',
     url: 'https://itaku.ee',
     note:
-        'Manual/link only; not a Gallery source. Messages and '
-        'any agreement stay on Itaku.',
+        'Already a Gallery source; commissions/shop tracking '
+        'is manual/link only. Messages, bids and payments stay '
+        'on Itaku.',
+  ),
+  CommissionPlatform(
+    id: 'picarto-commissions',
+    name: 'Picarto Commissions',
+    url: 'https://picarto.tv/explore/commissions',
+    note:
+        'Manual/link only next to BOOTH, itch.io and Itaku '
+        'commissions. Kudos, messages and agreements stay on '
+        'Picarto; live channels are in Streaming.',
+  ),
+  CommissionPlatform(
+    id: 'picarto-shop',
+    name: 'Picarto Shop',
+    url: 'https://picarto.tv/explore/shop',
+    note:
+        'Manual/link only shop tracking next to BOOTH and '
+        'itch.io. Purchases stay on Picarto.',
+  ),
+  CommissionPlatform(
+    id: 'picarto-artwork',
+    name: 'Picarto Artwork',
+    url: 'https://picarto.tv/artwork/recent',
+    note:
+        'Recent artwork page; Gallery wiring waits for a HAR '
+        'of artwork/detail, live channels already read the '
+        'official API in Streaming.',
   ),
   CommissionPlatform(
     id: 'booth',

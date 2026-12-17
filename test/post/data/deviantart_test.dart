@@ -1022,6 +1022,20 @@ void main() {
     });
 
     test('expands Image to Okami image category searches', () {
+      // §659 guest Home: Popular has no page 2 (offset=60 is
+      // an empty channel live), so later pages continue with
+      // the broad art search instead of cutting off.
+      expect(deviantArtGuestHomeRssParams(1), {
+        'type': 'deviation',
+        'q': 'sort:time meta:all',
+        'offset': 0,
+      });
+      expect(deviantArtGuestHomeRssParams(2), {
+        'type': 'deviation',
+        'q': 'sort:time art meta:all',
+        'offset': 0,
+      });
+      expect(deviantArtGuestHomeRssParams(3)['offset'], 60);
       expect(deviantArtHasImageType('type:image'), isTrue);
       expect(deviantArtHasImageType('wolf'), isFalse);
       expect(deviantArtImageSearchQueries('type:image'), [

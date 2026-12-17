@@ -108,6 +108,22 @@ class PostImageTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §650: clean post tiles hide strip/bubbles live when
+    // the Posts-menu switch flips.
+    Settings? settings;
+    try {
+      settings = context.read<Settings?>();
+    } on Object catch (_) {
+      settings = null;
+    }
+    if (settings == null || !showActions) return _build(context, false);
+    return ValueListenableBuilder<bool>(
+      valueListenable: settings.cleanPostTiles,
+      builder: (context, clean, _) => _build(context, clean),
+    );
+  }
+
+  Widget _build(BuildContext context, bool clean) {
     if (isSkeleton(context)) {
       final CardThemeData card = Theme.of(context).cardTheme;
       final ShapeBorder? shape = card.shape;
@@ -201,10 +217,11 @@ class PostImageTile extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (bottomBar != null) bottomBar!,
+                if (bottomBar != null && !clean) bottomBar!,
               ],
             ),
-            Positioned(top: 4, right: 4, child: PostImageTag(post: post)),
+            if (!clean)
+              Positioned(top: 4, right: 4, child: PostImageTag(post: post)),
             if (prominentVideo && postMediaKind(post) == MediaKind.video)
               const Positioned.fill(
                 child: IgnorePointer(
@@ -231,7 +248,7 @@ class PostImageTile extends StatelessWidget {
               ),
             // §638: bubbles sit above the open-post tap so
             // liking/bookmarking never opens the detail.
-            if (showActions)
+            if (showActions && !clean)
               Positioned(
                 top: 4,
                 left: 4,
@@ -241,7 +258,7 @@ class PostImageTile extends StatelessWidget {
                   bookmark: actionsBookmark,
                 ),
               ),
-            if (showActions && actionsStrip)
+            if (showActions && actionsStrip && !clean)
               Positioned(
                 left: 0,
                 right: 0,
@@ -328,7 +345,8 @@ class PostTileActions extends StatelessWidget {
 
 /// §638: translucent strip on a Gallery tile — title and
 /// artist on the left, quick-save "+" and options "⋮"
-/// bubbles on the right, same menus as the post detail.
+/// plain icons on the right (§649: no bubble over the
+/// strip), same menus as the post detail.
 /// Buttons act on the exact source/account and never open
 /// the post.
 class PostTileStrip extends StatelessWidget {
@@ -358,11 +376,6 @@ class PostTileStrip extends StatelessWidget {
       context,
     );
     final bool selecting = selection != null && selection.selections.isNotEmpty;
-    Widget bubble(Widget child) => Material(
-      color: Colors.black45,
-      shape: const CircleBorder(),
-      child: SizedBox(width: 36, height: 36, child: Center(child: child)),
-    );
     return Provider<Client>.value(
       value: exact,
       child: Container(
@@ -398,10 +411,12 @@ class PostTileStrip extends StatelessWidget {
               ),
             ),
             if (!selecting) ...[
-              bubble(PostDetailQuickSave(post: post, bubble: true)),
+              PostDetailQuickSave(post: post, strip: true),
               const SizedBox(width: 6),
-              bubble(
-                PopupMenuButton<VoidCallback>(
+              SizedBox(
+                width: 36,
+                height: 36,
+                child: PopupMenuButton<VoidCallback>(
                   padding: EdgeInsets.zero,
                   icon: const Icon(
                     Icons.more_vert,
@@ -448,6 +463,22 @@ class PostInfoBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §650: shared like state, in sync with bar/detail.
+    return ValueListenableBuilder<int>(
+      valueListenable: PostFavoriteState.instance.version,
+      builder: (context, _, _) => _build(context),
+    );
+  }
+
+  Widget _build(BuildContext context) {
+    final Client client = context.read<Client>();
+    final bool liked =
+        PostFavoriteState.instance.liked(
+          host: client.identity.host,
+          username: client.identity.username,
+          postId: post.id,
+        ) ??
+        post.isFavorited;
     return IconTheme(
       data: Theme.of(context).iconTheme.copyWith(size: 16),
       child: ColoredBox(
@@ -490,10 +521,8 @@ class PostInfoBar extends StatelessWidget {
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 4),
                             child: Icon(
-                              Icons.favorite,
-                              color: post.isFavorited
-                                  ? Colors.pinkAccent
-                                  : null,
+                              liked ? Icons.favorite : Icons.favorite_border,
+                              color: liked ? Colors.pinkAccent : null,
                             ),
                           ),
                         ],
@@ -744,7 +773,7 @@ class _PostComicTileState extends State<PostComicTile>
     }
     _stream = CachedNetworkImageProvider(
       resolveMediaUrl(url),
-      cacheKey: url,
+      cacheKey: mediaCacheKeyForUrl(url),
       headers: mediaHttpHeaders(url),
       cacheManager: context.read<BaseCacheManager>(),
     ).resolve(createLocalImageConfiguration(context))..addListener(_listener);

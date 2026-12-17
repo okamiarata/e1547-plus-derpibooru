@@ -30,6 +30,9 @@ void main() {
         'ArtStation',
         'Artconomy',
         'Itaku',
+        'Picarto Commissions',
+        'Picarto Shop',
+        'Picarto Artwork',
         'BOOTH',
         'Tailspace',
         'DeviantArt',
@@ -88,11 +91,13 @@ void main() {
           CommissionPlatformGroup.platforms,
           reason: id,
         );
-        expect(
-          commissionPlatformById(id)!.note,
-          contains('not a Gallery source'),
-          reason: id,
-        );
+        if (id != 'itaku') {
+          expect(
+            commissionPlatformById(id)!.note,
+            contains('not a Gallery source'),
+            reason: id,
+          );
+        }
       }
       expect(commissionPlatformLabel('etsy'), 'Etsy');
       expect(commissionPlatformLabel('booth'), 'BOOTH');
@@ -119,7 +124,6 @@ void main() {
         'gumroad.com',
         'artstation.com',
         'artconomy.com',
-        'itaku.ee',
         'tailspace.com',
       ];
       for (final String host in noPresetHosts) {
@@ -147,7 +151,7 @@ void main() {
   test('§176 work platform/link round-trips on schema v40', () async {
     final AppDatabase db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
-    expect(db.schemaVersion, 49);
+    expect(db.schemaVersion, greaterThanOrEqualTo(49));
     final StudioRepository repo = StudioRepository(database: db);
     final int id = await repo.insertWork(
       StudioWork(

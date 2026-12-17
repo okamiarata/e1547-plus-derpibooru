@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
@@ -3066,6 +3068,30 @@ String? downloadCover(StudioDownload d) {
   return d.imageUrl.isEmpty ? null : d.imageUrl;
 }
 
+/// §653: the complete local file for image/video rows.
+String? _downloadLocalMediaFile(StudioDownload d, String ext) {
+  const Set<String> imageVideo = {
+    'jpg',
+    'jpeg',
+    'png',
+    'gif',
+    'webp',
+    'bmp',
+    'avif',
+    'mp4',
+    'webm',
+    'mov',
+    'm4v',
+    'mkv',
+    'avi',
+  };
+  if (!imageVideo.contains(ext)) return null;
+  final String path = d.filePath.trim();
+  if (path.startsWith('content://')) return path;
+  if (path.isNotEmpty && File(path).existsSync()) return path;
+  return null;
+}
+
 Post? downloadGalleryPost(StudioDownload d) {
   final Map<String, Object?> meta = d.metadata;
   String metaText(String key) => meta[key]?.toString().trim() ?? '';
@@ -3173,9 +3199,30 @@ Post? downloadGalleryPost(StudioDownload d) {
   } else {
     addTags('general', rawTags);
   }
-  final String artist = metaText('artist').isNotEmpty
-      ? metaText('artist')
-      : metaText('uploader');
+  // §653: artist and uploader are different people on
+  // Derpibooru (#3949870 artist:pyropk, uploader
+  // PonyPowered): never merge them. The artist tag keeps
+  // the artist; uploaderName keeps the uploader.
+  String artist = metaText('artist');
+  final String uploader = metaText('uploader').isNotEmpty
+      ? metaText('uploader')
+      : metaText('uploader_name');
+  // A downloaded song's uploader is its artist when no
+  // separate artist was recorded (§507); image/video posts
+  // keep artist and uploader distinct (§653).
+  if (artist.isEmpty &&
+      const {
+        'mp3',
+        'ogg',
+        'oga',
+        'opus',
+        'wav',
+        'flac',
+        'm4a',
+        'aac',
+      }.contains(ext)) {
+    artist = uploader;
+  }
   if (artist.isNotEmpty &&
       !(tags['artist'] ?? const <String>[]).contains(artist)) {
     tags.putIfAbsent('artist', () => []).add(artist);
@@ -3208,13 +3255,13 @@ Post? downloadGalleryPost(StudioDownload d) {
         ? originalPostId
         : -((d.id ?? file.hashCode.abs()) + 1),
     file: file,
-    // §524: a downloaded song's thumbnail lives under
-    // whichever key its source recorded (image_url,
-    // sample_url, cover_path, thumbnail_url); the detail
-    // cover and the playback bar both read preview/sample,
-    // so the whole chain feeds them, not image_url alone.
-    sample: downloadCover(d),
-    preview: downloadCover(d),
+    // §653: a complete local image/video paints from the
+    // local file at every tier — offline, full width,
+    // never the remote thumbnail (broken triangle, then
+    // small/low-res) while the full file sits on disk.
+    // Audio keeps its recorded cover chain (§524).
+    sample: _downloadLocalMediaFile(d, ext) ?? downloadCover(d),
+    preview: _downloadLocalMediaFile(d, ext) ?? downloadCover(d),
     width: metaInt('width', 400),
     height: metaInt('height', 400),
     ext: ext,
@@ -3222,19 +3269,27 @@ Post? downloadGalleryPost(StudioDownload d) {
     variants: null,
     tags: tags,
     uploaderId: metaInt('uploader_id', 0),
-    uploaderName: artist.isEmpty ? null : artist,
+    uploaderName: uploader.isEmpty
+        ? (artist.isEmpty ? null : artist)
+        : uploader,
     createdAt:
         DateTime.tryParse(metaText('created_at')) ??
         d.createdAt ??
         DateTime.now(),
     updatedAt: null,
     score: metaInt('score', 0),
-    vote: null,
+    vote: (meta['vote'] as num?)?.toInt(),
     isDeleted: false,
     rating: rating,
     favCount: metaInt('fav_count', 0),
-    isFavorited: false,
-    commentCount: 0,
+    // §653: recorded like state is stable on reopen;
+    // shared post+account state still wins in the UI.
+    isFavorited:
+        meta['is_favorited'] == true ||
+        meta['is_favourited'] == true ||
+        meta['liked'] == true ||
+        meta['favorite'] == true,
+    commentCount: metaInt('comment_count', 0),
     description: description.isNotEmpty ? description : d.title,
     sources: sources,
     pools: switch (meta['pools']) {
@@ -3310,6 +3365,51 @@ String downloadOriginalHost(StudioDownload d) {
   return source.startsWith('www.') ? source.substring(4) : source;
 }
 
+/// §653: real dimensions of a complete local/SAF image
+/// when metadata is missing or the old 400x400 fallback.
+/// The detail box then hugs the full image at full width
+/// instead of painting it small in a square box.
+Future<Post> _downloadPostWithRealImageSize(Post post, StudioDownload d) async {
+  const Set<String> imageExts = {
+    'jpg',
+    'jpeg',
+    'png',
+    'gif',
+    'webp',
+    'bmp',
+    'avif',
+  };
+  if (!imageExts.contains(post.ext.toLowerCase())) return post;
+  final bool missing = post.width <= 0 || post.height <= 0;
+  final bool fallback = post.width == 400 && post.height == 400;
+  if (!missing && !fallback) return post;
+  try {
+    final Uint8List bytes;
+    if (d.filePath.startsWith('content://')) {
+      bytes = await postSafImageBytes(d.filePath);
+    } else if (d.filePath.isNotEmpty && File(d.filePath).existsSync()) {
+      bytes = await File(d.filePath).readAsBytes();
+    } else {
+      return post;
+    }
+    final ui.Codec codec = await ui.instantiateImageCodec(bytes);
+    try {
+      final ui.FrameInfo frame = await codec.getNextFrame();
+      final int width = frame.image.width;
+      final int height = frame.image.height;
+      frame.image.dispose();
+      if (width > 0 && height > 0) {
+        return post.copyWith(width: width, height: height);
+      }
+    } finally {
+      codec.dispose();
+    }
+  } on Object {
+    // Keep recorded/fallback size; image still paints local.
+  }
+  return post;
+}
+
 /// §509: a downloaded post keeps the original Gallery
 /// design — same detail, like/favourite/recommendations/
 /// Save-to-Multimedia sections as in Gallery — by opening
@@ -3323,6 +3423,8 @@ Future<void> openDownloadGalleryPost(
 ) async {
   Post? post = downloadGalleryPost(d);
   if (post == null) return;
+  post = await _downloadPostWithRealImageSize(post, d);
+  if (!context.mounted) return;
   // §524: a downloaded song with no recorded thumbnail
   // still shows its embedded cover in the detail and the
   // playback bar (the tile already extracted it, §495):
@@ -3421,6 +3523,7 @@ Future<void> openDownloadGalleryPost(
     post!,
     clientOverride: override,
     syntheticMultimedia: !original,
+    originHost: host.isEmpty ? null : host,
   );
 }
 

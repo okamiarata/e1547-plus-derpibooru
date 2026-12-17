@@ -21,6 +21,8 @@ import 'package:like_button/like_button.dart';
 bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     // §289: Komga has no like equivalent.
     !isKomgaIdentity(headers) &&
+    // §661: MangaDex guest reads are read-only.
+    !isMangaDexHost(host) &&
     !isTwitterHost(host) &&
     !isYerfHost(host) &&
     !isRedditHost(host) &&
@@ -102,8 +104,27 @@ class LikeDisplay extends StatelessWidget {
 
   final Post post;
 
+  bool _liked(BuildContext context) {
+    final Client? client = context.read<Client?>();
+    if (client == null) return post.isFavorited;
+    return PostFavoriteState.instance.liked(
+          host: client.identity.host,
+          username: client.identity.username,
+          postId: post.id,
+        ) ??
+        post.isFavorited;
+  }
+
   @override
   Widget build(BuildContext context) {
+    // §650: shared like state (bar/tile/detail in sync).
+    return ValueListenableBuilder<int>(
+      valueListenable: PostFavoriteState.instance.version,
+      builder: (context, _, _) => _build(context),
+    );
+  }
+
+  Widget _build(BuildContext context) {
     // §405 synthetic Multimedia post: no server like/vote.
     if (MultimediaDetailScope.isSynthetic(context)) {
       return const SizedBox.shrink();
@@ -133,8 +154,10 @@ class LikeDisplay extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     child: Icon(
-                      Icons.favorite,
-                      color: post.isFavorited
+                      // §649: outline until liked, filled only
+                      // when liked (like the bookmark).
+                      _liked(context) ? Icons.favorite : Icons.favorite_border,
+                      color: _liked(context)
                           ? Colors.pinkAccent
                           : IconTheme.of(context).color,
                     ),
@@ -240,8 +263,10 @@ class LikeDisplay extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     child: Icon(
-                      Icons.favorite,
-                      color: post.isFavorited
+                      // §649: outline until liked, filled only
+                      // when liked (like the bookmark).
+                      _liked(context) ? Icons.favorite : Icons.favorite_border,
+                      color: _liked(context)
                           ? Colors.pinkAccent
                           : IconTheme.of(context).color,
                     ),
@@ -291,208 +316,275 @@ class FavoriteButton extends StatelessWidget {
 
     final addMutation = client.posts.useAddFavorite();
     final removeMutation = client.posts.useRemoveFavorite();
-    return MutationBuilder(
-      mutation: post.isFavorited ? removeMutation : addMutation,
-      builder: (context, state, mutate) {
-        return InkResponse(
-          onTap: state.isLoading ? null : () {},
-          child: LikeButton(
-            isLiked: post.isFavorited,
-            circleColor: const CircleColor(start: Colors.pink, end: Colors.red),
-            bubblesColor: const BubblesColor(
-              dotPrimaryColor: Colors.pink,
-              dotSecondaryColor: Colors.red,
-            ),
-            likeBuilder: (isLiked) => Icon(
-              Icons.favorite,
-              color: isLiked ? Colors.pinkAccent : IconTheme.of(context).color,
-            ),
-            onTap: (isLiked) async {
-              if (isEhentaiFamilyHost(client.identity.host) &&
-                  !hasCustomHostSession(client.identity.headers)) {
-                messenger.showSnackBar(
-                  SnackBar(
-                    duration: const Duration(seconds: 4),
-                    content: Text(
-                      'Sign in to ${ehentaiDisplayName(client.identity.host)} '
-                      '(Edit account) and connect the website '
-                      'session to favorite galleries. Guest '
-                      'browsing keeps working.',
-                    ),
-                  ),
-                );
-                return isLiked;
-              }
-              if (isWildDreamHost(client.identity.host) &&
-                  !hasWildDreamSession(client.identity.headers)) {
-                messenger.showSnackBar(
-                  SnackBar(
-                    duration: Duration(seconds: 3),
-                    content: Text(
-                      context.tr(
-                        'Sign in to WildDream (Edit account) and connect the website session to favorite posts. Guest browsing keeps working.',
+    // §650: shared like state — a bar like fills this
+    // heart (tile/detail) in real time, and vice versa.
+    return ValueListenableBuilder<int>(
+      valueListenable: PostFavoriteState.instance.version,
+      builder: (context, _, _) {
+        final bool liked =
+            PostFavoriteState.instance.liked(
+              host: client.identity.host,
+              username: client.identity.username,
+              postId: post.id,
+            ) ??
+            post.isFavorited;
+        return MutationBuilder(
+          mutation: liked ? removeMutation : addMutation,
+          builder: (context, state, mutate) {
+            return InkResponse(
+              onTap: state.isLoading ? null : () {},
+              child: LikeButton(
+                // §653: key by exact account + post. The
+                // package keeps internal state and only
+                // syncs when the prop changes, so switching
+                // mode/source reused a filled heart for a
+                // different post/account whose real state
+                // was outline (and the tap then added a
+                // favourite that failed). A new key starts
+                // from the shared post+account state.
+                key: ValueKey(
+                  'favorite-${client.identity.host}|'
+                  '${client.identity.username ?? ''}|${post.id}',
+                ),
+                isLiked: liked,
+                circleColor: const CircleColor(
+                  start: Colors.pink,
+                  end: Colors.red,
+                ),
+                bubblesColor: const BubblesColor(
+                  dotPrimaryColor: Colors.pink,
+                  dotSecondaryColor: Colors.red,
+                ),
+                likeBuilder: (isLiked) => Icon(
+                  isLiked ? Icons.favorite : Icons.favorite_border,
+                  color: isLiked
+                      ? Colors.pinkAccent
+                      : IconTheme.of(context).color,
+                ),
+                onTap: (_) async {
+                  // §653: shared post+account state decides,
+                  // never the button's internal animation state.
+                  final bool isLiked = liked;
+                  if (isEhentaiFamilyHost(client.identity.host) &&
+                      !hasCustomHostSession(client.identity.headers)) {
+                    messenger.showSnackBar(
+                      SnackBar(
+                        duration: const Duration(seconds: 4),
+                        content: Text(
+                          'Sign in to ${ehentaiDisplayName(client.identity.host)} '
+                          '(Edit account) and connect the website '
+                          'session to favorite galleries. Guest '
+                          'browsing keeps working.',
+                        ),
                       ),
-                    ),
-                  ),
-                );
-                return isLiked;
-              }
-              if (isBlueskyHost(client.identity.host) &&
-                  blueskySessionFromHeaders(client.identity.headers) == null) {
-                messenger.showSnackBar(
-                  SnackBar(
-                    duration: Duration(seconds: 3),
-                    content: Text(
-                      context.tr(
-                        'Sign in to Bluesky (Edit account) to like posts.',
+                    );
+                    return isLiked;
+                  }
+                  if (isWildDreamHost(client.identity.host) &&
+                      !hasWildDreamSession(client.identity.headers)) {
+                    messenger.showSnackBar(
+                      SnackBar(
+                        duration: Duration(seconds: 3),
+                        content: Text(
+                          context.tr(
+                            'Sign in to WildDream (Edit account) and connect the website session to favorite posts. Guest browsing keeps working.',
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                );
-                return isLiked;
-              }
-              if (isSoFurryHost(client.identity.host) &&
-                  !hasSoFurryWebsiteSession(client.identity.headers)) {
-                await maybeOpenSoFurryWebsiteSession(context, client.identity);
-                messenger.showSnackBar(
-                  SnackBar(
-                    duration: Duration(seconds: 4),
-                    content: Text(
-                      context.tr(
-                        'SoFurry likes use your website session; sign in on the website and save manually with the checkmark, then like again.',
+                    );
+                    return isLiked;
+                  }
+                  if (isBlueskyHost(client.identity.host) &&
+                      blueskySessionFromHeaders(client.identity.headers) ==
+                          null) {
+                    messenger.showSnackBar(
+                      SnackBar(
+                        duration: Duration(seconds: 3),
+                        content: Text(
+                          context.tr(
+                            'Sign in to Bluesky (Edit account) to like posts.',
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                );
-                return isLiked;
-              }
-              if (isTailspaceHost(client.identity.host) &&
-                  !hasCustomHostSession(client.identity.headers)) {
-                await maybeOpenTailspaceWebsiteSession(
-                  context,
-                  client.identity,
-                );
-                messenger.showSnackBar(
-                  SnackBar(
-                    duration: Duration(seconds: 4),
-                    content: Text(
-                      context.tr(
-                        'Tailspace favorites use your website session; sign in and save manually with the checkmark, then favorite again.',
+                    );
+                    return isLiked;
+                  }
+                  if (isSoFurryHost(client.identity.host) &&
+                      !hasSoFurryWebsiteSession(client.identity.headers)) {
+                    await maybeOpenSoFurryWebsiteSession(
+                      context,
+                      client.identity,
+                    );
+                    messenger.showSnackBar(
+                      SnackBar(
+                        duration: Duration(seconds: 4),
+                        content: Text(
+                          context.tr(
+                            'SoFurry likes use your website session; sign in on the website and save manually with the checkmark, then like again.',
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                );
-                return isLiked;
-              }
-              // SoFurry/Tailspace with a saved website session
-              // fall through to the mutation, which only uses a
-              // form the site itself served and verifies the
-              // result — never a guest/read-only claim.
-              if (!isSoFurryHost(client.identity.host) &&
-                  !isTailspaceHost(client.identity.host) &&
-                  (isAnthroArtHost(client.identity.host) ||
-                      isRule34Host(client.identity.host) ||
-                      isFursuitDbHost(client.identity.host) ||
-                      (isReadOnlyCustomHostGalleryHost(client.identity.host) &&
-                          !jsonGalleryLikesEnabled(client.identity.host) &&
-                          !isEhentaiFamilyHost(client.identity.host)))) {
-                messenger.showSnackBar(
-                  SnackBar(
-                    duration: const Duration(seconds: 3),
-                    content: Text(
-                      isTailspaceHost(client.identity.host)
-                          ? 'Tailspace favorites need an account; '
-                                'this guest source is read-only.'
-                          : isFurPicHost(client.identity.host)
-                          ? 'FurPic favorites need an account; '
-                                'this guest source is read-only.'
-                          : isCustomHostGalleryHost(client.identity.host)
-                          ? '${customHostDisplayName(client.identity.host)} '
-                                'is read-only in the app; favorites '
-                                'stay on the website.'
-                          : isFursuitDbHost(client.identity.host)
-                          ? 'db.fursuit.me has no favorites; this '
-                                'guest source is read-only.'
-                          : isSoFurryHost(client.identity.host)
-                          ? 'SoFurry likes are read-only in the app; '
-                                'like it on SoFurry instead.'
-                          : 'anthro.art favorites need an account; '
-                                'this guest source is read-only.',
-                    ),
-                  ),
-                );
-                return isLiked;
-              }
-              final result = await mutate(post.id);
-              if (result.isError) {
-                // Surface the specific failure (session expired,
-                // browser check, unparseable page) when the
-                // mutation carries one, instead of only the
-                // generic toast.
-                final Object? error = result.error;
-                final String detail =
-                    !(isFurAffinityHost(client.identity.host) ||
-                        isDeviantArtHost(client.identity.host) ||
-                        isSoFurryHost(client.identity.host) ||
-                        isTailspaceHost(client.identity.host) ||
-                        isFListHost(client.identity.host) ||
-                        isWildDreamHost(client.identity.host) ||
-                        isEhentaiFamilyHost(client.identity.host) ||
-                        isBoothHost(client.identity.host))
-                    ? ''
-                    : switch (error) {
-                        UnsupportedError(:final message) =>
-                          message?.toString() ?? '',
-                        DeviantArtException(:final message) => message,
-                        BoothException(:final message) => message,
-                        WildDreamException(:final message) => message,
-                        ItchException(:final message) => message,
-                        EhentaiException(:final message) => message,
-                        FormatException(:final message) => message,
-                        DioException(:final message) => message ?? '',
-                        _ => '',
-                      };
-                messenger.showSnackBar(
-                  SnackBar(
-                    duration: const Duration(seconds: 5),
-                    content: Text(
-                      detail.isEmpty
-                          ? isLiked
-                                ? 'Failed to remove Post #${post.id} '
-                                      'from favorites'
-                                : 'Failed to add Post #${post.id} '
-                                      'to favorites'
-                          : detail,
-                    ),
-                  ),
-                );
-                return isLiked;
-              }
-              if (!isLiked &&
-                  settings.upvoteFavs.value &&
-                  !isBlueskyHost(client.identity.host) &&
-                  !isPixivHost(client.identity.host) &&
-                  !isRedditHost(client.identity.host) &&
-                  !isAnthroArtHost(client.identity.host) &&
-                  !isInkbunnyHost(client.identity.host) &&
-                  !isRule34Host(client.identity.host) &&
-                  !isFursuitDbHost(client.identity.host) &&
-                  !isReadOnlyCustomHostGalleryHost(client.identity.host) &&
-                  !isWildDreamHost(client.identity.host) &&
-                  !isEhentaiFamilyHost(client.identity.host) &&
-                  !isBoothHost(client.identity.host) &&
-                  !isItchHost(client.identity.host) &&
-                  !isFListHost(client.identity.host) &&
-                  !isSoFurryHost(client.identity.host)) {
-                // upvote is best-effort once the favorite succeeded
-                await client.posts.useVote(id: post.id).mutate((
-                  upvote: true,
-                  replace: true,
-                ));
-              }
-              return !isLiked;
-            },
-          ),
+                    );
+                    return isLiked;
+                  }
+                  if (isTailspaceHost(client.identity.host) &&
+                      !hasCustomHostSession(client.identity.headers)) {
+                    await maybeOpenTailspaceWebsiteSession(
+                      context,
+                      client.identity,
+                    );
+                    messenger.showSnackBar(
+                      SnackBar(
+                        duration: Duration(seconds: 4),
+                        content: Text(
+                          context.tr(
+                            'Tailspace favorites use your website session; sign in and save manually with the checkmark, then favorite again.',
+                          ),
+                        ),
+                      ),
+                    );
+                    return isLiked;
+                  }
+                  // SoFurry/Tailspace with a saved website session
+                  // fall through to the mutation, which only uses a
+                  // form the site itself served and verifies the
+                  // result — never a guest/read-only claim.
+                  if (!isSoFurryHost(client.identity.host) &&
+                      !isTailspaceHost(client.identity.host) &&
+                      (isAnthroArtHost(client.identity.host) ||
+                          isRule34Host(client.identity.host) ||
+                          isFursuitDbHost(client.identity.host) ||
+                          (isReadOnlyCustomHostGalleryHost(
+                                client.identity.host,
+                              ) &&
+                              !jsonGalleryLikesEnabled(client.identity.host) &&
+                              !isEhentaiFamilyHost(client.identity.host)))) {
+                    messenger.showSnackBar(
+                      SnackBar(
+                        duration: const Duration(seconds: 3),
+                        content: Text(
+                          isTailspaceHost(client.identity.host)
+                              ? 'Tailspace favorites need an account; '
+                                    'this guest source is read-only.'
+                              : isFurPicHost(client.identity.host)
+                              ? 'FurPic favorites need an account; '
+                                    'this guest source is read-only.'
+                              : isCustomHostGalleryHost(client.identity.host)
+                              ? '${customHostDisplayName(client.identity.host)} '
+                                    'is read-only in the app; favorites '
+                                    'stay on the website.'
+                              : isFursuitDbHost(client.identity.host)
+                              ? 'db.fursuit.me has no favorites; this '
+                                    'guest source is read-only.'
+                              : isSoFurryHost(client.identity.host)
+                              ? 'SoFurry likes are read-only in the app; '
+                                    'like it on SoFurry instead.'
+                              : 'anthro.art favorites need an account; '
+                                    'this guest source is read-only.',
+                        ),
+                      ),
+                    );
+                    return isLiked;
+                  }
+                  // §653: Philomena faves write through the
+                  // website session (the JSON API has no fave
+                  // route) and Danbooru needs its login; with
+                  // only an API key / guest identity the tap
+                  // could only answer "Failed to add … to
+                  // favorites". Say what is missing instead,
+                  // on the exact account, and keep the heart
+                  // at its real state.
+                  if (!postFavoriteSessionReady(client) &&
+                      (isPhilomenaHost(client.identity.host) ||
+                          !client.hasLogin)) {
+                    messenger.showSnackBar(
+                      SnackBar(
+                        duration: const Duration(seconds: 4),
+                        content: Text(
+                          isPhilomenaHost(client.identity.host)
+                              ? 'Sign in on the website for this '
+                                    'account (Edit account) and save '
+                                    'the session with the checkmark '
+                                    'to favorite posts.'
+                              : 'Sign in to this account '
+                                    '(Edit account) to favorite posts.',
+                        ),
+                      ),
+                    );
+                    return isLiked;
+                  }
+                  final result = await mutate(post.id);
+                  if (result.isError) {
+                    // Surface the specific failure (session expired,
+                    // browser check, unparseable page) when the
+                    // mutation carries one, instead of only the
+                    // generic toast.
+                    final Object? error = result.error;
+                    final String detail =
+                        !(isFurAffinityHost(client.identity.host) ||
+                            isDeviantArtHost(client.identity.host) ||
+                            isSoFurryHost(client.identity.host) ||
+                            isTailspaceHost(client.identity.host) ||
+                            isFListHost(client.identity.host) ||
+                            isWildDreamHost(client.identity.host) ||
+                            isEhentaiFamilyHost(client.identity.host) ||
+                            isBoothHost(client.identity.host))
+                        ? ''
+                        : switch (error) {
+                            UnsupportedError(:final message) =>
+                              message?.toString() ?? '',
+                            DeviantArtException(:final message) => message,
+                            BoothException(:final message) => message,
+                            WildDreamException(:final message) => message,
+                            ItchException(:final message) => message,
+                            EhentaiException(:final message) => message,
+                            FormatException(:final message) => message,
+                            DioException(:final message) => message ?? '',
+                            _ => '',
+                          };
+                    messenger.showSnackBar(
+                      SnackBar(
+                        duration: const Duration(seconds: 5),
+                        content: Text(
+                          detail.isEmpty
+                              ? isLiked
+                                    ? 'Failed to remove Post #${post.id} '
+                                          'from favorites'
+                                    : 'Failed to add Post #${post.id} '
+                                          'to favorites'
+                              : detail,
+                        ),
+                      ),
+                    );
+                    return isLiked;
+                  }
+                  if (!isLiked &&
+                      settings.upvoteFavs.value &&
+                      !isBlueskyHost(client.identity.host) &&
+                      !isPixivHost(client.identity.host) &&
+                      !isRedditHost(client.identity.host) &&
+                      !isAnthroArtHost(client.identity.host) &&
+                      !isInkbunnyHost(client.identity.host) &&
+                      !isRule34Host(client.identity.host) &&
+                      !isFursuitDbHost(client.identity.host) &&
+                      !isReadOnlyCustomHostGalleryHost(client.identity.host) &&
+                      !isWildDreamHost(client.identity.host) &&
+                      !isEhentaiFamilyHost(client.identity.host) &&
+                      !isBoothHost(client.identity.host) &&
+                      !isItchHost(client.identity.host) &&
+                      !isFListHost(client.identity.host) &&
+                      !isSoFurryHost(client.identity.host)) {
+                    // upvote is best-effort once the favorite succeeded
+                    await client.posts.useVote(id: post.id).mutate((
+                      upvote: true,
+                      replace: true,
+                    ));
+                  }
+                  return !isLiked;
+                },
+              ),
+            );
+          },
         );
       },
     );
@@ -521,7 +613,10 @@ class LocalBookmarkButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String effectiveHost = host ?? context.read<Client>().identity.host;
+    final String effectiveHost =
+        host ??
+        MultimediaDetailScope.originHostOf(context) ??
+        context.read<Client>().identity.host;
     return ValueListenableBuilder<int>(
       valueListenable: LocalPostBookmarks.instance.version,
       builder: (context, _, _) {

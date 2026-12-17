@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:e1547/studio/data/medium.dart';
 
 /// What a reference is: a file copied into the app, an image URL,
@@ -230,4 +232,81 @@ int compareReferencesManualFirst(StudioReference a, StudioReference b) {
   final int byDate = b.createdAt.compareTo(a.createdAt);
   if (byDate != 0) return byDate;
   return (b.id ?? 0).compareTo(a.id ?? 0);
+}
+
+/// §664 Refern-inspired smart folder: a saved search over
+/// the reference library (query + category + medium + work).
+/// Stored locally as JSON in SharedPreferences by the page;
+/// normal folders stay the section-folders system.
+class ReferenceSmartFolder {
+  const ReferenceSmartFolder({
+    required this.name,
+    this.query = '',
+    this.categoryValue,
+    this.medium,
+    this.workId,
+  });
+
+  factory ReferenceSmartFolder.fromJson(Map<String, dynamic> json) =>
+      ReferenceSmartFolder(
+        name: json['name']?.toString() ?? '',
+        query: json['query']?.toString() ?? '',
+        categoryValue: json['category_value']?.toString(),
+        medium: StudioMedium.fromName(json['medium']?.toString()),
+        workId: (json['work_id'] as num?)?.toInt(),
+      );
+
+  final String name;
+  final String query;
+  final String? categoryValue;
+  final StudioMedium? medium;
+  final int? workId;
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'query': query,
+    'category_value': categoryValue,
+    'medium': medium?.name,
+    'work_id': workId,
+  };
+
+  bool matches(StudioReference reference) {
+    if (workId != null && reference.workId != workId) return false;
+    if (categoryValue != null && reference.categoryValue != categoryValue) {
+      return false;
+    }
+    if (!studioMediumMatches(medium, reference.medium)) return false;
+    final String q = query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    final String haystack = [
+      reference.title,
+      reference.note,
+      reference.path,
+      reference.categoryValue,
+      reference.kind.label,
+      reference.medium?.label ?? '',
+    ].join(' ').toLowerCase();
+    return q.split(RegExp(r'\s+')).every((word) => haystack.contains(word));
+  }
+
+  List<StudioReference> apply(List<StudioReference> references) =>
+      references.where(matches).toList();
+}
+
+String encodeReferenceSmartFolders(List<ReferenceSmartFolder> folders) =>
+    jsonEncode([for (final folder in folders) folder.toJson()]);
+
+List<ReferenceSmartFolder> decodeReferenceSmartFolders(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return const [];
+  try {
+    final Object? decoded = jsonDecode(raw);
+    if (decoded is! List) return const [];
+    return [
+      for (final Object? row in decoded)
+        if (row is Map)
+          ReferenceSmartFolder.fromJson(Map<String, dynamic>.from(row)),
+    ].where((folder) => folder.name.trim().isNotEmpty).toList();
+  } on Object {
+    return const [];
+  }
 }

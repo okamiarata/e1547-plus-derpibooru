@@ -16,7 +16,7 @@ class WelcomeStep extends StatelessWidget {
           const AppIcon(radius: 64),
           const SizedBox(height: 32),
           Text(
-            'Welcome to ${AppInfo.instance.appName}',
+            context.tr('Welcome to FluffyHoofs'),
             style: Theme.of(context).textTheme.headlineSmall,
             textAlign: TextAlign.center,
           ),
@@ -24,8 +24,20 @@ class WelcomeStep extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: Text(
-              context.tr('A sophisticated booru browser.'),
+              context.tr(
+                'A sophisticated booru browser, artist manager, '
+                'writing helper, multimedia gallery and more.',
+              ),
               style: Theme.of(context).textTheme.bodyLarge,
+              textAlign: TextAlign.center,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Text(
+              context.tr('Specially for furries and bronies OwO'),
+              style: Theme.of(context).textTheme.bodySmall,
               textAlign: TextAlign.center,
             ),
           ),

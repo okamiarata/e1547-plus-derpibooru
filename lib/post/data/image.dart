@@ -98,7 +98,7 @@ Future<void> preloadPostImage({
   await precacheImage(
     CachedNetworkImageProvider(
       resolveMediaUrl(url),
-      cacheKey: url,
+      cacheKey: mediaCacheKeyForUrl(url),
       headers: mediaHttpHeaders(url),
       cacheManager: manager,
     ),

@@ -35,8 +35,12 @@ class PostsPage extends StatelessWidget {
         create: (_) => PostFilter(client),
         keys: (_) => [client],
         child: ChangeNotifierProvider(
+          // §653: source/account switch recreates params +
+          // chip together for that identity/section.
+          key: ValueKey('posts-params-${client.identity.id}'),
           create: (_) => PostParamsController(initial: params),
           child: ChangeNotifierProvider(
+            key: ValueKey('posts-type-${client.identity.id}'),
             create: (_) => GalleryContentTypeController(
               galleryContentTypeFromTags(params?.tags),
             ),
@@ -125,6 +129,26 @@ class GalleryContentTypeBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final GalleryContentTypeController controller = context
         .watch<GalleryContentTypeController>();
+    // §653: chip + query restore atomically. When the
+    // restored/switched query itself carries a category
+    // token (animated:true, type:video, category:music…)
+    // that token is the selected chip, whatever the
+    // controller was created with; sync it so the list
+    // filter and the chip can never disagree (All over
+    // Video results). Local-filter sources write no
+    // token, so the controller stays the truth there.
+    final PostParamsController? params = context.watch<PostParamsController?>();
+    final Set<GalleryContentType> fromQuery = galleryContentTypesFromTags(
+      params?.value.tags,
+    );
+    final GalleryContentType selected = fromQuery.isEmpty
+        ? controller.value
+        : fromQuery.first;
+    if (fromQuery.isNotEmpty && controller.value != selected) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (controller.value != selected) controller.value = selected;
+      });
+    }
     const List<(GalleryContentType, IconData, String)> options = [
       (GalleryContentType.all, Icons.apps, 'All'),
       (GalleryContentType.image, Icons.image, 'Image'),
@@ -152,7 +176,7 @@ class GalleryContentTypeBar extends StatelessWidget {
           iconSize: mobile ? 16 : 18,
           label: mobile && type == GalleryContentType.web ? 'Web' : label,
           labelStyle: mobile ? const TextStyle(fontSize: 12) : null,
-          selected: controller.value == type,
+          selected: selected == type,
           onSelected: (_) {
             controller.value = type;
             // SoFurry filters server-side by browse category

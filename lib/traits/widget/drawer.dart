@@ -1,4 +1,5 @@
 import 'package:e1547/post/post.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
@@ -115,6 +116,21 @@ class DrawerDenySwitchBody extends StatelessWidget {
           secondary: const Icon(Icons.block),
           value: denying,
           onChanged: updateDenying,
+        ),
+        // §650: clean post tiles, persistent. Hides the
+        // strip (name/artist, + / ⋮) and the
+        // like/bookmark/type bubbles, leaving the image
+        // clean; off restores the full post design.
+        ValueListenableBuilder<bool>(
+          valueListenable: context.watch<Settings>().cleanPostTiles,
+          builder: (context, clean, _) => SwitchListTile(
+            title: Text(context.tr('Clean post images')),
+            subtitle: Text(context.tr('Hide text and buttons on post tiles')),
+            secondary: const Icon(Icons.image_outlined),
+            value: clean,
+            onChanged: (value) =>
+                context.read<Settings>().cleanPostTiles.value = value,
+          ),
         ),
         CrossFade(
           showChild: entries.isNotEmpty,

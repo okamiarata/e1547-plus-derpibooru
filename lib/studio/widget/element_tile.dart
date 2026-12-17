@@ -1,5 +1,7 @@
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/data/l10n.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 /// §414: the unified element tile, Creator-style, for Homes
 /// and element grids (Characters, Stories, Lore, Comics,
@@ -72,6 +74,22 @@ class ElementTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // §650: clean post tiles — same switch as Gallery
+    // post tiles; hide strip/bubbles, image only.
+    Settings? settings;
+    try {
+      settings = context.read<Settings?>();
+    } on Object catch (_) {
+      settings = null;
+    }
+    if (settings == null) return _build(context, false);
+    return ValueListenableBuilder<bool>(
+      valueListenable: settings.cleanPostTiles,
+      builder: (context, clean, _) => _build(context, clean),
+    );
+  }
+
+  Widget _build(BuildContext context, bool clean) {
     final Color accent = Theme.of(context).colorScheme.primary;
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -83,7 +101,7 @@ class ElementTile extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             cover,
-            if (onLike != null || topLeftAction != null)
+            if (!clean && (onLike != null || topLeftAction != null))
               Positioned(
                 top: 4,
                 left: 4,
@@ -116,7 +134,7 @@ class ElementTile extends StatelessWidget {
                   ],
                 ),
               ),
-            if (sectionIcon != null || sectionIconWidget != null)
+            if (!clean && (sectionIcon != null || sectionIconWidget != null))
               Positioned(
                 top: 4,
                 right: 4,
@@ -133,7 +151,7 @@ class ElementTile extends StatelessWidget {
                   ),
                 ),
               ),
-            if (playable)
+            if (!clean && playable)
               Positioned(
                 right: 8,
                 bottom: subtitle.isEmpty ? 52 : 68,
@@ -152,73 +170,77 @@ class ElementTile extends StatelessWidget {
                   ),
                 ),
               ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: Container(
-                color: Colors.black54,
-                padding: EdgeInsets.fromLTRB(
-                  8,
-                  6,
-                  onMenu == null && menuWidget == null ? 8 : 0,
-                  6,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    if (sourceIcon != null) ...[
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6, bottom: 2),
-                        child: sourceIcon,
-                      ),
-                    ],
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Colors.white),
-                          ),
-                          if (subtitleWidget != null)
-                            subtitleWidget!
-                          else if (subtitle.isNotEmpty)
-                            GestureDetector(
-                              onTap: onSubtitleTap,
-                              child: Text(
-                                subtitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 12,
+            if (!clean)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  color: Colors.black54,
+                  padding: EdgeInsets.fromLTRB(
+                    8,
+                    6,
+                    onMenu == null && menuWidget == null ? 8 : 0,
+                    6,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      if (sourceIcon != null) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6, bottom: 2),
+                          child: sourceIcon,
+                        ),
+                      ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                            if (subtitleWidget != null)
+                              subtitleWidget!
+                            else if (subtitle.isNotEmpty)
+                              GestureDetector(
+                                onTap: onSubtitleTap,
+                                child: Text(
+                                  subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                  ),
                                 ),
                               ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (menuWidget != null) menuWidget!,
-                    if (onMenu != null)
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 36,
-                          height: 36,
+                          ],
                         ),
-                        icon: const Icon(Icons.more_vert, color: Colors.white),
-                        tooltip: context.tr('Options'),
-                        onPressed: onMenu,
                       ),
-                  ],
+                      if (menuWidget != null) menuWidget!,
+                      if (onMenu != null)
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 36,
+                            height: 36,
+                          ),
+                          icon: const Icon(
+                            Icons.more_vert,
+                            color: Colors.white,
+                          ),
+                          tooltip: context.tr('Options'),
+                          onPressed: onMenu,
+                        ),
+                    ],
+                  ),
                 ),
               ),
-            ),
           ],
         ),
       ),

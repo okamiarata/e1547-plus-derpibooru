@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// §319: extracts the embedded album art of the audio file
 /// at [filePath] into the app's cover cache and returns its
@@ -84,8 +85,24 @@ Future<String?> saveEmbeddedMediaCover(
 enum PlaylistPlaybackMode { off, repeatAll, repeatOne, shuffle }
 
 class PlaylistPlayback extends ChangeNotifier {
+  PlaylistPlayback();
   PlaylistPlayback._();
   static final PlaylistPlayback instance = PlaylistPlayback._();
+
+  /// §653: the playback session of the panel/tab/window
+  /// [context] lives in — its own bar, queue and origin
+  /// like, never a shared global across split panels or
+  /// workspace tabs. Falls back to the primary [instance]
+  /// outside any panel scope (phone, tests).
+  static PlaylistPlayback of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<PlaylistPlaybackScope>()
+          ?.playback ??
+      instance;
+
+  static PlaylistPlayback? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<PlaylistPlaybackScope>()
+      ?.playback;
 
   PlaylistItem? item;
   String? playerKey;
@@ -208,11 +225,30 @@ class PlaylistPlayback extends ChangeNotifier {
   void setItemLiked(bool liked) {
     final PlaylistItem? current = item;
     if (current == null) return;
+    setItemLikedFor(current, liked);
+  }
+
+  /// §653: the bar like belongs only to the post that is
+  /// playing. A like that resolves after Okami already
+  /// switched to another video/song must never paint (or
+  /// revert) the new item's heart: identity is origin
+  /// host + origin post + playlist id, checked again at
+  /// apply time. Returns false when [target] is no longer
+  /// the playing item.
+  bool setItemLikedFor(PlaylistItem target, bool liked) {
+    final PlaylistItem? current = item;
+    if (current == null ||
+        current.sourceHost != target.sourceHost ||
+        current.sourcePostId != target.sourcePostId ||
+        current.id != target.id) {
+      return false;
+    }
     item = current.copyWith(liked: liked);
     if (queueIndex >= 0 && queueIndex < queue.length) {
       queue = [...queue]..[queueIndex] = item!;
     }
     notifyListeners();
+    return true;
   }
 
   /// §506: the bar leases its player so leaving the
@@ -304,7 +340,11 @@ class PlaylistPlayback extends ChangeNotifier {
     // item still playing may update it.
     unawaited(_titleSubscription?.cancel());
     _titleSubscription = player.streamTitle.listen((title) {
-      if (item?.id != playing.id || playerKey != playing.playableUrl) {
+      // §654: the stream itself is the identity — opening
+      // the synthetic detail must not orphan the ICY
+      // subscription (section entry lost the song info
+      // while Home kept it).
+      if (item == null || playerKey != playing.playableUrl) {
         return;
       }
       if (nowPlaying == title) return;
@@ -394,6 +434,82 @@ List<PlaylistItem> playlistVisibleQueue({
   return sortPlaylistItems(queue, sort, ascending: ascending);
 }
 
+/// §653: one panel/tab/window playback session.
+class PlaylistPlaybackScope extends InheritedNotifier<PlaylistPlayback> {
+  const PlaylistPlaybackScope({
+    super.key,
+    required this.playback,
+    required super.child,
+  }) : super(notifier: playback);
+
+  final PlaylistPlayback playback;
+
+  @override
+  bool updateShouldNotify(PlaylistPlaybackScope oldWidget) =>
+      playback != oldWidget.playback;
+}
+
+/// §653: a panel/tab/window with its OWN playback bar at
+/// its bottom: own [PlaylistPlayback] session (queue,
+/// origin account like, expand/minimize), own bar-height
+/// reserve so the other panel does not jump, and its own
+/// Navigator for expand/title. The primary panel passes
+/// the shared primary instance + media session; split
+/// panels and extra tabs get a fresh session each.
+class PanelPlaybackShell extends StatefulWidget {
+  const PanelPlaybackShell({
+    super.key,
+    required this.child,
+    this.playback,
+    this.navigatorKey,
+    this.mediaSession = false,
+  });
+
+  final Widget child;
+  final PlaylistPlayback? playback;
+  final GlobalKey<NavigatorState>? navigatorKey;
+  final bool mediaSession;
+
+  @override
+  State<PanelPlaybackShell> createState() => _PanelPlaybackShellState();
+}
+
+class _PanelPlaybackShellState extends State<PanelPlaybackShell> {
+  late final PlaylistPlayback _playback = widget.playback ?? PlaylistPlayback();
+  final ValueNotifier<double> _barHeight = ValueNotifier<double>(0);
+
+  @override
+  void dispose() {
+    if (widget.playback == null) {
+      _playback.clear();
+      _playback.dispose();
+    }
+    _barHeight.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => PlaylistPlaybackScope(
+    playback: _playback,
+    child: Stack(
+      children: [
+        PlaybackShellPadding(heightNotifier: _barHeight, child: widget.child),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: PlaylistPlaybackBar(
+            playback: _playback,
+            navigatorKey: widget.navigatorKey,
+            heightNotifier: _barHeight,
+            mediaSession: widget.mediaSession,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 /// §249: play [item] as part of [queue] (Play All /
 /// Shuffle / next / previous). Direct media only; returns
 /// false when the item has no direct file to control.
@@ -419,7 +535,8 @@ bool playPlaylistQueueItem(
       // History never blocks playback.
     }
   }
-  PlaylistPlayback.instance.start(
+  final PlaylistPlayback playback = PlaylistPlayback.of(context);
+  playback.start(
     item,
     key,
     queue: queue,
@@ -435,16 +552,16 @@ bool playPlaylistQueueItem(
     );
     // §506: background lease (start ran before the
     // player existed, so it could not lease it yet).
-    PlaylistPlayback.instance.adoptPlayer(player);
-    PlaylistPlayback.instance.watchErrors(player, item);
+    playback.adoptPlayer(player);
+    playback.watchErrors(player, item);
     unawaited(
       player.play().catchError((Object _) {
-        PlaylistPlayback.instance.reportError(item);
+        playback.reportError(item);
       }),
     );
   } on Object {
     // §386: honest error in the bar, never a grey screen.
-    PlaylistPlayback.instance.reportError(item);
+    playback.reportError(item);
     return false;
   }
   return true;
@@ -604,8 +721,18 @@ void registerGalleryMediaPlayback(
   required String host,
   BuildContext? context,
 }) {
-  final PlaylistPlayback playback = PlaylistPlayback.instance;
+  final PlaylistPlayback playback = context == null
+      ? PlaylistPlayback.instance
+      : PlaylistPlayback.of(context);
   if (playback.playerKey == playerKey && playback.item != null) {
+    // §654: a radio/streaming item already playing keeps
+    // its station identity, ICY subscription and local
+    // like — the synthetic detail adopting itself used
+    // to overwrite it with a Gallery item, resetting
+    // nowPlaying and orphaning the title listener, so
+    // entering from the Radio section showed no song
+    // info while Multimedia Home (queued) did.
+    if (playback.item!.isRadio || playback.item!.isStreaming) return;
     // Already adopted (queue play opened the detail, or
     // the detail re-registered): keep queue/context.
     if (playback.queue.isNotEmpty) return;
@@ -677,7 +804,7 @@ void registerGalleryMediaPlayback(
 /// streaming, direct link): same viewer, artist, tags,
 /// player, file and source sections as Gallery, built from
 /// what Multimedia knows about the item.
-Post playlistItemPost(PlaylistItem item) {
+Post playlistItemPost(PlaylistItem item, {String? nowPlaying}) {
   final String playable = item.playableUrl;
   final String path = Uri.tryParse(playable)?.path ?? playable;
   final int dot = path.lastIndexOf('.');
@@ -729,9 +856,8 @@ Post playlistItemPost(PlaylistItem item) {
     description: [
       // §436: opening the playing radio shows its live
       // song first; the detail card keeps it updated.
-      if (PlaylistPlayback.instance.item?.id == item.id &&
-          PlaylistPlayback.instance.nowPlaying != null)
-        'Now playing: ${PlaylistPlayback.instance.nowPlaying}',
+      if (nowPlaying != null && nowPlaying.isNotEmpty)
+        'Now playing: $nowPlaying',
       item.title,
       if (item.artist.isNotEmpty) item.artist,
       if (item.sourceHost.isNotEmpty) item.sourceHost,
@@ -857,9 +983,16 @@ Future<void> openPlaylistItem(
     if (await openPlaylistItemInGallery(context, item)) return;
   }
   if (!context.mounted) return;
+  final PlaylistPlayback session = PlaylistPlayback.of(context);
   await pushResolvedPostDetail(
     context,
-    playlistItemPost(item),
+    playlistItemPost(
+      item,
+      nowPlaying:
+          session.item?.id == item.id && session.playerKey == item.playableUrl
+          ? session.nowPlaying
+          : null,
+    ),
     syntheticMultimedia: true,
   );
 }
@@ -974,7 +1107,15 @@ Map<String, Object?> mediaSessionPayload({
 /// from what Android would extrapolate (a seek), never
 /// on every position tick.
 class _MediaNotificationSync extends StatefulWidget {
-  const _MediaNotificationSync({required this.child, this.sender});
+  const _MediaNotificationSync({
+    required this.child,
+    this.sender,
+    this.playback,
+  });
+
+  /// §653: only the primary window/panel syncs the system
+  /// media session; split/tab sessions stay in their bar.
+  final PlaylistPlayback? playback;
 
   final Widget child;
 
@@ -1001,7 +1142,7 @@ class _MediaNotificationSyncState extends State<_MediaNotificationSync> {
   @override
   void initState() {
     super.initState();
-    PlaylistPlayback.instance.addListener(_attach);
+    (widget.playback ?? PlaylistPlayback.instance).addListener(_attach);
     _mediaNotificationChannel.setMethodCallHandler(_onAction);
     _correctionTimer = Timer.periodic(
       const Duration(seconds: 10),
@@ -1012,7 +1153,7 @@ class _MediaNotificationSyncState extends State<_MediaNotificationSync> {
 
   @override
   void dispose() {
-    PlaylistPlayback.instance.removeListener(_attach);
+    (widget.playback ?? PlaylistPlayback.instance).removeListener(_attach);
     _correctionTimer?.cancel();
     for (final StreamSubscription<Object?> sub in _subscriptions) {
       unawaited(sub.cancel());
@@ -1022,7 +1163,8 @@ class _MediaNotificationSyncState extends State<_MediaNotificationSync> {
 
   Future<Object?> _onAction(MethodCall call) async {
     if (call.method != 'action' || !mounted) return null;
-    final PlaylistPlayback playback = PlaylistPlayback.instance;
+    final PlaylistPlayback playback =
+        widget.playback ?? PlaylistPlayback.instance;
     final PlaylistItem? current = playback.item;
     final String? currentKey = playback.playerKey;
     if (current == null || currentKey == null) return null;
@@ -1062,7 +1204,7 @@ class _MediaNotificationSyncState extends State<_MediaNotificationSync> {
         _playlistStep(context, -1);
       case 'stop':
         await player.pause();
-        PlaylistPlayback.instance.clear();
+        playback.clear();
     }
     _sync(force: true);
     return null;
@@ -1070,7 +1212,8 @@ class _MediaNotificationSyncState extends State<_MediaNotificationSync> {
 
   void _attach() {
     if (!mounted) return;
-    final PlaylistPlayback playback = PlaylistPlayback.instance;
+    final PlaylistPlayback playback =
+        widget.playback ?? PlaylistPlayback.instance;
     final String? key = playback.playerKey;
     if (playback.item == null || key == null) {
       _detachPlayer();
@@ -1143,7 +1286,8 @@ class _MediaNotificationSyncState extends State<_MediaNotificationSync> {
 
   void _sync({bool force = false}) {
     if (!mounted) return;
-    final PlaylistPlayback playback = PlaylistPlayback.instance;
+    final PlaylistPlayback playback =
+        widget.playback ?? PlaylistPlayback.instance;
     final PlaylistItem? item = playback.item;
     final VideoPlayer? player = _player;
     if (item == null || playback.playerKey == null) {
@@ -1218,7 +1362,7 @@ void _queueStepFeedback(BuildContext context, String message) {
 /// entry (no playable file yet) through the exact
 /// account first. Returns false with feedback on error.
 Future<bool> playQueueIndexAt(BuildContext context, int index) async {
-  final PlaylistPlayback playback = PlaylistPlayback.instance;
+  final PlaylistPlayback playback = PlaylistPlayback.of(context);
   if (index < 0 || index >= playback.queue.length) return false;
   PlaylistItem target = playback.queue[index];
   if (!playlistItemDirectlyPlayable(target)) {
@@ -1278,7 +1422,7 @@ Future<bool> playQueueIndexAt(BuildContext context, int index) async {
 /// wraps, and the loader/like/resolver callbacks travel
 /// with the queue. Every dead end says so.
 Future<void> playlistStep(BuildContext context, int delta) async {
-  final PlaylistPlayback playback = PlaylistPlayback.instance;
+  final PlaylistPlayback playback = PlaylistPlayback.of(context);
   if (playback.queueStepping) return;
   if (playback.queue.isEmpty || playback.queueIndex < 0) {
     _queueStepFeedback(
@@ -1465,7 +1609,7 @@ void expandPlaybackFullscreen(
   BuildContext context, {
   NavigatorState? navigator,
 }) {
-  final PlaylistPlayback playback = PlaylistPlayback.instance;
+  final PlaylistPlayback playback = PlaylistPlayback.of(context);
   final PlaylistItem? item = playback.item;
   final String? key = playback.playerKey;
   if (item == null || key == null) return;
@@ -1479,7 +1623,10 @@ void expandPlaybackFullscreen(
   if (navigator == null) return;
   navigator.push(
     MaterialPageRoute<void>(
-      builder: (_) => _PlaybackFullscreenPage(item: item, playerKey: key),
+      builder: (_) => PlaylistPlaybackScope(
+        playback: playback,
+        child: _PlaybackFullscreenPage(item: item, playerKey: key),
+      ),
     ),
   );
 }
@@ -1563,7 +1710,7 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
 
   @override
   Widget build(BuildContext context) {
-    final PlaylistItem item = PlaylistPlayback.instance.item ?? widget.item;
+    final PlaylistItem item = PlaylistPlayback.of(context).item ?? widget.item;
     final VideoPlayer? player = _player();
     final bool isVideo =
         item.mediaKind == PlaylistMediaKind.video && player != null;
@@ -1600,13 +1747,30 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // §648: media surface must not absorb the
-            // tap-pause / drag-minimize gestures.
+            // §653: expanding unrolls the player to the
+            // top of the screen: the media fills the main
+            // area above the integrated bar controls
+            // (full width, never the thumbnail's intrinsic
+            // size floating in a black void). When the
+            // interface auto-hides, the media takes the
+            // whole screen. §648: the surface must not
+            // absorb tap-pause / drag-minimize.
             IgnorePointer(
-              child: Center(
-                child: isVideo
-                    ? _FullscreenVideo(player: player)
-                    : _FullscreenCover(item: item),
+              child: ValueListenableBuilder<int>(
+                valueListenable: fullscreenMenuHiddenCount,
+                builder: (context, hidden, _) {
+                  final double barReserve = hidden > 0
+                      ? 0
+                      : (playbackBarHeight.value > 0
+                            ? playbackBarHeight.value
+                            : 160 + MediaQuery.paddingOf(context).bottom);
+                  return Padding(
+                    padding: EdgeInsets.only(bottom: barReserve),
+                    child: isVideo
+                        ? Center(child: _FullscreenVideo(player: player))
+                        : _FullscreenCover(item: item),
+                  );
+                },
               ),
             ),
             if (_flashPlaying != null)
@@ -1656,9 +1820,15 @@ class _FullscreenVideoState extends State<_FullscreenVideo> {
         displayHeight: videoParams.dh,
         aspect: videoParams.aspect,
       );
-      return AspectRatio(
+      // §653: largest fitting box at full width (contain,
+      // never cropped or deformed), not intrinsic size.
+      return VideoFitWidthBox(
         aspectRatio: aspect,
-        child: LeasedVideo(player: widget.player, controls: NoVideoControls),
+        child: LeasedVideo(
+          key: const ValueKey('playback-fullscreen-video'),
+          player: widget.player,
+          controls: NoVideoControls,
+        ),
       );
     },
   );
@@ -1671,27 +1841,60 @@ class _FullscreenCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (item.coverPath.isNotEmpty) {
-      return Image.file(File(item.coverPath), fit: BoxFit.contain);
-    }
-    if (item.thumbnailUrl.isNotEmpty) {
-      return Image.network(
-        item.thumbnailUrl,
-        fit: BoxFit.contain,
-        errorBuilder: (_, _, _) => _icon(context),
-      );
-    }
-    return _icon(context);
+    // §653: explicit full-area size. A bare Image inside
+    // Center kept the thumbnail's intrinsic size, so an
+    // expanded song showed a small picture in a black
+    // void instead of unrolling to fullscreen. The cover
+    // fills the main area (cover crop, never deformed);
+    // the fallback icon scales with the area too.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final double height = constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : MediaQuery.sizeOf(context).height;
+        Widget image;
+        if (item.coverPath.isNotEmpty) {
+          image = Image.file(
+            File(item.coverPath),
+            fit: BoxFit.cover,
+            width: width,
+            height: height,
+            errorBuilder: (_, _, _) => _icon(context, width, height),
+          );
+        } else if (item.thumbnailUrl.isNotEmpty) {
+          image = Image.network(
+            item.thumbnailUrl,
+            fit: BoxFit.cover,
+            width: width,
+            height: height,
+            errorBuilder: (_, _, _) => _icon(context, width, height),
+          );
+        } else {
+          image = _icon(context, width, height);
+        }
+        return SizedBox(
+          key: const ValueKey('playback-fullscreen-cover'),
+          width: width,
+          height: height,
+          child: image,
+        );
+      },
+    );
   }
 
-  Widget _icon(BuildContext context) => Icon(
-    item.isRadio
-        ? Icons.radio
-        : item.mediaKind == PlaylistMediaKind.video
-        ? Icons.movie_outlined
-        : Icons.music_note,
-    color: Colors.white54,
-    size: 160,
+  Widget _icon(BuildContext context, double width, double height) => Center(
+    child: Icon(
+      item.isRadio
+          ? Icons.radio
+          : item.mediaKind == PlaylistMediaKind.video
+          ? Icons.movie_outlined
+          : Icons.music_note,
+      color: Colors.white54,
+      size: (width < height ? width : height) * 0.5,
+    ),
   );
 }
 
@@ -1701,8 +1904,11 @@ class _FullscreenCover extends StatelessWidget {
 /// with a visible error instead of silence. Local items
 /// keep the local Playlist favourite.
 class _BarLikeButton extends StatefulWidget {
-  const _BarLikeButton({required this.item});
+  const _BarLikeButton({super.key, required this.item, this.playback});
   final PlaylistItem item;
+
+  /// §653: this panel/tab's own session.
+  final PlaylistPlayback? playback;
   @override
   State<_BarLikeButton> createState() => _BarLikeButtonState();
 }
@@ -1715,7 +1921,33 @@ class _BarLikeButtonState extends State<_BarLikeButton> {
   @override
   void initState() {
     super.initState();
+    PostFavoriteState.instance.version.addListener(_syncShared);
     _resolve();
+  }
+
+  @override
+  void dispose() {
+    PostFavoriteState.instance.version.removeListener(_syncShared);
+    super.dispose();
+  }
+
+  /// §650: tile/detail like fills the bar heart live.
+  void _syncShared() {
+    final Client? exact = _exact;
+    final int? postId = widget.item.sourcePostId;
+    if (exact == null || postId == null) return;
+    final bool? liked = PostFavoriteState.instance.liked(
+      host: exact.identity.host,
+      username: exact.identity.username,
+      postId: postId,
+    );
+    if (liked != null && liked != widget.item.liked) {
+      // §653: only the playing post's heart moves.
+      (widget.playback ?? PlaylistPlayback.instance).setItemLikedFor(
+        widget.item,
+        liked,
+      );
+    }
   }
 
   @override
@@ -1741,33 +1973,47 @@ class _BarLikeButtonState extends State<_BarLikeButton> {
       _exact = exact;
       _resolved = true;
     });
+    _syncShared();
   }
 
   Future<void> _tap() async {
     if (_busy) return;
     final PlaylistItem item = widget.item;
-    final PlaylistPlayback playback = PlaylistPlayback.instance;
+    final PlaylistPlayback playback =
+        widget.playback ?? PlaylistPlayback.instance;
     final bool liked = !item.liked;
     final ScaffoldMessengerState? messenger = ScaffoldMessenger.maybeOf(
       context,
     );
+    // §653: only the playing post can be liked from the
+    // bar; a stale button for a previous item is inert.
+    if (!playback.setItemLikedFor(item, liked)) return;
     setState(() => _busy = true);
-    playback.setItemLiked(liked);
     try {
-      final toggle = playback.onToggleLike;
-      if (toggle != null) {
-        await toggle(item, liked);
-      } else if (item.sourcePostId != null && item.sourceHost.isNotEmpty) {
+      // §653: the queue callback captured the origin
+      // account itself (several saved sessions stay
+      // separate), so it goes first — but it refuses an
+      // item from another host, and then the exact saved
+      // session for the playing post's own source takes
+      // over. Never the current mode/source account.
+      bool done = false;
+      if (playback.onToggleLike case final toggle?) {
+        try {
+          await toggle(item, liked);
+          done = true;
+        } on StateError catch (error) {
+          if (error.message != 'wrong source') rethrow;
+        }
+      }
+      if (!done && item.sourcePostId != null && item.sourceHost.isNotEmpty) {
         final Client? client =
             _exact ?? await exactSourceClient(context, item.sourceHost);
         if (client == null || !canShowTileFavorite(client)) {
           throw StateError('no session');
         }
-        if (liked) {
-          await client.posts.addFavorite(item.sourcePostId!);
-        } else {
-          await client.posts.removeFavorite(item.sourcePostId!);
-        }
+        // §650: shared, idempotent state — tile/detail
+        // update in real time; already-liked is success.
+        await client.posts.setFavorite(item.sourcePostId!, liked: liked);
       }
       if (item.id != null && mounted) {
         try {
@@ -1779,7 +2025,8 @@ class _BarLikeButtonState extends State<_BarLikeButton> {
         }
       }
     } on Object {
-      playback.setItemLiked(!liked);
+      // §653: revert only if this post is still playing.
+      playback.setItemLikedFor(item, !liked);
       messenger?.showSnackBar(
         SnackBar(
           content: Text(
@@ -1804,7 +2051,7 @@ class _BarLikeButtonState extends State<_BarLikeButton> {
     }
     if (remote &&
         _resolved &&
-        PlaylistPlayback.instance.onToggleLike == null &&
+        (widget.playback ?? PlaylistPlayback.instance).onToggleLike == null &&
         (_exact == null || !canShowTileFavorite(_exact!))) {
       return const SizedBox.shrink();
     }
@@ -1834,7 +2081,19 @@ class PlaylistPlaybackBar extends StatelessWidget {
     super.key,
     this.mediaSessionSender,
     this.navigatorKey,
+    this.playback,
+    this.heightNotifier,
+    this.mediaSession = true,
   });
+
+  /// §653: this panel/tab/window's own session; null uses
+  /// the scope, then the primary instance.
+  final PlaylistPlayback? playback;
+  final ValueNotifier<double>? heightNotifier;
+
+  /// §653: only the primary bar owns the system media
+  /// session; split/tab bars keep theirs in-panel.
+  final bool mediaSession;
 
   /// §648: shell Navigator (bar is above it in builder).
   final GlobalKey<NavigatorState>? navigatorKey;
@@ -1855,10 +2114,18 @@ class PlaylistPlaybackBar extends StatelessWidget {
     // element, exact origin, no restart) found no
     // Navigator and did nothing. Re-expose the shell
     // Navigator to every bar action.
-    final Widget bar = _MediaNotificationSync(
-      sender: mediaSessionSender,
+    final PlaylistPlayback session = playback ?? PlaylistPlayback.of(context);
+    final Widget inner = PlaylistPlaybackScope(
+      playback: session,
       child: _BarOverlay(builder: _buildBar),
     );
+    final Widget bar = mediaSession
+        ? _MediaNotificationSync(
+            sender: mediaSessionSender,
+            playback: session,
+            child: inner,
+          )
+        : inner;
     final GlobalKey<NavigatorState>? key = navigatorKey;
     return key == null
         ? bar
@@ -1901,21 +2168,21 @@ class PlaylistPlaybackBar extends StatelessWidget {
   }
 
   Widget _buildBarContent(BuildContext context) {
+    final PlaylistPlayback session = playback ?? PlaylistPlayback.of(context);
+    final ValueNotifier<double> height = heightNotifier ?? playbackBarHeight;
     return ListenableBuilder(
-      listenable: PlaylistPlayback.instance,
+      listenable: session,
       builder: (context, _) {
-        final PlaylistItem? item = PlaylistPlayback.instance.item;
-        final String? key = PlaylistPlayback.instance.playerKey;
+        final PlaylistItem? item = session.item;
+        final String? key = session.playerKey;
         // §620: media-session sync/actions live in
         // _MediaNotificationSync, mounted outside the
         // bar's hidden states.
         if (item == null || key == null) {
           // §496: nothing playing, no bottom inset.
-          if (playbackBarHeight.value != 0) {
+          if (height.value != 0) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (PlaylistPlayback.instance.item == null) {
-                playbackBarHeight.value = 0;
-              }
+              if (session.item == null) height.value = 0;
             });
           }
           return const SizedBox.shrink();
@@ -1937,6 +2204,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
           // §496: it still overlays content, so it
           // reports its height like the normal bar.
           return PlaybackBarHeightReporter(
+            heightNotifier: height,
             child: Material(
               elevation: 8,
               color: Theme.of(context).colorScheme.surfaceContainerHigh,
@@ -1949,7 +2217,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
                   trailing: IconButton(
                     icon: const Icon(Icons.close),
                     tooltip: context.tr('Stop'),
-                    onPressed: PlaylistPlayback.instance.clear,
+                    onPressed: session.clear,
                   ),
                 ),
               ),
@@ -1983,7 +2251,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
           tooltip: tooltip,
           onPressed: onPressed,
         );
-        final PlaylistPlayback playback = PlaylistPlayback.instance;
+        final PlaylistPlayback playback = session;
         final bool hasQueue = playback.hasQueue;
         // §495: content slides underneath the floating
         // player bar (overlay, translucent) instead of the
@@ -1991,6 +2259,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
         // its real height so scroll ends and floating
         // buttons rest just above it (Sources visible).
         return PlaybackBarHeightReporter(
+          heightNotifier: height,
           child: Material(
             elevation: 8,
             color: Colors.transparent,
@@ -2078,16 +2347,12 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                       // never cut with ellipsis.
                                       _MarqueeTitle(
                                         cleanMediaSessionTitle(
-                                          PlaylistPlayback
-                                                  .instance
-                                                  .nowPlaying ??
-                                              item.title,
+                                          session.nowPlaying ?? item.title,
                                         ),
                                       ),
-                                      if (PlaylistPlayback.instance.error !=
-                                          null)
+                                      if (session.error != null)
                                         Text(
-                                          PlaylistPlayback.instance.error!,
+                                          session.error!,
                                           maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
                                           style: Theme.of(context)
@@ -2099,10 +2364,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                                 ).colorScheme.error,
                                               ),
                                         )
-                                      else if (PlaylistPlayback
-                                              .instance
-                                              .nowPlaying !=
-                                          null)
+                                      else if (session.nowPlaying != null)
                                         Text(
                                           item.title,
                                           maxLines: 1,
@@ -2155,7 +2417,8 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                         navigatorKey?.currentState ??
                                         MenuNavigatorScope.maybeOf(context) ??
                                         Navigator.maybeOf(context);
-                                    navigator?.pop(); // §648: maybePop can be vetoed by shell scopes
+                                    navigator
+                                        ?.pop(); // §648: maybePop can be vetoed by shell scopes
                                   } else {
                                     expandPlaybackFullscreen(
                                       context,
@@ -2177,7 +2440,7 @@ class PlaylistPlaybackBar extends StatelessWidget {
                               tooltip: context.tr('Stop'),
                               onPressed: () {
                                 player.pause();
-                                PlaylistPlayback.instance.clear();
+                                session.clear();
                               },
                             ),
                             const SizedBox(width: 4),
@@ -2200,7 +2463,19 @@ class PlaylistPlaybackBar extends StatelessWidget {
                                 // §470: like (Playlist favourite) and
                                 // local bookmark of what is playing,
                                 // in the same row, bar unchanged.
-                                _BarLikeButton(item: item),
+                                // §653: fresh exact-account
+                                // resolution per origin post;
+                                // never carry the previous
+                                // source's heart across a
+                                // mode/source switch.
+                                _BarLikeButton(
+                                  key: ValueKey(
+                                    'bar-like-${item.sourceHost}|'
+                                    '${item.sourcePostId}|${item.id}',
+                                  ),
+                                  item: item,
+                                  playback: session,
+                                ),
                                 LocalBookmarkButton(
                                   post: playlistItemPost(item),
                                   host: item.sourceHost.isNotEmpty
@@ -2819,9 +3094,16 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
   void _play(PlaylistItem item, [List<PlaylistItem> sectionItems = const []]) {
     // §624: queue = this section's visible items, same
     // kind, in visible order.
+    // §654: same queue rule as the Radio section —
+    // live radio/streaming never enters a queue (Home
+    // queued other stations, so Bronies Radio could
+    // step/reconnect away into silence while the
+    // section played it fine).
     final List<PlaylistItem> queue = [
       for (final PlaylistItem candidate in sectionItems)
         if (candidate.mediaKind == item.mediaKind &&
+            !candidate.isRadio &&
+            !candidate.isStreaming &&
             playlistItemDirectlyPlayable(candidate))
           candidate,
     ];
@@ -4488,6 +4770,11 @@ class _PlaylistPageState extends State<PlaylistPage> {
               onTap: () => Navigator.of(context).pop('watchLater'),
             ),
             ListTile(
+              leading: const Icon(Icons.lyrics_outlined),
+              title: Text(context.tr('Lyrics / subtitles')),
+              onTap: () => Navigator.of(context).pop('lyrics'),
+            ),
+            ListTile(
               leading: const Icon(Icons.edit_outlined),
               title: Text(context.tr('Edit info / metadata / tags')),
               onTap: () => Navigator.of(context).pop('edit'),
@@ -4530,6 +4817,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
         await _repository.setLiked(item.id!, !item.liked);
       case 'watchLater':
         await _repository.setWatchLater(item.id!, !item.watchLater);
+      case 'lyrics':
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => LyricsSubtitlesPage(item: item),
+          ),
+        );
       case 'edit':
         await _editItem(item);
       case 'share':
@@ -5078,12 +5371,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
                       PlaylistItem item,
                       List<PlaylistItem> visible,
                     ) => ListenableBuilder(
-                      listenable: PlaylistPlayback.instance,
+                      listenable: PlaylistPlayback.of(context),
                       builder: (context, _) => _PlaylistTile(
                         // §250: playing indicator on the track.
                         playing:
-                            PlaylistPlayback.instance.item?.id != null &&
-                            PlaylistPlayback.instance.item?.id == item.id,
+                            PlaylistPlayback.of(context).item?.id != null &&
+                            PlaylistPlayback.of(context).item?.id == item.id,
                         icon: item.isStreaming
                             ? Icons.live_tv
                             : item.isPodcast
@@ -5534,4 +5827,250 @@ Future<bool> showAddToPlaylist(
         : item.copyWith(folderId: folderId),
   );
   return true;
+}
+
+/// §663: lyrics (LRCLIB plain+synced, no key), local
+/// .lrc/.srt/.vtt sidecars, and OpenSubtitles search with
+/// the user's own API key (stored locally, never bundled).
+class LyricsSubtitlesPage extends StatefulWidget {
+  const LyricsSubtitlesPage({super.key, required this.item});
+
+  final PlaylistItem item;
+
+  @override
+  State<LyricsSubtitlesPage> createState() => _LyricsSubtitlesPageState();
+}
+
+class _LyricsSubtitlesPageState extends State<LyricsSubtitlesPage> {
+  late final Future<LyricsResult?> _lyrics = _loadLyrics();
+  late final Future<List<File>> _sidecars = localTimedTextSidecars(
+    widget.item.filePath,
+  );
+  final TextEditingController _keyController = TextEditingController();
+  List<OpenSubtitleResult> _openResults = const [];
+  String? _openError;
+  bool _searchingOpen = false;
+
+  Future<LyricsResult?> _loadLyrics() async {
+    try {
+      return await fetchLrclibLyrics(
+        trackName: widget.item.title,
+        artistName: widget.item.artist,
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (!mounted) return;
+      _keyController.text = prefs.getString('openSubtitlesApiKey') ?? '';
+    });
+  }
+
+  @override
+  void dispose() {
+    _keyController.dispose();
+    super.dispose();
+  }
+
+  String _stamp(Duration d) {
+    final String m = d.inMinutes.toString().padLeft(2, '0');
+    final String sec = (d.inSeconds % 60).toString().padLeft(2, '0');
+    return '$m:$sec';
+  }
+
+  Future<void> _searchOpen() async {
+    setState(() {
+      _searchingOpen = true;
+      _openError = null;
+    });
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString('openSubtitlesApiKey', _keyController.text.trim());
+      final List<OpenSubtitleResult> results = await searchOpenSubtitles(
+        apiKey: _keyController.text,
+        query: [
+          widget.item.artist,
+          widget.item.title,
+        ].where((part) => part.trim().isNotEmpty).join(' '),
+      );
+      if (!mounted) return;
+      setState(() => _openResults = results);
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _openError = '$e');
+    } finally {
+      if (mounted) setState(() => _searchingOpen = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(title: Text(context.tr('Lyrics / subtitles'))),
+      ),
+      body: ListView(
+        padding: defaultActionListPadding,
+        children: [
+          Text(
+            widget.item.title,
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          if (widget.item.artist.isNotEmpty) Text(widget.item.artist),
+          const SizedBox(height: 16),
+          Text('LRCLIB', style: Theme.of(context).textTheme.titleMedium),
+          FutureBuilder<LyricsResult?>(
+            future: _lyrics,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: HexagonalLoadingIndicator()),
+                );
+              }
+              final LyricsResult? result = snapshot.data;
+              if (result == null) {
+                return ListTile(
+                  leading: const Icon(Icons.lyrics_outlined),
+                  title: Text(context.tr('No lyrics found')),
+                  subtitle: Text(
+                    context.tr(
+                      'LRCLIB needs the track and artist names; edit the item info if they are missing.',
+                    ),
+                  ),
+                );
+              }
+              if (result.instrumental) {
+                return ListTile(
+                  leading: const Icon(Icons.music_note),
+                  title: Text(context.tr('Instrumental')),
+                );
+              }
+              final List<TimedTextLine> synced = result.syncedLines;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (synced.isNotEmpty) ...[
+                    Text(context.tr('Synced lyrics')),
+                    for (final TimedTextLine line in synced)
+                      ListTile(
+                        dense: true,
+                        leading: Text(_stamp(line.start)),
+                        title: Text(line.text),
+                      ),
+                  ],
+                  if (result.plainLyrics.trim().isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(context.tr('Plain lyrics')),
+                    const SizedBox(height: 8),
+                    SelectableText(result.plainLyrics),
+                  ],
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 24),
+          Text(
+            context.tr('Local subtitle files'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          FutureBuilder<List<File>>(
+            future: _sidecars,
+            builder: (context, snapshot) {
+              final List<File> files = snapshot.data ?? const [];
+              if (files.isEmpty) {
+                return ListTile(
+                  leading: const Icon(Icons.subtitles_outlined),
+                  title: Text(
+                    context.tr('No .lrc, .srt or .vtt beside this file'),
+                  ),
+                );
+              }
+              return Column(
+                children: [
+                  for (final File file in files)
+                    ExpansionTile(
+                      leading: const Icon(Icons.subtitles_outlined),
+                      title: Text(p.basename(file.path)),
+                      children: [
+                        FutureBuilder<List<TimedTextLine>>(
+                          future: readTimedTextFile(file),
+                          builder: (context, linesSnapshot) {
+                            final List<TimedTextLine> lines =
+                                linesSnapshot.data ?? const [];
+                            if (lines.isEmpty) {
+                              return ListTile(
+                                title: Text(
+                                  context.tr('No timed lines parsed'),
+                                ),
+                              );
+                            }
+                            return Column(
+                              children: [
+                                for (final TimedTextLine line in lines)
+                                  ListTile(
+                                    dense: true,
+                                    leading: Text(_stamp(line.start)),
+                                    title: Text(line.text),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 24),
+          Text('OpenSubtitles', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Text(
+            context.tr(
+              'Search only with your own API key. Downloading also needs your OpenSubtitles account, so it stays on their site for now.',
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _keyController,
+            obscureText: true,
+            decoration: InputDecoration(
+              labelText: context.tr('Your OpenSubtitles API key'),
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            onPressed: _searchingOpen ? null : _searchOpen,
+            icon: const Icon(Icons.search),
+            label: Text(context.tr('Search subtitles')),
+          ),
+          if (_openError != null)
+            ListTile(
+              leading: const Icon(Icons.warning_amber),
+              title: Text(_openError!),
+            ),
+          for (final OpenSubtitleResult result in _openResults)
+            ListTile(
+              leading: const Icon(Icons.subtitles_outlined),
+              title: Text(
+                result.fileName.isEmpty ? result.release : result.fileName,
+              ),
+              subtitle: Text(
+                [
+                  result.language,
+                  result.release,
+                ].where((part) => part.isNotEmpty).join(' • '),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

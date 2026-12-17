@@ -10,6 +10,7 @@ import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/playlist.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -51,47 +52,19 @@ class MoveSplitToTabScope extends InheritedWidget {
       onMove != oldWidget.onMove;
 }
 
-class _SplitRouteObserver extends AnyRouteObserver {
-  final List<String> routes = [];
-
-  void _sync(Route<dynamic>? route, {bool pop = false}) {
-    final String? name = route?.settings.name;
-    if (name == null) return;
-    if (pop) {
-      if (routes.isNotEmpty && routes.last == name) routes.removeLast();
-    } else {
-      routes.add(name);
-    }
-  }
-
-  @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    _sync(route);
-    super.didPush(route, previousRoute);
-  }
-
-  @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    _sync(route, pop: true);
-    super.didPop(route, previousRoute);
-  }
-
-  @override
-  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
-    _sync(oldRoute, pop: true);
-    _sync(newRoute);
-    super.didReplace(newRoute: newRoute, oldRoute: oldRoute);
-  }
-
-  @override
-  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    _sync(route, pop: true);
-    super.didRemove(route, previousRoute);
-  }
-}
+/// §650: the named-route stack lives in [AnyRouteObserver]
+/// now (shared with the primary Navigator and the tabs).
+class _SplitRouteObserver extends AnyRouteObserver {}
 
 class SplitViewLayout extends StatefulWidget {
-  const SplitViewLayout({super.key, required this.child});
+  const SplitViewLayout({
+    super.key,
+    required this.child,
+    this.primaryNavigatorKey,
+  });
+
+  /// §653: primary panel bar expand/title Navigator.
+  final GlobalKey<NavigatorState>? primaryNavigatorKey;
 
   /// Minimum width for two panels: desktop windows and
   /// large tablets in landscape.
@@ -170,11 +143,18 @@ class _SplitViewLayoutState extends State<SplitViewLayout> {
         // (Bookmarked locally, like, follow, export,
         // errors) show only where the action happened,
         // never duplicated in the other panel.
-        final Widget primary = ScaffoldMessenger(
-          child: DrawerModeScope(
-            mode: primaryMode,
-            onModeChanged: (mode) => settings.drawerMode.value = mode,
-            child: widget.child,
+        // §653: primary panel = primary session + system
+        // media session; secondary gets its own below.
+        final Widget primary = PanelPlaybackShell(
+          playback: PlaylistPlayback.instance,
+          navigatorKey: widget.primaryNavigatorKey,
+          mediaSession: true,
+          child: ScaffoldMessenger(
+            child: DrawerModeScope(
+              mode: primaryMode,
+              onModeChanged: (mode) => settings.drawerMode.value = mode,
+              child: widget.child,
+            ),
           ),
         );
         // §394: one enabled mode is enough when the second
@@ -271,124 +251,134 @@ class _SplitViewLayoutState extends State<SplitViewLayout> {
                 context,
                 secondaryWidth,
                 secondaryHeight,
-                ScaffoldMessenger(
-                  child: DrawerModeScope(
-                    mode: secondaryMode,
-                    isSecondaryPanel: true,
-                    identityId: settings.splitViewIdentity.value,
-                    onIdentityChanged: (id) =>
-                        settings.splitViewIdentity.value = id,
-                    onModeChanged: (mode) => _setSecondaryMode(settings, mode),
-                    child: PanelSourceScope(
-                      key: ValueKey(
-                        'split-source-${settings.splitViewIdentity.value}',
-                      ),
+                PanelPlaybackShell(
+                  navigatorKey: _secondaryKey,
+                  child: ScaffoldMessenger(
+                    child: DrawerModeScope(
+                      mode: secondaryMode,
+                      isSecondaryPanel: true,
                       identityId: settings.splitViewIdentity.value,
-                      primaryIdentityId: settings.identity.value,
-                      child: DragTarget<FluffyDragItem>(
-                        // §606: drop a post on the second
-                        // panel to open it there, with the
-                        // panel's own source/account.
-                        onAcceptWithDetails: (details) {
-                          final BuildContext? ctx =
-                              _secondaryKey.currentContext;
-                          if (ctx != null && ctx.mounted) {
-                            defaultPushPostDetail(ctx, details.data.post);
-                          }
-                        },
-                        builder: (context, candidate, rejected) => Container(
-                          decoration: candidate.isNotEmpty
-                              ? BoxDecoration(
-                                  border: Border.all(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.primary,
-                                    width: 2,
-                                  ),
-                                )
-                              : null,
-                          child: Column(
-                            children: [
-                              _SplitPanelHeader(
-                                mode: secondaryMode,
-                                // §394: every enabled mode, the
-                                // primary one included (same mode,
-                                // another source via the picker
-                                // beside Collapse menu).
-                                modes: settings.enabledDrawerModes,
-                                onModeChanged: (mode) =>
-                                    _setSecondaryMode(settings, mode),
-                                horizontal: horizontal,
-                                onToggleOrientation: () =>
-                                    settings.splitViewOrientation.value =
-                                        horizontal ? 'vertical' : 'horizontal',
-                                onClose: () =>
-                                    settings.splitViewEnabled.value = false,
-                                onSwap: () => settings.splitViewSwapped.value =
-                                    !settings.splitViewSwapped.value,
-                                onMoveToTab: () {
-                                  final MoveSplitToTabScope? scope =
-                                      MoveSplitToTabScope.maybeOf(context);
-                                  if (scope == null) return;
-                                  scope.onMove(
-                                    secondaryMode,
-                                    settings.splitViewIdentity.value == 0
-                                        ? settings.identity.value
-                                        : settings.splitViewIdentity.value,
-                                    List<String>.of(_secondaryObserver.routes),
-                                  );
-                                  // Close origin split, no duplicate.
-                                  settings.splitViewEnabled.value = false;
-                                  settings.splitViewSwapped.value = false;
-                                },
-                              ),
-                              Expanded(
-                                child: Provider<AnyRouteObserver>.value(
-                                  value: _secondaryObserver,
-                                  child: HeroControllerScope(
-                                    controller: _heroController,
-                                    child: Navigator(
-                                      key: _secondaryKey,
-                                      initialRoute: '/',
-                                      observers: [
-                                        _secondaryObserver,
-                                        RouteLoggerObserver(),
-                                        // §441: menus above the player.
-                                        ModalMenuObserver(),
-                                      ],
-                                      onGenerateRoute: (routeSettings) {
-                                        final WidgetBuilder? builder =
-                                            controller.routes[routeSettings
-                                                .name];
-                                        if (builder == null) return null;
-                                        return MaterialPageRoute<dynamic>(
-                                          settings: routeSettings,
-                                          builder: builder,
-                                        );
-                                      },
-                                      onUnknownRoute: (routeSettings) =>
-                                          MaterialPageRoute<dynamic>(
+                      onIdentityChanged: (id) =>
+                          settings.splitViewIdentity.value = id,
+                      onModeChanged: (mode) =>
+                          _setSecondaryMode(settings, mode),
+                      child: PanelSourceScope(
+                        // §650: stable key — switching source
+                        // must not remount the panel Navigator
+                        // and lose its current section.
+                        key: const ValueKey('split-source'),
+                        identityId: settings.splitViewIdentity.value,
+                        primaryIdentityId: settings.identity.value,
+                        child: DragTarget<FluffyDragItem>(
+                          // §606: drop a post on the second
+                          // panel to open it there, with the
+                          // panel's own source/account.
+                          onAcceptWithDetails: (details) {
+                            final BuildContext? ctx =
+                                _secondaryKey.currentContext;
+                            if (ctx != null && ctx.mounted) {
+                              defaultPushPostDetail(ctx, details.data.post);
+                            }
+                          },
+                          builder: (context, candidate, rejected) => Container(
+                            decoration: candidate.isNotEmpty
+                                ? BoxDecoration(
+                                    border: Border.all(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.primary,
+                                      width: 2,
+                                    ),
+                                  )
+                                : null,
+                            child: Column(
+                              children: [
+                                _SplitPanelHeader(
+                                  mode: secondaryMode,
+                                  // §394: every enabled mode, the
+                                  // primary one included (same mode,
+                                  // another source via the picker
+                                  // beside Collapse menu).
+                                  modes: settings.enabledDrawerModes,
+                                  onModeChanged: (mode) =>
+                                      _setSecondaryMode(settings, mode),
+                                  horizontal: horizontal,
+                                  onToggleOrientation: () =>
+                                      settings.splitViewOrientation.value =
+                                          horizontal
+                                          ? 'vertical'
+                                          : 'horizontal',
+                                  onClose: () =>
+                                      settings.splitViewEnabled.value = false,
+                                  onSwap: () =>
+                                      settings.splitViewSwapped.value =
+                                          !settings.splitViewSwapped.value,
+                                  onMoveToTab: () {
+                                    final MoveSplitToTabScope? scope =
+                                        MoveSplitToTabScope.maybeOf(context);
+                                    if (scope == null) return;
+                                    scope.onMove(
+                                      secondaryMode,
+                                      settings.splitViewIdentity.value == 0
+                                          ? settings.identity.value
+                                          : settings.splitViewIdentity.value,
+                                      List<String>.of(
+                                        _secondaryObserver.routes,
+                                      ),
+                                    );
+                                    // Close origin split, no duplicate.
+                                    settings.splitViewEnabled.value = false;
+                                    settings.splitViewSwapped.value = false;
+                                  },
+                                ),
+                                Expanded(
+                                  child: Provider<AnyRouteObserver>.value(
+                                    value: _secondaryObserver,
+                                    child: HeroControllerScope(
+                                      controller: _heroController,
+                                      child: Navigator(
+                                        key: _secondaryKey,
+                                        initialRoute: '/',
+                                        observers: [
+                                          _secondaryObserver,
+                                          RouteLoggerObserver(),
+                                          // §441: menus above the player.
+                                          ModalMenuObserver(),
+                                        ],
+                                        onGenerateRoute: (routeSettings) {
+                                          final WidgetBuilder? builder =
+                                              controller.routes[routeSettings
+                                                  .name];
+                                          if (builder == null) return null;
+                                          return MaterialPageRoute<dynamic>(
                                             settings: routeSettings,
-                                            builder: (_) => Scaffold(
-                                              appBar: AppBar(
-                                                title: Text(
-                                                  context.tr('Split view'),
+                                            builder: builder,
+                                          );
+                                        },
+                                        onUnknownRoute: (routeSettings) =>
+                                            MaterialPageRoute<dynamic>(
+                                              settings: routeSettings,
+                                              builder: (_) => Scaffold(
+                                                appBar: AppBar(
+                                                  title: Text(
+                                                    context.tr('Split view'),
+                                                  ),
                                                 ),
-                                              ),
-                                              body: Center(
-                                                child: Text(
-                                                  context.tr(
-                                                    'Unknown route: ${routeSettings.name}',
+                                                body: Center(
+                                                  child: Text(
+                                                    context.tr(
+                                                      'Unknown route: ${routeSettings.name}',
+                                                    ),
                                                   ),
                                                 ),
                                               ),
                                             ),
-                                          ),
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -557,7 +547,17 @@ class _PanelSourceScopeState extends State<PanelSourceScope> {
   TraitsClient? _traits;
   Client? _client;
   BaseCacheManager? _cache;
-  Future<void>? _ready;
+
+  /// §650: the identity [_client] was built for. Switching
+  /// source keeps the previous bundle — and the child
+  /// Navigator with its current section — mounted until
+  /// the new source is ready, then swaps providers in
+  /// place. The scope used to be keyed by identity, so a
+  /// switch remounted the panel Navigator at its initial
+  /// route instead of keeping the open section.
+  int? _activeIdentityId;
+  int _generation = 0;
+  Object? _error;
 
   bool get _ownSource =>
       widget.identityId != 0 && widget.identityId != widget.primaryIdentityId;
@@ -565,19 +565,91 @@ class _PanelSourceScopeState extends State<PanelSourceScope> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_ownSource && _ready == null) {
-      _ready = _activate();
+    _maybeActivate();
+  }
+
+  @override
+  void didUpdateWidget(covariant PanelSourceScope oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.identityId != widget.identityId ||
+        oldWidget.primaryIdentityId != widget.primaryIdentityId) {
+      _maybeActivate();
     }
   }
 
-  Future<void> _activate() async {
-    final AppStorage storage = context.read<AppStorage>();
-    final ClientFactory factory = context.read<ClientFactory>();
+  void _maybeActivate() {
+    if (!_ownSource) {
+      if (_client != null) {
+        // Back to the shared primary source: drop the own
+        // bundle after this frame; the child Navigator
+        // (GlobalKey) keeps its stack and section.
+        final bundle = (_identities, _traits, _client, _cache);
+        _identities = null;
+        _traits = null;
+        _client = null;
+        _cache = null;
+        _activeIdentityId = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          bundle.$3?.dispose();
+          unawaited(bundle.$4?.dispose());
+          bundle.$2?.dispose();
+          bundle.$1?.dispose();
+        });
+      }
+      return;
+    }
+    if (_activeIdentityId == widget.identityId) return;
+    final int generation = ++_generation;
+    final int identityId = widget.identityId;
+    unawaited(() async {
+      try {
+        final AppStorage storage = context.read<AppStorage>();
+        final ClientFactory factory = context.read<ClientFactory>();
+        final bundle = await _activate(storage, factory, identityId);
+        if (!mounted || generation != _generation) {
+          bundle.$3.dispose();
+          unawaited(bundle.$4.dispose());
+          bundle.$2.dispose();
+          bundle.$1.dispose();
+          return;
+        }
+        final old = (_identities, _traits, _client, _cache);
+        setState(() {
+          _identities = bundle.$1;
+          _traits = bundle.$2;
+          _client = bundle.$3;
+          _cache = bundle.$4;
+          _activeIdentityId = identityId;
+          _error = null;
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          old.$3?.dispose();
+          unawaited(old.$4?.dispose());
+          old.$2?.dispose();
+          old.$1?.dispose();
+        });
+      } on Object catch (error) {
+        if (mounted && generation == _generation) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && generation == _generation) {
+              setState(() => _error = error);
+            }
+          });
+        }
+      }
+    }());
+  }
+
+  Future<(IdentityClient, TraitsClient, Client, BaseCacheManager)> _activate(
+    AppStorage storage,
+    ClientFactory factory,
+    int identityId,
+  ) async {
     final IdentityClient identities = IdentityClient(
       database: storage.sqlite,
       onCreate: factory.createDefaultIdentity,
     );
-    await identities.activate(widget.identityId);
+    await identities.activate(identityId);
     final TraitsClient traits = TraitsClient(
       database: storage.sqlite,
       onCreate: (id) async {
@@ -587,14 +659,14 @@ class _PanelSourceScopeState extends State<PanelSourceScope> {
       },
     );
     await traits.activate(identities.identity.id);
-    final int identityId = identities.identity.id;
+    final int activeId = identities.identity.id;
     final Client client = factory.create(
       ClientConfig(
         identity: identities.identity,
         traits: traits.notifier,
         storage: storage,
         onHeadersChanged: (headers) {
-          if (identities.identity.id != identityId) return;
+          if (identities.identity.id != activeId) return;
           unawaited(
             identities.replaceSilently(
               identities.identity.copyWith(headers: headers),
@@ -603,14 +675,17 @@ class _PanelSourceScopeState extends State<PanelSourceScope> {
         },
       ),
     );
-    _identities = identities;
-    _traits = traits;
-    _client = client;
-    _cache = createFileCache(dio: client.dio, database: storage.sqlite);
+    return (
+      identities,
+      traits,
+      client,
+      createFileCache(dio: client.dio, database: storage.sqlite),
+    );
   }
 
   @override
   void dispose() {
+    _generation++;
     _client?.dispose();
     unawaited(_cache?.dispose());
     _traits?.dispose();
@@ -621,36 +696,28 @@ class _PanelSourceScopeState extends State<PanelSourceScope> {
   @override
   Widget build(BuildContext context) {
     if (!_ownSource) return widget.child;
-    return FutureBuilder<void>(
-      future: _ready,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return Scaffold(
-            body: Center(
-              child: Text(
-                context.tr(
-                  'Failed to open the second panel source: ${snapshot.error}',
-                ),
-              ),
+    if (_client == null) {
+      if (_error != null) {
+        return Scaffold(
+          body: Center(
+            child: Text(
+              context.tr('Failed to open the second panel source: $_error'),
             ),
-          );
-        }
-        if (snapshot.connectionState != ConnectionState.done ||
-            _client == null) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          );
-        }
-        return MultiProvider(
-          providers: [
-            ChangeNotifierProvider<IdentityClient>.value(value: _identities!),
-            ChangeNotifierProvider<TraitsClient>.value(value: _traits!),
-            Provider<Client>.value(value: _client!),
-            Provider<BaseCacheManager>.value(value: _cache!),
-          ],
-          child: widget.child,
+          ),
         );
-      },
+      }
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    // While the next source activates, the previous
+    // bundle keeps serving the mounted child.
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider<IdentityClient>.value(value: _identities!),
+        ChangeNotifierProvider<TraitsClient>.value(value: _traits!),
+        Provider<Client>.value(value: _client!),
+        Provider<BaseCacheManager>.value(value: _cache!),
+      ],
+      child: widget.child,
     );
   }
 }

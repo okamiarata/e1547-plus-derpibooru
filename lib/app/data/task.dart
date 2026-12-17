@@ -5,6 +5,7 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/follow/follow.dart';
 import 'package:e1547/logs/logs.dart';
+import 'package:e1547/studio/data/wallpapers.dart';
 import 'package:workmanager/workmanager.dart';
 
 export 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -103,4 +104,51 @@ Future<FlutterLocalNotificationsPlugin> initializeNotifications({
         onDidReceiveBackgroundNotificationResponse,
   );
   return notifications;
+}
+
+Timer? _wallpaperDesktopTimer;
+
+/// §653 Wallpapers rotation: Android periodic background
+/// work at the chosen interval (WorkManager minimum is
+/// 15 minutes). Desktop has no equivalent guarantee in the
+/// app, so rotation advances on a timer while FluffyHoofs
+/// runs (still backgrounds; animated desktop wallpapers
+/// need a per-desktop helper). iOS cannot set wallpapers.
+Future<void> registerWallpaperRotationTask() async {
+  final WallpapersState state = await WallpapersStore.instance.load(
+    force: true,
+  );
+  _wallpaperDesktopTimer?.cancel();
+  _wallpaperDesktopTimer = null;
+  final bool ready =
+      state.autoplay && state.itemsIn(state.activeFolder).length >= 2;
+  if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+    if (!ready) return;
+    _wallpaperDesktopTimer = Timer.periodic(
+      Duration(minutes: state.intervalMinutes),
+      (_) async {
+        try {
+          await WallpapersStore.instance.load(force: true);
+          if (WallpapersStore.instance.state.autoplay) {
+            await WallpapersStore.instance.applyNext();
+          }
+        } on Object {
+          // Next tick / manual Next can retry.
+        }
+      },
+    );
+    return;
+  }
+  if (!Platform.isAndroid) return;
+  await initializeBackgroundTasks();
+  if (!ready) {
+    return Workmanager().cancelByUniqueName(WallpapersStore.rotationTaskKey);
+  }
+  await Workmanager().registerPeriodicTask(
+    WallpapersStore.rotationTaskKey,
+    WallpapersStore.rotationTaskKey,
+    initialDelay: Duration(minutes: state.intervalMinutes),
+    frequency: Duration(minutes: state.intervalMinutes.clamp(15, 10080)),
+    existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
+  );
 }

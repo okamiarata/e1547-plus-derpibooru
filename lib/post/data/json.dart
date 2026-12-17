@@ -49,13 +49,20 @@ abstract final class E621Post {
     final bool hasSample =
         post('files', 'meta', 'has_sample').asBoolOrNull() ??
         post('has', 'sample').asBoolOrFalse();
-    String? derived(String kind, String ext) =>
-        file == null ||
-            !file.contains('static1.e621.net') ||
-            md5 == null ||
-            md5.length < 4
+    // §658: e926 serves the same layout from
+    // static1.e926.net; deriving only e621 left e926
+    // posts whose preview/sample were null with no tile
+    // image at all in the Flatpak grid.
+    final String? fileHost = file == null
         ? null
-        : 'https://static1.e621.net/data/$kind/${md5.substring(0, 2)}/${md5.substring(2, 4)}/$md5.$ext';
+        : Uri.tryParse(file)?.host.toLowerCase();
+    final bool danbooruCdn =
+        fileHost != null &&
+        RegExp(r'^static\d+\.(e621|e926)\.net$').hasMatch(fileHost);
+    String? derived(String kind, String ext) =>
+        file == null || !danbooruCdn || md5 == null || md5.length < 4
+        ? null
+        : 'https://$fileHost/data/$kind/${md5.substring(0, 2)}/${md5.substring(2, 4)}/$md5.$ext';
     return Post(
       id: post('id').asIntOrThrow(),
       file: file,

@@ -15,10 +15,16 @@ class MultimediaDetailScope extends InheritedWidget {
   const MultimediaDetailScope({
     super.key,
     required this.synthetic,
+    this.originHost,
     required super.child,
   });
 
   final bool synthetic;
+
+  /// §653: exact source host of a downloaded/resolved post,
+  /// independent of the ambient source in another panel/tab.
+  /// Local bookmark identity uses this host when present.
+  final String? originHost;
 
   static bool isSynthetic(BuildContext context) =>
       context
@@ -26,9 +32,13 @@ class MultimediaDetailScope extends InheritedWidget {
           ?.synthetic ??
       false;
 
+  static String? originHostOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<MultimediaDetailScope>()
+      ?.originHost;
+
   @override
   bool updateShouldNotify(MultimediaDetailScope oldWidget) =>
-      synthetic != oldWidget.synthetic;
+      synthetic != oldWidget.synthetic || originHost != oldWidget.originHost;
 }
 
 /// §409: a Creator element opened in the Gallery detail.

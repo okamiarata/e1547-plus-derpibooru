@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_sub/flutter_sub.dart';
 import 'package:open_filex/open_filex.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Pure filter for the reference library, kept testable outside
 /// the widget: [workId] selects one linked work, [categoryValue]
@@ -432,12 +433,15 @@ class _ReferencesPageState extends State<ReferencesPage> {
 
   String _query = '';
 
+  List<ReferenceSmartFolder> _smartFolders = const [];
+
   Future<List<StudioReference>> _load() => _repository.allReferences();
 
   @override
   void initState() {
     super.initState();
     StudioRepository.version.addListener(_refresh);
+    _loadSmartFolders();
     if (widget.autoAdd) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _openEditor();
@@ -468,6 +472,98 @@ class _ReferencesPageState extends State<ReferencesPage> {
         medium: _mediumFilter,
         query: _query,
       );
+
+  Future<void> _loadSmartFolders() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _smartFolders = decodeReferenceSmartFolders(
+        prefs.getString('referenceSmartFolders.v1'),
+      );
+    });
+  }
+
+  Future<void> _saveSmartFolders() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'referenceSmartFolders.v1',
+      encodeReferenceSmartFolders(_smartFolders),
+    );
+  }
+
+  Future<void> _saveCurrentSmartFolder() async {
+    final TextEditingController controller = TextEditingController(
+      text: _query.trim().isEmpty ? (_categoryFilter ?? '') : _query.trim(),
+    );
+    final String? name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(context.tr('Save smart folder')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: context.tr('Smart folder name'),
+            border: const OutlineInputBorder(),
+          ),
+          onSubmitted: (value) => Navigator.of(context).pop(value.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(context.tr('Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+            child: Text(context.tr('Save')),
+          ),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty || !mounted) return;
+    setState(() {
+      _smartFolders = [
+        ..._smartFolders.where((folder) => folder.name != name),
+        ReferenceSmartFolder(
+          name: name,
+          query: _query,
+          categoryValue: _categoryFilter,
+          medium: _mediumFilter,
+          workId: _workFilter,
+        ),
+      ];
+    });
+    await _saveSmartFolders();
+  }
+
+  void _applySmartFolder(ReferenceSmartFolder folder) {
+    setState(() {
+      _query = folder.query;
+      _searchController.text = folder.query;
+      _categoryFilter = folder.categoryValue;
+      _mediumFilter = folder.medium;
+      _workFilter = folder.workId;
+    });
+  }
+
+  Future<void> _openCanvas() async {
+    final List<StudioReference> all = await _referencesFuture;
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => ReferenceCanvasPage(
+          references: _filtered(all),
+          repository: _repository,
+          resolveLink: _linkResolution,
+          onEdit: _openEditor,
+          onOpenViewer: (reference, {File? localFile}) =>
+              _openViewer(reference, localFile: localFile),
+          onRetryLink: _retryLink,
+        ),
+      ),
+    );
+    _refresh();
+  }
 
   Future<void> _openEditor([StudioReference? reference]) async {
     await Navigator.of(context).push(
@@ -572,6 +668,16 @@ class _ReferencesPageState extends State<ReferencesPage> {
                 Share.exportPopupMenuItem(context: context),
               ],
             ),
+            IconButton(
+              icon: const Icon(Icons.dashboard_customize_outlined),
+              tooltip: context.tr('Reference canvas'),
+              onPressed: _openCanvas,
+            ),
+            IconButton(
+              icon: const Icon(Icons.bookmark_add_outlined),
+              tooltip: context.tr('Save smart folder'),
+              onPressed: _saveCurrentSmartFolder,
+            ),
             SectionFoldersButton(
               section: 'references',
               label: context.tr('References'),
@@ -613,6 +719,39 @@ class _ReferencesPageState extends State<ReferencesPage> {
                             onChanged: (value) =>
                                 setState(() => _query = value),
                           ),
+                          if (_smartFolders.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            HorizontalWheelScrollView(
+                              child: Row(
+                                children: [
+                                  for (final ReferenceSmartFolder folder
+                                      in _smartFolders) ...[
+                                    InputChip(
+                                      avatar: const Icon(
+                                        Icons.folder_special_outlined,
+                                        size: 18,
+                                      ),
+                                      label: Text(folder.name),
+                                      onPressed: () =>
+                                          _applySmartFolder(folder),
+                                      onDeleted: () async {
+                                        setState(() {
+                                          _smartFolders = _smartFolders
+                                              .where(
+                                                (item) =>
+                                                    item.name != folder.name,
+                                              )
+                                              .toList();
+                                        });
+                                        await _saveSmartFolders();
+                                      },
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 8),
                           FutureBuilder<List<StudioWork>>(
                             future: _worksFuture,
@@ -1412,6 +1551,7 @@ Future<void> pushResolvedPostDetail(
   Post post, {
   Client? clientOverride,
   bool syntheticMultimedia = false,
+  String? originHost,
 }) async {
   // A FurAffinity list partial resolved on the FurAffinity source
   // itself still needs its full submission fetch.
@@ -1490,6 +1630,12 @@ Future<void> pushResolvedPostDetail(
           client: client,
           child: MultimediaDetailScope(
             synthetic: syntheticMultimedia,
+            originHost:
+                originHost ??
+                (client == null
+                    ? null
+                    : (Uri.tryParse(client.identity.host)?.host ??
+                          client.identity.host)),
             child: PostDetail(post: post),
           ),
         ),
@@ -2265,7 +2411,7 @@ class _VideoFirstFrame extends StatelessWidget {
 final PublicationLinkResolver _referenceLinkResolver =
     PublicationLinkResolver();
 
-class ReferenceViewerPage extends StatelessWidget {
+class ReferenceViewerPage extends StatefulWidget {
   const ReferenceViewerPage({
     super.key,
     required this.reference,
@@ -2279,6 +2425,18 @@ class ReferenceViewerPage extends StatelessWidget {
   /// it itself then (see [_viewerMedia]), so the image does not
   /// depend on who opened the page.
   final File? localFile;
+
+  @override
+  State<ReferenceViewerPage> createState() => _ReferenceViewerPageState();
+}
+
+class _ReferenceViewerPageState extends State<ReferenceViewerPage> {
+  bool _grayscale = false;
+  bool _flip = false;
+  bool _grid = false;
+
+  StudioReference get reference => widget.reference;
+  File? get localFile => widget.localFile;
 
   Future<void> _openEditor(BuildContext context) async {
     final bool? saved = await Navigator.of(context).push<bool>(
@@ -2330,7 +2488,73 @@ class ReferenceViewerPage extends StatelessWidget {
           children: [
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 600),
-              child: _viewerMedia(context),
+              child: Stack(
+                fit: StackFit.passthrough,
+                children: [
+                  Transform(
+                    alignment: Alignment.center,
+                    transform: Matrix4.identity()
+                      ..scaleByDouble(_flip ? -1 : 1, 1, 1, 1),
+                    child: _grayscale
+                        ? ColorFiltered(
+                            colorFilter: const ColorFilter.matrix(<double>[
+                              0.2126,
+                              0.7152,
+                              0.0722,
+                              0,
+                              0,
+                              0.2126,
+                              0.7152,
+                              0.0722,
+                              0,
+                              0,
+                              0.2126,
+                              0.7152,
+                              0.0722,
+                              0,
+                              0,
+                              0,
+                              0,
+                              0,
+                              1,
+                              0,
+                            ]),
+                            child: _viewerMedia(context),
+                          )
+                        : _viewerMedia(context),
+                  ),
+                  if (_grid)
+                    const Positioned.fill(
+                      child: IgnorePointer(
+                        child: CustomPaint(painter: _StudyGridPainter()),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                FilterChip(
+                  avatar: const Icon(Icons.contrast, size: 18),
+                  label: Text(context.tr('Grayscale study')),
+                  selected: _grayscale,
+                  onSelected: (value) => setState(() => _grayscale = value),
+                ),
+                FilterChip(
+                  avatar: const Icon(Icons.flip, size: 18),
+                  label: Text(context.tr('Flip study')),
+                  selected: _flip,
+                  onSelected: (value) => setState(() => _flip = value),
+                ),
+                FilterChip(
+                  avatar: const Icon(Icons.grid_3x3, size: 18),
+                  label: Text(context.tr('Grid study')),
+                  selected: _grid,
+                  onSelected: (value) => setState(() => _grid = value),
+                ),
+              ],
             ),
             const SizedBox(height: 16),
             Text(
@@ -2612,6 +2836,118 @@ class _ReferenceVideoPlayer extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _StudyGridPainter extends CustomPainter {
+  const _StudyGridPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Paint paint = Paint()
+      ..color = const Color(0x88FFFFFF)
+      ..strokeWidth = 1;
+    for (int i = 1; i < 3; i++) {
+      final double x = size.width * i / 3;
+      final double y = size.height * i / 3;
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// §664 project canvas: the current filtered references on
+/// a pan/zoom board. Drag a tile to arrange the board for
+/// this session; opening/editing reuses the same tile.
+class ReferenceCanvasPage extends StatefulWidget {
+  const ReferenceCanvasPage({
+    super.key,
+    required this.references,
+    required this.repository,
+    required this.resolveLink,
+    required this.onEdit,
+    required this.onOpenViewer,
+    required this.onRetryLink,
+  });
+
+  final List<StudioReference> references;
+  final StudioRepository repository;
+  final Future<PublicationLinkResolution> Function(StudioReference) resolveLink;
+  final Future<void> Function(StudioReference) onEdit;
+  final void Function(StudioReference, {File? localFile}) onOpenViewer;
+  final void Function(StudioReference) onRetryLink;
+
+  @override
+  State<ReferenceCanvasPage> createState() => _ReferenceCanvasPageState();
+}
+
+class _ReferenceCanvasPageState extends State<ReferenceCanvasPage> {
+  final Map<int, Offset> _offsets = {};
+
+  Offset _offsetFor(int index, StudioReference reference) {
+    return _offsets[reference.id ?? -index - 1] ??
+        Offset(24 + (index % 4) * 244, 24 + (index ~/ 4) * 292);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final int rows = (widget.references.length / 4).ceil();
+    return Scaffold(
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(title: Text(context.tr('Reference canvas'))),
+      ),
+      body: widget.references.isEmpty
+          ? Center(child: Text(context.tr('No references match')))
+          : InteractiveViewer(
+              constrained: false,
+              minScale: 0.35,
+              maxScale: 2.5,
+              boundaryMargin: const EdgeInsets.all(240),
+              child: SizedBox(
+                width: 1024,
+                height: 48 + rows * 292,
+                child: Stack(
+                  children: [
+                    for (int i = 0; i < widget.references.length; i++)
+                      Positioned(
+                        left: _offsetFor(i, widget.references[i]).dx,
+                        top: _offsetFor(i, widget.references[i]).dy,
+                        width: 220,
+                        height: 264,
+                        child: GestureDetector(
+                          onPanUpdate: (details) {
+                            final StudioReference reference =
+                                widget.references[i];
+                            final int key = reference.id ?? -i - 1;
+                            setState(() {
+                              _offsets[key] =
+                                  _offsetFor(i, reference) + details.delta;
+                            });
+                          },
+                          child: _ReferenceGridTile(
+                            reference: widget.references[i],
+                            repository: widget.repository,
+                            resolveLink: widget.resolveLink,
+                            onEdit: () => widget.onEdit(widget.references[i]),
+                            onOpenViewer: ({File? localFile}) =>
+                                widget.onOpenViewer(
+                                  widget.references[i],
+                                  localFile: localFile,
+                                ),
+                            onRetryLink: () =>
+                                widget.onRetryLink(widget.references[i]),
+                            showFolderMenu: false,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
     );
   }
 }

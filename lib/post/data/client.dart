@@ -236,6 +236,16 @@ class PostClient {
   /// buying stays manual.
   bool get _isItch => isItchHost(identity.host);
 
+  /// §660 Tumblr/Newgrounds guest Gallery over their
+  /// public RSS (see `tumblr.dart`/`newgrounds.dart`); the
+  /// presets had no Gallery client and the generic
+  /// Danbooru route answered 404/403.
+  bool get _isTumblr => isTumblrHost(identity.host);
+  bool get _isNewgrounds => isNewgroundsHost(identity.host);
+
+  /// §661 MangaDex: General preset, public guest API.
+  bool get _isMangaDex => isMangaDexHost(identity.host);
+
   final Map<int, Post> _boothPosts = {};
   final Map<String, Set<int>> _boothSeenIds = {};
   final Map<int, Post> _itchPosts = {};
@@ -1702,6 +1712,26 @@ class PostClient {
   }
 
   Future<Post> get({required int id, CancelToken? cancelToken}) async {
+    if (_isMangaDex) {
+      try {
+        final Post post = await mangaDexSubmission(
+          dio,
+          id,
+          preferredLanguage: mangaDexPreferred,
+          cancelToken: cancelToken,
+        );
+        if (postIsProhibited(
+          host: identity.host,
+          post: post,
+          headers: identity.headers,
+        )) {
+          throw UnsupportedError(prohibitedContentMessage);
+        }
+        return post;
+      } on MangaDexException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+    }
     if (_isFList) {
       final Post? cached = _fListPosts[id];
       if (cached != null &&
@@ -2179,6 +2209,9 @@ class PostClient {
         _isWildDream ||
         _isBooth ||
         _isItch ||
+        _isTumblr ||
+        _isNewgrounds ||
+        _isMangaDex ||
         _isSoFurry) {
       // Text-only tweets/posts have no file (the tile shows the
       // unavailable icon and the detail page shows the text), so
@@ -2219,6 +2252,20 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) async {
+    if (_isMangaDex) {
+      return _searchMangaDex(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isTumblr) {
+      return _searchTumblr(page: page, query: query, cancelToken: cancelToken);
+    }
+    if (_isNewgrounds) {
+      return _searchNewgrounds(page: page, cancelToken: cancelToken);
+    }
     if (_isFList) {
       return _searchFList(
         page: page,
@@ -3336,6 +3383,12 @@ class PostClient {
         'progress is under read:read / ondeck: instead.',
       );
     }
+    if (_isMangaDex) {
+      throw UnsupportedError(
+        'MangaDex guest reads have no favorites/likes in '
+        'the app. Use local bookmarks or Subscribe instead.',
+      );
+    }
     _throwIfYerf('Server-side favorites');
     _throwIfReddit('Server-side favorites');
     _throwIfAnthroArt('Server-side favorites');
@@ -3708,6 +3761,9 @@ class PostClient {
         'progress is the real Komga write.',
       );
     }
+    if (_isMangaDex) {
+      throw UnsupportedError('MangaDex guest reads have no like/favorite.');
+    }
     _throwIfTwitter('Adding server-side favorites');
     _throwIfYerf('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
@@ -3734,7 +3790,20 @@ class PostClient {
       // [_faToggleFavorite].
       return _faToggleFavorite(id: postId, favorite: true);
     }
-    return dio.post('/favorites.json', queryParameters: {'post_id': postId});
+    // §650: idempotent — favouriting an already-liked
+    // post is success, never "Failed" (Danbooru answers
+    // 422 "already favorited" on the retry).
+    return dio
+        .post('/favorites.json', queryParameters: {'post_id': postId})
+        .then((_) {})
+        .onError<DioException>((error, _) {
+          final int? status = error.response?.statusCode;
+          final String body = '${error.response?.data}'.toLowerCase();
+          if (status == 409 || (status == 422 && body.contains('already'))) {
+            return;
+          }
+          throw error;
+        });
   }
 
   Future<void> removeFavorite(int postId) {
@@ -3763,6 +3832,9 @@ class PostClient {
     if (_isKomga) {
       throw UnsupportedError('Komga has no like/favorite to remove.');
     }
+    if (_isMangaDex) {
+      throw UnsupportedError('MangaDex guest reads have no like/favorite.');
+    }
     _throwIfTwitter('Removing server-side favorites');
     _throwIfYerf('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
@@ -3790,7 +3862,22 @@ class PostClient {
     if (_isFurAffinity) {
       return _faToggleFavorite(id: postId, favorite: false);
     }
-    return dio.delete('/favorites/$postId.json');
+    // §650: idempotent removal, same rule as adding.
+    return dio
+        .delete('/favorites/$postId.json')
+        .then((_) {})
+        .onError<DioException>((error, _) {
+          final int? status = error.response?.statusCode;
+          final String body = '${error.response?.data}'.toLowerCase();
+          if (status == 404 ||
+              status == 409 ||
+              (status == 422 &&
+                  (body.contains('not favorited') ||
+                      body.contains('already')))) {
+            return;
+          }
+          throw error;
+        });
   }
 
   // ----------------------------------------------------------------
@@ -4785,11 +4872,10 @@ class PostClient {
           limit: apiLimit,
           cancelToken: cancelToken,
         ),
-        onEndpointGone: () => _fetchDeviantArtRss({
-          'type': 'deviation',
-          'q': 'sort:time meta:all',
-          'offset': (pageNumber - 1) * deviantArtRssPageSize,
-        }, cancelToken: cancelToken),
+        onEndpointGone: () => _fetchDeviantArtRss(
+          deviantArtGuestHomeRssParams(pageNumber),
+          cancelToken: cancelToken,
+        ),
       );
     }
 
@@ -4804,11 +4890,7 @@ class PostClient {
     } else if (translated.q.trim().isEmpty) {
       // Guest Home is new/general too, not the identity's own
       // gallery.
-      params = {
-        'type': 'deviation',
-        'q': 'sort:time meta:all',
-        'offset': offset,
-      };
+      params = deviantArtGuestHomeRssParams(pageNumber);
     } else {
       params = {
         'type': 'deviation',
@@ -6401,6 +6483,129 @@ class PostClient {
     await _fListLoadKinkProfiles({profileUrl}, cancelToken: cancelToken);
     return (_fListKinkTagsCache[profileUrl]?.prohibitedTags ?? const [])
         .isNotEmpty;
+  }
+
+  /// §661 MangaDex guest: manga search, pool chapters
+  /// (`pool:<id>` in the chosen language) and single
+  /// synthetic ids. Preferred language follows the app
+  /// locale; `lang:<code>` overrides per search.
+  Future<List<Post>> _searchMangaDex({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final int pageNumber = page ?? 1;
+    final MangaDexSearchQuery translated = mangaDexSearchQuery(
+      query?['tags'] ?? '',
+    );
+    try {
+      final List<Post> posts;
+      if (translated.postId != null) {
+        posts = pageNumber > 1
+            ? const []
+            : [
+                await mangaDexSubmission(
+                  dio,
+                  translated.postId!,
+                  preferredLanguage: mangaDexPreferred,
+                  cancelToken: cancelToken,
+                ),
+              ];
+      } else if (translated.poolRef != null) {
+        final int? poolId = int.tryParse(translated.poolRef!);
+        final MangaDexRef? ref = poolId == null
+            ? null
+            : mangaDexRefForId(poolId);
+        if (ref == null || ref.mangaId == null) {
+          throw const MangaDexException(
+            'That MangaDex pool is not loaded yet. Open it '
+            'from a Gallery search or the Pools page first.',
+          );
+        }
+        if (pageNumber > 1) return const [];
+        final Map<String, dynamic> manga = await mangaDexManga(
+          dio,
+          ref.mangaId!,
+          cancelToken: cancelToken,
+        );
+        posts = await mangaDexChapters(
+          dio,
+          manga: manga,
+          language: translated.language ?? ref.language ?? mangaDexPreferred,
+          preferredLanguage: mangaDexPreferred,
+          cancelToken: cancelToken,
+        );
+      } else {
+        posts = await mangaDexSearchPage(
+          dio,
+          query: translated,
+          preferredLanguage: mangaDexPreferred,
+          page: pageNumber,
+          limit: (limit ?? 30).clamp(1, 60),
+          cancelToken: cancelToken,
+        );
+      }
+      return [
+        for (final Post post in posts)
+          if (!postIsProhibited(
+            host: identity.host,
+            post: post,
+            headers: identity.headers,
+          ))
+            post,
+      ];
+    } on MangaDexException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// §660 Tumblr guest: public blog RSS. No blog chosen is
+  /// an honest prompt, never the generic route's HTTP 404.
+  Future<List<Post>> _searchTumblr({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String? blog = tumblrBlogName(
+      username: identity.username,
+      host: identity.host,
+      tags: query?['tags'] ?? '',
+    );
+    if (blog == null) {
+      throw UnsupportedError(
+        'Tumblr guest reads a public blog by its RSS: set this '
+        'account username to the blog name, or search '
+        'user:<blog>. There is no anonymous global Tumblr home.',
+      );
+    }
+    final Response response = await dio.get(
+      tumblrRssUrl(blog, page ?? 1),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {'Accept': 'application/rss+xml, text/xml'},
+      ),
+      cancelToken: cancelToken,
+    );
+    return tumblrPostsFromRss(response.data.toString(), blog: blog);
+  }
+
+  /// §660 Newgrounds guest: public latest-submissions RSS;
+  /// the feed has no page 2, so it ends honestly.
+  Future<List<Post>> _searchNewgrounds({
+    int? page,
+    CancelToken? cancelToken,
+  }) async {
+    if ((page ?? 1) > 1) return const [];
+    final Response response = await dio.get(
+      newgroundsLatestRss,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {'Accept': 'application/rss+xml, text/xml'},
+      ),
+      cancelToken: cancelToken,
+    );
+    return newgroundsPostsFromRss(response.data.toString());
   }
 
   /// F-List image search (HAR 2026-12-10): one Gallery page is
@@ -11043,6 +11248,91 @@ class PostClient {
         }
         final String artworksKey =
             'artworks:${translated.mode}:${translated.workType}';
+        // §660: public guest Home must not die on a
+        // Discovery bot check (desktop Anonymous, Okami
+        // 2026-12-17). Discovery/ranking/search are public
+        // all-ages surfaces, not login-forced; when the
+        // guest Discovery read is challenged, serve the
+        // public daily ranking for this chip instead of
+        // "Failed to load posts". Signed-in Home keeps
+        // Discovery (personalized) and its honest error.
+        if (!hasPixivSession(identity.headers) && translated.mode != 'r18') {
+          try {
+            final Map<String, dynamic> guestJson = await pixivAjaxGet(
+              dio,
+              '/ajax/discovery/artworks',
+              queryParameters: {
+                'mode': translated.mode,
+                'limit': 60,
+                'lang': 'en',
+              },
+              cancelToken: cancelToken,
+            );
+            final List<Post> guestArtworks = _pixivDiscoveryFresh(
+              artworksKey,
+              _pixivModePosts(
+                pixivPostsFromThumbnails(
+                  guestJson,
+                  workType: translated.workType,
+                  orderIds: pixivDiscoveryIds(guestJson),
+                ),
+                translated.mode,
+              ),
+              pageNumber,
+            );
+            if (guestArtworks.isNotEmpty && translated.workType != 'all') {
+              return guestArtworks;
+            }
+            if (guestArtworks.isNotEmpty) {
+              // All also mixes novels below via the shared
+              // path only when Discovery answered; a guest
+              // batch that answered keeps that mix by
+              // falling through with the batch recorded.
+              // (Dedupe state already recorded it, so the
+              // shared re-read would return it empty; serve
+              // artworks + novels directly here.)
+              try {
+                final Map<String, dynamic> novelsJson = await pixivAjaxGet(
+                  dio,
+                  '/ajax/discovery/novels',
+                  queryParameters: {
+                    'mode': translated.mode,
+                    'limit': 100,
+                    'lang': 'en',
+                  },
+                  cancelToken: cancelToken,
+                );
+                final List<Post> novels = _pixivDiscoveryFresh(
+                  'novels-all:${translated.mode}',
+                  _pixivModePosts(
+                    pixivNovelsFromDiscovery(novelsJson),
+                    translated.mode,
+                  ),
+                  pageNumber,
+                );
+                return _interleavePixivPosts(guestArtworks, novels);
+              } catch (e) {
+                _pixivHotLogger.warn(
+                  'Pixiv guest Home is artworks-only: the '
+                  'Discovery novels leg failed ($e).',
+                );
+                return guestArtworks;
+              }
+            }
+          } on PixivException catch (e) {
+            _pixivHotLogger.warn(
+              'Pixiv guest Discovery failed ($e); serving '
+              'the public daily ranking instead.',
+            );
+            return _pixivRankingPage(
+              r18: false,
+              content: translated.workType == 'manga' ? 'manga' : 'illust',
+              pageNumber: pageNumber,
+              ugoira: false,
+              cancelToken: cancelToken,
+            );
+          }
+        }
         final Map<String, dynamic> json = await pixivAjaxGet(
           dio,
           '/ajax/discovery/artworks',

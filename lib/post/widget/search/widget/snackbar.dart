@@ -87,6 +87,13 @@ Future<void> postDownloadingNotification(
             'fav_count': post.favCount,
             'uploader': post.uploaderName,
             'uploader_id': post.uploaderId,
+            // §653: stable original metadata on reopen —
+            // artist ≠ uploader, like/vote as recorded.
+            if ((post.tags['artist'] ?? const <String>[]).isNotEmpty)
+              'artist': post.tags['artist']!.first,
+            'is_favorited': post.isFavorited,
+            'vote': post.vote,
+            'comment_count': post.commentCount,
             'created_at': post.createdAt.toIso8601String(),
             if (post.description.isNotEmpty) 'description': post.description,
             'sources': post.sources,

@@ -384,3 +384,51 @@ bool sourceHasPostUpdatesSection(String host) {
   follows: followedSectionForHost(host).visible,
   favourites: sourceHasFavouritesSection(host, headers: headers),
 );
+
+/// §650: whether the drawer section at [path] exists on
+/// the source/account being switched to. Switching source
+/// keeps the current section (Home stays Home, New stays
+/// New, Subscriptions stays Subscriptions); only a
+/// section the new source does not have — Follows/Post
+/// Updates on a tag board, Profile/Favourites as guest,
+/// Pixiv-only New/R-18 tabs, Yerf Artists — falls back
+/// to Home. Mode sections (Creator/Fiction/Feeds/
+/// Multimedia) do not depend on the Gallery source, so
+/// they always stay.
+bool gallerySectionAvailableForSource(
+  String path, {
+  required String host,
+  String? username,
+  Map<String, String>? headers,
+  bool hideNsfw = false,
+}) {
+  final bool signedIn = username != null && username.isNotEmpty;
+  switch (path) {
+    case '/newest-followed':
+    case '/comic-updates':
+      return signedIn &&
+          sourceHasPostUpdatesSection(host) &&
+          !(isPixivR18Host(host) && hideNsfw);
+    case '/follows':
+      return signedIn &&
+          sourceHasFollowsSection(host) &&
+          !(isPixivR18Host(host) && hideNsfw);
+    case '/r18-new':
+    case '/r18-following':
+    case '/r18-rankings':
+      return isPixivR18Host(host) && !hideNsfw;
+    case '/newest-by-users':
+      return isPixivHost(host) && !(isPixivR18Host(host) && hideNsfw);
+    case '/yerf/artists':
+      return isYerfHost(host);
+    case '/profile':
+      if (!sourceHasProfileSection(host, headers: headers)) return false;
+      final String owner =
+          JsonGallerySpecs.instance.forHost(host)?.profileArtist ?? '';
+      return signedIn || owner.isNotEmpty;
+    case '/favorites':
+      return signedIn && sourceHasFavouritesSection(host, headers: headers);
+    default:
+      return true;
+  }
+}

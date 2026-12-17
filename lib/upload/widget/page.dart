@@ -135,10 +135,12 @@ class _TargetUpload {
 
 /// Uploads one image to Philomena sites (Derpibooru, Tantabus,
 /// Furbooru), Danbooru sites (e621, e926, blep.art), FurAffinity
-/// and Bluesky, by hand. Every account appears under "Upload to":
-/// one that cannot upload (Pixiv, DeviantArt, a guest Bluesky, a
-/// Furbooru without API key, …) shows disabled with the reason
-/// instead of silently missing (see [uploadTargetGuard]).
+/// and Bluesky, by hand. Every listed account appears under
+/// "Upload to": one that cannot upload (Pixiv, DeviantArt, a
+/// guest Bluesky, a Furbooru without API key, …) shows disabled
+/// with the reason instead of silently missing (see
+/// [uploadTargetGuard]). Yerf and the duplicate Pixiv R-18
+/// identity are not listed at all (§651).
 ///
 /// Manual uploads only, one file at a time: pick a file, fill in the
 /// tags, description and sources, choose which of your accounts to
@@ -182,6 +184,13 @@ class _UploadPageState extends State<UploadPage> {
   /// like an incompatible content type (§640).
   bool _multiUpload = false;
   final List<_MultiEntry> _multiItems = [];
+
+  /// §652 organic Submit flow: step 0 chooses Single /
+  /// Multi / an extra category, step 1 (single/multi) the
+  /// content type, step 2 the form. A loaded draft opens on
+  /// the form; going back a step keeps every field.
+  int _step = 0;
+  SubmitExtraCategory? _extra;
   bool _publishImmediately = true;
   bool _applyRatingAll = true;
 
@@ -725,37 +734,60 @@ class _UploadPageState extends State<UploadPage> {
   bool _hasFurAffinityTarget(List<Identity> targets) =>
       targets.any((target) => isFurAffinityHost(target.host));
 
-  List<Identity> _eligibleTargets(List<Identity> identities) => identities
-      .where(
-        (identity) => isEligibleUploadTarget(
-          identity,
-          contentType: _contentType,
-          multiUpload: _multiUpload,
-          rating: _rating,
-        ),
-      )
-      .toList();
+  /// §651 global inheritance for repeated fields.
+  String _inherit(String perSource, String global, bool inheritGlobal) =>
+      inheritGlobal ? uploadFieldOrGlobal(perSource, global) : perSource;
 
-  /// §642: drop selected targets the current type/multi
-  /// combination cannot take.
-  void _deselectIncompatible() {
-    _selectedTargets.removeWhere(
-      (id) => !_lastIdentities.any(
-        (identity) =>
-            identity.id == id &&
-            isEligibleUploadTarget(
+  String get _globalTitle => _titleController.text;
+  String get _globalDescription => _descriptionController.text;
+  String get _globalTags => _tagsController.text;
+  String get _globalSource =>
+      (parsePhilomenaUploadSources(_sourcesController.text).isEmpty
+      ? ''
+      : parsePhilomenaUploadSources(_sourcesController.text).first);
+
+  List<Identity> _eligibleTargets(List<Identity> identities) =>
+      uploadTargetIdentities(identities)
+          .where(
+            (identity) => isEligibleUploadTarget(
               identity,
               contentType: _contentType,
               multiUpload: _multiUpload,
               rating: _rating,
             ),
+          )
+          .toList();
+
+  /// §651: prune only selections that may not be selected at
+  /// all (stale ids, Yerf/Pixiv R-18, e926 with a non-Safe
+  /// rating). A source selected to prepare its fields stays
+  /// selected even when the current type/multi combination
+  /// cannot upload there; its tile shows that reason and the
+  /// upload simply does not send to it.
+  void _deselectIncompatible() {
+    // §652: a selection that the current filter (or extra
+    // category) no longer lists is pruned, so a hidden source
+    // never keeps showing its panel or receiving an upload.
+    _selectedTargets.removeWhere(
+      (id) => !_lastIdentities.any(
+        (identity) =>
+            identity.id == id &&
+            (_extra != null
+                ? _extra!.matchesHost(identity.host) &&
+                      isUploadTargetListed(identity)
+                : isSubmitSourceAvailable(
+                    identity,
+                    contentType: _contentType,
+                    multiUpload: _multiUpload,
+                    rating: _rating,
+                  )),
       ),
     );
   }
 
   /// §642: toggle multi-upload/series. Turning it on seeds
-  /// the series with the already-picked file and deselects
-  /// every source that cannot take multi; turning it off
+  /// the series with the already-picked file and keeps preparation
+  /// selections; sources that cannot take multi show why; turning it off
   /// keeps the first file as the single upload.
   void _setMultiUpload(bool value) {
     if (_uploading || value == _multiUpload) return;
@@ -783,9 +815,9 @@ class _UploadPageState extends State<UploadPage> {
     });
   }
 
-  /// §640: switch content type, deselecting every target that
-  /// cannot take the new type (it shows disabled with the
-  /// reason instead of staying silently selected).
+  /// §640/§651: switch content type. Targets that cannot
+  /// take the new type keep any preparation selection and
+  /// show the reason; they just receive no upload.
   void _setContentType(UploadContentType type) {
     if (_uploading || type == _contentType) return;
     setState(() {
@@ -805,11 +837,166 @@ class _UploadPageState extends State<UploadPage> {
     });
   }
 
+  /// §652 step 1: Single or Multi, then the type step.
+  /// Switching keeps the file/series seeding rules of
+  /// [_setMultiUpload] and every typed field.
+  void _chooseFlow(bool multi) {
+    if (_uploading) return;
+    _extra = null;
+    if (multi != _multiUpload) {
+      _setMultiUpload(multi);
+    }
+    setState(() => _step = 1);
+  }
+
+  /// §652 step 2: the content type, then the form with only
+  /// the sources available for single/multi + this type.
+  void _chooseType(UploadContentType type) {
+    if (_uploading) return;
+    _extra = null;
+    if (type != _contentType) _setContentType(type);
+    setState(() {
+      _step = 2;
+      _deselectIncompatible();
+    });
+  }
+
+  /// §652 step 1 extra category: preset the existing panel
+  /// for that source, select its accounts so the panel shows,
+  /// and go straight to the form listing only that family.
+  /// No route is invented — preparation panels stay
+  /// preparation panels.
+  void _chooseExtra(SubmitExtraCategory category, List<Identity> identities) {
+    if (_uploading || !category.enabled) return;
+    setState(() {
+      _extra = category;
+      switch (category) {
+        case SubmitExtraCategory.fanboxPlan:
+        case SubmitExtraCategory.flistCharacter:
+          _multiUpload = false;
+        case SubmitExtraCategory.itakuCommission:
+          _multiUpload = false;
+          _itaku = _itaku.copyWith(type: ItakuSubmissionType.commission);
+        case SubmitExtraCategory.itakuTag:
+          _multiUpload = false;
+          _itaku = _itaku.copyWith(type: ItakuSubmissionType.tag);
+        case SubmitExtraCategory.newgroundsGame:
+          _multiUpload = false;
+          _newgrounds = _newgrounds.copyWith(type: NewgroundsPostType.game);
+        case SubmitExtraCategory.newgroundsDump:
+          _multiUpload = false;
+          _newgrounds = _newgrounds.copyWith(type: NewgroundsPostType.dump);
+        case SubmitExtraCategory.sofurry3d:
+          _multiUpload = true;
+          if (_multiItems.isEmpty) {
+            _multiItems.add(
+              _MultiEntry(
+                item: const UploadMultiItem(
+                  fileName: '',
+                  type: UploadItemType.model3d,
+                  category: UploadItemCategory.model3d,
+                ),
+              ),
+            );
+          }
+        case SubmitExtraCategory.weasylCharacter:
+          // The Weasyl panel lives in the multi card (§642).
+          _multiUpload = true;
+          _weasyl = _weasyl.copyWith(type: WeasylSubmissionType.character);
+        case SubmitExtraCategory.deviantartSell:
+          _multiUpload = false;
+          _daSubmitType = DeviantArtSubmitType.sell;
+        case SubmitExtraCategory.deviantartDreamUp:
+          _multiUpload = false;
+          _daSubmitType = DeviantArtSubmitType.dreamUp;
+          _daDetails = _daDetails.copyWith(aiMark: DeviantArtAiMark.includesAi);
+        case SubmitExtraCategory.pixivCollections:
+          _multiUpload = false;
+          _pixiv = _pixiv.copyWith(type: PixivSubmissionType.collections);
+        case SubmitExtraCategory.pawpalzPoll:
+          _multiUpload = false;
+          _pawpalz = _pawpalz.copyWith(type: PawpalzPostType.poll);
+        case SubmitExtraCategory.itchIo:
+          break;
+      }
+      _selectedTargets
+        ..removeWhere(
+          (id) => !identities.any(
+            (identity) =>
+                identity.id == id && category.matchesHost(identity.host),
+          ),
+        )
+        ..addAll(
+          identities
+              .where((identity) => category.matchesHost(identity.host))
+              .map((identity) => identity.id),
+        );
+      _formErrors = [];
+      _step = 2;
+    });
+  }
+
+  /// §652: the extra category a loaded draft belongs to —
+  /// the stored name when present, else inferred from the
+  /// panel types older drafts already carry.
+  SubmitExtraCategory? _inferExtra(List<Identity> listed, String stored) {
+    final SubmitExtraCategory? named = SubmitExtraCategory.fromName(stored);
+    if (named != null && named.enabled) return named;
+    bool selectedHost(bool Function(String host) test) => listed.any(
+      (identity) =>
+          _selectedTargets.contains(identity.id) && test(identity.host),
+    );
+    if (_itaku.type == ItakuSubmissionType.commission) {
+      return SubmitExtraCategory.itakuCommission;
+    }
+    if (_itaku.type == ItakuSubmissionType.tag) {
+      return SubmitExtraCategory.itakuTag;
+    }
+    if (_newgrounds.type == NewgroundsPostType.game) {
+      return SubmitExtraCategory.newgroundsGame;
+    }
+    if (_newgrounds.type == NewgroundsPostType.dump) {
+      return SubmitExtraCategory.newgroundsDump;
+    }
+    if (_weasyl.type == WeasylSubmissionType.character) {
+      return SubmitExtraCategory.weasylCharacter;
+    }
+    if (_pixiv.type == PixivSubmissionType.collections) {
+      return SubmitExtraCategory.pixivCollections;
+    }
+    if (_pawpalz.type == PawpalzPostType.poll) {
+      return SubmitExtraCategory.pawpalzPoll;
+    }
+    if (_daSubmitType == DeviantArtSubmitType.sell) {
+      return SubmitExtraCategory.deviantartSell;
+    }
+    if (_daSubmitType == DeviantArtSubmitType.dreamUp) {
+      return SubmitExtraCategory.deviantartDreamUp;
+    }
+    if (_multiItems.any(
+      (entry) =>
+          entry.type == UploadItemType.model3d ||
+          entry.category == UploadItemCategory.model3d,
+    )) {
+      return SubmitExtraCategory.sofurry3d;
+    }
+    if (selectedHost(isFListHost)) {
+      return SubmitExtraCategory.flistCharacter;
+    }
+    if (selectedHost(isFanboxHost) &&
+        (_fbPlanNameController.text.trim().isNotEmpty ||
+            _fbPlanAmountController.text.trim().isNotEmpty)) {
+      return SubmitExtraCategory.fanboxPlan;
+    }
+    return null;
+  }
+
   /// §643: pick FurAffinity's Submission Type directly; it
   /// drives the canonical content type (Story/Poetry are
   /// Writing, Music is Music), so incompatible sources —
   /// FurAffinity itself for Story/Poetry/Music, whose route
-  /// is not wired yet — disable with the reason.
+  /// is not wired yet — show the reason; selecting it still
+  /// reveals its fields (§651).
   void _setFurAffinityType(FurAffinitySubmissionType type) {
     if (_uploading || type == _faType) return;
     setState(() {
@@ -1071,12 +1258,21 @@ class _UploadPageState extends State<UploadPage> {
     });
   }
 
-  InkbunnySubmissionDetails _currentInkbunny() => _inkbunny.copyWith(
-    title: _ibTitleController.text,
-    description: _ibDescriptionController.text,
-    keywords: _ibKeywordsController.text,
-    pools: _ibPoolsController.text,
-  );
+  InkbunnySubmissionDetails _currentInkbunny({bool inheritGlobal = true}) =>
+      _inkbunny.copyWith(
+        title: _inherit(_ibTitleController.text, _globalTitle, inheritGlobal),
+        description: _inherit(
+          _ibDescriptionController.text,
+          _globalDescription,
+          inheritGlobal,
+        ),
+        keywords: _inherit(
+          _ibKeywordsController.text,
+          _globalTags,
+          inheritGlobal,
+        ),
+        pools: _ibPoolsController.text,
+      );
 
   void _setInkbunny(InkbunnySubmissionDetails details) {
     _inkbunny = details;
@@ -1086,22 +1282,31 @@ class _UploadPageState extends State<UploadPage> {
     _ibPoolsController.text = details.pools;
   }
 
-  WeasylSubmissionDetails _currentWeasyl() => _weasyl.copyWith(
-    title: _wzTitleController.text,
-    subcategory: _wzSubcategoryController.text,
-    folder: _wzFolderController.text,
-    description: _wzDescriptionController.text,
-    tags: _wzTagsController.text,
-    googleDocsEmbed: _wzEmbedController.text,
-    embedLink: _wzEmbedLinkController.text,
-    characterName: _wzCharNameController.text,
-    characterAge: _wzCharAgeController.text,
-    characterGender: _wzCharGenderController.text,
-    characterHeight: _wzCharHeightController.text,
-    characterWeight: _wzCharWeightController.text,
-    characterSpecies: _wzCharSpeciesController.text,
-    journalContent: _wzJournalController.text,
-  );
+  WeasylSubmissionDetails _currentWeasyl({bool inheritGlobal = true}) =>
+      _weasyl.copyWith(
+        title: _inherit(_wzTitleController.text, _globalTitle, inheritGlobal),
+        subcategory: _wzSubcategoryController.text,
+        folder: _wzFolderController.text,
+        description: _inherit(
+          _wzDescriptionController.text,
+          _globalDescription,
+          inheritGlobal,
+        ),
+        tags: _inherit(_wzTagsController.text, _globalTags, inheritGlobal),
+        googleDocsEmbed: _wzEmbedController.text,
+        embedLink: _wzEmbedLinkController.text,
+        characterName: _wzCharNameController.text,
+        characterAge: _wzCharAgeController.text,
+        characterGender: _wzCharGenderController.text,
+        characterHeight: _wzCharHeightController.text,
+        characterWeight: _wzCharWeightController.text,
+        characterSpecies: _wzCharSpeciesController.text,
+        journalContent: _inherit(
+          _wzJournalController.text,
+          _globalDescription,
+          inheritGlobal,
+        ),
+      );
 
   void _setWeasyl(WeasylSubmissionDetails details) {
     _weasyl = details;
@@ -1121,22 +1326,27 @@ class _UploadPageState extends State<UploadPage> {
     _wzJournalController.text = details.journalContent;
   }
 
-  PixivSubmissionDetails _currentPixiv() => _pixiv.copyWith(
-    title: _pxTitleController.text,
-    caption: _pxCaptionController.text,
-    tags: _pxTagsController.text,
-    series: _pxSeriesController.text,
-    translation: _pxTranslationController.text,
-    collections: _pxCollectionsController.text,
-    publishDate: _pxPublishDateController.text,
-    workLanguage: _pxWorkLanguageController.text,
-    novelText: _pxNovelTextController.text,
-    cover: _pxCoverController.text,
-    background: _pxBackgroundController.text,
-    survey: _pxSurveyController.text,
-    templateSlots: _pxTemplateSlotsController.text,
-    recommendedTags: _pxRecommendedTagsController.text,
-  );
+  PixivSubmissionDetails _currentPixiv({bool inheritGlobal = true}) =>
+      _pixiv.copyWith(
+        title: _inherit(_pxTitleController.text, _globalTitle, inheritGlobal),
+        caption: _inherit(
+          _pxCaptionController.text,
+          _globalDescription,
+          inheritGlobal,
+        ),
+        tags: _inherit(_pxTagsController.text, _globalTags, inheritGlobal),
+        series: _pxSeriesController.text,
+        translation: _pxTranslationController.text,
+        collections: _pxCollectionsController.text,
+        publishDate: _pxPublishDateController.text,
+        workLanguage: _pxWorkLanguageController.text,
+        novelText: _pxNovelTextController.text,
+        cover: _pxCoverController.text,
+        background: _pxBackgroundController.text,
+        survey: _pxSurveyController.text,
+        templateSlots: _pxTemplateSlotsController.text,
+        recommendedTags: _pxRecommendedTagsController.text,
+      );
 
   void _setPixiv(PixivSubmissionDetails details) {
     _pixiv = details;
@@ -1156,14 +1366,55 @@ class _UploadPageState extends State<UploadPage> {
     _pxRecommendedTagsController.text = details.recommendedTags;
   }
 
-  FanboxSubmissionDetails _currentFanbox() => _fanbox.copyWith(
-    title: _fbTitleController.text,
+  /// §652: DeviantArt panel state from its controllers
+  /// (empty title/description/tags inherit the globals in
+  /// previews, §651; the draft stores them raw).
+  DeviantArtSubmissionDetails _currentDeviantArt({bool inheritGlobal = true}) =>
+      _daDetails.copyWith(
+        title: _inherit(_daTitleController.text, _globalTitle, inheritGlobal),
+        description: _inherit(
+          _daDescriptionController.text,
+          _globalDescription,
+          inheritGlobal,
+        ),
+        recommendedTags: _inherit(
+          _daTagsController.text,
+          _globalTags,
+          inheritGlobal,
+        ),
+        gallery: _daGalleryController.text,
+        group: _daGroupController.text,
+        details: _daDetailsController.text,
+        license: _daLicenseController.text,
+        legal: _daLegalController.text,
+      );
+
+  void _setDeviantArt(
+    DeviantArtSubmitType type,
+    DeviantArtSubmissionDetails details,
+  ) {
+    _daSubmitType = type;
+    _daDetails = details;
+    _daTitleController.text = details.title;
+    _daDescriptionController.text = details.description;
+    _daTagsController.text = details.recommendedTags;
+    _daGalleryController.text = details.gallery;
+    _daGroupController.text = details.group;
+    _daDetailsController.text = details.details;
+    _daLicenseController.text = details.license;
+    _daLegalController.text = details.legal;
+  }
+
+  FanboxSubmissionDetails _currentFanbox({
+    bool inheritGlobal = true,
+  }) => _fanbox.copyWith(
+    title: _inherit(_fbTitleController.text, _globalTitle, inheritGlobal),
     cover: _fbCoverController.text,
     image: _fbImageController.text,
-    text: _fbTextController.text,
+    text: _inherit(_fbTextController.text, _globalDescription, inheritGlobal),
     schedule: _fbScheduleController.text,
     blogBlocks: _fbBlogBlocksController.text,
-    hashtags: _fbHashtagsController.text,
+    hashtags: _inherit(_fbHashtagsController.text, _globalTags, inheritGlobal),
     customUrl: _fbCustomUrlController.text,
     embedUrl: _fbEmbedUrlController.text,
     fileName: _fbFileNameController.text,
@@ -1198,30 +1449,43 @@ class _UploadPageState extends State<UploadPage> {
     _fbPlanFanCardController.text = details.plan.fanCard;
   }
 
-  WildDreamSubmissionDetails _currentWildDream() => _wilddream.copyWith(
-    title: _wdTitleController.text,
-    description: _wdDescriptionController.text,
-    tags: _wdTagsController.text,
-    cover: _wdCoverController.text,
-    pages: _wdPagesController.text,
-    articleText: _wdArticleController.text,
-    videoUrl: _wdVideoUrlController.text,
-    species: _wdSpeciesController.text,
-    category: _wdCategoryController.text,
-    copyright: _wdCopyrightController.text,
-    rating: _wdRatingController.text,
-    collection: _wdCollectionController.text,
-    recentTags: _wdRecentTagsController.text,
-    timestamp: _wdTimestampController.text,
-    collectionTitle: _wdCollectionTitleController.text,
-    defaultSort: _wdDefaultSortController.text,
-    translation: _wdTranslationController.text,
-    collectionDescription: _wdCollectionDescriptionController.text,
-    articleSource: _wdArticleSourceController.text,
-    articleAuthorization: _wdArticleAuthorizationController.text,
-    videoUid: _wdVideoUidController.text,
-    videoProfile: _wdVideoProfileController.text,
-  );
+  WildDreamSubmissionDetails _currentWildDream({bool inheritGlobal = true}) =>
+      _wilddream.copyWith(
+        title: _inherit(_wdTitleController.text, _globalTitle, inheritGlobal),
+        description: _inherit(
+          _wdDescriptionController.text,
+          _globalDescription,
+          inheritGlobal,
+        ),
+        tags: _inherit(_wdTagsController.text, _globalTags, inheritGlobal),
+        cover: _wdCoverController.text,
+        pages: _wdPagesController.text,
+        articleText: _wdArticleController.text,
+        videoUrl: _wdVideoUrlController.text,
+        species: _wdSpeciesController.text,
+        category: _wdCategoryController.text,
+        copyright: _wdCopyrightController.text,
+        rating: _wdRatingController.text,
+        collection: _wdCollectionController.text,
+        recentTags: _wdRecentTagsController.text,
+        timestamp: _wdTimestampController.text,
+        collectionTitle: _inherit(
+          _wdCollectionTitleController.text,
+          _globalTitle,
+          inheritGlobal,
+        ),
+        defaultSort: _wdDefaultSortController.text,
+        translation: _wdTranslationController.text,
+        collectionDescription: _inherit(
+          _wdCollectionDescriptionController.text,
+          _globalDescription,
+          inheritGlobal,
+        ),
+        articleSource: _wdArticleSourceController.text,
+        articleAuthorization: _wdArticleAuthorizationController.text,
+        videoUid: _wdVideoUidController.text,
+        videoProfile: _wdVideoProfileController.text,
+      );
 
   void _setWildDream(WildDreamSubmissionDetails details) {
     _wilddream = details;
@@ -1249,35 +1513,40 @@ class _UploadPageState extends State<UploadPage> {
     _wdVideoProfileController.text = details.videoProfile;
   }
 
-  FListSubmissionDetails _currentFList() => _flist.copyWith(
-    name: _flNameController.text,
-    description: _flDescriptionController.text,
-    avatar: _flAvatarController.text,
-    characterList: _flCharacterListController.text,
-    images: _flImagesController.text,
-    contactSites: _fListFieldValues(
-      'contact',
-      fListContactSites,
-      _flist.contactSites,
-    ),
-    sexualDetails: _fListFieldValues(
-      'sexual',
-      fListSexualDetailFields,
-      _flist.sexualDetails,
-    ),
-    generalDetails: _fListFieldValues(
-      'general',
-      fListGeneralDetailFields,
-      _flist.generalDetails,
-    ),
-    rpingPreferences: _fListFieldValues(
-      'rping',
-      fListRpingPreferenceFields,
-      _flist.rpingPreferences,
-    ),
-    kinks: _flKinksController.text,
-    customKinks: _flCustomKinksController.text,
-  );
+  FListSubmissionDetails _currentFList({bool inheritGlobal = true}) =>
+      _flist.copyWith(
+        name: _inherit(_flNameController.text, _globalTitle, inheritGlobal),
+        description: _inherit(
+          _flDescriptionController.text,
+          _globalDescription,
+          inheritGlobal,
+        ),
+        avatar: _flAvatarController.text,
+        characterList: _flCharacterListController.text,
+        images: _flImagesController.text,
+        contactSites: _fListFieldValues(
+          'contact',
+          fListContactSites,
+          _flist.contactSites,
+        ),
+        sexualDetails: _fListFieldValues(
+          'sexual',
+          fListSexualDetailFields,
+          _flist.sexualDetails,
+        ),
+        generalDetails: _fListFieldValues(
+          'general',
+          fListGeneralDetailFields,
+          _flist.generalDetails,
+        ),
+        rpingPreferences: _fListFieldValues(
+          'rping',
+          fListRpingPreferenceFields,
+          _flist.rpingPreferences,
+        ),
+        kinks: _flKinksController.text,
+        customKinks: _flCustomKinksController.text,
+      );
 
   void _setFList(FListSubmissionDetails details) {
     _flist = details;
@@ -1302,16 +1571,29 @@ class _UploadPageState extends State<UploadPage> {
     }
   }
 
-  SheezySubmissionDetails _currentSheezy() => _sheezy.copyWith(
-    title: _szTitleController.text,
-    content: _szContentController.text,
-    attributes: _szAttributesController.text,
-    customTags: _szTagsController.text,
-    mainFile: _szMainFileController.text,
-    thumbnail: _szThumbnailController.text,
-    account: _szAccountController.text,
-    uploadedLast24h: int.tryParse(_szUploadedController.text.trim()) ?? 0,
-  );
+  SheezySubmissionDetails _currentSheezy({bool inheritGlobal = true}) =>
+      _sheezy.copyWith(
+        title: _inherit(_szTitleController.text, _globalTitle, inheritGlobal),
+        content: _inherit(
+          _szContentController.text,
+          _globalDescription,
+          inheritGlobal,
+        ),
+        attributes: _szAttributesController.text,
+        customTags: _inherit(
+          _szTagsController.text,
+          _globalTags,
+          inheritGlobal,
+        ),
+        mainFile: _inherit(
+          _szMainFileController.text,
+          _file?.name ?? '',
+          inheritGlobal,
+        ),
+        thumbnail: _szThumbnailController.text,
+        account: _szAccountController.text,
+        uploadedLast24h: int.tryParse(_szUploadedController.text.trim()) ?? 0,
+      );
 
   void _setSheezy(SheezySubmissionDetails details) {
     _sheezy = details;
@@ -1325,12 +1607,14 @@ class _UploadPageState extends State<UploadPage> {
     _szUploadedController.text = '${details.uploadedLast24h}';
   }
 
-  TumblrSubmissionDetails _currentTumblr() => _tumblr.copyWith(
+  TumblrSubmissionDetails _currentTumblr({
+    bool inheritGlobal = true,
+  }) => _tumblr.copyWith(
     blog: _tbBlogController.text,
-    title: _tbTitleController.text,
-    body: _tbBodyController.text,
-    tags: _tbTagsController.text,
-    sourceUrl: _tbSourceController.text,
+    title: _inherit(_tbTitleController.text, _globalTitle, inheritGlobal),
+    body: _inherit(_tbBodyController.text, _globalDescription, inheritGlobal),
+    tags: _inherit(_tbTagsController.text, _globalTags, inheritGlobal),
+    sourceUrl: _inherit(_tbSourceController.text, _globalSource, inheritGlobal),
     blocks: _tbBlocksController.text,
     schedule: _tbScheduleController.text,
   );
@@ -1346,14 +1630,19 @@ class _UploadPageState extends State<UploadPage> {
     _tbScheduleController.text = details.schedule;
   }
 
-  PawpalzSubmissionDetails _currentPawpalz() => _pawpalz.copyWith(
-    text: _ppTextController.text,
-    linkUrl: _ppLinkController.text,
-    pollOptions: _ppPollController.text,
-    group: _ppGroupController.text,
-    artistCredit: _ppArtistController.text,
-    tags: _ppTagsController.text,
-  );
+  PawpalzSubmissionDetails _currentPawpalz({bool inheritGlobal = true}) =>
+      _pawpalz.copyWith(
+        text: _inherit(
+          _ppTextController.text,
+          _globalDescription,
+          inheritGlobal,
+        ),
+        linkUrl: _inherit(_ppLinkController.text, _globalSource, inheritGlobal),
+        pollOptions: _ppPollController.text,
+        group: _ppGroupController.text,
+        artistCredit: _ppArtistController.text,
+        tags: _inherit(_ppTagsController.text, _globalTags, inheritGlobal),
+      );
   void _setPawpalz(PawpalzSubmissionDetails d) {
     _pawpalz = d;
     _ppTextController.text = d.text;
@@ -1364,19 +1653,32 @@ class _UploadPageState extends State<UploadPage> {
     _ppTagsController.text = d.tags;
   }
 
-  ChannelDestinationDetails _currentChannels() => _channels.copyWith(
-    telegramChannel: _tgChannelController.text,
-    telegramCaption: _tgCaptionController.text,
-    telegramHashtags: _tgTagsController.text,
-    telegramSecretConfigured:
-        _channels.telegramSecretConfigured ||
-        _tgSecretController.text.trim().isNotEmpty,
-    discordChannel: _dcChannelController.text,
-    discordMessage: _dcMessageController.text,
-    discordSecretConfigured:
-        _channels.discordSecretConfigured ||
-        _dcSecretController.text.trim().isNotEmpty,
-  );
+  ChannelDestinationDetails _currentChannels({bool inheritGlobal = true}) =>
+      _channels.copyWith(
+        telegramChannel: _tgChannelController.text,
+        telegramCaption: _inherit(
+          _tgCaptionController.text,
+          _globalDescription,
+          inheritGlobal,
+        ),
+        telegramHashtags: _inherit(
+          _tgTagsController.text,
+          _globalTags,
+          inheritGlobal,
+        ),
+        telegramSecretConfigured:
+            _channels.telegramSecretConfigured ||
+            _tgSecretController.text.trim().isNotEmpty,
+        discordChannel: _dcChannelController.text,
+        discordMessage: _inherit(
+          _dcMessageController.text,
+          _globalDescription,
+          inheritGlobal,
+        ),
+        discordSecretConfigured:
+            _channels.discordSecretConfigured ||
+            _dcSecretController.text.trim().isNotEmpty,
+      );
 
   void _setChannels(ChannelDestinationDetails details) {
     _channels = details;
@@ -1390,15 +1692,25 @@ class _UploadPageState extends State<UploadPage> {
     _dcSecretController.clear();
   }
 
-  NewgroundsSubmissionDetails _currentNewgrounds() => _newgrounds.copyWith(
-    title: _ngControllers['title']!.text,
-    shortDescription: _ngControllers['short']!.text,
+  NewgroundsSubmissionDetails _currentNewgrounds({
+    bool inheritGlobal = true,
+  }) => _newgrounds.copyWith(
+    title: _inherit(_ngControllers['title']!.text, _globalTitle, inheritGlobal),
+    shortDescription: _inherit(
+      _ngControllers['short']!.text,
+      _globalDescription,
+      inheritGlobal,
+    ),
     mainFile: _ngControllers['file']!.text,
     fileSizeBytes: _file?.size,
     icon: _ngControllers['icon']!.text,
     genre: _ngControllers['genre']!.text,
-    commentary: _ngControllers['commentary']!.text,
-    tags: _ngControllers['tags']!.text,
+    commentary: _inherit(
+      _ngControllers['commentary']!.text,
+      _globalDescription,
+      inheritGlobal,
+    ),
+    tags: _inherit(_ngControllers['tags']!.text, _globalTags, inheritGlobal),
     advanced: _ngControllers['advanced']!.text,
     awards: _ngControllers['awards']!.text,
     projectVars: _ngControllers['vars']!.text,
@@ -1441,33 +1753,38 @@ class _UploadPageState extends State<UploadPage> {
     _ngControllers['mood']!.text = details.mood;
   }
 
-  ItakuSubmissionDetails _currentItaku() => _itaku.copyWith(
-    title: _itTitleController.text,
-    description: _itDescriptionController.text,
-    tags: _itTagsController.text,
-    commissionInfo: _itCommissionController.text,
-    tagName: _itTagNameController.text,
-    suggestedTags: _itSuggestedTagsController.text,
-    tagSets: _itTagSetsController.text,
-    existingImages: _itExistingImagesController.text,
-    imageSearch: _itImageSearchController.text,
-    folders: _itFoldersController.text,
-    contentWarning: _itContentWarningController.text,
-    pollQuestion: _itPollQuestionController.text,
-    pollOptions: _itPollOptionsController.text,
-    currency: _itCurrencyController.text,
-    priceMin: _itPriceMinController.text,
-    priceMax: _itPriceMaxController.text,
-    references: _itReferencesController.text,
-    slots: _itSlotsController.text,
-    hours: _itHoursController.text,
-    example: _itExampleController.text,
-    tagCategory: _itTagCategoryController.text,
-    tagParent: _itTagParentController.text,
-    tagSynonym: _itTagSynonymController.text,
-    tagWarning: _itTagWarningController.text,
-    history: _itHistoryController.text,
-  );
+  ItakuSubmissionDetails _currentItaku({bool inheritGlobal = true}) =>
+      _itaku.copyWith(
+        title: _inherit(_itTitleController.text, _globalTitle, inheritGlobal),
+        description: _inherit(
+          _itDescriptionController.text,
+          _globalDescription,
+          inheritGlobal,
+        ),
+        tags: _inherit(_itTagsController.text, _globalTags, inheritGlobal),
+        commissionInfo: _itCommissionController.text,
+        tagName: _itTagNameController.text,
+        suggestedTags: _itSuggestedTagsController.text,
+        tagSets: _itTagSetsController.text,
+        existingImages: _itExistingImagesController.text,
+        imageSearch: _itImageSearchController.text,
+        folders: _itFoldersController.text,
+        contentWarning: _itContentWarningController.text,
+        pollQuestion: _itPollQuestionController.text,
+        pollOptions: _itPollOptionsController.text,
+        currency: _itCurrencyController.text,
+        priceMin: _itPriceMinController.text,
+        priceMax: _itPriceMaxController.text,
+        references: _itReferencesController.text,
+        slots: _itSlotsController.text,
+        hours: _itHoursController.text,
+        example: _itExampleController.text,
+        tagCategory: _itTagCategoryController.text,
+        tagParent: _itTagParentController.text,
+        tagSynonym: _itTagSynonymController.text,
+        tagWarning: _itTagWarningController.text,
+        history: _itHistoryController.text,
+      );
 
   void _setItaku(ItakuSubmissionDetails details) {
     _itaku = details;
@@ -1609,6 +1926,15 @@ class _UploadPageState extends State<UploadPage> {
   /// (Finished / work detail); from the drawer the page is the
   /// only route — nothing to pop — so back goes home instead.
   void _goBack() {
+    // §652: back walks the flow steps first, keeping fields.
+    if (_step == 2) {
+      setState(() => _step = _extra != null ? 0 : 1);
+      return;
+    }
+    if (_step == 1) {
+      setState(() => _step = 0);
+      return;
+    }
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     } else {
@@ -1622,6 +1948,40 @@ class _UploadPageState extends State<UploadPage> {
       _draftsFuture = _repository.allDrafts();
       _dueFuture = _repository.dueDrafts();
     });
+  }
+
+  /// §652: draft items with every source panel carried on
+  /// the first one. A single/extra form with no series items
+  /// still gets one carrier item, so panel fields (FANBOX
+  /// Plan, Itaku Commission, F-List character…) survive a
+  /// draft save instead of vanishing with the empty list.
+  List<UploadMultiItem> _draftItems(String? storedFileName) {
+    UploadMultiItem withPanels(UploadMultiItem item) => item.copyWith(
+      inkbunny: _currentInkbunny(inheritGlobal: false).toJsonString(),
+      weasyl: _currentWeasyl(inheritGlobal: false).toJsonString(),
+      itaku: _currentItaku(inheritGlobal: false).toJsonString(),
+      pixiv: _currentPixiv(inheritGlobal: false).toJsonString(),
+      fanbox: _currentFanbox(inheritGlobal: false).toJsonString(),
+      wilddream: _currentWildDream(inheritGlobal: false).toJsonString(),
+      flist: _currentFList(inheritGlobal: false).toJsonString(),
+      sheezy: _currentSheezy(inheritGlobal: false).toJsonString(),
+      tumblr: _currentTumblr(inheritGlobal: false).toJsonString(),
+      channels: _currentChannels(inheritGlobal: false).toJsonString(),
+      newgrounds: _currentNewgrounds(inheritGlobal: false).toJsonString(),
+      pawpalz: _currentPawpalz(inheritGlobal: false).toJsonString(),
+      deviantart: deviantArtDraftJson(
+        _daSubmitType,
+        _currentDeviantArt(inheritGlobal: false),
+      ),
+      submitExtra: _extra?.name ?? '',
+    );
+    if (_multiItems.isEmpty) {
+      return [withPanels(UploadMultiItem(fileName: storedFileName ?? ''))];
+    }
+    return [
+      for (int i = 0; i < _multiItems.length; i++)
+        i == 0 ? withPanels(_multiItems[i].toItem()) : _multiItems[i].toItem(),
+    ];
   }
 
   /// The form's contents as draft data. The stored file name comes
@@ -1663,25 +2023,7 @@ class _UploadPageState extends State<UploadPage> {
           e.key: e.value.text,
       },
       multiUpload: _multiUpload,
-      multiItems: [
-        for (int i = 0; i < _multiItems.length; i++)
-          i == 0
-              ? _multiItems[i].toItem().copyWith(
-                  inkbunny: _currentInkbunny().toJsonString(),
-                  weasyl: _currentWeasyl().toJsonString(),
-                  itaku: _currentItaku().toJsonString(),
-                  pixiv: _currentPixiv().toJsonString(),
-                  fanbox: _currentFanbox().toJsonString(),
-                  wilddream: _currentWildDream().toJsonString(),
-                  flist: _currentFList().toJsonString(),
-                  sheezy: _currentSheezy().toJsonString(),
-                  tumblr: _currentTumblr().toJsonString(),
-                  channels: _currentChannels().toJsonString(),
-                  newgrounds: _currentNewgrounds().toJsonString(),
-                  pawpalz: _currentPawpalz().toJsonString(),
-                )
-              : _multiItems[i].toItem(),
-      ],
+      multiItems: _draftItems(storedFileName),
       publishImmediately: _publishImmediately,
       applyRatingAll: _applyRatingAll,
     );
@@ -1834,7 +2176,7 @@ class _UploadPageState extends State<UploadPage> {
   /// Loads a draft back into the form. The file is restored from
   /// the drafts folder; when it is gone the metadata still loads
   /// and the user picks a file again.
-  Future<void> _loadDraft(UploadDraft draft, List<Identity> eligible) async {
+  Future<void> _loadDraft(UploadDraft draft, List<Identity> listed) async {
     PlatformFile? file;
     bool missing = false;
     final String? fileName = draft.fileName;
@@ -1985,6 +2327,11 @@ class _UploadPageState extends State<UploadPage> {
               data.multiItems.first.pawpalz,
             );
       if (ppDetails != null) _setPawpalz(ppDetails);
+      final ({DeviantArtSubmitType type, DeviantArtSubmissionDetails details})?
+      daDraft = data.multiItems.isEmpty
+          ? null
+          : deviantArtDraftFromJson(data.multiItems.first.deviantart);
+      if (daDraft != null) _setDeviantArt(daDraft.type, daDraft.details);
       _applyRatingAll = data.applyRatingAll;
       for (final _MultiEntry entry in _multiItems) {
         entry.dispose();
@@ -2007,10 +2354,10 @@ class _UploadPageState extends State<UploadPage> {
         ..clear()
         ..addAll(
           data.targetIds.where(
-            (id) => eligible.any(
+            (id) => listed.any(
               (identity) =>
                   identity.id == id &&
-                  isEligibleUploadTarget(
+                  isUploadTargetSelectable(
                     identity,
                     contentType: data.contentType,
                     multiUpload: data.multiUpload,
@@ -2021,11 +2368,18 @@ class _UploadPageState extends State<UploadPage> {
         );
       _targets.clear();
       _formErrors = [];
+      // §652: a loaded draft already made its choices, so it
+      // opens on the form — extra drafts on their category.
+      _extra = _inferExtra(
+        listed,
+        data.multiItems.isEmpty ? '' : data.multiItems.first.submitExtra,
+      );
+      _step = 2;
     });
     unawaited(_probeFileDimensions(file));
     // Load the FA folders for a selected FA target, so the folder
     // picker is ready (the checkbox tap normally does this).
-    for (final Identity identity in eligible) {
+    for (final Identity identity in listed) {
       if (_selectedTargets.contains(identity.id) &&
           isFurAffinityHost(identity.host)) {
         unawaited(_loadFurAffinityFolders(identity));
@@ -2119,8 +2473,8 @@ class _UploadPageState extends State<UploadPage> {
 
   /// Loads a due draft into the form and starts its upload right
   /// away, on the draft's selected targets.
-  Future<void> _uploadNow(UploadDraft draft, List<Identity> eligible) async {
-    await _loadDraft(draft, eligible);
+  Future<void> _uploadNow(UploadDraft draft, List<Identity> listed) async {
+    await _loadDraft(draft, listed);
     if (!mounted) return;
     if (_multiUpload
         ? _multiItems.where((e) => e.file != null).length < 2
@@ -2132,9 +2486,9 @@ class _UploadPageState extends State<UploadPage> {
       );
       return;
     }
-    final List<Identity> targets = eligible
-        .where((identity) => _selectedTargets.contains(identity.id))
-        .toList();
+    final List<Identity> targets = _eligibleTargets(
+      listed,
+    ).where((identity) => _selectedTargets.contains(identity.id)).toList();
     if (targets.isEmpty) {
       _snack('Choose at least one site to upload to.');
       return;
@@ -2155,14 +2509,102 @@ class _UploadPageState extends State<UploadPage> {
 
   /// §641: the canonical form adapted to this destination's
   /// equivalents — the preview and the upload both read this.
+  /// §651: per-source title/description/tags override the
+  /// globals only when written; empty inherits the global.
+  String _effectiveTitleFor(Identity identity) {
+    final String host = identity.host;
+    final String perSource = isDeviantArtHost(host)
+        ? _daTitleController.text
+        : isWeasylHost(host)
+        ? _wzTitleController.text
+        : isInkbunnyHost(host)
+        ? _ibTitleController.text
+        : isItakuHost(host)
+        ? _itTitleController.text
+        : isPixivHost(host)
+        ? _pxTitleController.text
+        : isFanboxHost(host)
+        ? _fbTitleController.text
+        : isWildDreamHost(host)
+        ? _wdTitleController.text
+        : isSheezyHost(host)
+        ? _szTitleController.text
+        : isTumblrHost(host)
+        ? _tbTitleController.text
+        : isNewgroundsHost(host)
+        ? _ngControllers['title']!.text
+        : isFListHost(host)
+        ? _flNameController.text
+        : '';
+    return uploadFieldOrGlobal(perSource, _globalTitle);
+  }
+
+  String _effectiveDescriptionFor(Identity identity) {
+    final String host = identity.host;
+    final String perSource = isDeviantArtHost(host)
+        ? _daDescriptionController.text
+        : isWeasylHost(host)
+        ? _wzDescriptionController.text
+        : isInkbunnyHost(host)
+        ? _ibDescriptionController.text
+        : isItakuHost(host)
+        ? _itDescriptionController.text
+        : isPixivHost(host)
+        ? _pxCaptionController.text
+        : isFanboxHost(host)
+        ? _fbTextController.text
+        : isWildDreamHost(host)
+        ? _wdDescriptionController.text
+        : isSheezyHost(host)
+        ? _szContentController.text
+        : isTumblrHost(host)
+        ? _tbBodyController.text
+        : isNewgroundsHost(host)
+        ? _ngControllers['commentary']!.text
+        : isFListHost(host)
+        ? _flDescriptionController.text
+        : isPawpalzHost(host)
+        ? _ppTextController.text
+        : '';
+    return uploadFieldOrGlobal(perSource, _globalDescription);
+  }
+
+  String _effectiveTagTextFor(Identity identity) {
+    final String host = identity.host;
+    final String perSource = isDeviantArtHost(host)
+        ? _daTagsController.text
+        : isWeasylHost(host)
+        ? _wzTagsController.text
+        : isInkbunnyHost(host)
+        ? _ibKeywordsController.text
+        : isItakuHost(host)
+        ? _itTagsController.text
+        : isPixivHost(host)
+        ? _pxTagsController.text
+        : isFanboxHost(host)
+        ? _fbHashtagsController.text
+        : isWildDreamHost(host)
+        ? _wdTagsController.text
+        : isSheezyHost(host)
+        ? _szTagsController.text
+        : isTumblrHost(host)
+        ? _tbTagsController.text
+        : isNewgroundsHost(host)
+        ? _ngControllers['tags']!.text
+        : isPawpalzHost(host)
+        ? _ppTagsController.text
+        : '';
+    return uploadFieldOrGlobal(perSource, _tagTextFor(identity));
+  }
+
   UploadAdaptation _adaptationFor(Identity identity) => adaptUploadForHost(
     host: identity.host,
     contentType: _contentType,
     rating: _rating,
-    title: _titleController.text,
-    description: _descriptionController.text,
+    title: _effectiveTitleFor(identity),
+    description: _effectiveDescriptionFor(identity),
     sources: parsePhilomenaUploadSources(_sourcesController.text),
-    tagText: _tagTextFor(identity),
+    tagText: _effectiveTagTextFor(identity),
     anonymous: _anonymous,
     thumbnailChosen: _thumbnail != null,
     fileName: _file?.name ?? '',
@@ -2827,7 +3269,7 @@ class _UploadPageState extends State<UploadPage> {
   /// whose time has come exist. Scheduling is in-app only: nothing
   /// uploads by itself — the user sends each due draft by hand
   /// from here.
-  Widget _dueDraftsCard(List<Identity> eligible) {
+  Widget _dueDraftsCard(List<Identity> listed) {
     return FutureBuilder<List<UploadDraft>>(
       future: _dueFuture,
       builder: (context, snapshot) {
@@ -2862,7 +3304,7 @@ class _UploadPageState extends State<UploadPage> {
                         TextButton(
                           onPressed: _uploading
                               ? null
-                              : () => _uploadNow(draft, eligible),
+                              : () => _uploadNow(draft, listed),
                           child: Text(context.tr('Upload now')),
                         ),
                         TextButton(
@@ -2892,7 +3334,7 @@ class _UploadPageState extends State<UploadPage> {
   /// form, delete to drop it (and its saved file). A loaded draft
   /// is marked, and saving again updates it instead of duplicating
   /// it.
-  Widget _draftsSection(List<Identity> eligible) {
+  Widget _draftsSection(List<Identity> listed) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2932,7 +3374,7 @@ class _UploadPageState extends State<UploadPage> {
             return Column(
               children: [
                 for (final UploadDraft draft in drafts)
-                  _draftTile(draft, eligible),
+                  _draftTile(draft, listed),
               ],
             );
           },
@@ -2941,7 +3383,7 @@ class _UploadPageState extends State<UploadPage> {
     );
   }
 
-  Widget _draftTile(UploadDraft draft, List<Identity> eligible) {
+  Widget _draftTile(UploadDraft draft, List<Identity> listed) {
     final DateTime? scheduledAt = draft.scheduledAt;
     final bool loaded = _loadedDraftId == draft.id;
     return Card(
@@ -2959,7 +3401,7 @@ class _UploadPageState extends State<UploadPage> {
             if (loaded) 'Loaded',
           ].join(' • '),
         ),
-        onTap: _uploading ? null : () => _loadDraft(draft, eligible),
+        onTap: _uploading ? null : () => _loadDraft(draft, listed),
         trailing: IconButton(
           icon: const Icon(Icons.delete_outline),
           tooltip: context.tr('Delete draft'),
@@ -3127,7 +3569,6 @@ class _UploadPageState extends State<UploadPage> {
   }
 
   bool _showPhilomenaPanel(List<Identity> selected) =>
-      selected.isEmpty ||
       selected.any((identity) => isPhilomenaHost(identity.host));
 
   /// §642 Derpibooru: file OR Fetch link, previewed whole.
@@ -3205,11 +3646,6 @@ class _UploadPageState extends State<UploadPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        Text(
-          context.tr('Derpibooru tags'),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Text(
@@ -3286,7 +3722,6 @@ class _UploadPageState extends State<UploadPage> {
   }
 
   bool _showE621Panel(List<Identity> selected) =>
-      selected.isEmpty ||
       selected.any((identity) => isDanbooruUploadHost(identity.host));
 
   /// §642 e621 form: file/URL, similar posts, sources/
@@ -3316,11 +3751,6 @@ class _UploadPageState extends State<UploadPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        Text(
-          context.tr('e621 / blep.art details'),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
         Padding(
           padding: const EdgeInsets.only(top: 4, bottom: 8),
           child: Text(
@@ -3412,11 +3842,6 @@ class _UploadPageState extends State<UploadPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        Text(
-          context.tr('Bluesky details'),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
         Text(
           context.tr(
             'Post text: $graphemes / 300 graphemes. Tags '
@@ -3442,61 +3867,36 @@ class _UploadPageState extends State<UploadPage> {
           enabled: !_uploading,
         ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final (String code, String label) in [
-              ('es', 'Español'),
-              ('en', 'English'),
-            ])
-              ChoiceChip(
-                label: Text(label),
-                selected: _blueskyOptions.language == code,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _blueskyOptions = _blueskyOptions.copyWith(
-                          language: code,
-                        ),
-                      ),
-              ),
-            for (final BlueskySelfLabel label in BlueskySelfLabel.values)
-              ChoiceChip(
-                label: Text(label.label),
-                selected:
-                    (_blueskyOptions.selfLabel ??
-                        BlueskySelfLabel.fromRatingWord(_rating)) ==
-                    label,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _blueskyOptions = _blueskyOptions.copyWith(
-                          selfLabel: label,
-                        ),
-                      ),
-              ),
-          ],
+        _singleChoiceDropdown<String>(
+          label: 'Language',
+          value: _blueskyOptions.language,
+          options: const ['es', 'en'],
+          labelFor: (code) => code == 'es' ? 'Español' : 'English',
+          onChanged: (code) => setState(
+            () => _blueskyOptions = _blueskyOptions.copyWith(language: code),
+          ),
+        ),
+        _singleChoiceDropdown<BlueskySelfLabel>(
+          label: 'Content label',
+          value:
+              _blueskyOptions.selfLabel ??
+              BlueskySelfLabel.fromRatingWord(_rating),
+          options: BlueskySelfLabel.values,
+          labelFor: (label) => label.label,
+          onChanged: (label) => setState(
+            () => _blueskyOptions = _blueskyOptions.copyWith(selfLabel: label),
+          ),
         ),
         const SizedBox(height: 8),
         Text(context.tr('Who can reply')),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final BlueskyReplyWho who in BlueskyReplyWho.values)
-              ChoiceChip(
-                label: Text(context.tr(who.label)),
-                selected: _blueskyOptions.replyWho == who,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _blueskyOptions = _blueskyOptions.copyWith(
-                          replyWho: who,
-                        ),
-                      ),
-              ),
-          ],
+        _singleChoiceDropdown<BlueskyReplyWho>(
+          label: 'Who can reply',
+          value: _blueskyOptions.replyWho,
+          options: BlueskyReplyWho.values,
+          labelFor: (who) => context.tr(who.label),
+          onChanged: (who) => setState(
+            () => _blueskyOptions = _blueskyOptions.copyWith(replyWho: who),
+          ),
         ),
         if (_blueskyOptions.replyWho == BlueskyReplyWho.lists)
           Padding(
@@ -3543,40 +3943,26 @@ class _UploadPageState extends State<UploadPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        Text(
-          context.tr('Pixiv details'),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final PixivSubmissionType type in PixivSubmissionType.values)
-              ChoiceChip(
-                label: Text(type.label),
-                selected: _pixiv.type == type,
-                onSelected: _uploading
-                    ? null
-                    : (_) {
-                        setState(() => _pixiv = _pixiv.copyWith(type: type));
-                        if (type.isMulti && !_multiUpload) {
-                          _setMultiUpload(true);
-                        }
-                        if (type == PixivSubmissionType.novels) {
-                          _setContentType(UploadContentType.writing);
-                        }
-                      },
-              ),
-          ],
+        _singleChoiceDropdown<PixivSubmissionType>(
+          label: 'Pixiv type',
+          value: _pixiv.type,
+          options: PixivSubmissionType.values,
+          labelFor: (type) => type.label,
+          onChanged: (type) {
+            setState(() => _pixiv = _pixiv.copyWith(type: type));
+            if (type.isMulti && !_multiUpload) _setMultiUpload(true);
+            if (type == PixivSubmissionType.novels) {
+              _setContentType(UploadContentType.writing);
+            }
+          },
         ),
         Padding(
           padding: const EdgeInsets.only(top: 4, bottom: 8),
           child: Text(context.tr(_pixiv.type.description)),
         ),
         field(_pxTitleController, 'Title'),
-        field(_pxCaptionController, 'Caption'),
+        field(_pxCaptionController, 'Caption (empty = global description)'),
         field(_pxTagsController, 'Tags'),
         field(_pxSeriesController, 'Series / collection'),
         field(_pxTranslationController, 'Caption translation'),
@@ -3612,29 +3998,21 @@ class _UploadPageState extends State<UploadPage> {
           ),
         ],
         field(_pxPublishDateController, 'Publish date (Premium)'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final PixivAgeRestriction age in PixivAgeRestriction.values)
-              ChoiceChip(
-                label: Text(age.label),
-                selected: _pixiv.age == age,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(() => _pixiv = _pixiv.copyWith(age: age)),
-              ),
-            for (final PixivVisibility visibility in PixivVisibility.values)
-              ChoiceChip(
-                label: Text(context.tr(visibility.label)),
-                selected: _pixiv.visibility == visibility,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _pixiv = _pixiv.copyWith(visibility: visibility),
-                      ),
-              ),
-          ],
+        _singleChoiceDropdown<PixivAgeRestriction>(
+          label: 'Age restriction',
+          value: _pixiv.age,
+          options: PixivAgeRestriction.values,
+          labelFor: (age) => age.label,
+          onChanged: (age) =>
+              setState(() => _pixiv = _pixiv.copyWith(age: age)),
+        ),
+        _singleChoiceDropdown<PixivVisibility>(
+          label: 'Visibility',
+          value: _pixiv.visibility,
+          options: PixivVisibility.values,
+          labelFor: (v) => context.tr(v.label),
+          onChanged: (v) =>
+              setState(() => _pixiv = _pixiv.copyWith(visibility: v)),
         ),
         for (final (String label, bool value, ValueChanged<bool> onChanged)
             in <(String, bool, ValueChanged<bool>)>[
@@ -3731,6 +4109,85 @@ class _UploadPageState extends State<UploadPage> {
 
   /// §644 FANBOX Blog/Image/File/Text/Video-music.
 
+  /// §651: every single-choice Submit section is a dropdown
+  /// menu, never buttons/chips (Rating included). Multi-choice
+  /// tag groups keep their FilterChips.
+  Widget _singleChoiceDropdown<T>({
+    required String label,
+    required T value,
+    required List<T> options,
+    required String Function(T option) labelFor,
+    required ValueChanged<T> onChanged,
+    bool Function(T option)? optionEnabled,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DropdownMenu<T>(
+        key: ValueKey<String>('$label:$value'),
+        initialSelection: value,
+        label: Text(context.tr(label)),
+        expandedInsets: EdgeInsets.zero,
+        enabled: !_uploading,
+        onSelected: (T? next) {
+          if (next != null) onChanged(next);
+        },
+        dropdownMenuEntries: [
+          for (final T option in options)
+            DropdownMenuEntry<T>(
+              value: option,
+              label: labelFor(option),
+              enabled: optionEnabled?.call(option) ?? true,
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// §651: one source's details section — rolled up /
+  /// collapsed by default in a clearly outlined card (clear
+  /// start and end), large title with the source icon, and
+  /// tap to expand. Only rendered for selected sources.
+  String _selectedHost(
+    List<Identity> selected,
+    bool Function(String host) test,
+    String fallback,
+  ) {
+    for (final Identity identity in selected) {
+      if (test(identity.host)) return identity.host;
+    }
+    return fallback;
+  }
+
+  Widget _sourceDetailsSection({
+    required String title,
+    required String host,
+    required Widget child,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+        ),
+        child: ExpansionTile(
+          initiallyExpanded: false,
+          leading: SiteFavicon(url: 'https://$host', size: 32),
+          title: Text(
+            context.tr(title),
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [child],
+        ),
+      ),
+    );
+  }
+
   Widget _panelField(
     TextEditingController controller,
     String label, {
@@ -3763,28 +4220,16 @@ class _UploadPageState extends State<UploadPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        Text(
-          context.tr('Sheezy.Art details'),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final SheezyPostType type in SheezyPostType.values)
-              ChoiceChip(
-                label: Text(type.label),
-                selected: _sheezy.type == type,
-                onSelected: _uploading
-                    ? null
-                    : (_) {
-                        setState(() => _sheezy = _sheezy.copyWith(type: type));
-                        _setContentType(type.contentType);
-                      },
-              ),
-          ],
+        _singleChoiceDropdown<SheezyPostType>(
+          label: 'Sheezy type',
+          value: _sheezy.type,
+          options: SheezyPostType.values,
+          labelFor: (type) => type.label,
+          onChanged: (type) {
+            setState(() => _sheezy = _sheezy.copyWith(type: type));
+            _setContentType(type.contentType);
+          },
         ),
         const SizedBox(height: 8),
         if (work) ...[
@@ -3849,48 +4294,30 @@ class _UploadPageState extends State<UploadPage> {
           _szTagsController,
           'Custom tags (min ${details.minCustomTags})',
         ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final SheezyRating rating in SheezyRating.values)
-              ChoiceChip(
-                label: Text('${rating.code} ${rating.label}'),
-                selected: _sheezy.rating == rating,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _sheezy = _sheezy.copyWith(rating: rating),
-                      ),
-              ),
-          ],
+        _singleChoiceDropdown<SheezyRating>(
+          label: 'Rating',
+          value: _sheezy.rating,
+          options: SheezyRating.values,
+          labelFor: (rating) => '${rating.code} ${rating.label}',
+          onChanged: (rating) =>
+              setState(() => _sheezy = _sheezy.copyWith(rating: rating)),
         ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final String option in sheezyVisibilityOptions)
-              ChoiceChip(
-                label: Text('Visibility: $option'),
-                selected: _sheezy.visibility == option,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _sheezy = _sheezy.copyWith(visibility: option),
-                      ),
-              ),
-            for (final String option in sheezyCommentOptions)
-              ChoiceChip(
-                label: Text('Comments: $option'),
-                selected: _sheezy.comments == option,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _sheezy = _sheezy.copyWith(comments: option),
-                      ),
-              ),
-          ],
+        _singleChoiceDropdown<String>(
+          label: 'Visibility',
+          value: _sheezy.visibility,
+          options: sheezyVisibilityOptions,
+          labelFor: (o) => o,
+          onChanged: (o) =>
+              setState(() => _sheezy = _sheezy.copyWith(visibility: o)),
+        ),
+        _singleChoiceDropdown<String>(
+          label: 'Comments',
+          value: _sheezy.comments,
+          options: sheezyCommentOptions,
+          labelFor: (o) => o,
+          onChanged: (o) =>
+              setState(() => _sheezy = _sheezy.copyWith(comments: o)),
         ),
         const SizedBox(height: 8),
         for (final String problem in details.problemsFor(
@@ -3909,29 +4336,17 @@ class _UploadPageState extends State<UploadPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        Text(
-          context.tr('Tumblr details'),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final TumblrPostType type in TumblrPostType.values)
-              ChoiceChip(
-                label: Text(type.label),
-                selected: _tumblr.type == type,
-                onSelected: _uploading
-                    ? null
-                    : (_) {
-                        setState(() => _tumblr = _tumblr.copyWith(type: type));
-                        final UploadContentType? contentType = type.contentType;
-                        if (contentType != null) _setContentType(contentType);
-                      },
-              ),
-          ],
+        _singleChoiceDropdown<TumblrPostType>(
+          label: 'Tumblr type',
+          value: _tumblr.type,
+          options: TumblrPostType.values,
+          labelFor: (type) => type.label,
+          onChanged: (type) {
+            setState(() => _tumblr = _tumblr.copyWith(type: type));
+            final UploadContentType? contentType = type.contentType;
+            if (contentType != null) _setContentType(contentType);
+          },
         ),
         const SizedBox(height: 8),
         _panelField(
@@ -3971,44 +4386,23 @@ class _UploadPageState extends State<UploadPage> {
           ],
         ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final String option in tumblrPublishOptions)
-              ChoiceChip(
-                label: Text(option),
-                selected: _tumblr.publishOption == option,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _tumblr = _tumblr.copyWith(publishOption: option),
-                      ),
-              ),
-          ],
+        _singleChoiceDropdown<String>(
+          label: 'Publish',
+          value: _tumblr.publishOption,
+          options: tumblrPublishOptions,
+          labelFor: (o) => o,
+          onChanged: (o) =>
+              setState(() => _tumblr = _tumblr.copyWith(publishOption: o)),
         ),
         const SizedBox(height: 8),
         _panelField(_tbScheduleController, 'Schedule (if scheduled)'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final String state in const [
-              'published',
-              'draft',
-              'queue',
-              'private',
-            ])
-              ChoiceChip(
-                label: Text('State: $state'),
-                selected: _tumblr.state == state,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _tumblr = _tumblr.copyWith(state: state),
-                      ),
-              ),
-          ],
+        _singleChoiceDropdown<String>(
+          label: 'State',
+          value: _tumblr.state,
+          options: const ['published', 'draft', 'queue', 'private'],
+          labelFor: (o) => o,
+          onChanged: (o) =>
+              setState(() => _tumblr = _tumblr.copyWith(state: o)),
         ),
         const SizedBox(height: 8),
         for (final String problem in details.problems)
@@ -4023,31 +4417,17 @@ class _UploadPageState extends State<UploadPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        Text(
-          context.tr('PawPalz details (18+)'),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final PawpalzPostType type in PawpalzPostType.values)
-              ChoiceChip(
-                label: Text(type.label),
-                selected: _pawpalz.type == type,
-                onSelected: _uploading
-                    ? null
-                    : (_) {
-                        setState(
-                          () => _pawpalz = _pawpalz.copyWith(type: type),
-                        );
-                        final UploadContentType? ct = type.contentType;
-                        if (ct != null) _setContentType(ct);
-                      },
-              ),
-          ],
+        _singleChoiceDropdown<PawpalzPostType>(
+          label: 'PawPalz type',
+          value: _pawpalz.type,
+          options: PawpalzPostType.values,
+          labelFor: (type) => type.label,
+          onChanged: (type) {
+            setState(() => _pawpalz = _pawpalz.copyWith(type: type));
+            final UploadContentType? ct = type.contentType;
+            if (ct != null) _setContentType(ct);
+          },
         ),
         const SizedBox(height: 8),
         _panelField(
@@ -4064,40 +4444,29 @@ class _UploadPageState extends State<UploadPage> {
         _panelField(_ppGroupController, 'Group (optional)'),
         _panelField(_ppArtistController, 'Artist credit'),
         _panelField(_ppTagsController, 'Tags / hashtags'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final String s in pawpalzFeedScopes)
-              ChoiceChip(
-                label: Text(s),
-                selected: _pawpalz.scope == s,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _pawpalz = _pawpalz.copyWith(scope: s),
-                      ),
-              ),
-            for (final String s in pawpalzFeedSorts)
-              ChoiceChip(
-                label: Text(s),
-                selected: _pawpalz.sort == s,
-                onSelected: _uploading
-                    ? null
-                    : (_) =>
-                          setState(() => _pawpalz = _pawpalz.copyWith(sort: s)),
-              ),
-            for (final String s in pawpalzVisibilities)
-              ChoiceChip(
-                label: Text(s),
-                selected: _pawpalz.visibility == s,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _pawpalz = _pawpalz.copyWith(visibility: s),
-                      ),
-              ),
-          ],
+        _singleChoiceDropdown<String>(
+          label: 'Scope',
+          value: _pawpalz.scope,
+          options: pawpalzFeedScopes,
+          labelFor: (o) => o,
+          onChanged: (o) =>
+              setState(() => _pawpalz = _pawpalz.copyWith(scope: o)),
+        ),
+        _singleChoiceDropdown<String>(
+          label: 'Sort',
+          value: _pawpalz.sort,
+          options: pawpalzFeedSorts,
+          labelFor: (o) => o,
+          onChanged: (o) =>
+              setState(() => _pawpalz = _pawpalz.copyWith(sort: o)),
+        ),
+        _singleChoiceDropdown<String>(
+          label: 'Visibility',
+          value: _pawpalz.visibility,
+          options: pawpalzVisibilities,
+          labelFor: (o) => o,
+          onChanged: (o) =>
+              setState(() => _pawpalz = _pawpalz.copyWith(visibility: o)),
         ),
         SwitchListTile(
           title: Text(context.tr('Allow comments')),
@@ -4129,59 +4498,88 @@ class _UploadPageState extends State<UploadPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        Text(
-          context.tr('Channel destinations'),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        SwitchListTile(
-          title: Text(context.tr('Telegram channel')),
-          value: _channels.telegramEnabled,
-          onChanged: _uploading
-              ? null
-              : (bool v) => setState(
-                  () => _channels = _channels.copyWith(telegramEnabled: v),
+        _sourceDetailsSection(
+          title: 'Telegram channel',
+          host: 'telegram.org',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SwitchListTile(
+                title: Text(context.tr('Telegram channel')),
+                value: _channels.telegramEnabled,
+                onChanged: _uploading
+                    ? null
+                    : (bool v) => setState(
+                        () =>
+                            _channels = _channels.copyWith(telegramEnabled: v),
+                      ),
+              ),
+              if (_channels.telegramEnabled) ...[
+                _panelField(
+                  _tgChannelController,
+                  'Channel (@username or t.me)',
                 ),
-        ),
-        if (_channels.telegramEnabled) ...[
-          _panelField(_tgChannelController, 'Channel (@username or t.me)'),
-          _panelField(_tgCaptionController, 'Caption', maxLines: 3),
-          _panelField(_tgTagsController, 'Hashtags', hint: '#art #furry'),
-          _panelField(
-            _tgSecretController,
-            'Bot token (only in the app, never in chat)',
-            obscure: true,
-          ),
-        ],
-        SwitchListTile(
-          title: Text(context.tr('Discord channel (webhook)')),
-          value: _channels.discordEnabled,
-          onChanged: _uploading
-              ? null
-              : (bool v) => setState(
-                  () => _channels = _channels.copyWith(discordEnabled: v),
+                _panelField(
+                  _tgCaptionController,
+                  'Caption (empty = global description)',
+                  maxLines: 3,
                 ),
-        ),
-        if (_channels.discordEnabled) ...[
-          _panelField(_dcChannelController, 'Server / channel label'),
-          _panelField(_dcMessageController, 'Message', maxLines: 3),
-          _panelField(
-            _dcSecretController,
-            'Webhook URL (only in the app, never in chat)',
-            obscure: true,
+                _panelField(
+                  _tgTagsController,
+                  'Hashtags (empty = global tags)',
+                  hint: '#art #furry',
+                ),
+                _panelField(
+                  _tgSecretController,
+                  'Bot token (only in the app, never in chat)',
+                  obscure: true,
+                ),
+              ],
+            ],
           ),
-          if (_dcSecretController.text.trim().isNotEmpty)
-            if (ChannelDestinationDetails.validateDiscordWebhookUrl(
-                  _dcSecretController.text,
-                )
-                case final String webhookProblem)
-              Text('• ${context.tr(webhookProblem)}'),
-        ],
-        for (final String problem in details.problemsFor(
-          telegramSecretTyped: _tgSecretController.text.trim().isNotEmpty,
-          discordSecretTyped: _dcSecretController.text.trim().isNotEmpty,
-        ))
-          Text('• ${context.tr(problem)}'),
+        ),
+        _sourceDetailsSection(
+          title: 'Discord channel',
+          host: 'discord.com',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SwitchListTile(
+                title: Text(context.tr('Discord channel (webhook)')),
+                value: _channels.discordEnabled,
+                onChanged: _uploading
+                    ? null
+                    : (bool v) => setState(
+                        () => _channels = _channels.copyWith(discordEnabled: v),
+                      ),
+              ),
+              if (_channels.discordEnabled) ...[
+                _panelField(_dcChannelController, 'Server / channel label'),
+                _panelField(
+                  _dcMessageController,
+                  'Message (empty = global description)',
+                  maxLines: 3,
+                ),
+                _panelField(
+                  _dcSecretController,
+                  'Webhook URL (only in the app, never in chat)',
+                  obscure: true,
+                ),
+                if (_dcSecretController.text.trim().isNotEmpty)
+                  if (ChannelDestinationDetails.validateDiscordWebhookUrl(
+                        _dcSecretController.text,
+                      )
+                      case final String webhookProblem)
+                    Text('• ${context.tr(webhookProblem)}'),
+              ],
+              for (final String problem in details.problemsFor(
+                telegramSecretTyped: _tgSecretController.text.trim().isNotEmpty,
+                discordSecretTyped: _dcSecretController.text.trim().isNotEmpty,
+              ))
+                Text('• ${context.tr(problem)}'),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -4195,31 +4593,17 @@ class _UploadPageState extends State<UploadPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        Text(
-          context.tr('Newgrounds details'),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final NewgroundsPostType type in NewgroundsPostType.values)
-              ChoiceChip(
-                label: Text(type.label),
-                selected: _newgrounds.type == type,
-                onSelected: _uploading
-                    ? null
-                    : (_) {
-                        setState(
-                          () => _newgrounds = _newgrounds.copyWith(type: type),
-                        );
-                        final UploadContentType? contentType = type.contentType;
-                        if (contentType != null) _setContentType(contentType);
-                      },
-              ),
-          ],
+        _singleChoiceDropdown<NewgroundsPostType>(
+          label: 'Newgrounds type',
+          value: _newgrounds.type,
+          options: NewgroundsPostType.values,
+          labelFor: (type) => type.label,
+          onChanged: (type) {
+            setState(() => _newgrounds = _newgrounds.copyWith(type: type));
+            final UploadContentType? contentType = type.contentType;
+            if (contentType != null) _setContentType(contentType);
+          },
         ),
         const SizedBox(height: 8),
         SwitchListTile(
@@ -4266,35 +4650,21 @@ class _UploadPageState extends State<UploadPage> {
                   ),
           ),
         ],
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final NewgroundsRatingAmount amount
-                in NewgroundsRatingAmount.values) ...[
-              ChoiceChip(
-                label: Text('Nudity: ${amount.label}'),
-                selected: _newgrounds.nudity == amount,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () =>
-                            _newgrounds = _newgrounds.copyWith(nudity: amount),
-                      ),
-              ),
-              ChoiceChip(
-                label: Text('Violence: ${amount.label}'),
-                selected: _newgrounds.violence == amount,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _newgrounds = _newgrounds.copyWith(
-                          violence: amount,
-                        ),
-                      ),
-              ),
-            ],
-          ],
+        _singleChoiceDropdown<NewgroundsRatingAmount>(
+          label: 'Nudity',
+          value: _newgrounds.nudity,
+          options: NewgroundsRatingAmount.values,
+          labelFor: (a) => a.label,
+          onChanged: (a) =>
+              setState(() => _newgrounds = _newgrounds.copyWith(nudity: a)),
+        ),
+        _singleChoiceDropdown<NewgroundsRatingAmount>(
+          label: 'Violence',
+          value: _newgrounds.violence,
+          options: NewgroundsRatingAmount.values,
+          labelFor: (a) => a.label,
+          onChanged: (a) =>
+              setState(() => _newgrounds = _newgrounds.copyWith(violence: a)),
         ),
         SwitchListTile(
           title: Text(context.tr('Explicit audio/text')),
@@ -4323,34 +4693,23 @@ class _UploadPageState extends State<UploadPage> {
           maxLines: 3,
         ),
         if (_newgrounds.type == NewgroundsPostType.blog) ...[
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final String mode in newgroundsBlogCommentModes)
-                ChoiceChip(
-                  label: Text('Comments: $mode'),
-                  selected: _newgrounds.blogComments == mode,
-                  onSelected: _uploading
-                      ? null
-                      : (_) => setState(
-                          () => _newgrounds = _newgrounds.copyWith(
-                            blogComments: mode,
-                          ),
-                        ),
-                ),
-              for (final String rating in newgroundsAudioRatings)
-                ChoiceChip(
-                  label: Text('Rating $rating'),
-                  selected: _newgrounds.blogRating == rating,
-                  onSelected: _uploading
-                      ? null
-                      : (_) => setState(
-                          () => _newgrounds = _newgrounds.copyWith(
-                            blogRating: rating,
-                          ),
-                        ),
-                ),
-            ],
+          _singleChoiceDropdown<String>(
+            label: 'Comments',
+            value: _newgrounds.blogComments,
+            options: newgroundsBlogCommentModes,
+            labelFor: (o) => o,
+            onChanged: (o) => setState(
+              () => _newgrounds = _newgrounds.copyWith(blogComments: o),
+            ),
+          ),
+          _singleChoiceDropdown<String>(
+            label: 'Rating',
+            value: _newgrounds.blogRating,
+            options: newgroundsAudioRatings,
+            labelFor: (o) => o,
+            onChanged: (o) => setState(
+              () => _newgrounds = _newgrounds.copyWith(blogRating: o),
+            ),
           ),
           ngField('mood', 'Mood'),
         ],
@@ -4404,22 +4763,14 @@ class _UploadPageState extends State<UploadPage> {
           ngField('origin', 'Original / scouted'),
           ngField('kbps', 'Bitrate kbps (max $newgroundsAudioMaxKbps)'),
           ngField('khz', 'Sample rate kHz (max $newgroundsAudioMaxKhz)'),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final String rating in newgroundsAudioRatings)
-                ChoiceChip(
-                  label: Text('Rating $rating'),
-                  selected: _newgrounds.audioRating == rating,
-                  onSelected: _uploading
-                      ? null
-                      : (_) => setState(
-                          () => _newgrounds = _newgrounds.copyWith(
-                            audioRating: rating,
-                          ),
-                        ),
-                ),
-            ],
+          _singleChoiceDropdown<String>(
+            label: 'Rating',
+            value: _newgrounds.audioRating,
+            options: newgroundsAudioRatings,
+            labelFor: (o) => o,
+            onChanged: (o) => setState(
+              () => _newgrounds = _newgrounds.copyWith(audioRating: o),
+            ),
           ),
           SwitchListTile(
             title: Text(context.tr('Lossless (supporter)')),
@@ -4480,35 +4831,19 @@ class _UploadPageState extends State<UploadPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        Text(
-          context.tr('FANBOX details'),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final FanboxPostType type in FanboxPostType.values)
-              ChoiceChip(
-                label: Text(
-                  type == FanboxPostType.blog
-                      ? '${type.label} (Recommended)'
-                      : type.label,
-                ),
-                selected: _fanbox.type == type,
-                onSelected: _uploading
-                    ? null
-                    : (_) {
-                        setState(() => _fanbox = _fanbox.copyWith(type: type));
-                        final UploadContentType? contentType = type.contentType;
-                        if (contentType != null) {
-                          _setContentType(contentType);
-                        }
-                      },
-              ),
-          ],
+        _singleChoiceDropdown<FanboxPostType>(
+          label: 'FANBOX type',
+          value: _fanbox.type,
+          options: FanboxPostType.values,
+          labelFor: (type) => type == FanboxPostType.blog
+              ? '${type.label} (Recommended)'
+              : type.label,
+          onChanged: (type) {
+            setState(() => _fanbox = _fanbox.copyWith(type: type));
+            final UploadContentType? contentType = type.contentType;
+            if (contentType != null) _setContentType(contentType);
+          },
         ),
         Padding(
           padding: const EdgeInsets.only(top: 4, bottom: 8),
@@ -4553,31 +4888,21 @@ class _UploadPageState extends State<UploadPage> {
         ),
         if (_fanbox.type == FanboxPostType.blog)
           field(_fbCustomUrlController, 'Custom URL'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final FanboxCommentAccess access in FanboxCommentAccess.values)
-              ChoiceChip(
-                label: Text('Comments: ${access.label}'),
-                selected: _fanbox.comments == access,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _fanbox = _fanbox.copyWith(comments: access),
-                      ),
-              ),
-            for (final FanboxPostStatus status in FanboxPostStatus.values)
-              ChoiceChip(
-                label: Text('Status: ${status.label}'),
-                selected: _fanbox.status == status,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _fanbox = _fanbox.copyWith(status: status),
-                      ),
-              ),
-          ],
+        _singleChoiceDropdown<FanboxCommentAccess>(
+          label: 'Comments',
+          value: _fanbox.comments,
+          options: FanboxCommentAccess.values,
+          labelFor: (a) => a.label,
+          onChanged: (a) =>
+              setState(() => _fanbox = _fanbox.copyWith(comments: a)),
+        ),
+        _singleChoiceDropdown<FanboxPostStatus>(
+          label: 'Status',
+          value: _fanbox.status,
+          options: FanboxPostStatus.values,
+          labelFor: (st) => st.label,
+          onChanged: (st) =>
+              setState(() => _fanbox = _fanbox.copyWith(status: st)),
         ),
         SwitchListTile(
           title: Text(context.tr('Publish to all')),
@@ -4659,34 +4984,17 @@ class _UploadPageState extends State<UploadPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        Text(
-          context.tr('WildDream details'),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final WildDreamSubmissionType type
-                in WildDreamSubmissionType.values)
-              ChoiceChip(
-                label: Text(type.label),
-                selected: _wilddream.type == type,
-                onSelected: _uploading
-                    ? null
-                    : (_) {
-                        setState(
-                          () => _wilddream = _wilddream.copyWith(type: type),
-                        );
-                        _setContentType(type.contentType);
-                        if (type.isMulti && !_multiUpload) {
-                          _setMultiUpload(true);
-                        }
-                      },
-              ),
-          ],
+        _singleChoiceDropdown<WildDreamSubmissionType>(
+          label: 'WildDream type',
+          value: _wilddream.type,
+          options: WildDreamSubmissionType.values,
+          labelFor: (type) => type.label,
+          onChanged: (type) {
+            setState(() => _wilddream = _wilddream.copyWith(type: type));
+            _setContentType(type.contentType);
+            if (type.isMulti && !_multiUpload) _setMultiUpload(true);
+          },
         ),
         Padding(
           padding: const EdgeInsets.only(top: 4, bottom: 8),
@@ -4739,24 +5047,15 @@ class _UploadPageState extends State<UploadPage> {
             ),
         ],
         if (_wilddream.type == WildDreamSubmissionType.article) ...[
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final String kind in const ['original', 'reprint'])
-                ChoiceChip(
-                  label: Text(
-                    context.tr(kind == 'original' ? 'Original' : 'Reprint'),
-                  ),
-                  selected: _wilddream.articleKind == kind,
-                  onSelected: _uploading
-                      ? null
-                      : (_) => setState(
-                          () => _wilddream = _wilddream.copyWith(
-                            articleKind: kind,
-                          ),
-                        ),
-                ),
-            ],
+          _singleChoiceDropdown<String>(
+            label: 'Article kind',
+            value: _wilddream.articleKind,
+            options: const ['original', 'reprint'],
+            labelFor: (k) =>
+                context.tr(k == 'original' ? 'Original' : 'Reprint'),
+            onChanged: (k) => setState(
+              () => _wilddream = _wilddream.copyWith(articleKind: k),
+            ),
           ),
           const SizedBox(height: 8),
           field(_wdArticleController, 'Article content (editor)', maxLines: 8),
@@ -5061,37 +5360,19 @@ class _UploadPageState extends State<UploadPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        Text(
-          context.tr('Itaku details'),
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final ItakuSubmissionType type in ItakuSubmissionType.values)
-              ChoiceChip(
-                label: Text(context.tr(type.label)),
-                selected: _itaku.type == type,
-                onSelected: _uploading
-                    ? null
-                    : (_) {
-                        setState(() => _itaku = _itaku.copyWith(type: type));
-                        if (type.isMulti && !_multiUpload) {
-                          _setMultiUpload(true);
-                        }
-                        if (type == ItakuSubmissionType.video) {
-                          _setContentType(UploadContentType.video);
-                        }
-                        if (type == ItakuSubmissionType.singleImage ||
-                            type.isMulti) {
-                          _setContentType(UploadContentType.artwork);
-                        }
-                      },
-              ),
-          ],
+        _singleChoiceDropdown<ItakuSubmissionType>(
+          label: 'Itaku type',
+          value: _itaku.type,
+          options: ItakuSubmissionType.values,
+          labelFor: (type) => context.tr(type.label),
+          onChanged: (type) {
+            setState(() => _itaku = _itaku.copyWith(type: type));
+            if (type.isMulti && !_multiUpload) _setMultiUpload(true);
+            if (type == ItakuSubmissionType.video) {
+              _setContentType(UploadContentType.video);
+            }
+          },
         ),
         Padding(
           padding: const EdgeInsets.only(top: 4, bottom: 8),
@@ -5129,31 +5410,20 @@ class _UploadPageState extends State<UploadPage> {
           'Poll options (one per line)',
           maxLines: 3,
         ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final ItakuRating rating in ItakuRating.values)
-              ChoiceChip(
-                label: Text(rating.label),
-                selected: _itaku.rating == rating,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _itaku = _itaku.copyWith(rating: rating),
-                      ),
-              ),
-            for (final ItakuVisibility visibility in ItakuVisibility.values)
-              ChoiceChip(
-                label: Text(context.tr(visibility.label)),
-                selected: _itaku.visibility == visibility,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _itaku = _itaku.copyWith(visibility: visibility),
-                      ),
-              ),
-          ],
+        _singleChoiceDropdown<ItakuRating>(
+          label: 'Rating',
+          value: _itaku.rating,
+          options: ItakuRating.values,
+          labelFor: (r) => r.label,
+          onChanged: (r) => setState(() => _itaku = _itaku.copyWith(rating: r)),
+        ),
+        _singleChoiceDropdown<ItakuVisibility>(
+          label: 'Visibility',
+          value: _itaku.visibility,
+          options: ItakuVisibility.values,
+          labelFor: (v) => context.tr(v.label),
+          onChanged: (v) =>
+              setState(() => _itaku = _itaku.copyWith(visibility: v)),
         ),
         const SizedBox(height: 8),
         if (_itaku.type == ItakuSubmissionType.commission)
@@ -5203,30 +5473,21 @@ class _UploadPageState extends State<UploadPage> {
             ),
           ),
         if (_itaku.type == ItakuSubmissionType.commission) ...[
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final ItakuCommissionKind kind in ItakuCommissionKind.values)
-                ChoiceChip(
-                  label: Text(kind.label),
-                  selected: _itaku.commissionKind == kind,
-                  onSelected: _uploading
-                      ? null
-                      : (_) => setState(
-                          () => _itaku = _itaku.copyWith(commissionKind: kind),
-                        ),
-                ),
-              for (final ItakuPricing pricing in ItakuPricing.values)
-                ChoiceChip(
-                  label: Text(context.tr(pricing.label)),
-                  selected: _itaku.pricing == pricing,
-                  onSelected: _uploading
-                      ? null
-                      : (_) => setState(
-                          () => _itaku = _itaku.copyWith(pricing: pricing),
-                        ),
-                ),
-            ],
+          _singleChoiceDropdown<ItakuCommissionKind>(
+            label: 'Commission kind',
+            value: _itaku.commissionKind,
+            options: ItakuCommissionKind.values,
+            labelFor: (k) => k.label,
+            onChanged: (k) =>
+                setState(() => _itaku = _itaku.copyWith(commissionKind: k)),
+          ),
+          _singleChoiceDropdown<ItakuPricing>(
+            label: 'Pricing',
+            value: _itaku.pricing,
+            options: ItakuPricing.values,
+            labelFor: (pr) => context.tr(pr.label),
+            onChanged: (pr) =>
+                setState(() => _itaku = _itaku.copyWith(pricing: pr)),
           ),
           const SizedBox(height: 8),
           field(_itCurrencyController, 'Currency'),
@@ -5320,26 +5581,19 @@ class _UploadPageState extends State<UploadPage> {
             ),
           ),
         ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final DeviantArtSubmitType type in DeviantArtSubmitType.values)
-              ChoiceChip(
-                label: Text(context.tr(type.label)),
-                selected: _daSubmitType == type,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(() {
-                        _daSubmitType = type;
-                        if (type.isAi) {
-                          _daDetails = _daDetails.copyWith(
-                            aiMark: DeviantArtAiMark.includesAi,
-                          );
-                        }
-                      }),
-              ),
-          ],
+        _singleChoiceDropdown<DeviantArtSubmitType>(
+          label: 'DeviantArt type',
+          value: _daSubmitType,
+          options: DeviantArtSubmitType.values,
+          labelFor: (type) => context.tr(type.label),
+          onChanged: (type) => setState(() {
+            _daSubmitType = type;
+            if (type.isAi) {
+              _daDetails = _daDetails.copyWith(
+                aiMark: DeviantArtAiMark.includesAi,
+              );
+            }
+          }),
         ),
         if (_daSubmitType.blockReason != null)
           Padding(
@@ -5357,21 +5611,13 @@ class _UploadPageState extends State<UploadPage> {
           _daDetails.adult,
           (v) => _daDetails = _daDetails.copyWith(adult: v),
         ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final DeviantArtAiMark mark in DeviantArtAiMark.values)
-              ChoiceChip(
-                label: Text(context.tr(mark.label)),
-                selected: _daDetails.aiMark == mark,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _daDetails = _daDetails.copyWith(aiMark: mark),
-                      ),
-              ),
-          ],
+        _singleChoiceDropdown<DeviantArtAiMark>(
+          label: 'AI mark',
+          value: _daDetails.aiMark,
+          options: DeviantArtAiMark.values,
+          labelFor: (m) => context.tr(m.label),
+          onChanged: (m) =>
+              setState(() => _daDetails = _daDetails.copyWith(aiMark: m)),
         ),
         const SizedBox(height: 8),
         field(_daTagsController, 'Recommended tags'),
@@ -5382,41 +5628,22 @@ class _UploadPageState extends State<UploadPage> {
         ),
         field(_daGalleryController, 'Gallery'),
         field(_daGroupController, 'Group'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final DeviantArtSellKind kind in DeviantArtSellKind.values)
-              ChoiceChip(
-                label: Text(context.tr('Sell: ${kind.label}')),
-                selected: _daDetails.sellKind == kind,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _daDetails = _daDetails.copyWith(sellKind: kind),
-                      ),
-              ),
-          ],
+        _singleChoiceDropdown<DeviantArtSellKind>(
+          label: 'Sell',
+          value: _daDetails.sellKind,
+          options: DeviantArtSellKind.values,
+          labelFor: (k) => context.tr(k.label),
+          onChanged: (k) =>
+              setState(() => _daDetails = _daDetails.copyWith(sellKind: k)),
         ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final DeviantArtVisibility visibility
-                in DeviantArtVisibility.values)
-              ChoiceChip(
-                label: Text(context.tr(visibility.label)),
-                selected: _daDetails.visibility == visibility,
-                onSelected: _uploading
-                    ? null
-                    : (_) => setState(
-                        () => _daDetails = _daDetails.copyWith(
-                          visibility: visibility,
-                        ),
-                      ),
-              ),
-          ],
+        _singleChoiceDropdown<DeviantArtVisibility>(
+          label: 'Visibility',
+          value: _daDetails.visibility,
+          options: DeviantArtVisibility.values,
+          labelFor: (v) => context.tr(v.label),
+          onChanged: (v) =>
+              setState(() => _daDetails = _daDetails.copyWith(visibility: v)),
         ),
         const SizedBox(height: 8),
         field(_daDetailsController, 'Details', maxLines: 3),
@@ -5454,19 +5681,27 @@ class _UploadPageState extends State<UploadPage> {
   /// §642: the series editor — ordered files, each with its
   /// own title/description/tags/type/age/thumbnail, plus the
   /// publish-immediately and apply-rating-to-all options.
-  Widget _multiCard() {
-    final ({List<String> errors, List<String> warnings}) problems =
-        soFurryMultiItemProblems(
-          [for (final _MultiEntry e in _multiItems) e.toItem()],
-          fileSizes: [
-            for (final _MultiEntry e in _multiItems) e.file?.size ?? 0,
-          ],
-        );
+  Widget _multiCard(List<Identity> selected) {
+    final ({List<String> errors, List<String> warnings})
+    problems = soFurryMultiItemProblems(
+      [
+        for (final _MultiEntry e in _multiItems)
+          e.toItem().copyWith(
+            title: uploadFieldOrGlobal(e.titleController.text, _globalTitle),
+            description: uploadFieldOrGlobal(
+              e.descriptionController.text,
+              _globalDescription,
+            ),
+            tags: uploadFieldOrGlobal(e.tagsController.text, _globalTags),
+          ),
+      ],
+      fileSizes: [for (final _MultiEntry e in _multiItems) e.file?.size ?? 0],
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (int i = 0; i < _multiItems.length; i++)
-          _multiItemCard(i, _multiItems[i]),
+          _multiItemCard(i, _multiItems[i], selected),
         FilledButton.tonalIcon(
           onPressed: _uploading ? null : _pickMultiFiles,
           icon: const Icon(Icons.library_add),
@@ -5513,44 +5748,63 @@ class _UploadPageState extends State<UploadPage> {
                   }
                 }),
         ),
-        Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Text(
-            context.tr(
-              'SoFurry multi-upload: per file title, description '
-              '(required), type Drawing/Comic/Animation/3D '
-              'Model/Other, age Clean/Mature/Adult, 5 tags '
-              'recommended; formats jpeg/jpg/png 50 MB, '
-              'mp3/ogg 100 MB, webm/mp4 500 MB, gif 100 MB, '
-              'txt/html 20 MB, glb/gltf 30 MB; slots and the '
-              'daily limit apply on the site. Its upload route '
-              'is not wired yet — a sanitized HAR of the multi '
-              'submit flow wires it. Inkbunny multi: up to 104 '
-              'files/pages, optional thumbnail max 300x300, '
-              'PNG/JPEG/GIF/SWF/FLV/MP4/MP3/DOC/JSON/RTF/TXT, '
-              '144 megapixels, 100 MB per file; bulk ZIP only '
-              'with the account permission. Its route is not '
-              'wired yet either — a sanitized HAR of its multi '
-              'submit flow wires it. Bluesky sends up to 4 '
-              'images as one post today.',
+        if (selected.any((identity) => isSoFurryHost(identity.host)))
+          _sourceDetailsSection(
+            title: 'SoFurry multi-upload details',
+            host: 'sofurry.com',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  context.tr(
+                    'Per file title, description (required), '
+                    'type Drawing/Comic/Animation/3D Model/Other, '
+                    'age Clean/Mature/Adult, 5 tags recommended; '
+                    'formats jpeg/jpg/png 50 MB, mp3/ogg 100 MB, '
+                    'webm/mp4 500 MB, gif 100 MB, txt/html 20 MB, '
+                    'glb/gltf 30 MB; slots and the daily limit '
+                    'apply on the site. Its upload route is not '
+                    'wired yet — a sanitized HAR of the multi '
+                    'submit flow wires it.',
+                  ),
+                ),
+                for (final String error in problems.errors)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '• $error',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
+                for (final String warning in problems.warnings)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text('• $warning'),
+                  ),
+              ],
             ),
           ),
-        ),
-        for (final String error in problems.errors)
+        if (selected.any((identity) => isBlueskyHost(identity.host)))
           Padding(
-            padding: const EdgeInsets.only(top: 4),
+            padding: const EdgeInsets.only(top: 8),
             child: Text(
-              '• $error',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+              context.tr('Bluesky sends up to 4 images as one post today.'),
             ),
           ),
-        for (final String warning in problems.warnings)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text('• $warning'),
+        if (selected.any((identity) => isInkbunnyHost(identity.host)))
+          _sourceDetailsSection(
+            title: 'Inkbunny details',
+            host: 'inkbunny.net',
+            child: _inkbunnyCard(),
           ),
-        _inkbunnyCard(),
-        _weasylCard(),
+        if (selected.any((identity) => isWeasylHost(identity.host)))
+          _sourceDetailsSection(
+            title: 'Weasyl details',
+            host: 'weasyl.com',
+            child: _weasylCard(),
+          ),
       ],
     );
   }
@@ -5592,10 +5846,6 @@ class _UploadPageState extends State<UploadPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              context.tr('Weasyl details'),
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
             Padding(
               padding: const EdgeInsets.only(top: 4, bottom: 8),
               child: Text(
@@ -5609,65 +5859,36 @@ class _UploadPageState extends State<UploadPage> {
                 ),
               ),
             ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final WeasylSubmissionType type
-                    in WeasylSubmissionType.values)
-                  ChoiceChip(
-                    label: Text(context.tr(type.label)),
-                    selected: _weasyl.type == type,
-                    onSelected: _uploading
-                        ? null
-                        : (_) => setState(
-                            () => _weasyl = _weasyl.copyWith(type: type),
-                          ),
-                  ),
-              ],
+            _singleChoiceDropdown<WeasylSubmissionType>(
+              label: 'Weasyl type',
+              value: _weasyl.type,
+              options: WeasylSubmissionType.values,
+              labelFor: (type) => context.tr(type.label),
+              onChanged: (type) =>
+                  setState(() => _weasyl = _weasyl.copyWith(type: type)),
             ),
             if (_weasyl.type == WeasylSubmissionType.multimedia) ...[
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final WeasylMultimediaKind kind
-                      in WeasylMultimediaKind.values)
-                    ChoiceChip(
-                      label: Text(context.tr(kind.label)),
-                      selected: _weasyl.multimediaKind == kind,
-                      onSelected: _uploading
-                          ? null
-                          : (_) => setState(
-                              () => _weasyl = _weasyl.copyWith(
-                                multimediaKind: kind,
-                              ),
-                            ),
-                    ),
-                ],
+              _singleChoiceDropdown<WeasylMultimediaKind>(
+                label: 'Multimedia kind',
+                value: _weasyl.multimediaKind,
+                options: WeasylMultimediaKind.values,
+                labelFor: (k) => context.tr(k.label),
+                onChanged: (k) => setState(
+                  () => _weasyl = _weasyl.copyWith(multimediaKind: k),
+                ),
               ),
             ],
             if (_weasyl.type == WeasylSubmissionType.literary) ...[
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final WeasylLiterarySource source
-                      in WeasylLiterarySource.values)
-                    ChoiceChip(
-                      label: Text(context.tr(source.label)),
-                      selected: _weasyl.literarySource == source,
-                      onSelected: _uploading
-                          ? null
-                          : (_) => setState(
-                              () => _weasyl = _weasyl.copyWith(
-                                literarySource: source,
-                              ),
-                            ),
-                    ),
-                ],
+              _singleChoiceDropdown<WeasylLiterarySource>(
+                label: 'Literary source',
+                value: _weasyl.literarySource,
+                options: WeasylLiterarySource.values,
+                labelFor: (src) => context.tr(src.label),
+                onChanged: (src) => setState(
+                  () => _weasyl = _weasyl.copyWith(literarySource: src),
+                ),
               ),
               if (_weasyl.literarySource ==
                   WeasylLiterarySource.googleDocs) ...[
@@ -5716,34 +5937,26 @@ class _UploadPageState extends State<UploadPage> {
               field(_wzJournalController, 'Journal content', maxLines: 6),
             ],
             const SizedBox(height: 8),
-            field(_wzTitleController, 'Title (Weasyl)'),
+            field(_wzTitleController, 'Title (Weasyl, empty = global)'),
             field(_wzSubcategoryController, 'Subcategory'),
             field(_wzFolderController, 'Folder'),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final WeasylRating rating in WeasylRating.values)
-                  ChoiceChip(
-                    label: Text(context.tr(rating.label)),
-                    selected: _weasyl.rating == rating,
-                    onSelected: _uploading
-                        ? null
-                        : (_) => setState(
-                            () => _weasyl = _weasyl.copyWith(rating: rating),
-                          ),
-                  ),
-              ],
+            _singleChoiceDropdown<WeasylRating>(
+              label: 'Rating',
+              value: _weasyl.rating,
+              options: WeasylRating.values,
+              labelFor: (r) => context.tr(r.label),
+              onChanged: (r) =>
+                  setState(() => _weasyl = _weasyl.copyWith(rating: r)),
             ),
             const SizedBox(height: 8),
             field(
               _wzDescriptionController,
-              'Description (Weasyl)',
+              'Description (Weasyl, empty = global)',
               maxLines: 4,
             ),
             field(
               _wzTagsController,
-              'Tags (spaces, underscores inside)',
+              'Tags (empty = global; spaces, underscores inside)',
               hint: 'red_fox sunset',
             ),
             toggle(
@@ -5799,27 +6012,14 @@ class _UploadPageState extends State<UploadPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              context.tr('Inkbunny details'),
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final InkbunnySubmissionType type
-                    in InkbunnySubmissionType.values)
-                  ChoiceChip(
-                    label: Text(context.tr(type.label)),
-                    selected: _inkbunny.type == type,
-                    onSelected: _uploading
-                        ? null
-                        : (_) => setState(
-                            () => _inkbunny = _inkbunny.copyWith(type: type),
-                          ),
-                  ),
-              ],
+            _singleChoiceDropdown<InkbunnySubmissionType>(
+              label: 'Inkbunny type',
+              value: _inkbunny.type,
+              options: InkbunnySubmissionType.values,
+              labelFor: (type) => context.tr(type.label),
+              onChanged: (type) =>
+                  setState(() => _inkbunny = _inkbunny.copyWith(type: type)),
             ),
             toggle(
               'Character sheet',
@@ -5952,24 +6152,13 @@ class _UploadPageState extends State<UploadPage> {
               _inkbunny.lockComments,
               (v) => _inkbunny = _inkbunny.copyWith(lockComments: v),
             ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final InkbunnyVisibility visibility
-                    in InkbunnyVisibility.values)
-                  ChoiceChip(
-                    label: Text(context.tr(visibility.label)),
-                    selected: _inkbunny.visibility == visibility,
-                    onSelected: _uploading
-                        ? null
-                        : (_) => setState(
-                            () => _inkbunny = _inkbunny.copyWith(
-                              visibility: visibility,
-                            ),
-                          ),
-                  ),
-              ],
+            _singleChoiceDropdown<InkbunnyVisibility>(
+              label: 'Visibility',
+              value: _inkbunny.visibility,
+              options: InkbunnyVisibility.values,
+              labelFor: (v) => context.tr(v.label),
+              onChanged: (v) =>
+                  setState(() => _inkbunny = _inkbunny.copyWith(visibility: v)),
             ),
             toggle(
               'Notify watchers',
@@ -5987,7 +6176,10 @@ class _UploadPageState extends State<UploadPage> {
     );
   }
 
-  Widget _multiItemCard(int index, _MultiEntry entry) {
+  Widget _multiItemCard(int index, _MultiEntry entry, List<Identity> selected) {
+    final bool soFurrySelected = selected.any(
+      (identity) => isSoFurryHost(identity.host),
+    );
     final PlatformFile? file = entry.file;
     final String extension = entry.displayName.split('.').last.toLowerCase();
     final bool previewable =
@@ -6076,7 +6268,7 @@ class _UploadPageState extends State<UploadPage> {
             TextField(
               controller: entry.titleController,
               decoration: const InputDecoration(
-                labelText: 'Title',
+                labelText: 'Title (empty = global)',
                 border: OutlineInputBorder(),
               ),
               enabled: !_uploading,
@@ -6084,8 +6276,10 @@ class _UploadPageState extends State<UploadPage> {
             const SizedBox(height: 8),
             TextField(
               controller: entry.descriptionController,
-              decoration: const InputDecoration(
-                labelText: 'Description (required on SoFurry)',
+              decoration: InputDecoration(
+                labelText: soFurrySelected
+                    ? 'Description (required on SoFurry, empty = global)'
+                    : 'Description (empty = global)',
                 border: OutlineInputBorder(),
               ),
               maxLines: 3,
@@ -6095,8 +6289,10 @@ class _UploadPageState extends State<UploadPage> {
             const SizedBox(height: 8),
             TextField(
               controller: entry.tagsController,
-              decoration: const InputDecoration(
-                labelText: 'Tags (5+ on SoFurry)',
+              decoration: InputDecoration(
+                labelText: soFurrySelected
+                    ? 'Tags (5+ on SoFurry, empty = global)'
+                    : 'Tags (empty = global)',
                 hintText: 'Commas, Enter or spaces; empty inherits series tags',
                 border: OutlineInputBorder(),
               ),
@@ -6156,116 +6352,118 @@ class _UploadPageState extends State<UploadPage> {
               onChanged: (NoteImage? value) =>
                   setState(() => entry.thumbnail = value),
             ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: _uploading || entry.thumbnail == null
-                    ? null
-                    : () => setState(() => entry.thumbnail = null),
-                icon: const Icon(Icons.refresh),
-                label: Text(context.tr('Regenerate thumbnail')),
-              ),
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownMenu<UploadItemCategory>(
-                    initialSelection: entry.category,
-                    label: Text(context.tr('Category')),
-                    expandedInsets: EdgeInsets.zero,
-                    enabled: !_uploading,
-                    onSelected: (UploadItemCategory? value) {
-                      if (value == null) return;
-                      setState(() => entry.category = value);
-                    },
-                    dropdownMenuEntries: [
-                      for (final UploadItemCategory category
-                          in UploadItemCategory.values)
-                        DropdownMenuEntry<UploadItemCategory>(
-                          value: category,
-                          label: category.label,
-                        ),
-                    ],
-                  ),
+            if (soFurrySelected) ...[
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: _uploading || entry.thumbnail == null
+                      ? null
+                      : () => setState(() => entry.thumbnail = null),
+                  icon: const Icon(Icons.refresh),
+                  label: Text(context.tr('Regenerate thumbnail')),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: DropdownMenu<UploadItemPrivacy>(
-                    initialSelection: entry.privacy,
-                    label: Text(context.tr('Privacy')),
-                    expandedInsets: EdgeInsets.zero,
-                    enabled: !_uploading,
-                    onSelected: (UploadItemPrivacy? value) {
-                      if (value == null) return;
-                      setState(() => entry.privacy = value);
-                    },
-                    dropdownMenuEntries: [
-                      for (final UploadItemPrivacy privacy
-                          in UploadItemPrivacy.values)
-                        DropdownMenuEntry<UploadItemPrivacy>(
-                          value: privacy,
-                          label: privacy.label,
-                        ),
-                    ],
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownMenu<UploadItemCategory>(
+                      initialSelection: entry.category,
+                      label: Text(context.tr('Category')),
+                      expandedInsets: EdgeInsets.zero,
+                      enabled: !_uploading,
+                      onSelected: (UploadItemCategory? value) {
+                        if (value == null) return;
+                        setState(() => entry.category = value);
+                      },
+                      dropdownMenuEntries: [
+                        for (final UploadItemCategory category
+                            in UploadItemCategory.values)
+                          DropdownMenuEntry<UploadItemCategory>(
+                            value: category,
+                            label: category.label,
+                          ),
+                      ],
+                    ),
                   ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: DropdownMenu<UploadItemPrivacy>(
+                      initialSelection: entry.privacy,
+                      label: Text(context.tr('Privacy')),
+                      expandedInsets: EdgeInsets.zero,
+                      enabled: !_uploading,
+                      onSelected: (UploadItemPrivacy? value) {
+                        if (value == null) return;
+                        setState(() => entry.privacy = value);
+                      },
+                      dropdownMenuEntries: [
+                        for (final UploadItemPrivacy privacy
+                            in UploadItemPrivacy.values)
+                          DropdownMenuEntry<UploadItemPrivacy>(
+                            value: privacy,
+                            label: privacy.label,
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: entry.purchaseLinkController,
+                decoration: const InputDecoration(
+                  labelText: 'Purchase link (optional)',
+                  border: OutlineInputBorder(),
                 ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: entry.purchaseLinkController,
-              decoration: const InputDecoration(
-                labelText: 'Purchase link (optional)',
-                border: OutlineInputBorder(),
+                enabled: !_uploading,
               ),
-              enabled: !_uploading,
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: entry.foldersController,
-              decoration: const InputDecoration(
-                labelText: 'Folders (comma-separated)',
-                border: OutlineInputBorder(),
+              const SizedBox(height: 8),
+              TextField(
+                controller: entry.foldersController,
+                decoration: const InputDecoration(
+                  labelText: 'Folders (comma-separated)',
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_uploading,
               ),
-              enabled: !_uploading,
-            ),
-            for (final (String, bool, ValueChanged<bool>) option in [
-              ('Optimize', entry.optimize, (bool v) => entry.optimize = v),
-              (
-                'Pixel-perfect',
-                entry.pixelPerfect,
-                (bool v) => entry.pixelPerfect = v,
-              ),
-              (
-                'Allow downloads',
-                entry.allowDownloads,
-                (bool v) => entry.allowDownloads = v,
-              ),
-              (
-                'Allow comments',
-                entry.allowComments,
-                (bool v) => entry.allowComments = v,
-              ),
-              (
-                'Work in progress',
-                entry.workInProgress,
-                (bool v) => entry.workInProgress = v,
-              ),
-              (
-                'Advertisement',
-                entry.advertisement,
-                (bool v) => entry.advertisement = v,
-              ),
-            ])
-              SwitchListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: Text(context.tr(option.$1)),
-                value: option.$2,
-                onChanged: _uploading
-                    ? null
-                    : (bool value) => setState(() => option.$3(value)),
-              ),
+              for (final (String, bool, ValueChanged<bool>) option in [
+                ('Optimize', entry.optimize, (bool v) => entry.optimize = v),
+                (
+                  'Pixel-perfect',
+                  entry.pixelPerfect,
+                  (bool v) => entry.pixelPerfect = v,
+                ),
+                (
+                  'Allow downloads',
+                  entry.allowDownloads,
+                  (bool v) => entry.allowDownloads = v,
+                ),
+                (
+                  'Allow comments',
+                  entry.allowComments,
+                  (bool v) => entry.allowComments = v,
+                ),
+                (
+                  'Work in progress',
+                  entry.workInProgress,
+                  (bool v) => entry.workInProgress = v,
+                ),
+                (
+                  'Advertisement',
+                  entry.advertisement,
+                  (bool v) => entry.advertisement = v,
+                ),
+              ])
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(context.tr(option.$1)),
+                  value: option.$2,
+                  onChanged: _uploading
+                      ? null
+                      : (bool value) => setState(() => option.$3(value)),
+                ),
+            ],
           ],
         ),
       ),
@@ -6275,9 +6473,11 @@ class _UploadPageState extends State<UploadPage> {
   Widget _targetTile(Identity identity, bool isCurrent) {
     final bool selected = _selectedTargets.contains(identity.id);
     final _TargetUpload? state = _targets[identity.id];
-    // Every account shows here: one that cannot upload is
-    // disabled with the reason (see uploadTargetGuard) instead
-    // of silently missing from the list.
+    // Every listed account shows here (§651): selecting one
+    // reveals only its fields/panel/equivalents. One that
+    // cannot upload still shows the reason and receives no
+    // upload, but a source with a preparation panel stays
+    // selectable. Yerf, anthro.art and Pixiv R-18 never reach this tile.
     final UploadTargetGuard guard = uploadTargetGuard(
       identity,
       contentType: _contentType,
@@ -6287,8 +6487,15 @@ class _UploadPageState extends State<UploadPage> {
     return Column(
       children: [
         CheckboxListTile(
-          value: guard.eligible && selected,
-          onChanged: _uploading || !guard.eligible
+          value: selected,
+          onChanged:
+              _uploading ||
+                  !isUploadTargetSelectable(
+                    identity,
+                    contentType: _contentType,
+                    multiUpload: _multiUpload,
+                    rating: _rating,
+                  )
               ? null
               : (bool? value) {
                   setState(() {
@@ -6314,7 +6521,7 @@ class _UploadPageState extends State<UploadPage> {
                 : '${identity.host} — ${guard.reason}',
           ),
         ),
-        if (guard.eligible && uploadTagReminder(identity.host) != null)
+        if (selected && uploadTagReminder(identity.host) != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Text(
@@ -6324,8 +6531,12 @@ class _UploadPageState extends State<UploadPage> {
           ),
         // §641: what will be sent here, already adapted to
         // this destination's equivalents (Explicit = R-18…).
-        if (selected || isPixivHost(identity.host))
-          _adaptationPreview(identity),
+        if (selected)
+          _sourceDetailsSection(
+            title: '${identity.username ?? identity.host} equivalents',
+            host: identity.host,
+            child: _adaptationPreview(identity),
+          ),
         if (state != null) _targetProgress(identity, state),
       ],
     );
@@ -6465,6 +6676,188 @@ class _UploadPageState extends State<UploadPage> {
     );
   }
 
+  /// §652 step cards: one clear tappable choice with icon,
+  /// title and what it means. Disabled cards (the itch.io
+  /// future slot, a type with no available source) say why.
+  Widget _flowChoiceCard({
+    required Widget leading,
+    required String title,
+    required String subtitle,
+    required VoidCallback? onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+        ),
+        child: ListTile(
+          leading: leading,
+          title: Text(
+            context.tr(title),
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          subtitle: Text(context.tr(subtitle)),
+          trailing: const Icon(Icons.chevron_right),
+          enabled: onTap != null,
+          onTap: onTap,
+        ),
+      ),
+    );
+  }
+
+  /// §652 step 1: Single, Multi, or an extra category that
+  /// fits neither. Extras show per matching account family;
+  /// itch.io shows disabled as the future slot. Custom Host
+  /// uploads get their own category here later (Okami) and
+  /// are not mixed into Single/Multi.
+  List<Widget> _chooseStep(List<Identity>? identities) {
+    return [
+      Text(
+        context.tr('What are you submitting?'),
+        style: Theme.of(
+          context,
+        ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+      ),
+      const SizedBox(height: 16),
+      _flowChoiceCard(
+        leading: const Icon(Icons.upload_file, size: 32),
+        title: 'Single upload',
+        subtitle: 'One file or post to the sources that take it.',
+        onTap: _uploading ? null : () => _chooseFlow(false),
+      ),
+      _flowChoiceCard(
+        leading: const Icon(Icons.collections, size: 32),
+        title: 'Multi upload',
+        subtitle:
+            'Several ordered files as one post/series, to the '
+            'sources that take multi-upload.',
+        onTap: _uploading ? null : () => _chooseFlow(true),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        context.tr('Extra categories'),
+        style: Theme.of(
+          context,
+        ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+      ),
+      Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 12),
+        child: Text(
+          context.tr(
+            'Submission kinds that are neither a single upload '
+            'nor a multi-upload.',
+          ),
+        ),
+      ),
+      if (identities == null)
+        const Padding(
+          padding: EdgeInsets.all(16),
+          child: Center(child: HexagonalLoadingIndicator()),
+        )
+      else
+        for (final SubmitExtraCategory category in submitExtraCategoriesFor(
+          identities,
+        ))
+          _flowChoiceCard(
+            leading: SiteFavicon(url: 'https://${category.host}', size: 32),
+            title: category.label,
+            subtitle: category.description,
+            onTap: _uploading || !category.enabled
+                ? null
+                : () => _chooseExtra(category, identities),
+          ),
+      _draftsSection(identities ?? []),
+    ];
+  }
+
+  /// §652 step 2: the content type. A type with no available
+  /// source for the chosen single/multi shows disabled with
+  /// that reason instead of opening an empty form.
+  List<Widget> _typeStep(List<Identity>? identities) {
+    IconData iconFor(UploadContentType type) => switch (type) {
+      UploadContentType.artwork => Icons.image,
+      UploadContentType.animation => Icons.animation,
+      UploadContentType.video => Icons.videocam,
+      UploadContentType.music => Icons.music_note,
+      UploadContentType.writing => Icons.menu_book,
+      UploadContentType.comic => Icons.auto_stories,
+    };
+    return [
+      _flowHeader(
+        _multiUpload ? 'Multi upload' : 'Single upload',
+        onChange: () => setState(() => _step = 0),
+      ),
+      Text(
+        context.tr('What type of content?'),
+        style: Theme.of(
+          context,
+        ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+      ),
+      const SizedBox(height: 16),
+      for (final UploadContentType type in UploadContentType.values)
+        Builder(
+          builder: (context) {
+            final int count = identities == null
+                ? -1
+                : submitAvailableSources(
+                    identities,
+                    contentType: type,
+                    multiUpload: _multiUpload,
+                    rating: _rating,
+                  ).length;
+            return _flowChoiceCard(
+              leading: Icon(iconFor(type), size: 32),
+              title: type.label,
+              subtitle: count < 0
+                  ? 'Loading sources…'
+                  : count == 0
+                  ? 'No source available for this type'
+                  : count == 1
+                  ? '1 source available'
+                  : '$count sources available',
+              onTap: _uploading || count == 0 ? null : () => _chooseType(type),
+            );
+          },
+        ),
+    ];
+  }
+
+  /// §652: the chosen flow at the top of the type/form steps,
+  /// with Change going back without losing any field.
+  Widget _flowHeader(String title, {required VoidCallback onChange}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+        ),
+        child: ListTile(
+          leading: _extra != null
+              ? SiteFavicon(url: 'https://${_extra!.host}', size: 32)
+              : Icon(
+                  _multiUpload ? Icons.collections : Icons.upload_file,
+                  size: 32,
+                ),
+          title: Text(
+            context.tr(title),
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          trailing: TextButton(
+            onPressed: _uploading ? null : onChange,
+            child: Text(context.tr('Change')),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return SubStream(
@@ -6494,7 +6887,9 @@ class _UploadPageState extends State<UploadPage> {
         drawer: routerDrawerFor(context),
         body: LimitedWidthLayout.builder(
           builder: (context) {
-            final List<Identity>? identities = snapshot.data;
+            final List<Identity>? identities = snapshot.data == null
+                ? null
+                : uploadTargetIdentities(snapshot.data!);
             if (identities != null) _lastIdentities = identities;
             final Identity? current = identities == null
                 ? null
@@ -6502,19 +6897,29 @@ class _UploadPageState extends State<UploadPage> {
             final List<Identity> eligible = identities == null
                 ? []
                 : _eligibleTargets(identities);
-            final List<Identity> selected = eligible
+            // §651: selected = listed sources chosen for
+            // details; only their fields/panels/equivalents
+            // show. eligibleSelected is the subset an upload
+            // actually sends to.
+            final List<Identity> selected = identities == null
+                ? []
+                : uploadSelectedIdentities(identities, _selectedTargets);
+            final List<Identity> eligibleSelected = eligible
                 .where((identity) => _selectedTargets.contains(identity.id))
                 .toList();
-            // §643: the FurAffinity panel stays visible while
-            // an FA account exists, even when Story/Poetry/
-            // Music deselected it (route not wired), so its
-            // Submission Type selector stays reachable.
-            final bool showFurAffinityPanel =
-                _hasFurAffinityTarget(selected) ||
-                (identities?.any(
-                      (identity) => isFurAffinityHost(identity.host),
-                    ) ??
-                    false);
+            final bool showFurAffinityPanel = _hasFurAffinityTarget(selected);
+            // §652: step 3 lists only sources available for
+            // the chosen single/multi + type (or the extra
+            // category's family).
+            final List<Identity> available = identities == null
+                ? []
+                : submitAvailableSources(
+                    identities,
+                    contentType: _contentType,
+                    multiUpload: _multiUpload,
+                    rating: _rating,
+                    extra: _extra,
+                  );
             final String? faFileError = _file == null
                 ? null
                 : validateFurAffinityUploadFile(
@@ -6531,643 +6936,694 @@ class _UploadPageState extends State<UploadPage> {
             final String? faThumbError = validateFurAffinityUploadThumbnail(
               _thumbnail?.value,
             );
-            return ListView(
-              padding: LimitedWidthLayout.of(
-                context,
-              ).padding.add(defaultActionListPadding),
-              children: [
-                if (widget.work != null) _workBanner(),
-                _dueDraftsCard(eligible),
-                Text(
-                  context.tr('Content type'),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+            // §651: every field has a clear outlined start
+            // and end; source sections are outlined cards.
+            return Theme(
+              data: Theme.of(context).copyWith(
+                inputDecorationTheme: const InputDecorationTheme(
+                  border: OutlineInputBorder(),
+                  enabledBorder: OutlineInputBorder(),
+                  focusedBorder: OutlineInputBorder(),
                 ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final UploadContentType type
-                        in UploadContentType.values)
-                      ChoiceChip(
-                        label: Text(context.tr(type.label)),
-                        selected: _contentType == type,
-                        onSelected: _uploading
-                            ? null
-                            : (_) => _setContentType(type),
+              ),
+              child: ListView(
+                padding: LimitedWidthLayout.of(
+                  context,
+                ).padding.add(defaultActionListPadding),
+                children: [
+                  if (widget.work != null) _workBanner(),
+                  _dueDraftsCard(identities ?? []),
+                  if (_step == 0) ..._chooseStep(identities),
+                  if (_step == 1) ..._typeStep(identities),
+                  if (_step == 2) ...[
+                    _flowHeader(
+                      _extra?.label ??
+                          '${_multiUpload ? 'Multi upload' : 'Single upload'}'
+                              ' · ${_contentType.label}',
+                      onChange: () => setState(() => _step = 0),
+                    ),
+                    if (_multiUpload) _multiCard(selected) else _fileCard(),
+                    if (!_multiUpload && _showPhilomenaPanel(selected))
+                      _sourceDetailsSection(
+                        title: 'Derpibooru / Philomena Fetch link',
+                        host: _selectedHost(
+                          selected,
+                          isPhilomenaHost,
+                          'derpibooru.org',
+                        ),
+                        child: _fetchCard(),
                       ),
-                  ],
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    context.tr(
-                      'Sources that cannot take this content type '
-                      'are disabled below with the reason.',
+                    const SizedBox(height: 16),
+                    CoverImageField(
+                      cover: _thumbnail,
+                      label: 'Thumbnail',
+                      fit: BoxFit.contain,
+                      enabled: !_uploading,
+                      onChanged: (NoteImage? value) =>
+                          setState(() => _thumbnail = value),
                     ),
-                  ),
-                ),
-                SwitchListTile(
-                  title: Text(context.tr('Multi-upload / series')),
-                  subtitle: Text(
-                    context.tr(
-                      'Several ordered files as one post/series. '
-                      'Sources that cannot take multi-upload are '
-                      'disabled below with the reason and '
-                      'deselected.',
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        context.tr(
+                          'Optional: pick a thumbnail file, image URL '
+                          'or post link. Without one, the file image '
+                          'or a video frame previews here; sites '
+                          'generate their own thumbnail on upload.',
+                        ),
+                      ),
                     ),
-                  ),
-                  value: _multiUpload,
-                  onChanged: _uploading ? null : _setMultiUpload,
-                ),
-                const SizedBox(height: 16),
-                if (_multiUpload) _multiCard() else _fileCard(),
-                if (!_multiUpload && _showPhilomenaPanel(selected)) ...[
-                  const SizedBox(height: 16),
-                  _fetchCard(),
-                ],
-                const SizedBox(height: 16),
-                CoverImageField(
-                  cover: _thumbnail,
-                  label: 'Thumbnail',
-                  fit: BoxFit.contain,
-                  enabled: !_uploading,
-                  onChanged: (NoteImage? value) =>
-                      setState(() => _thumbnail = value),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    context.tr(
-                      'Optional: pick a thumbnail file, image URL '
-                      'or post link. Without one, the file image '
-                      'or a video frame previews here; sites '
-                      'generate their own thumbnail on upload.',
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  context.tr('Rating'),
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                SegmentedButton<String>(
-                  segments: [
-                    for (final String rating in philomenaUploadRatings)
-                      ButtonSegment(
-                        value: rating,
-                        // §643: e926 selected = only Safe is
-                        // selectable; the rest disable instead
-                        // of silently forcing Safe.
-                        enabled:
-                            rating == 'safe' ||
-                            !selected.any(
-                              (identity) => isE926Host(identity.host),
-                            ),
-                        label: Text(
+                    const SizedBox(height: 16),
+                    _singleChoiceDropdown<String>(
+                      label: 'Rating',
+                      value: _rating,
+                      options: philomenaUploadRatings,
+                      labelFor: (rating) =>
                           rating[0].toUpperCase() + rating.substring(1),
+                      optionEnabled: (rating) =>
+                          rating == 'safe' ||
+                          !selected.any(
+                            (identity) => isE926Host(identity.host),
+                          ),
+                      onChanged: (rating) => setState(() {
+                        _rating = rating;
+                        if (_rating != 'safe') {
+                          final bool hadE926 = _selectedTargets.any(
+                            (id) => _lastIdentities.any(
+                              (identity) =>
+                                  identity.id == id &&
+                                  isE926Host(identity.host),
+                            ),
+                          );
+                          _deselectIncompatible();
+                          if (hadE926) {
+                            _formErrors = [
+                              'e926 was deselected: it only '
+                                  'allows Safe uploads, and '
+                                  'the rating was not changed '
+                                  'for you.',
+                            ];
+                          }
+                        }
+                        if (_applyRatingAll) {
+                          for (final _MultiEntry e in _multiItems) {
+                            e.age = UploadItemAge.fromRatingWord(_rating);
+                          }
+                        }
+                      }),
+                    ),
+                    if (selected.any((identity) => isE926Host(identity.host)))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          context.tr(
+                            'e926 is Safe-only: Suggestive, '
+                            'Questionable and Explicit are not '
+                            'selectable while e926 is selected. '
+                            'Deselect e926 to use them; Safe is '
+                            'never forced silently.',
+                          ),
                         ),
                       ),
-                  ],
-                  selected: {_rating},
-                  onSelectionChanged: _uploading
-                      ? null
-                      : (Set<String> value) => setState(() {
-                          _rating = value.single;
-                          if (_rating != 'safe') {
-                            final bool hadE926 = _selectedTargets.any(
-                              (id) => _lastIdentities.any(
-                                (identity) =>
-                                    identity.id == id &&
-                                    isE926Host(identity.host),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _titleController,
+                      decoration: InputDecoration(
+                        labelText: 'Title (global)',
+                        hintText: context.tr(
+                          'Applies to every selected source that '
+                          'takes a title; a per-source title left '
+                          'empty uses this, writing there '
+                          'customizes only that source.',
+                        ),
+                        border: const OutlineInputBorder(),
+                      ),
+                      enabled: !_uploading,
+                      onChanged: (_) => setState(() {}),
+                    ),
+                    // FurAffinity details, shown while an FA account
+                    // exists (§643, so Story/Poetry/Music keep their
+                    // selector): FA has a title (required, max 60
+                    // chars) and a submit-form metadata set the other
+                    // sites do not. The description is sent as plain
+                    // text in the `message` field — FA's field takes
+                    // BBCode, and plain text is valid BBCode.
+                    if (showFurAffinityPanel)
+                      _sourceDetailsSection(
+                        title: 'FurAffinity details',
+                        host: 'furaffinity.net',
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // §643 Submission Type (Okami captures):
+                            // Artwork/Story/Poetry/Music with each type's
+                            // formats, 10 MB cap and optional thumbnail.
+                            _singleChoiceDropdown<FurAffinitySubmissionType>(
+                              label: 'FurAffinity type',
+                              value: _faType,
+                              options: FurAffinitySubmissionType.values,
+                              labelFor: (type) => context.tr(type.label),
+                              onChanged: _setFurAffinityType,
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                context.tr(
+                                  '${_faType.description} '
+                                  'Formats: ${_faType.formatsLabel}. '
+                                  'Max file size: 10 MB. '
+                                  'Optional custom thumbnail: JPG, PNG '
+                                  'or GIF.'
+                                  '${_faType == FurAffinitySubmissionType.artwork ? ' Images over 3.7 MPix (QHD/WQHD/1440p/2K) are resized down by FurAffinity (FA+ members get a higher limit) — resize first to control the result.' : ''}'
+                                  '${_faType.isWriting ? ' Plain-text (.txt) files must be UTF-8 or punctuation corrupts.' : ''}'
+                                  '${_faType.routeWired ? '' : ' This type is not wired in the app yet — FurAffinity receives no upload until a sanitized HAR of its submit+finalize flow wires it; the draft keeps the type, file and thumbnail.'}',
+                                ),
                               ),
-                            );
-                            _deselectIncompatible();
-                            if (hadE926) {
-                              _formErrors = [
-                                'e926 was deselected: it only '
-                                    'allows Safe uploads, and '
-                                    'the rating was not changed '
-                                    'for you.',
-                              ];
-                            }
-                          }
-                          if (_applyRatingAll) {
-                            for (final _MultiEntry e in _multiItems) {
-                              e.age = UploadItemAge.fromRatingWord(_rating);
-                            }
-                          }
-                        }),
-                ),
-                if (selected.any((identity) => isE926Host(identity.host)))
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      context.tr(
-                        'e926 is Safe-only: Suggestive, '
-                        'Questionable and Explicit are not '
-                        'selectable while e926 is selected. '
-                        'Deselect e926 to use them; Safe is '
-                        'never forced silently.',
-                      ),
-                    ),
-                  ),
-                if (!showFurAffinityPanel &&
-                    (selected.any((target) => isDeviantArtHost(target.host)) ||
-                        _contentType == UploadContentType.music ||
-                        _contentType == UploadContentType.writing ||
-                        _contentType == UploadContentType.comic)) ...[
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _titleController,
-                    decoration: InputDecoration(
-                      labelText: 'Title',
-                      hintText: context.tr('Submission title'),
-                      border: const OutlineInputBorder(),
-                    ),
-                    enabled: !_uploading,
-                  ),
-                ],
-                // FurAffinity details, shown while an FA account
-                // exists (§643, so Story/Poetry/Music keep their
-                // selector): FA has a title (required, max 60
-                // chars) and a submit-form metadata set the other
-                // sites do not. The description is sent as plain
-                // text in the `message` field — FA's field takes
-                // BBCode, and plain text is valid BBCode.
-                if (showFurAffinityPanel) ...[
-                  const SizedBox(height: 16),
-                  Text(
-                    context.tr('FurAffinity details'),
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  // §643 Submission Type (Okami captures):
-                  // Artwork/Story/Poetry/Music with each type's
-                  // formats, 10 MB cap and optional thumbnail.
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final FurAffinitySubmissionType type
-                          in FurAffinitySubmissionType.values)
-                        ChoiceChip(
-                          label: Text(context.tr(type.label)),
-                          selected: _faType == type,
-                          onSelected: _uploading
-                              ? null
-                              : (_) => _setFurAffinityType(type),
-                        ),
-                    ],
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      context.tr(
-                        '${_faType.description} '
-                        'Formats: ${_faType.formatsLabel}. '
-                        'Max file size: 10 MB. '
-                        'Optional custom thumbnail: JPG, PNG '
-                        'or GIF.'
-                        '${_faType == FurAffinitySubmissionType.artwork ? ' Images over 3.7 MPix (QHD/WQHD/1440p/2K) are resized down by FurAffinity (FA+ members get a higher limit) — resize first to control the result.' : ''}'
-                        '${_faType.isWriting ? ' Plain-text (.txt) files must be UTF-8 or punctuation corrupts.' : ''}'
-                        '${_faType.routeWired ? '' : ' This type is not wired in the app yet — FurAffinity stays disabled above until a sanitized HAR of its submit+finalize flow wires it; the draft keeps the type, file and thumbnail.'}',
-                      ),
-                    ),
-                  ),
-                  if (faFileError != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(context.tr(faFileError)),
-                    ),
-                  if (faUtf8Error != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(context.tr(faUtf8Error)),
-                    ),
-                  if (faThumbError != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(context.tr(faThumbError)),
-                    ),
-                  if (furAffinityResizeWarning(
-                        width: _fileDimensions?.width,
-                        height: _fileDimensions?.height,
-                      )
-                      case final String faResizeWarning)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(context.tr(faResizeWarning)),
-                    ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _titleController,
-                    decoration: InputDecoration(
-                      labelText: 'Title',
-                      hintText: context.tr('Submission title'),
-                      border: OutlineInputBorder(),
-                    ),
-                    maxLength: furAffinityUploadMaxTitleLength,
-                    enabled: !_uploading,
-                  ),
-                  const SizedBox(height: 8),
-                  DropdownMenu<String>(
-                    initialSelection: _faCategory,
-                    onSelected: (String? value) {
-                      if (value == null || _uploading) return;
-                      setState(() => _faCategory = value);
-                    },
-                    label: Text(context.tr('Category')),
-                    expandedInsets: EdgeInsets.zero,
-                    menuHeight: 300,
-                    dropdownMenuEntries: [
-                      for (final FurAffinityUploadOption option
-                          in furAffinityUploadCategories)
-                        DropdownMenuEntry<String>(
-                          value: option.value,
-                          label: option.label,
-                          enabled: option.value.isNotEmpty,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  DropdownMenu<String>(
-                    initialSelection: _faTheme,
-                    onSelected: (String? value) {
-                      if (value == null || _uploading) return;
-                      setState(() => _faTheme = value);
-                    },
-                    label: Text(context.tr('Theme')),
-                    expandedInsets: EdgeInsets.zero,
-                    menuHeight: 300,
-                    dropdownMenuEntries: [
-                      for (final FurAffinityUploadOption option
-                          in furAffinityUploadThemes)
-                        DropdownMenuEntry<String>(
-                          value: option.value,
-                          label: option.label,
-                          enabled: option.value.isNotEmpty,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  DropdownMenu<String>(
-                    initialSelection: _faSpecies,
-                    enableFilter: true,
-                    onSelected: (String? value) {
-                      if (value == null || _uploading) return;
-                      setState(() => _faSpecies = value);
-                    },
-                    label: Text(context.tr('Species')),
-                    expandedInsets: EdgeInsets.zero,
-                    menuHeight: 300,
-                    dropdownMenuEntries: [
-                      for (final FurAffinityUploadOption option
-                          in furAffinityUploadSpecies)
-                        DropdownMenuEntry<String>(
-                          value: option.value,
-                          label: option.label,
-                          enabled: option.value.isNotEmpty,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  DropdownMenu<String>(
-                    initialSelection: _faGender,
-                    onSelected: (String? value) {
-                      if (value == null || _uploading) return;
-                      setState(() => _faGender = value);
-                    },
-                    label: Text(context.tr('Gender')),
-                    expandedInsets: EdgeInsets.zero,
-                    menuHeight: 300,
-                    dropdownMenuEntries: [
-                      for (final FurAffinityUploadOption option
-                          in furAffinityUploadGenders)
-                        DropdownMenuEntry<String>(
-                          value: option.value,
-                          label: option.label,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    title: Text(context.tr('Upload to scraps')),
-                    value: _faScrap,
-                    onChanged: _uploading
-                        ? null
-                        : (bool value) => setState(() => _faScrap = value),
-                  ),
-                  SwitchListTile(
-                    title: Text(context.tr('Lock comments')),
-                    value: _faLockComments,
-                    onChanged: _uploading
-                        ? null
-                        : (bool value) =>
-                              setState(() => _faLockComments = value),
-                  ),
-                  if (_faFoldersLoading)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 8),
-                      child: LinearProgressIndicator(),
-                    )
-                  else if (_faFolders.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: MultiSelectFormField<FurAffinityFolder>(
-                        options: _faFolders,
-                        valueMapper: (FurAffinityFolder folder) => folder.value,
-                        titleMapper: (FurAffinityFolder folder) => folder.label,
-                        value: _faFolders
-                            .where(
-                              (FurAffinityFolder folder) =>
-                                  _faFolderIds.contains(folder.value),
-                            )
-                            .toSet(),
-                        onChanged: (Set<FurAffinityFolder> selectedFolders) =>
-                            setState(
-                              () => _faFolderIds
-                                ..clear()
-                                ..addAll(
-                                  selectedFolders.map(
-                                    (FurAffinityFolder folder) => folder.value,
+                            ),
+                            if (faFileError != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(context.tr(faFileError)),
+                              ),
+                            if (faUtf8Error != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(context.tr(faUtf8Error)),
+                              ),
+                            if (faThumbError != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(context.tr(faThumbError)),
+                              ),
+                            if (furAffinityResizeWarning(
+                                  width: _fileDimensions?.width,
+                                  height: _fileDimensions?.height,
+                                )
+                                case final String faResizeWarning)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(context.tr(faResizeWarning)),
+                              ),
+                            Text(
+                              context.tr(
+                                'FurAffinity uses the global title above '
+                                '(max 60 chars there).',
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            DropdownMenu<String>(
+                              initialSelection: _faCategory,
+                              onSelected: (String? value) {
+                                if (value == null || _uploading) return;
+                                setState(() => _faCategory = value);
+                              },
+                              label: Text(context.tr('Category')),
+                              expandedInsets: EdgeInsets.zero,
+                              menuHeight: 300,
+                              dropdownMenuEntries: [
+                                for (final FurAffinityUploadOption option
+                                    in furAffinityUploadCategories)
+                                  DropdownMenuEntry<String>(
+                                    value: option.value,
+                                    label: option.label,
+                                    enabled: option.value.isNotEmpty,
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            DropdownMenu<String>(
+                              initialSelection: _faTheme,
+                              onSelected: (String? value) {
+                                if (value == null || _uploading) return;
+                                setState(() => _faTheme = value);
+                              },
+                              label: Text(context.tr('Theme')),
+                              expandedInsets: EdgeInsets.zero,
+                              menuHeight: 300,
+                              dropdownMenuEntries: [
+                                for (final FurAffinityUploadOption option
+                                    in furAffinityUploadThemes)
+                                  DropdownMenuEntry<String>(
+                                    value: option.value,
+                                    label: option.label,
+                                    enabled: option.value.isNotEmpty,
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            DropdownMenu<String>(
+                              initialSelection: _faSpecies,
+                              enableFilter: true,
+                              onSelected: (String? value) {
+                                if (value == null || _uploading) return;
+                                setState(() => _faSpecies = value);
+                              },
+                              label: Text(context.tr('Species')),
+                              expandedInsets: EdgeInsets.zero,
+                              menuHeight: 300,
+                              dropdownMenuEntries: [
+                                for (final FurAffinityUploadOption option
+                                    in furAffinityUploadSpecies)
+                                  DropdownMenuEntry<String>(
+                                    value: option.value,
+                                    label: option.label,
+                                    enabled: option.value.isNotEmpty,
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            DropdownMenu<String>(
+                              initialSelection: _faGender,
+                              onSelected: (String? value) {
+                                if (value == null || _uploading) return;
+                                setState(() => _faGender = value);
+                              },
+                              label: Text(context.tr('Gender')),
+                              expandedInsets: EdgeInsets.zero,
+                              menuHeight: 300,
+                              dropdownMenuEntries: [
+                                for (final FurAffinityUploadOption option
+                                    in furAffinityUploadGenders)
+                                  DropdownMenuEntry<String>(
+                                    value: option.value,
+                                    label: option.label,
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            SwitchListTile(
+                              title: Text(context.tr('Upload to scraps')),
+                              value: _faScrap,
+                              onChanged: _uploading
+                                  ? null
+                                  : (bool value) =>
+                                        setState(() => _faScrap = value),
+                            ),
+                            SwitchListTile(
+                              title: Text(context.tr('Lock comments')),
+                              value: _faLockComments,
+                              onChanged: _uploading
+                                  ? null
+                                  : (bool value) =>
+                                        setState(() => _faLockComments = value),
+                            ),
+                            if (_faFoldersLoading)
+                              const Padding(
+                                padding: EdgeInsets.only(top: 8),
+                                child: LinearProgressIndicator(),
+                              )
+                            else if (_faFolders.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: MultiSelectFormField<FurAffinityFolder>(
+                                  options: _faFolders,
+                                  valueMapper: (FurAffinityFolder folder) =>
+                                      folder.value,
+                                  titleMapper: (FurAffinityFolder folder) =>
+                                      folder.label,
+                                  value: _faFolders
+                                      .where(
+                                        (FurAffinityFolder folder) =>
+                                            _faFolderIds.contains(folder.value),
+                                      )
+                                      .toSet(),
+                                  onChanged:
+                                      (
+                                        Set<FurAffinityFolder> selectedFolders,
+                                      ) => setState(
+                                        () => _faFolderIds
+                                          ..clear()
+                                          ..addAll(
+                                            selectedFolders.map(
+                                              (FurAffinityFolder folder) =>
+                                                  folder.value,
+                                            ),
+                                          ),
+                                      ),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Folders',
+                                    border: OutlineInputBorder(),
                                   ),
                                 ),
+                              ),
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: _faNewFolderController,
+                              decoration: InputDecoration(
+                                labelText: context.tr('New folder (optional)'),
+                                hintText: context.tr(
+                                  'Existing folders above; a new one is '
+                                  'not created by the app yet (needs a HAR)',
+                                ),
+                                border: const OutlineInputBorder(),
+                              ),
+                              enabled: !_uploading,
+                              onChanged: (_) => setState(() {}),
                             ),
-                        decoration: const InputDecoration(
-                          labelText: 'Folders',
-                          border: OutlineInputBorder(),
+                            const SizedBox(height: 8),
+                            // §643 finalize preview: exactly what the
+                            // finalize step sends, with its problems.
+                            Builder(
+                              builder: (context) {
+                                final FurAffinityFinalizePreview preview =
+                                    _faFinalizePreview(selected);
+                                return Card(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          context.tr(
+                                            'FurAffinity finalize preview',
+                                          ),
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        for (final String line in preview.lines)
+                                          Text(context.tr(line)),
+                                        for (final String problem
+                                            in preview.problems)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              top: 4,
+                                            ),
+                                            child: Text(context.tr(problem)),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
                         ),
                       ),
+                    const SizedBox(height: 16),
+                    _singleChoiceDropdown<UploadTagMode>(
+                      label: 'Tags',
+                      value: _tagMode,
+                      options: UploadTagMode.values,
+                      labelFor: (mode) => context.tr(mode.label),
+                      onChanged: (mode) => setState(() => _tagMode = mode),
                     ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _faNewFolderController,
-                    decoration: InputDecoration(
-                      labelText: context.tr('New folder (optional)'),
-                      hintText: context.tr(
-                        'Existing folders above; a new one is '
-                        'not created by the app yet (needs a HAR)',
+                    const SizedBox(height: 8),
+                    if (_tagMode == UploadTagMode.all) ...[
+                      TagInput(
+                        controller: _tagsController,
+                        // §650: never autofocus in the long
+                        // Submit scroll — scrolling past tags
+                        // opened the keyboard untouched. Tap only.
+                        autofocus: false,
+                        labelText: 'Tags',
+                        // Autocomplete like Gallery search, against
+                        // the first selected source/account.
+                        client: selected.isEmpty
+                            ? null
+                            : _tagClientFor(selected.first),
                       ),
-                      border: const OutlineInputBorder(),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          context.tr(
+                            'Shared by every selected source. Switch '
+                            'to Per source for different tags on each '
+                            'one — typed tags are kept either way.',
+                          ),
+                        ),
+                      ),
+                    ] else if (selected.isEmpty)
+                      Text(
+                        context.tr(
+                          'Select a source below to write its tags. '
+                          'An empty per-source field uses the shared '
+                          'tags.',
+                        ),
+                      )
+                    else
+                      for (final Identity identity in selected) ...[
+                        TagInput(
+                          controller: _perSourceController(identity),
+                          autofocus: false,
+                          labelText:
+                              'Tags — ${identity.username ?? identity.host} '
+                              '(${identity.host})',
+                          client: _tagClientFor(identity),
+                        ),
+                        if (uploadTagReminder(identity.host)
+                            case final String reminder)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4, bottom: 12),
+                            child: Text(context.tr(reminder)),
+                          ),
+                      ],
+                    if (_showPhilomenaPanel(selected))
+                      _sourceDetailsSection(
+                        title: 'Derpibooru / Philomena details',
+                        host: _selectedHost(
+                          selected,
+                          isPhilomenaHost,
+                          'derpibooru.org',
+                        ),
+                        child: _derpibooruPanel(selected),
+                      ),
+                    if (_showE621Panel(selected))
+                      _sourceDetailsSection(
+                        title: 'e621 / blep.art details',
+                        host: _selectedHost(
+                          selected,
+                          isDanbooruUploadHost,
+                          'e621.net',
+                        ),
+                        child: _e621Panel(selected),
+                      ),
+                    if (selected.any(
+                      (identity) => isDeviantArtHost(identity.host),
+                    ))
+                      _sourceDetailsSection(
+                        title: 'DeviantArt details',
+                        host: 'deviantart.com',
+                        child: _deviantArtPanel(),
+                      ),
+                    if (selected.any(
+                      (identity) => isBlueskyHost(identity.host),
+                    ))
+                      _sourceDetailsSection(
+                        title: 'Bluesky details',
+                        host: 'bsky.app',
+                        child: _blueskyPanel(selected),
+                      ),
+                    if (selected.any((identity) => isPixivHost(identity.host)))
+                      _sourceDetailsSection(
+                        title: 'Pixiv details',
+                        host: 'pixiv.net',
+                        child: _pixivPanel(),
+                      ),
+                    if (selected.any((identity) => isItakuHost(identity.host)))
+                      _sourceDetailsSection(
+                        title: 'Itaku details',
+                        host: _selectedHost(selected, isItakuHost, 'itaku.ee'),
+                        child: _itakuPanel(),
+                      ),
+                    if (selected.any((identity) => isFanboxHost(identity.host)))
+                      _sourceDetailsSection(
+                        title: 'FANBOX details',
+                        host: 'fanbox.cc',
+                        child: _fanboxPanel(),
+                      ),
+                    if (selected.any(
+                      (identity) => isWildDreamHost(identity.host),
+                    ))
+                      _sourceDetailsSection(
+                        title: 'WildDream details',
+                        host: 'wilddream.net',
+                        child: _wildDreamPanel(),
+                      ),
+                    if (selected.any((identity) => isFListHost(identity.host)))
+                      _sourceDetailsSection(
+                        title: 'F-List details',
+                        host: 'f-list.net',
+                        child: _fListPanel(),
+                      ),
+                    if (selected.any((identity) => isSheezyHost(identity.host)))
+                      _sourceDetailsSection(
+                        title: 'Sheezy.Art details',
+                        host: 'sheezy.art',
+                        child: _sheezyPanel(),
+                      ),
+                    if (selected.any((identity) => isTumblrHost(identity.host)))
+                      _sourceDetailsSection(
+                        title: 'Tumblr details',
+                        host: 'tumblr.com',
+                        child: _tumblrPanel(),
+                      ),
+                    if (selected.any(
+                      (identity) => isNewgroundsHost(identity.host),
+                    ))
+                      _sourceDetailsSection(
+                        title: 'Newgrounds details',
+                        host: 'newgrounds.com',
+                        child: _newgroundsPanel(),
+                      ),
+                    if (selected.any(
+                      (identity) => isPawpalzHost(identity.host),
+                    ))
+                      _sourceDetailsSection(
+                        title: 'PawPalz details (18+)',
+                        host: 'pawpalz.us',
+                        child: _pawpalzPanel(),
+                      ),
+                    _channelsPanel(),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _descriptionController,
+                      decoration: const InputDecoration(
+                        labelText: 'Description (global)',
+                        hintText:
+                            'Applies where possible; a per-source description left empty uses this.',
+                        border: OutlineInputBorder(),
+                      ),
+                      maxLines: 4,
+                      enabled: !_uploading,
                     ),
-                    enabled: !_uploading,
-                    onChanged: (_) => setState(() {}),
-                  ),
-                  const SizedBox(height: 8),
-                  // §643 finalize preview: exactly what the
-                  // finalize step sends, with its problems.
-                  Builder(
-                    builder: (context) {
-                      final FurAffinityFinalizePreview preview =
-                          _faFinalizePreview(selected);
-                      return Card(
+                    if (_showPhilomenaPanel(selected)) ...[
+                      SwitchListTile(
+                        title: Text(context.tr('Description preview')),
+                        subtitle: Text(
+                          context.tr(
+                            'Markdown as Derpibooru renders it; the '
+                            'upload sends your markdown as written.',
+                          ),
+                        ),
+                        value: _showDescriptionPreview,
+                        onChanged: (bool value) =>
+                            setState(() => _showDescriptionPreview = value),
+                      ),
+                      if (_showDescriptionPreview)
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: _descriptionController.text.trim().isEmpty
+                                ? Text(context.tr('Nothing to preview yet.'))
+                                : DText(
+                                    philomenaDescriptionPreviewText(
+                                      _descriptionController.text,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                    ],
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _sourcesController,
+                      decoration: InputDecoration(
+                        labelText: 'Sources (optional)',
+                        hintText: context.tr(
+                          'One URL per line, up to 15 (10 on e621/blep.art; Bluesky appends them to the post text)',
+                        ),
+                        helperText:
+                            '${parsePhilomenaUploadSources(_sourcesController.text).length}'
+                            ' / $philomenaUploadMaxSources',
+                        border: OutlineInputBorder(),
+                      ),
+                      maxLines: 3,
+                      enabled: !_uploading,
+                    ),
+                    const SizedBox(height: 8),
+                    // Anonymous posting only exists on Philomena sites;
+                    // e621 and blep.art always post under the account.
+                    if (selected.any(
+                      (identity) => isPhilomenaHost(identity.host),
+                    ))
+                      SwitchListTile(
+                        title: Text(context.tr('Post anonymously')),
+                        subtitle: Text(
+                          context.tr(
+                            'Philomena sites only — e621, blep.art and Bluesky always post under your account.',
+                          ),
+                        ),
+                        value: _anonymous,
+                        onChanged: _uploading
+                            ? null
+                            : (bool value) =>
+                                  setState(() => _anonymous = value),
+                      ),
+                    if (_hasBlueskyTarget(selected))
+                      Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: Text(
+                          context.tr(
+                            'Bluesky: JPG/PNG/WebP up to 1 MB, post text (description + sources + hashtags) up to 300 characters. The rating picker becomes a content label (suggestive / nudity / sexual).',
+                          ),
+                        ),
+                      ),
+                    const Divider(),
+                    Text(
+                      context.tr('Upload to'),
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    if (identities == null)
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Center(child: HexagonalLoadingIndicator()),
+                      )
+                    else if (snapshot.hasError)
+                      IconMessage(
+                        icon: Icon(Icons.warning_amber),
+                        title: Text(context.tr('Failed to load accounts')),
+                      )
+                    else if (identities.isEmpty)
+                      Card(
                         child: Padding(
-                          padding: const EdgeInsets.all(12),
+                          padding: const EdgeInsets.all(16),
                           child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               Text(
-                                context.tr('FurAffinity finalize preview'),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
+                                context.tr(
+                                  'No accounts yet. Add a Derpibooru, Tantabus, Furbooru, e621, e926 or blep.art account with an API key, a FurAffinity account with a website session, or a Bluesky account signed in with an app password.',
                                 ),
                               ),
-                              const SizedBox(height: 4),
-                              for (final String line in preview.lines)
-                                Text(context.tr(line)),
-                              for (final String problem in preview.problems)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 4),
-                                  child: Text(context.tr(problem)),
+                              const SizedBox(height: 12),
+                              FilledButton(
+                                onPressed: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (context) =>
+                                        const IdentitiesPage(),
+                                  ),
                                 ),
+                                child: Text(context.tr('Manage accounts')),
+                              ),
                             ],
                           ),
                         ),
-                      );
-                    },
-                  ),
-                ],
-                const SizedBox(height: 16),
-                SegmentedButton<UploadTagMode>(
-                  segments: [
-                    for (final UploadTagMode mode in UploadTagMode.values)
-                      ButtonSegment(
-                        value: mode,
-                        label: Text(context.tr(mode.label)),
-                      ),
-                  ],
-                  selected: {_tagMode},
-                  onSelectionChanged: _uploading
-                      ? null
-                      : (Set<UploadTagMode> value) =>
-                            setState(() => _tagMode = value.single),
-                ),
-                const SizedBox(height: 8),
-                if (_tagMode == UploadTagMode.all) ...[
-                  TagInput(
-                    controller: _tagsController,
-                    labelText: 'Tags',
-                    // Autocomplete like Gallery search, against
-                    // the first selected source/account.
-                    client: selected.isEmpty
-                        ? null
-                        : _tagClientFor(selected.first),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      context.tr(
-                        'Shared by every selected source. Switch '
-                        'to Per source for different tags on each '
-                        'one — typed tags are kept either way.',
-                      ),
-                    ),
-                  ),
-                ] else if (selected.isEmpty)
-                  Text(
-                    context.tr(
-                      'Select a source below to write its tags. '
-                      'An empty per-source field uses the shared '
-                      'tags.',
-                    ),
-                  )
-                else
-                  for (final Identity identity in selected) ...[
-                    TagInput(
-                      controller: _perSourceController(identity),
-                      labelText:
-                          'Tags — ${identity.username ?? identity.host} '
-                          '(${identity.host})',
-                      client: _tagClientFor(identity),
-                    ),
-                    if (uploadTagReminder(identity.host)
-                        case final String reminder)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4, bottom: 12),
-                        child: Text(context.tr(reminder)),
-                      ),
-                  ],
-                if (_showPhilomenaPanel(selected)) _derpibooruPanel(selected),
-                if (_showE621Panel(selected)) _e621Panel(selected),
-                if (selected.isEmpty ||
-                    selected.any((identity) => isDeviantArtHost(identity.host)))
-                  _deviantArtPanel(),
-                if (selected.any((identity) => isBlueskyHost(identity.host)))
-                  _blueskyPanel(selected),
-                if (identities?.any((identity) => isPixivHost(identity.host)) ??
-                    false)
-                  _pixivPanel(),
-                if (identities?.any((identity) => isItakuHost(identity.host)) ??
-                    false)
-                  _itakuPanel(),
-                if (identities?.any(
-                      (identity) => isFanboxHost(identity.host),
-                    ) ??
-                    false)
-                  _fanboxPanel(),
-                if (identities?.any(
-                      (identity) => isWildDreamHost(identity.host),
-                    ) ??
-                    false)
-                  _wildDreamPanel(),
-                if (identities?.any((identity) => isFListHost(identity.host)) ??
-                    false)
-                  _fListPanel(),
-                if (identities?.any(
-                      (identity) => isSheezyHost(identity.host),
-                    ) ??
-                    false)
-                  _sheezyPanel(),
-                if (identities?.any(
-                      (identity) => isTumblrHost(identity.host),
-                    ) ??
-                    false)
-                  _tumblrPanel(),
-                if (identities?.any(
-                      (identity) => isNewgroundsHost(identity.host),
-                    ) ??
-                    false)
-                  _newgroundsPanel(),
-                if (identities?.any(
-                      (identity) => isPawpalzHost(identity.host),
-                    ) ??
-                    false)
-                  _pawpalzPanel(),
-                _channelsPanel(),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _descriptionController,
-                  decoration: const InputDecoration(
-                    labelText: 'Description',
-                    border: OutlineInputBorder(),
-                  ),
-                  maxLines: 4,
-                  enabled: !_uploading,
-                ),
-                if (_showPhilomenaPanel(selected)) ...[
-                  SwitchListTile(
-                    title: Text(context.tr('Description preview')),
-                    subtitle: Text(
-                      context.tr(
-                        'Markdown as Derpibooru renders it; the '
-                        'upload sends your markdown as written.',
-                      ),
-                    ),
-                    value: _showDescriptionPreview,
-                    onChanged: (bool value) =>
-                        setState(() => _showDescriptionPreview = value),
-                  ),
-                  if (_showDescriptionPreview)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: _descriptionController.text.trim().isEmpty
-                            ? Text(context.tr('Nothing to preview yet.'))
-                            : DText(
-                                philomenaDescriptionPreviewText(
-                                  _descriptionController.text,
-                                ),
-                              ),
-                      ),
-                    ),
-                ],
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _sourcesController,
-                  decoration: InputDecoration(
-                    labelText: 'Sources (optional)',
-                    hintText: context.tr(
-                      'One URL per line, up to 15 (10 on e621/blep.art; Bluesky appends them to the post text)',
-                    ),
-                    helperText:
-                        '${parsePhilomenaUploadSources(_sourcesController.text).length}'
-                        ' / $philomenaUploadMaxSources',
-                    border: OutlineInputBorder(),
-                  ),
-                  maxLines: 3,
-                  enabled: !_uploading,
-                ),
-                const SizedBox(height: 8),
-                // Anonymous posting only exists on Philomena sites;
-                // e621 and blep.art always post under the account.
-                if (_selectedTargets.isEmpty ||
-                    eligible
-                        .where(
-                          (identity) => _selectedTargets.contains(identity.id),
-                        )
-                        .any((identity) => isPhilomenaHost(identity.host)))
-                  SwitchListTile(
-                    title: Text(context.tr('Post anonymously')),
-                    subtitle: Text(
-                      context.tr(
-                        'Philomena sites only — e621, blep.art and Bluesky always post under your account.',
-                      ),
-                    ),
-                    value: _anonymous,
-                    onChanged: _uploading
-                        ? null
-                        : (bool value) => setState(() => _anonymous = value),
-                  ),
-                if (_hasBlueskyTarget(selected))
-                  Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: Text(
-                      context.tr(
-                        'Bluesky: JPG/PNG/WebP up to 1 MB, post text (description + sources + hashtags) up to 300 characters. The rating picker becomes a content label (suggestive / nudity / sexual).',
-                      ),
-                    ),
-                  ),
-                const Divider(),
-                Text(
-                  context.tr('Upload to'),
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                if (identities == null)
-                  const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Center(child: HexagonalLoadingIndicator()),
-                  )
-                else if (snapshot.hasError)
-                  IconMessage(
-                    icon: Icon(Icons.warning_amber),
-                    title: Text(context.tr('Failed to load accounts')),
-                  )
-                else if (identities.isEmpty)
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
+                      )
+                    else ...[
+                      // §652: only sources available for the
+                      // chosen filter (or extra family). Yerf,
+                      // anthro.art and Pixiv R-18 never appear
+                      // (§651); account-level reasons still show
+                      // on each tile.
+                      if (available.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
                             context.tr(
-                              'No accounts yet. Add a Derpibooru, Tantabus, Furbooru, e621, e926 or blep.art account with an API key, a FurAffinity account with a website session, or a Bluesky account signed in with an app password.',
+                              'No source available for this choice. '
+                              'Go back and pick another type, or add '
+                              'an account.',
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          FilledButton(
+                        ),
+                      for (final Identity identity in available)
+                        _targetTile(identity, identity == current),
+                      if (available.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: FilledButton(
                             onPressed: () => Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (context) => const IdentitiesPage(),
@@ -7175,79 +7631,54 @@ class _UploadPageState extends State<UploadPage> {
                             ),
                             child: Text(context.tr('Manage accounts')),
                           ),
-                        ],
-                      ),
-                    ),
-                  )
-                else ...[
-                  // All accounts, eligible or explained — never a
-                  // silently shorter list.
-                  for (final Identity identity in identities)
-                    _targetTile(identity, identity == current),
-                  if (eligible.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: FilledButton(
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => const IdentitiesPage(),
+                        ),
+                    ],
+                    if (_formErrors.isNotEmpty)
+                      Card(
+                        color: Theme.of(context).colorScheme.errorContainer,
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final String error in _formErrors)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Text('• $error'),
+                                ),
+                            ],
                           ),
                         ),
-                        child: Text(context.tr('Manage accounts')),
                       ),
+                    const SizedBox(height: 16),
+                    if (_uploading)
+                      FilledButton.tonalIcon(
+                        onPressed: _cancelAll,
+                        icon: const Icon(Icons.cancel),
+                        label: Text(context.tr('Cancel all')),
+                      )
+                    else
+                      FilledButton.icon(
+                        onPressed: eligibleSelected.isEmpty
+                            ? null
+                            : () => _upload(eligibleSelected),
+                        icon: const Icon(Icons.cloud_upload),
+                        label: Text(
+                          context.tr(_multiUpload ? 'Upload All' : 'Upload'),
+                        ),
+                      ),
+                    const SizedBox(height: 16),
+                    Text(
+                      context.tr(
+                        'Uploads are manual, one file at a time — review everything before you post. Philomena asks that automated tools never use the upload endpoint, and e621/blep.art/Bluesky uploads go through their official APIs the same way.',
+                      ),
+                      style: TextStyle(fontStyle: FontStyle.italic),
                     ),
+                    const SizedBox(height: 16),
+                    _draftsSection(identities ?? []),
+                  ],
                 ],
-                if (_formErrors.isNotEmpty)
-                  Card(
-                    color: Theme.of(context).colorScheme.errorContainer,
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (final String error in _formErrors)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 4),
-                              child: Text('• $error'),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 16),
-                if (_uploading)
-                  FilledButton.tonalIcon(
-                    onPressed: _cancelAll,
-                    icon: const Icon(Icons.cancel),
-                    label: Text(context.tr('Cancel all')),
-                  )
-                else
-                  FilledButton.icon(
-                    onPressed: eligible.isEmpty
-                        ? null
-                        : () => _upload(
-                            eligible
-                                .where(
-                                  (identity) =>
-                                      _selectedTargets.contains(identity.id),
-                                )
-                                .toList(),
-                          ),
-                    icon: const Icon(Icons.cloud_upload),
-                    label: Text(
-                      context.tr(_multiUpload ? 'Upload All' : 'Upload'),
-                    ),
-                  ),
-                const SizedBox(height: 16),
-                Text(
-                  context.tr(
-                    'Uploads are manual, one file at a time — review everything before you post. Philomena asks that automated tools never use the upload endpoint, and e621/blep.art/Bluesky uploads go through their official APIs the same way.',
-                  ),
-                  style: TextStyle(fontStyle: FontStyle.italic),
-                ),
-                const SizedBox(height: 16),
-                _draftsSection(eligible),
-              ],
+              ),
             );
           },
         ),

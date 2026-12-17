@@ -1,0 +1,813 @@
+/// MangaDex manga/chapter parsing (§661): public API JSON
+/// to [Post]. A manga is a Gallery post whose pool holds
+/// its chapters in the chosen language; a chapter is a
+/// pool post whose pages are children in the shared
+/// reader (Grid / Read down / Sideways). Every chapter
+/// credits its scanlation group, and descriptions credit
+/// MangaDex — the API's acceptable-use rules, honored in
+/// the UI. Content ratings map safe->s, suggestive->q,
+/// erotica/pornographic->e, so the NSFW switch and the
+/// hard prohibited rule apply like everywhere else.
+library;
+
+import 'package:dio/dio.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+
+Map<String, dynamic> _map(Object? value) {
+  if (value is Map<String, dynamic>) return value;
+  if (value is Map) {
+    return value.map((key, item) => MapEntry(key.toString(), item));
+  }
+  return const {};
+}
+
+List<Map<String, dynamic>> _maps(Object? value) => [
+  if (value is List)
+    for (final Object? item in value)
+      if (item is Map) _map(item),
+];
+
+String? _string(Object? value) {
+  if (value is! String) return null;
+  final String trimmed = value.trim();
+  return trimmed.isEmpty ? null : trimmed;
+}
+
+List<String> _strings(Object? value) => [
+  if (value is List)
+    for (final Object? item in value)
+      if (_string(item) != null) _string(item)!,
+];
+
+String mangaDexTag(String raw) => raw
+    .trim()
+    .toLowerCase()
+    .replaceAll(RegExp(r'\s+'), '_')
+    .replaceAll(RegExp(r'[^a-z0-9_()\-]'), '');
+
+DateTime _date(Object? value) =>
+    DateTime.tryParse(_string(value) ?? '') ??
+    DateTime.fromMillisecondsSinceEpoch(0);
+
+/// Localized text: preferred language first (Spanish also
+/// accepts `es-la`), then English, then any value.
+String mangaDexLocalized(Object? value, String preferred) {
+  final Map<String, dynamic> map = _map(value);
+  for (final String code in [
+    ...mangaDexLanguageVariants(preferred),
+    'en',
+    'ja-ro',
+  ]) {
+    final String? text = _string(map[code]);
+    if (text != null) return text;
+  }
+  for (final Object? item in map.values) {
+    final String? text = _string(item);
+    if (text != null) return text;
+  }
+  return '';
+}
+
+Rating mangaDexRating(Object? contentRating) =>
+    switch ((_string(contentRating) ?? '').toLowerCase()) {
+      'suggestive' => Rating.q,
+      'erotica' || 'pornographic' => Rating.e,
+      _ => Rating.s,
+    };
+
+List<Map<String, dynamic>> _relationships(
+  Map<String, dynamic> entity,
+  String type,
+) => [
+  for (final Map<String, dynamic> rel in _maps(entity['relationships']))
+    if (rel['type'] == type) rel,
+];
+
+List<String> _relationshipNames(Map<String, dynamic> entity, String type) => [
+  for (final Map<String, dynamic> rel in _relationships(entity, type))
+    if (_string(_map(rel['attributes'])['name']) != null)
+      _string(_map(rel['attributes'])['name'])!,
+];
+
+String? _coverUrl(String mangaId, Map<String, dynamic> manga) {
+  for (final Map<String, dynamic> rel in _relationships(manga, 'cover_art')) {
+    final String? fileName = _string(_map(rel['attributes'])['fileName']);
+    if (fileName != null) {
+      return 'https://uploads.mangadex.org/covers/$mangaId/$fileName';
+    }
+  }
+  return null;
+}
+
+/// Languages a manga lists as available, preferred first.
+List<String> mangaDexAvailableLanguages(
+  Map<String, dynamic> manga,
+  String preferred,
+) {
+  final List<String> languages = _strings(
+    _map(manga['attributes'])['availableTranslatedLanguages'],
+  ).toSet().toList()..sort();
+  final List<String> head = [
+    for (final String code in mangaDexLanguageVariants(preferred))
+      if (languages.contains(code)) code,
+  ];
+  return [...head, ...languages.where((code) => !head.contains(code))];
+}
+
+/// The pool language for [manga]: the preferred language
+/// when available (Spanish accepts `es-la`), else the
+/// first available language, else the preferred code.
+String mangaDexPoolLanguage(Map<String, dynamic> manga, String preferred) {
+  final List<String> languages = mangaDexAvailableLanguages(manga, preferred);
+  return languages.isEmpty ? preferred : languages.first;
+}
+
+Map<String, List<String>> _mangaTags(
+  Map<String, dynamic> manga,
+  String preferred,
+) {
+  final Map<String, List<String>> tags = {};
+  void add(String category, String raw) {
+    final String tag = mangaDexTag(raw);
+    if (tag.isEmpty) return;
+    final List<String> list = tags.putIfAbsent(category, () => []);
+    if (!list.contains(tag)) list.add(tag);
+  }
+
+  final Map<String, dynamic> attrs = _map(manga['attributes']);
+  for (final Map<String, dynamic> tag in _maps(attrs['tags'])) {
+    final Map<String, dynamic> tagAttrs = _map(tag['attributes']);
+    final String name = mangaDexLocalized(tagAttrs['name'], preferred);
+    final String group = (_string(tagAttrs['group']) ?? 'general')
+        .toLowerCase();
+    add(group == 'content' ? 'general' : group, name);
+  }
+  for (final String name in [
+    ..._relationshipNames(manga, 'author'),
+    ..._relationshipNames(manga, 'artist'),
+  ]) {
+    add('artist', name);
+  }
+  add('general', 'mangadex');
+  final String? status = _string(attrs['status']);
+  if (status != null) add('general', status);
+  final String? demographic = _string(attrs['publicationDemographic']);
+  if (demographic != null) add('general', demographic);
+  return tags;
+}
+
+/// One manga as a Gallery post (cover + description); its
+/// chapters live in the language pool.
+Post? mangaDexPostFromManga(
+  Map<String, dynamic> manga, {
+  required String preferredLanguage,
+  String? poolLanguage,
+}) {
+  final String id = _string(manga['id']) ?? '';
+  if (id.isEmpty) return null;
+  final Map<String, dynamic> attrs = _map(manga['attributes']);
+  final String title = mangaDexLocalized(attrs['title'], preferredLanguage);
+  final String description = mangaDexLocalized(
+    attrs['description'],
+    preferredLanguage,
+  );
+  final String? cover = _coverUrl(id, manga);
+  final List<String> languages = mangaDexAvailableLanguages(
+    manga,
+    preferredLanguage,
+  );
+  final String language =
+      poolLanguage ?? mangaDexPoolLanguage(manga, preferredLanguage);
+  final List<String> authors = [
+    ..._relationshipNames(manga, 'author'),
+    ..._relationshipNames(manga, 'artist'),
+  ];
+  registerMangaDexRef(
+    mangaDexMangaPostId(id),
+    MangaDexRef(
+      kind: 'manga',
+      id: id,
+      mangaId: id,
+      language: language,
+      name: title.isEmpty ? null : title,
+      languages: languages,
+    ),
+  );
+  registerMangaDexRef(
+    mangaDexPoolId(id, language),
+    MangaDexRef(
+      kind: 'pool',
+      id: id,
+      mangaId: id,
+      language: language,
+      name: title.isEmpty ? null : title,
+      languages: languages,
+    ),
+  );
+  final String? firstAuthor = authors.firstOrNull;
+  if (firstAuthor != null) {
+    registerMangaDexRef(
+      mangaDexAuthorUserId(firstAuthor),
+      MangaDexRef(kind: 'author', id: firstAuthor, name: firstAuthor),
+    );
+  }
+  return Post(
+    id: mangaDexMangaPostId(id),
+    file: cover,
+    sample: cover == null ? null : '$cover.512.jpg',
+    preview: cover == null ? null : '$cover.256.jpg',
+    width: 600,
+    height: 900,
+    ext: 'jpg',
+    size: 0,
+    variants: null,
+    tags: _mangaTags(manga, preferredLanguage),
+    uploaderId: firstAuthor == null ? 0 : mangaDexAuthorUserId(firstAuthor),
+    uploaderName: firstAuthor,
+    createdAt: _date(attrs['createdAt']),
+    updatedAt: _date(attrs['updatedAt']),
+    score: 0,
+    vote: null,
+    isDeleted: false,
+    rating: mangaDexRating(attrs['contentRating']),
+    favCount: 0,
+    isFavorited: false,
+    commentCount: 0,
+    description: [
+      if (title.isNotEmpty) title,
+      if (authors.isNotEmpty) 'By ${authors.join(', ')}',
+      if (languages.isNotEmpty)
+        'Chapters: ${languages.map(mangaDexLanguageName).join(', ')}',
+      if (description.isNotEmpty) description,
+      'Source: MangaDex',
+    ].join('\n\n'),
+    sources: [mangaDexMangaUrl(id)],
+    pools: [mangaDexPoolId(id, language)],
+    relationships: const Relationships(
+      parentId: null,
+      hasChildren: false,
+      hasActiveChildren: false,
+      children: [],
+    ),
+  );
+}
+
+/// Scanlation group names credited on a chapter.
+List<String> mangaDexScanlationGroups(Map<String, dynamic> chapter) =>
+    _relationshipNames(chapter, 'scanlation_group');
+
+String mangaDexChapterLabel(Map<String, dynamic> chapter) {
+  final Map<String, dynamic> attrs = _map(chapter['attributes']);
+  final String? volume = _string(attrs['volume']);
+  final String? number = _string(attrs['chapter']);
+  final String? title = _string(attrs['title']);
+  return [
+    if (volume != null) 'Vol. $volume',
+    if (number != null) 'Chapter $number' else 'Oneshot',
+    if (title != null) title,
+  ].join(' — ');
+}
+
+/// One chapter as a pool post. [pageUrls] (from the
+/// at-home server) fills the reader children; without it
+/// the manga cover stands in until the detail resolves
+/// the temporary page URLs.
+Post? mangaDexPostFromChapter(
+  Map<String, dynamic> chapter, {
+  required Map<String, dynamic> manga,
+  required String preferredLanguage,
+  List<String> pageUrls = const [],
+}) {
+  final String id = _string(chapter['id']) ?? '';
+  final String mangaId = _string(manga['id']) ?? '';
+  if (id.isEmpty || mangaId.isEmpty) return null;
+  final Map<String, dynamic> attrs = _map(chapter['attributes']);
+  final String language = _string(attrs['translatedLanguage']) ?? 'en';
+  final int pages = attrs['pages'] is num
+      ? (attrs['pages'] as num).round()
+      : pageUrls.length;
+  final String? externalUrl = _string(attrs['externalUrl']);
+  final List<String> groups = mangaDexScanlationGroups(chapter);
+  final String? cover = _coverUrl(mangaId, manga);
+  final String mangaTitle = mangaDexLocalized(
+    _map(manga['attributes'])['title'],
+    preferredLanguage,
+  );
+  final String label = mangaDexChapterLabel(chapter);
+  registerMangaDexRef(
+    mangaDexChapterPostId(id),
+    MangaDexRef(
+      kind: 'chapter',
+      id: id,
+      mangaId: mangaId,
+      chapterId: id,
+      language: language,
+      name: label,
+      languages: mangaDexAvailableLanguages(manga, preferredLanguage),
+    ),
+  );
+  final List<int> children = [
+    for (int page = 2; page <= pages; page++) mangaDexPagePostId(id, page),
+  ];
+  for (int page = 2; page <= pages; page++) {
+    registerMangaDexRef(
+      mangaDexPagePostId(id, page),
+      MangaDexRef(
+        kind: 'page',
+        id: id,
+        mangaId: mangaId,
+        chapterId: id,
+        language: language,
+        page: page,
+        name: label,
+      ),
+    );
+  }
+  final Map<String, List<String>> tags = _mangaTags(manga, preferredLanguage);
+  void addTag(String category, String raw) {
+    final String tag = mangaDexTag(raw);
+    if (tag.isEmpty) return;
+    final List<String> list = tags.putIfAbsent(category, () => []);
+    if (!list.contains(tag)) list.add(tag);
+  }
+
+  for (final String group in groups) {
+    addTag('scanlator', group);
+  }
+  addTag('general', 'language:$language');
+  final List<String> authors = [
+    ..._relationshipNames(manga, 'author'),
+    ..._relationshipNames(manga, 'artist'),
+  ];
+  return Post(
+    id: mangaDexChapterPostId(id),
+    file: pageUrls.isNotEmpty ? pageUrls.first : cover,
+    sample: cover == null ? null : '$cover.512.jpg',
+    preview: cover == null ? null : '$cover.256.jpg',
+    width: 800,
+    height: 1200,
+    ext: 'jpg',
+    size: 0,
+    variants: null,
+    tags: tags,
+    uploaderId: authors.isEmpty ? 0 : mangaDexAuthorUserId(authors.first),
+    uploaderName: authors.firstOrNull,
+    createdAt: _date(attrs['publishAt'] ?? attrs['readableAt']),
+    updatedAt: _date(attrs['updatedAt']),
+    score: 0,
+    vote: null,
+    isDeleted: false,
+    rating: mangaDexRating(_map(manga['attributes'])['contentRating']),
+    favCount: 0,
+    isFavorited: false,
+    commentCount: 0,
+    description: [
+      if (mangaTitle.isNotEmpty) '$mangaTitle — $label' else label,
+      'Language: ${mangaDexLanguageName(language)}',
+      if (groups.isNotEmpty)
+        'Scanlation by ${groups.join(', ')} (via MangaDex)'
+      else
+        'Via MangaDex',
+      if (pages > 0) '$pages pages',
+      if (externalUrl != null)
+        'This chapter is hosted externally: $externalUrl',
+    ].join('\n\n'),
+    sources: [mangaDexChapterUrl(id), ?externalUrl],
+    pools: [mangaDexPoolId(mangaId, language)],
+    relationships: Relationships(
+      parentId: null,
+      hasChildren: children.isNotEmpty,
+      hasActiveChildren: children.isNotEmpty,
+      children: children,
+    ),
+  );
+}
+
+/// One chapter page as a child post.
+Post mangaDexPostFromPage({
+  required Map<String, dynamic> chapter,
+  required Map<String, dynamic> manga,
+  required String preferredLanguage,
+  required int page,
+  required String url,
+}) {
+  final Post root = mangaDexPostFromChapter(
+    chapter,
+    manga: manga,
+    preferredLanguage: preferredLanguage,
+  )!;
+  final String chapterId = _string(chapter['id']) ?? '';
+  return root.copyWith(
+    id: mangaDexPagePostId(chapterId, page),
+    file: url,
+    sample: url,
+    preview: url,
+    description: '${root.description}\n\nPage $page',
+    relationships: Relationships(
+      parentId: mangaDexChapterPostId(chapterId),
+      hasChildren: false,
+      hasActiveChildren: false,
+      children: const [],
+    ),
+  );
+}
+
+class MangaDexSearchQuery {
+  const MangaDexSearchQuery({
+    this.title = '',
+    this.author,
+    this.tagNames = const [],
+    this.excludedTagNames = const [],
+    this.language,
+    this.poolRef,
+    this.postId,
+    this.rating,
+    this.order = 'latestUploadedChapter',
+  });
+
+  final String title;
+  final String? author;
+  final List<String> tagNames;
+  final List<String> excludedTagNames;
+
+  /// `lang:<code>` chapter/pool language override.
+  final String? language;
+
+  /// Synthetic pool id from `pool:<id>`.
+  final String? poolRef;
+  final int? postId;
+  final String? rating;
+  final String order;
+}
+
+/// Translates the Gallery tag box to MangaDex search.
+/// Plain words are the title; `user:`/`artist:` author,
+/// `tag:` matches a MangaDex tag name, `-tag`
+/// excludes, `lang:` picks the pool language, `pool:` /
+/// `id:` resolve synthetic ids, `rating:` maps to
+/// content ratings.
+MangaDexSearchQuery mangaDexSearchQuery(String tags) {
+  final List<String> words = [];
+  final List<String> tagNames = [];
+  final List<String> excluded = [];
+  String? author;
+  String? language;
+  String? poolRef;
+  int? postId;
+  String? rating;
+  String order = 'latestUploadedChapter';
+  for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
+    if (raw.isEmpty) continue;
+    final String lower = raw.toLowerCase();
+    String value() => raw.substring(raw.indexOf(':') + 1).replaceAll('_', ' ');
+    if (lower.startsWith('user:') ||
+        lower.startsWith('uploader:') ||
+        lower.startsWith('artist:')) {
+      author = value();
+    } else if (lower.startsWith('tag:') || lower.startsWith('genre:')) {
+      tagNames.add(value());
+    } else if (lower.startsWith('lang:') || lower.startsWith('language:')) {
+      language = value().trim().toLowerCase();
+    } else if (lower.startsWith('pool:')) {
+      poolRef = raw.substring(5);
+    } else if (lower.startsWith('id:')) {
+      postId = int.tryParse(raw.substring(3));
+    } else if (lower.startsWith('rating:')) {
+      rating = lower.substring(7);
+    } else if (lower.startsWith('order:')) {
+      order = switch (lower.substring(6)) {
+        'score' || 'popular' => 'followedCount',
+        'date_asc' || 'oldest' => 'createdAtAsc',
+        'title' || 'name' => 'title',
+        _ => 'latestUploadedChapter',
+      };
+    } else if (raw.startsWith('-') && raw.length > 1) {
+      excluded.add(raw.substring(1).replaceAll('_', ' '));
+    } else if (lower.contains(':')) {
+      continue;
+    } else {
+      words.add(raw);
+    }
+  }
+  return MangaDexSearchQuery(
+    title: words.join(' '),
+    author: author,
+    tagNames: tagNames,
+    excludedTagNames: excluded,
+    language: language,
+    poolRef: poolRef,
+    postId: postId,
+    rating: rating,
+    order: order,
+  );
+}
+
+const List<String> _includes = ['cover_art', 'author', 'artist'];
+
+List<String> _contentRatings(String? rating) => switch (rating) {
+  's' || 'safe' => const ['safe'],
+  'q' || 'questionable' || 'suggestive' => const ['suggestive'],
+  'e' || 'explicit' => const ['erotica', 'pornographic'],
+  _ => const ['safe', 'suggestive', 'erotica', 'pornographic'],
+};
+
+Future<List<String>> _tagIds(
+  Dio dio,
+  List<String> names, {
+  CancelToken? cancelToken,
+}) async {
+  if (names.isEmpty) return const [];
+  final Object? data = await mangaDexApi(
+    dio,
+    path: '/manga/tag',
+    cancelToken: cancelToken,
+  );
+  final Map<String, String> byName = {};
+  for (final Map<String, dynamic> tag in _maps(_map(data)['data'])) {
+    final String? id = _string(tag['id']);
+    if (id == null) continue;
+    final Map<String, dynamic> namesMap = _map(_map(tag['attributes'])['name']);
+    for (final Object? value in namesMap.values) {
+      final String? name = _string(value);
+      if (name != null) byName[name.toLowerCase()] = id;
+    }
+  }
+  return [
+    for (final String name in names)
+      if (byName[name.toLowerCase()] != null) byName[name.toLowerCase()]!,
+  ];
+}
+
+Future<List<String>> _authorIds(
+  Dio dio,
+  String name, {
+  CancelToken? cancelToken,
+}) async {
+  final Object? data = await mangaDexApi(
+    dio,
+    path: '/author',
+    query: {'name': name, 'limit': 20},
+    cancelToken: cancelToken,
+  );
+  return [
+    for (final Map<String, dynamic> author in _maps(_map(data)['data']))
+      if (_string(author['id']) != null) _string(author['id'])!,
+  ];
+}
+
+/// One page of manga search results as Gallery posts.
+Future<List<Post>> mangaDexSearchPage(
+  Dio dio, {
+  required MangaDexSearchQuery query,
+  required String preferredLanguage,
+  int page = 1,
+  int limit = 30,
+  CancelToken? cancelToken,
+}) async {
+  final List<String> includedTags = await _tagIds(
+    dio,
+    query.tagNames,
+    cancelToken: cancelToken,
+  );
+  final List<String> excludedTags = await _tagIds(
+    dio,
+    query.excludedTagNames,
+    cancelToken: cancelToken,
+  );
+  final List<String> authors = query.author == null
+      ? const []
+      : await _authorIds(dio, query.author!, cancelToken: cancelToken);
+  if (query.author != null && authors.isEmpty) return const [];
+  final Map<String, Object?> params = {
+    'limit': limit.clamp(1, 100),
+    'offset': (page - 1) * limit.clamp(1, 100),
+    'includes[]': _includes,
+    'contentRating[]': _contentRatings(query.rating),
+    'hasAvailableChapters': 'true',
+    if (query.title.isNotEmpty) 'title': query.title,
+    if (includedTags.isNotEmpty) 'includedTags[]': includedTags,
+    if (excludedTags.isNotEmpty) 'excludedTags[]': excludedTags,
+    if (authors.isNotEmpty) 'authors[]': authors,
+    if (query.language != null)
+      'availableTranslatedLanguage[]': mangaDexLanguageVariants(
+        query.language!,
+      ),
+  };
+  params[switch (query.order) {
+    'followedCount' => 'order[followedCount]',
+    'createdAtAsc' => 'order[createdAt]',
+    'title' => 'order[title]',
+    _ => 'order[latestUploadedChapter]',
+  }] = query.order == 'createdAtAsc' || query.order == 'title'
+      ? 'asc'
+      : 'desc';
+  final Object? data = await mangaDexApi(
+    dio,
+    path: '/manga',
+    query: params,
+    cancelToken: cancelToken,
+  );
+  return [
+    for (final Map<String, dynamic> manga in _maps(_map(data)['data']))
+      if (mangaDexPostFromManga(
+            manga,
+            preferredLanguage: preferredLanguage,
+            poolLanguage: query.language,
+          )
+          case final Post post)
+        post,
+  ];
+}
+
+/// One manga by UUID, with cover/author/artist expanded.
+Future<Map<String, dynamic>> mangaDexManga(
+  Dio dio,
+  String mangaId, {
+  CancelToken? cancelToken,
+}) async {
+  final Object? data = await mangaDexApi(
+    dio,
+    path: '/manga/${Uri.encodeComponent(mangaId)}',
+    query: const {'includes[]': _includes},
+    cancelToken: cancelToken,
+  );
+  final Map<String, dynamic> manga = _map(_map(data)['data']);
+  if (manga.isEmpty) {
+    throw const MangaDexException('That manga was not found on MangaDex.');
+  }
+  return manga;
+}
+
+/// Chapters of one manga in [language], reading order,
+/// one entry per volume+chapter (first scanlation group
+/// wins; its credit stays on the chapter). External-only
+/// chapters keep their external link in the description.
+Future<List<Post>> mangaDexChapters(
+  Dio dio, {
+  required Map<String, dynamic> manga,
+  required String language,
+  required String preferredLanguage,
+  CancelToken? cancelToken,
+}) async {
+  final String mangaId = _string(manga['id']) ?? '';
+  final List<Post> chapters = [];
+  final Set<String> seen = {};
+  for (int offset = 0; ; offset += 500) {
+    final Object? data = await mangaDexApi(
+      dio,
+      path: '/manga/${Uri.encodeComponent(mangaId)}/feed',
+      query: {
+        'limit': 500,
+        'offset': offset,
+        'translatedLanguage[]': mangaDexLanguageVariants(language),
+        'includes[]': const ['scanlation_group'],
+        'order[volume]': 'asc',
+        'order[chapter]': 'asc',
+        'order[publishAt]': 'asc',
+        'contentRating[]': _contentRatings(null),
+      },
+      cancelToken: cancelToken,
+    );
+    final List<Map<String, dynamic>> rows = _maps(_map(data)['data']);
+    for (final Map<String, dynamic> chapter in rows) {
+      final Map<String, dynamic> attrs = _map(chapter['attributes']);
+      final String key =
+          '${attrs['volume'] ?? ''}/${attrs['chapter'] ?? chapter['id']}';
+      if (!seen.add(key)) continue;
+      final Post? post = mangaDexPostFromChapter(
+        chapter,
+        manga: manga,
+        preferredLanguage: preferredLanguage,
+      );
+      if (post != null) chapters.add(post);
+    }
+    final int total = _map(data)['total'] is num
+        ? (_map(data)['total'] as num).round()
+        : offset + rows.length;
+    if (rows.isEmpty || offset + rows.length >= total) break;
+  }
+  return chapters;
+}
+
+/// Temporary page URLs for one chapter from the at-home
+/// server. Never cached beyond the detail read: the
+/// base URL expires.
+Future<List<String>> mangaDexChapterPageUrls(
+  Dio dio,
+  String chapterId, {
+  CancelToken? cancelToken,
+}) async {
+  final Object? data = await mangaDexApi(
+    dio,
+    path: '/at-home/server/${Uri.encodeComponent(chapterId)}',
+    cancelToken: cancelToken,
+  );
+  final Map<String, dynamic> root = _map(data);
+  final String? baseUrl = _string(root['baseUrl']);
+  final Map<String, dynamic> chapter = _map(root['chapter']);
+  final String? hash = _string(chapter['hash']);
+  if (baseUrl == null || hash == null) return const [];
+  return [
+    for (final String file in _strings(chapter['data']))
+      '$baseUrl/data/$hash/$file',
+  ];
+}
+
+/// One chapter by UUID with its manga and scanlator.
+Future<({Map<String, dynamic> chapter, Map<String, dynamic> manga})>
+mangaDexChapter(Dio dio, String chapterId, {CancelToken? cancelToken}) async {
+  final Object? data = await mangaDexApi(
+    dio,
+    path: '/chapter/${Uri.encodeComponent(chapterId)}',
+    query: const {
+      'includes[]': ['scanlation_group', 'manga'],
+    },
+    cancelToken: cancelToken,
+  );
+  final Map<String, dynamic> chapter = _map(_map(data)['data']);
+  if (chapter.isEmpty) {
+    throw const MangaDexException('That chapter was not found on MangaDex.');
+  }
+  String mangaId = '';
+  Map<String, dynamic> manga = const {};
+  for (final Map<String, dynamic> rel in _relationships(chapter, 'manga')) {
+    mangaId = _string(rel['id']) ?? '';
+    if (_map(rel['attributes']).isNotEmpty) manga = rel;
+  }
+  if (mangaId.isEmpty) {
+    throw const MangaDexException('That chapter has no manga on MangaDex.');
+  }
+  // The expanded manga relationship carries no cover or
+  // authors; read the manga itself for the full post.
+  manga = await mangaDexManga(dio, mangaId, cancelToken: cancelToken);
+  return (chapter: chapter, manga: manga);
+}
+
+/// Detail for a synthetic MangaDex post id (manga,
+/// chapter or page), resolving page URLs fresh.
+Future<Post> mangaDexSubmission(
+  Dio dio,
+  int syntheticId, {
+  required String preferredLanguage,
+  CancelToken? cancelToken,
+}) async {
+  final MangaDexRef? ref = mangaDexRefForId(syntheticId);
+  if (ref == null) {
+    throw const MangaDexException(
+      'That MangaDex item is not loaded yet. Open it from '
+      'a Gallery search or a pool first.',
+    );
+  }
+  switch (ref.kind) {
+    case 'manga':
+      final Map<String, dynamic> manga = await mangaDexManga(
+        dio,
+        ref.id,
+        cancelToken: cancelToken,
+      );
+      return mangaDexPostFromManga(
+        manga,
+        preferredLanguage: preferredLanguage,
+        poolLanguage: ref.language,
+      )!;
+    case 'chapter':
+    case 'page':
+      final (:chapter, :manga) = await mangaDexChapter(
+        dio,
+        ref.chapterId ?? ref.id,
+        cancelToken: cancelToken,
+      );
+      final List<String> urls = await mangaDexChapterPageUrls(
+        dio,
+        ref.chapterId ?? ref.id,
+        cancelToken: cancelToken,
+      );
+      if (ref.kind == 'page') {
+        final int page = ref.page ?? 1;
+        if (page < 1 || page > urls.length) {
+          throw const MangaDexException(
+            'That chapter page is no longer available on '
+            'MangaDex.',
+          );
+        }
+        return mangaDexPostFromPage(
+          chapter: chapter,
+          manga: manga,
+          preferredLanguage: preferredLanguage,
+          page: page,
+          url: urls[page - 1],
+        );
+      }
+      return mangaDexPostFromChapter(
+        chapter,
+        manga: manga,
+        preferredLanguage: preferredLanguage,
+        pageUrls: urls,
+      )!;
+    default:
+      throw const MangaDexException(
+        'That MangaDex item cannot be opened as a post.',
+      );
+  }
+}

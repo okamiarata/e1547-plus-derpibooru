@@ -7,12 +7,89 @@ import 'package:e1547/upload/data/multi.dart';
 import 'package:e1547/upload/data/tumblr.dart';
 import 'package:e1547/upload/data/pawpalz.dart';
 
-/// Whether one account can be an upload target right now, and —
-/// when it cannot — the honest reason, shown next to the disabled
-/// account on the Upload page instead of the account silently
-/// missing from the list (the Furbooru/Bluesky/Pixiv screenshot
-/// this sweep fixes: every account the user added appears under
-/// "Upload to", selectable or explained).
+/// Whether [identity] belongs in Submit's target list at all.
+///
+/// §651: Yerf is a frozen repository and anthro.art is
+/// invite-only, so both are omitted entirely rather than
+/// shown disabled. Pixiv R-18 is the same Pixiv account as
+/// general Pixiv, so only the general Pixiv identity is
+/// listed and the R-18 duplicate is omitted.
+bool isUploadTargetListed(Identity identity) =>
+    !isYerfHost(identity.host) &&
+    !isAnthroArtHost(identity.host) &&
+    !isPixivR18Host(identity.host) &&
+    // §661: MangaDex is a read-only guest source.
+    !isMangaDexHost(identity.host);
+
+/// The identities Submit may list as targets, in their original
+/// order and with Yerf / anthro.art / Pixiv R-18 removed
+/// completely.
+List<Identity> uploadTargetIdentities(Iterable<Identity> identities) =>
+    identities.where(isUploadTargetListed).toList();
+
+/// Whether [host] has source-specific Submit fields, a panel or
+/// equivalents worth revealing when its account is selected,
+/// even when its upload route is not wired or the current
+/// content type cannot be sent there yet.
+bool hasUploadPreparationPanel(String host) =>
+    isPhilomenaHost(host) ||
+    isDanbooruUploadHost(host) ||
+    isFurAffinityHost(host) ||
+    isBlueskyHost(host) ||
+    isDeviantArtHost(host) ||
+    isPixivHost(host) ||
+    isItakuHost(host) ||
+    isFanboxHost(host) ||
+    isWildDreamHost(host) ||
+    isFListHost(host) ||
+    isSheezyHost(host) ||
+    isTumblrHost(host) ||
+    isNewgroundsHost(host) ||
+    isPawpalzHost(host) ||
+    isSoFurryHost(host) ||
+    isInkbunnyHost(host) ||
+    isWeasylHost(host);
+
+/// Whether [identity] can be selected in Submit's visible
+/// selection list (§651). Selection reveals only that source's
+/// fields/panel/equivalents; it does not make a blocked source
+/// uploadable — [isEligibleUploadTarget] still decides what an
+/// upload actually sends to. e926 keeps its §643 rule: with a
+/// non-Safe rating it is not selectable at all, and Safe is
+/// never forced silently.
+bool isUploadTargetSelectable(
+  Identity identity, {
+  UploadContentType contentType = UploadContentType.artwork,
+  bool multiUpload = false,
+  String rating = 'safe',
+}) {
+  if (!isUploadTargetListed(identity)) return false;
+  if (isE926Host(identity.host) && rating != 'safe') return false;
+  return hasUploadPreparationPanel(identity.host) ||
+      isEligibleUploadTarget(
+        identity,
+        contentType: contentType,
+        multiUpload: multiUpload,
+        rating: rating,
+      );
+}
+
+/// The listed identities the user selected for Submit details,
+/// in list order. Unselected sources contribute no fields,
+/// panels or equivalents (§651).
+List<Identity> uploadSelectedIdentities(
+  Iterable<Identity> identities,
+  Set<int> selectedIds,
+) => uploadTargetIdentities(
+  identities,
+).where((identity) => selectedIds.contains(identity.id)).toList();
+
+/// Whether one listed account can be an upload target right now,
+/// and — when it cannot — the honest reason, shown next to the
+/// disabled account on the Upload page instead of the account
+/// silently missing from the list (the Furbooru/Bluesky/Pixiv
+/// screenshot this sweep fixes: every listed account appears
+/// under "Upload to", selectable or explained).
 class UploadTargetGuard {
   const UploadTargetGuard.eligible() : eligible = true, reason = null;
 
@@ -43,7 +120,7 @@ class UploadTargetGuard {
 ///   but only when the granted scopes include `stash` (the
 ///   reconnect-with-upload-permission step in Edit account);
 ///   guest and read-only sign-ins show, blocked, saying so.
-/// - Reddit, Twitter / X, Yerf, anthro.art, db.fursuit.me,
+/// - Reddit, Twitter / X, anthro.art, db.fursuit.me,
 ///   WildDream, Tailspace and SoFurry: read-only in the app,
 ///   no upload (SoFurry upload exists in its API but is not
 ///   wired in this build).
@@ -53,13 +130,13 @@ UploadTargetGuard uploadTargetGuard(
   UploadContentType contentType = UploadContentType.artwork,
 
   /// §642: multi-upload/series on — sources that cannot take
-  /// several files as one post/series disable with the
-  /// reason (and the page deselects them on activation).
+  /// several files as one post/series are blocked from the
+  /// upload with the reason.
   bool multiUpload = false,
 
   /// §643: chosen rating word. e926 is Safe-only: a
-  /// non-Safe rating blocks it with the reason (and the
-  /// page deselects it) instead of silently forcing Safe.
+  /// non-Safe rating blocks it with the reason instead of
+  /// silently forcing Safe.
   String rating = 'safe',
 }) {
   final UploadTargetGuard account = _accountUploadGuard(identity);
@@ -230,7 +307,6 @@ UploadTargetGuard _accountUploadGuard(Identity identity) {
   }
   if (isRedditHost(host) ||
       isTwitterHost(host) ||
-      isYerfHost(host) ||
       isAnthroArtHost(host) ||
       isInkbunnyHost(host) ||
       isRule34Host(host) ||
@@ -247,8 +323,8 @@ UploadTargetGuard _accountUploadGuard(Identity identity) {
 }
 
 /// Whether [identity] can be selected as an upload target
-/// for [contentType] (§640: incompatible types disable the
-/// target with the reason, never silently).
+/// for [contentType] (§640: incompatible types block the
+/// upload with the reason, never silently).
 bool isEligibleUploadTarget(
   Identity identity, {
   UploadContentType contentType = UploadContentType.artwork,

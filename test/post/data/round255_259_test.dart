@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
@@ -110,6 +114,43 @@ void main() {
       expect(itakuSearchQuery('pool:5').poolId, 5);
       expect(itakuSearchQuery('fav:fox').favUsername, 'fox');
       expect(itakuSearchQuery('type:reading').textPosts, isTrue);
+    });
+
+    test('§658 guest page enriches details in parallel', () async {
+      int running = 0;
+      int peak = 0;
+      final Dio dio = Dio()
+        ..httpClientAdapter = _ItakuAdapter((options) async {
+          final String path = options.uri.path;
+          if (path == '/api/galleries/images/') {
+            return {
+              'results': [
+                for (int i = 1; i <= 10; i++) {'id': i},
+              ],
+              'links': {'next': null},
+            };
+          }
+          running++;
+          peak = peak > running ? peak : running;
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+          running--;
+          final int id = int.parse(path.split('/')[4]);
+          return {
+            'id': id,
+            'owner_username': 'fox',
+            'maturity_rating': 'SFW',
+            'date_added': '2026-12-13T00:00:00Z',
+            'image': 'https://itaku.ee/$id.jpg',
+            'image_sm': 'https://itaku.ee/${id}_sm.jpg',
+            'tags': [
+              {'name': 'fox'},
+            ],
+          };
+        });
+      final page = await itakuSearchPage(dio, itakuSearchQuery(''));
+      expect(page.posts.map((p) => p.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(peak, greaterThan(1));
+      expect(peak, lessThanOrEqualTo(8));
     });
 
     test('prohibited rule covers Itaku', () {
@@ -377,4 +418,27 @@ void main() {
       expect(post.isDeniedBy(['user:other']), isFalse);
     });
   });
+}
+
+class _ItakuAdapter implements HttpClientAdapter {
+  _ItakuAdapter(this.respond);
+  final Future<Map<String, dynamic>> Function(RequestOptions) respond;
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final Map<String, dynamic> body = await respond(options);
+    return ResponseBody.fromString(
+      jsonEncode(body),
+      200,
+      headers: {
+        Headers.contentTypeHeader: ['application/json'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }

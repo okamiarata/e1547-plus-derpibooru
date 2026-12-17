@@ -23,6 +23,13 @@ import 'package:e1547/upload/data/pawpalz.dart';
 /// what the preview says will be sent is what is sent. No
 /// route is invented: a host with no wired upload (Pixiv)
 /// still shows its equivalents, marked not sent.
+/// §651: a per-source Submit field left empty inherits the
+/// global field; writing in it customizes only that source.
+/// Applies to every repeated global element (title,
+/// description, tags, sources, thumbnail, file).
+String uploadFieldOrGlobal(String perSource, String global) =>
+    perSource.trim().isEmpty ? global : perSource;
+
 class UploadAdaptation {
   const UploadAdaptation({
     required this.host,

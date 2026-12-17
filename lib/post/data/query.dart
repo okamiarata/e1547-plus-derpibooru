@@ -374,19 +374,79 @@ extension PostQuerying on PostClient {
     },
   );
 
-  Mutation<void, int> useAddFavorite() => Mutation(
-    mutationFn: (postId) => postCache.optimistic(
-      postId,
-      (post) => post.copyWith(isFavorited: true, favCount: post.favCount + 1),
-      () => addFavorite(postId),
-    ),
-  );
+  Mutation<void, int> useAddFavorite() =>
+      Mutation(mutationFn: (postId) => setFavorite(postId, liked: true));
 
-  Mutation<void, int> useRemoveFavorite() => Mutation(
-    mutationFn: (postId) => postCache.optimistic(
+  Mutation<void, int> useRemoveFavorite() =>
+      Mutation(mutationFn: (postId) => setFavorite(postId, liked: false));
+
+  /// §650: idempotent like/unlike on this exact account,
+  /// shared by tile, detail and playback bar. Updates the
+  /// shared [PostFavoriteState] and this client's post
+  /// cache optimistically; already-liked is success, and
+  /// a write that errors after the server saved it is
+  /// verified against the post instead of reporting
+  /// Failed for a favourite that exists.
+  Future<void> setFavorite(int postId, {required bool liked}) async {
+    final PostFavoriteState shared = PostFavoriteState.instance;
+    final bool? known = shared.liked(
+      host: identity.host,
+      username: identity.username,
+      postId: postId,
+    );
+    final Post? cached = postCache.get(postId);
+    final bool previous = known ?? cached?.isFavorited ?? !liked;
+    shared.set(
+      host: identity.host,
+      username: identity.username,
+      postId: postId,
+      liked: liked,
+    );
+    postCache.update(
       postId,
-      (post) => post.copyWith(isFavorited: false, favCount: post.favCount - 1),
-      () => removeFavorite(postId),
-    ),
-  );
+      (post) => post.copyWith(
+        isFavorited: liked,
+        favCount: post.isFavorited == liked
+            ? post.favCount
+            : post.favCount + (liked ? 1 : -1),
+      ),
+    );
+    try {
+      if (liked) {
+        await addFavorite(postId);
+      } else {
+        await removeFavorite(postId);
+      }
+    } on Object {
+      // The server may have saved it and only the answer
+      // failed (or a retry hit "already favourited"):
+      // verify before calling it a failure.
+      bool verified = false;
+      try {
+        final Post fresh = await get(id: postId);
+        verified = fresh.isFavorited == liked;
+        if (verified) postCache.set(fresh);
+      } on Object {
+        verified = false;
+      }
+      if (!verified) {
+        shared.set(
+          host: identity.host,
+          username: identity.username,
+          postId: postId,
+          liked: previous,
+        );
+        postCache.update(
+          postId,
+          (post) => post.copyWith(
+            isFavorited: previous,
+            favCount: post.isFavorited == previous
+                ? post.favCount
+                : post.favCount + (previous ? 1 : -1),
+          ),
+        );
+        rethrow;
+      }
+    }
+  }
 }

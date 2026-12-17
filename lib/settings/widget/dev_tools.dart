@@ -1315,8 +1315,13 @@ class _DevToolsSettingsState extends State<DevToolsSettings> {
                       prefixIcon: Icon(devToolsFieldIcon('HTML tester source')),
                     ),
                     items: [
+                      // §660: NSFW sources hide while NSFW off.
                       for (final CustomHostSource source
-                          in customHostGallerySources)
+                          in customHostGallerySources.where(
+                            (source) =>
+                                !sourceHiddenWhenNsfwOff(source.baseUrl) ||
+                                !widget.settings.hideNsfwPublished.value,
+                          ))
                         DropdownMenuItem(
                           value: source,
                           child: Text(source.name),

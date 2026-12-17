@@ -60,6 +60,7 @@ class PoolPage extends StatelessWidget {
                       title: const Text('Pool'),
                       children: [
                         const PoolOrderSwitch(),
+                        MangaDexPoolLanguageSwitch(pool: pool),
                         const DrawerDenySwitch(),
                         DrawerTagCounter(
                           posts: state.data?.pages.expand((p) => p).toList(),
@@ -235,6 +236,72 @@ class PoolReaderMenuButton extends StatelessWidget {
         display.value = mode.postDisplayType;
         saveComicViewMode(mode);
       },
+    );
+  }
+}
+
+/// §661 MangaDex pool language chooser: one pool per
+/// manga + language. The preferred language follows the
+/// app locale; choosing another language opens that
+/// language's pool (chapters never mix languages or
+/// scanlation groups across the switch).
+class MangaDexPoolLanguageSwitch extends StatelessWidget {
+  const MangaDexPoolLanguageSwitch({super.key, required this.pool});
+
+  final Pool pool;
+
+  @override
+  Widget build(BuildContext context) {
+    final Client client = context.watch<Client>();
+    if (!isMangaDexHost(client.identity.host)) {
+      return const SizedBox.shrink();
+    }
+    final MangaDexRef? ref = mangaDexRefForId(pool.id);
+    if (ref == null || ref.mangaId == null || ref.languages.length < 2) {
+      return const SizedBox.shrink();
+    }
+    final String current = ref.language ?? mangaDexPreferred;
+    return ListTile(
+      leading: const Icon(Icons.translate),
+      title: Text(context.tr('Pool language')),
+      subtitle: DropdownButton<String>(
+        value: ref.languages.contains(current) ? current : ref.languages.first,
+        isExpanded: true,
+        items: [
+          for (final String code in ref.languages)
+            DropdownMenuItem<String>(
+              value: code,
+              child: Text(mangaDexLanguageName(code)),
+            ),
+        ],
+        onChanged: (code) async {
+          if (code == null || code == current) return;
+          final int poolId = mangaDexPoolId(ref.mangaId!, code);
+          registerMangaDexRef(
+            poolId,
+            MangaDexRef(
+              kind: 'pool',
+              id: ref.mangaId!,
+              mangaId: ref.mangaId,
+              language: code,
+              name: ref.name,
+              languages: ref.languages,
+            ),
+          );
+          try {
+            final Pool next = await client.pools.get(id: poolId);
+            if (!context.mounted) return;
+            await Navigator.of(context).pushReplacement(
+              MaterialPageRoute<void>(builder: (_) => PoolPage(pool: next)),
+            );
+          } on Object catch (e) {
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text('$e')));
+          }
+        },
+      ),
     );
   }
 }

@@ -364,6 +364,45 @@ void main() {
     expect(find.byType(RawImage), findsWidgets);
   });
 
+  testWidgets('§658 e926 tiers failing mirror to e621 CDN', (tester) async {
+    final Uint8List png = await pngOf(tester);
+    const String preview = 'https://static1.e926.net/data/preview/ab/cd/x.jpg';
+    const String sample = 'https://static1.e926.net/data/sample/ab/cd/x.jpg';
+    const String file = 'https://static1.e926.net/data/ab/cd/x.png';
+    final SelectiveImageCacheManager images = SelectiveImageCacheManager(png, {
+      preview,
+      sample,
+      file,
+    });
+    await tester.pumpWidget(
+      Provider<BaseCacheManager>.value(
+        value: images,
+        child: MaterialApp(
+          home: RawPostImageWidget(
+            post: samplePost(file: file, sample: sample, preview: preview),
+            size: PostImageSize.sample,
+          ),
+        ),
+      ),
+    );
+    for (int i = 0; i < 24; i++) {
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(images.requested, containsAll([sample, preview, file]));
+    expect(
+      images.requested,
+      contains('https://static1.e621.net/data/preview/ab/cd/x.jpg'),
+    );
+    expect(find.byIcon(Icons.warning_amber_outlined), findsNothing);
+    expect(find.byType(RawImage), findsWidgets);
+  });
+
   testWidgets('shows no image for a post without files', (tester) async {
     await tester.pumpWidget(
       Provider<BaseCacheManager>.value(

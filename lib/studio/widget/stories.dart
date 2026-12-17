@@ -52,7 +52,14 @@ class _StoriesPageState extends State<StoriesPage> {
     database: context.read<AppStorage>().sqlite,
   );
 
-  late Future<({List<_StoryTileData> stories, List<CreatorComic> comics})>
+  late Future<
+    ({
+      List<_StoryTileData> stories,
+      List<CreatorComic> comics,
+      List<StudioCharacter> characters,
+      List<LoreEntry> lore,
+    })
+  >
   _storiesFuture = _load();
 
   final TextEditingController _searchController = TextEditingController();
@@ -72,7 +79,14 @@ class _StoriesPageState extends State<StoriesPage> {
     _ => _StoryMarkFilter.all,
   };
 
-  Future<({List<_StoryTileData> stories, List<CreatorComic> comics})>
+  Future<
+    ({
+      List<_StoryTileData> stories,
+      List<CreatorComic> comics,
+      List<StudioCharacter> characters,
+      List<LoreEntry> lore,
+    })
+  >
   _load() async {
     final StudioRepository marks = StudioRepository(
       database: context.read<AppStorage>().sqlite,
@@ -103,7 +117,26 @@ class _StoriesPageState extends State<StoriesPage> {
     final List<CreatorComic> comics = await CreatorComicsStore.all(
       scope: 'fiction',
     );
-    return (stories: tiles, comics: comics);
+    // §650: liked Fiction characters appear in Favourites
+    // beside stories and comics.
+    final List<StudioCharacter> characters = [];
+    for (final StudioCharacter character in await _repository.all()) {
+      if (character.id == null) continue;
+      final FeedMark? mark = await marks.getFeedMark(
+        characterMarkKey(character.id!),
+      );
+      if (mark?.favorite ?? false) characters.add(character);
+    }
+    // §654: liked lore appears in Favourites beside
+    // stories, comics and characters (same mark as its
+    // section card and the Fiction Home tile).
+    final List<LoreEntry> lore = [];
+    for (final LoreEntry entry in await marks.allLoreEntries()) {
+      if (entry.id == null) continue;
+      final FeedMark? mark = await marks.getFeedMark(loreMarkKey(entry.id!));
+      if (mark?.favorite ?? false) lore.add(entry);
+    }
+    return (stories: tiles, comics: comics, characters: characters, lore: lore);
   }
 
   @override
@@ -508,6 +541,8 @@ class _StoriesPageState extends State<StoriesPage> {
                               ({
                                 List<_StoryTileData> stories,
                                 List<CreatorComic> comics,
+                                List<StudioCharacter> characters,
+                                List<LoreEntry> lore,
                               })
                             >(
                               future: _storiesFuture,
@@ -570,7 +605,44 @@ class _StoriesPageState extends State<StoriesPage> {
                                       },
                                     )
                                     .toList();
-                                if (stories.isEmpty && comics.isEmpty) {
+                                final List<StudioCharacter> characters =
+                                    _markFilter != _StoryMarkFilter.favorites
+                                    ? const []
+                                    : (snapshot.data?.characters ?? const [])
+                                          .where(
+                                            (character) =>
+                                                !(hideNsfw &&
+                                                    character.isNsfw) &&
+                                                (_query.trim().isEmpty ||
+                                                    character.name
+                                                        .toLowerCase()
+                                                        .contains(
+                                                          _query
+                                                              .trim()
+                                                              .toLowerCase(),
+                                                        )),
+                                          )
+                                          .toList();
+                                final List<LoreEntry> lore =
+                                    _markFilter != _StoryMarkFilter.favorites
+                                    ? const []
+                                    : (snapshot.data?.lore ?? const [])
+                                          .where(
+                                            (entry) =>
+                                                _query.trim().isEmpty ||
+                                                entry.title
+                                                    .toLowerCase()
+                                                    .contains(
+                                                      _query
+                                                          .trim()
+                                                          .toLowerCase(),
+                                                    ),
+                                          )
+                                          .toList();
+                                if (stories.isEmpty &&
+                                    comics.isEmpty &&
+                                    characters.isEmpty &&
+                                    lore.isEmpty) {
                                   return Center(
                                     child: Padding(
                                       padding: const EdgeInsets.all(32),
@@ -616,6 +688,34 @@ class _StoriesPageState extends State<StoriesPage> {
                                     context,
                                   ).padding.add(defaultActionListPadding),
                                   children: [
+                                    if (characters.isNotEmpty) ...[
+                                      Text(
+                                        context.tr('Characters'),
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.titleMedium,
+                                      ),
+                                      const SizedBox(height: 8),
+                                      GridView.builder(
+                                        shrinkWrap: true,
+                                        physics:
+                                            const NeverScrollableScrollPhysics(),
+                                        gridDelegate:
+                                            const SliverGridDelegateWithFixedCrossAxisCount(
+                                              crossAxisCount: 2,
+                                              mainAxisSpacing: 8,
+                                              crossAxisSpacing: 8,
+                                              childAspectRatio: 1 / 1.2,
+                                            ),
+                                        itemCount: characters.length,
+                                        itemBuilder: (context, index) =>
+                                            CharacterPostTile(
+                                              character: characters[index],
+                                              repository: _repository,
+                                            ),
+                                      ),
+                                      const SizedBox(height: 16),
+                                    ],
                                     if (comics.isNotEmpty) ...[
                                       Text(
                                         context.tr('Comics'),
@@ -640,6 +740,31 @@ class _StoriesPageState extends State<StoriesPage> {
                                             _MarkedComicTile(
                                               comic: comics[index],
                                             ),
+                                      ),
+                                      const SizedBox(height: 16),
+                                    ],
+                                    if (lore.isNotEmpty) ...[
+                                      Text(
+                                        'Lore / Wiki',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.titleMedium,
+                                      ),
+                                      const SizedBox(height: 8),
+                                      GridView.builder(
+                                        shrinkWrap: true,
+                                        physics:
+                                            const NeverScrollableScrollPhysics(),
+                                        gridDelegate:
+                                            const SliverGridDelegateWithFixedCrossAxisCount(
+                                              crossAxisCount: 2,
+                                              mainAxisSpacing: 8,
+                                              crossAxisSpacing: 8,
+                                              childAspectRatio: 1 / 1.2,
+                                            ),
+                                        itemCount: lore.length,
+                                        itemBuilder: (context, index) =>
+                                            LorePostTile(entry: lore[index]),
                                       ),
                                       const SizedBox(height: 16),
                                     ],
@@ -945,7 +1070,15 @@ class _StoryCardState extends State<StoryCard> {
   @override
   void initState() {
     super.initState();
+    // §654: Home/detail like changes refresh this card.
+    StudioRepository.version.addListener(_loadMark);
     _loadMark();
+  }
+
+  @override
+  void dispose() {
+    StudioRepository.version.removeListener(_loadMark);
+    super.dispose();
   }
 
   Future<void> _loadMark() async {
@@ -1393,6 +1526,12 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
             child: DefaultAppBar(
               title: Text(story?.title ?? 'Story'),
               actions: [
+                // §654: same shared like as section/Home.
+                if (story?.id != null)
+                  FictionLikeButton(
+                    markKey: storyMarkKey(story!.id!),
+                    title: story.title,
+                  ),
                 if (story != null)
                   IconButton(
                     icon: const Icon(Icons.edit),

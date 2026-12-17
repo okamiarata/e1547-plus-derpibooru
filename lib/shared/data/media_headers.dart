@@ -1,3 +1,5 @@
+import 'dart:io';
+
 /// HTTP headers a media URL needs before its CDN will serve it.
 ///
 /// Fandom's `static.wikia.nocookie.net`, Pixiv's
@@ -168,13 +170,14 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // serves them. Referer + browser UA below (the sid for
     // private_files still rides in the query, resolveMediaUrl).
     fallback = 'https://inkbunny.net/';
-  } else if (host == 'static1.e621.net' || host == 'static1.e926.net') {
+  } else if (RegExp(r'^static\d+\.(e621|e926)\.net$').hasMatch(host)) {
     // §526 e621/e926 Home tiles black: the static CDN is
     // only ever hotlinked from the site itself; bare app
     // requests in a grid burst are throttled/403ed while
     // the same URL loads in a browser. Referer + browser
-    // UA below, like the other CDNs here.
-    fallback = host == 'static1.e926.net'
+    // UA below, like the other CDNs here. §658: any
+    // staticN shard, not only static1.
+    fallback = host.endsWith('.e926.net')
         ? 'https://e926.net/'
         : 'https://e621.net/';
   } else if (host == 'ehgt.org' ||
@@ -232,9 +235,7 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
         fallback == 'https://www.fanbox.cc/' ||
         (fallback?.startsWith('https://e-hentai.org/') ?? false) ||
         (fallback?.startsWith('https://exhentai.org/') ?? false))
-      'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
-          '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
+      'User-Agent': browserUserAgentForPlatform,
   };
 }
 
@@ -261,6 +262,7 @@ bool _inkbunnyMediaSidSignedIn = false;
 Future<String?> Function()? _inkbunnyMediaSidRefresher;
 bool _inkbunnyRefresherSignedIn = false;
 Future<bool>? _inkbunnyRefreshInFlight;
+int _inkbunnyMediaSidGeneration = 0;
 
 void registerInkbunnyMediaSid(
   String? sid, {
@@ -268,6 +270,7 @@ void registerInkbunnyMediaSid(
   Future<String?> Function()? refresher,
 }) {
   if ((sid == null || sid.isEmpty) && refresher == null) {
+    if (_inkbunnyMediaSid != null) _inkbunnyMediaSidGeneration++;
     _inkbunnyMediaSid = null;
     _inkbunnyMediaSidSignedIn = false;
     _inkbunnyMediaSidRefresher = null;
@@ -278,6 +281,7 @@ void registerInkbunnyMediaSid(
     // §526: registering only a refresher (sid null) must not
     // wipe a live signed-in sid — Home tiles then loaded
     // private_files with no sid and stayed black.
+    if (_inkbunnyMediaSid != sid) _inkbunnyMediaSidGeneration++;
     _inkbunnyMediaSid = sid;
     _inkbunnyMediaSidSignedIn = signedIn;
   }
@@ -328,6 +332,17 @@ Future<bool> refreshInkbunnyMediaSid({bool force = false}) {
   }().whenComplete(() => _inkbunnyRefreshInFlight = null);
 }
 
+/// §659 cache key for media: Inkbunny private_files gets
+/// the in-memory sid generation (never the sid itself).
+/// A tile that first loaded without/with a dead sid cached
+/// its failure under the bare URL; after a fresh login the
+/// same bare key replayed that failure forever (hexagon
+/// tiles on desktop guest). A new generation is a new
+/// cache entry, and nothing secret is persisted.
+String mediaCacheKeyForUrl(String url) => isInkbunnyPrivateMediaUrl(url)
+    ? '$url#inkbunny-sid-gen$_inkbunnyMediaSidGeneration'
+    : url;
+
 /// Adds the in-memory Inkbunny sid to a `private_files`
 /// URL on inkbunny.net only; every other URL is unchanged
 /// and an existing sid is never duplicated.
@@ -371,3 +386,29 @@ String resolveMediaUrl(String url) {
 String mediaUrlWithoutSpriteCrop(String url) => mediaSpriteCrop(url) == null
     ? url
     : url.substring(0, url.lastIndexOf('#ehcrop='));
+
+/// §658: a browser UA that matches the running platform.
+/// The Flatpak grid sent an Android Mobile UA from Linux
+/// desktop; CDNs that score UA/Referer consistency can
+/// throttle that mismatch while the same URL serves in a
+/// desktop browser.
+String get browserUserAgentForPlatform => switch (Platform.operatingSystem) {
+  'android' =>
+    'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
+  'ios' =>
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) '
+        'AppleWebKit/605.1.15 (KHTML, like Gecko) '
+        'Version/17.0 Mobile/15E148 Safari/604.1',
+  'windows' =>
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/131.0 Safari/537.36',
+  'macos' =>
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/131.0 Safari/537.36',
+  _ =>
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+};

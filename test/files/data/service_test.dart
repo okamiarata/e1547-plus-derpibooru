@@ -128,6 +128,27 @@ void main() {
       ]);
     });
 
+    test('§658 HTML challenge for an image is not cached as image', () async {
+      int calls = 0;
+      respond = (request) {
+        calls++;
+        request.response
+          ..statusCode = 200
+          ..headers.contentType = ContentType.html
+          ..write('<html>challenge</html>')
+          ..close();
+      };
+
+      await expectLater(
+        DioFileService(
+          dio,
+          retryDelay: const Duration(milliseconds: 1),
+        ).get(url('/thumb.jpg')),
+        throwsA(isA<HttpExceptionWithStatus>()),
+      );
+      expect(calls, 3);
+    });
+
     test('does not retry a 404', () async {
       int calls = 0;
       respond = (request) {

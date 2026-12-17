@@ -482,7 +482,7 @@ class Avatar extends StatelessWidget {
                 // the same Referer/session headers as media;
                 // cache key stays the bare URL.
                 imageUrl: resolveMediaUrl(url),
-                cacheKey: url,
+                cacheKey: mediaCacheKeyForUrl(url),
                 httpHeaders: mediaHttpHeaders(url),
                 fit: BoxFit.cover,
                 cacheManager: context.read<BaseCacheManager>(),

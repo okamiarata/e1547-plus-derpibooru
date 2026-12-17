@@ -71,6 +71,10 @@ class EhentaiGallery {
     required this.ratingValue,
     required this.tags,
     required this.expunged,
+    this.parentGid,
+    this.currentGid,
+    this.fileSize = 0,
+    this.torrentCount = 0,
   });
 
   final String host;
@@ -88,6 +92,10 @@ class EhentaiGallery {
   /// tags land in `other`).
   final Map<String, List<String>> tags;
   final bool expunged;
+  final int? parentGid;
+  final int? currentGid;
+  final int fileSize;
+  final int torrentCount;
 
   String get url => ehentaiGalleryUrl(host, gid, token);
 
@@ -179,7 +187,14 @@ class EhentaiGallery {
       favCount: 0,
       isFavorited: isFavorited,
       commentCount: 0,
-      description: page <= 1 ? title : '$title — page $page/$fileCount',
+      description: [
+        page <= 1 ? title : '$title — page $page/$fileCount',
+        if (parentGid != null && parentGid! > 0) 'Parent gallery: $parentGid',
+        if (currentGid != null && currentGid! > 0 && currentGid != gid)
+          'Current version: $currentGid',
+        if (fileSize > 0) 'Size: ${(fileSize / 1048576).toStringAsFixed(1)} MB',
+        if (torrentCount > 0) 'Torrents: $torrentCount',
+      ].join('\n'),
       sources: [url],
       pools: [gid],
       relationships: Relationships(
@@ -259,6 +274,12 @@ EhentaiGallery? ehentaiGalleryFromMetadata(
     ratingValue: double.tryParse('${json['rating'] ?? ''}') ?? 0,
     tags: tags,
     expunged: json['expunged'] == true || json['expunged'] == 1,
+    parentGid: _int(json['parent_gid']) > 0 ? _int(json['parent_gid']) : null,
+    currentGid: _int(json['current_gid']) > 0
+        ? _int(json['current_gid'])
+        : null,
+    fileSize: _int(json['filesize']),
+    torrentCount: _int(json['torrentcount']),
   );
 }
 

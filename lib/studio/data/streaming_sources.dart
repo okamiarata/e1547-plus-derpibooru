@@ -50,6 +50,16 @@ enum StreamingSourceKind {
   subsonic,
   navidrome,
   iwara,
+  kick,
+  anivexa,
+  animeav1,
+  hentaiser,
+  murrtube,
+  lustpress,
+  jable,
+  missav,
+  supjav,
+  huangguo,
   custom,
   dev,
 }
@@ -135,16 +145,18 @@ const List<StreamingPreset> streamingPresets = [
     name: 'Picarto',
     group: 'External',
     note:
-        'Official channel page/embed only; login and paywalls stay Picarto\'s.',
-    authOptions: ['web', 'oauth'],
+        'Live channels from the official Picarto API; channel page for playback. OAuth client is prepared, token stays local.',
+    authOptions: ['none', 'oauth'],
+    defaultUrl: 'https://picarto.tv/explore/stream',
   ),
   StreamingPreset(
     kind: StreamingSourceKind.youtube,
     category: MultimediaSourceCategory.video,
     name: 'YouTube',
     group: 'External',
-    note: 'Official youtube-nocookie embed for watch/live/shorts links.',
-    authOptions: ['oauth'],
+    note:
+        'RSS/embed without a key; optional own YouTube Data API key for search. OAuth scope prepared, no secret bundled.',
+    authOptions: ['none', 'api-key', 'oauth'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.bilibili,
@@ -159,8 +171,10 @@ const List<StreamingPreset> streamingPresets = [
     category: MultimediaSourceCategory.streaming,
     name: 'Twitch',
     group: 'External',
-    note: 'Official channel page; subscriptions and login stay Twitch\'s.',
-    authOptions: ['oauth'],
+    note:
+        'Live streams via Helix with your OAuth token; official channel page otherwise.',
+    authOptions: ['none', 'oauth'],
+    defaultUrl: 'https://www.twitch.tv/directory',
   ),
   StreamingPreset(
     kind: StreamingSourceKind.vimeo,
@@ -427,6 +441,113 @@ const List<StreamingPreset> streamingPresets = [
     authOptions: ['web'],
   ),
   StreamingPreset(
+    kind: StreamingSourceKind.kick,
+    category: MultimediaSourceCategory.streaming,
+    name: 'Kick',
+    group: 'External',
+    note:
+        'Live streams via the official Kick API with your token; OAuth callback is still pending, channel page otherwise.',
+    authOptions: ['none', 'oauth'],
+    defaultUrl: 'https://kick.com',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.anivexa,
+    category: MultimediaSourceCategory.video,
+    name: 'Anivexa (self-hosted)',
+    group: 'My servers',
+    note:
+        'Your own Anivexa instance URL plus an AniList ID in Username; episodes by provider, no bundled instance.',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.animeav1,
+    category: MultimediaSourceCategory.video,
+    name: 'AnimeAV1',
+    group: 'External',
+    note:
+        'Spanish anime search/latest episodes via the unofficial AnimeAV1 API; enter search terms or latest.',
+    defaultUrl: 'latest',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.animefenix,
+    category: MultimediaSourceCategory.video,
+    name: 'AnimeFenix',
+    group: 'External',
+    note: 'Official page/embed only; no scraped stream is promised.',
+    authOptions: ['web'],
+    defaultUrl: 'https://animefenix2.tv',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.hentaiser,
+    category: MultimediaSourceCategory.video,
+    name: 'Hentaiser',
+    group: 'Adult / NSFW',
+    note:
+        'Page/embed only until a HAR proves its API; hidden while NSFW is off.',
+    nsfw: true,
+    authOptions: ['web'],
+    defaultUrl: 'https://app.hentaiser.app',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.murrtube,
+    category: MultimediaSourceCategory.video,
+    name: 'Murrtube',
+    group: 'Adult / NSFW',
+    note:
+        'Adult furry video page/embed; age/account rules stay with the service.',
+    nsfw: true,
+    authOptions: ['web'],
+    defaultUrl: 'https://murrtube.net',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.lustpress,
+    category: MultimediaSourceCategory.video,
+    name: 'Lustpress (self-hosted)',
+    group: 'Adult / NSFW',
+    note:
+        'Your own Lustpress instance URL plus #search terms; Username is site (pornhub/xnxx/redtube/xvideos/xhamster/youporn/eporner/txxx).',
+    nsfw: true,
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.jable,
+    category: MultimediaSourceCategory.video,
+    name: 'JableTV',
+    group: 'Adult / NSFW',
+    note: 'Page/embed reference from Velour; no download scraping.',
+    nsfw: true,
+    authOptions: ['web'],
+    defaultUrl: 'https://jable.tv',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.missav,
+    category: MultimediaSourceCategory.video,
+    name: 'MissAV',
+    group: 'Adult / NSFW',
+    note: 'Page/embed reference from Velour; no download scraping.',
+    nsfw: true,
+    authOptions: ['web'],
+    defaultUrl: 'https://missav.ws',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.supjav,
+    category: MultimediaSourceCategory.video,
+    name: 'SupJav',
+    group: 'Adult / NSFW',
+    note: 'Page/embed reference from Velour; no download scraping.',
+    nsfw: true,
+    authOptions: ['web'],
+    defaultUrl: 'https://supjav.com',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.huangguo,
+    category: MultimediaSourceCategory.video,
+    name: 'Huangguo',
+    group: 'Adult / NSFW',
+    note:
+        'Page/embed reference from Velour; verify the current official domain.',
+    nsfw: true,
+    authOptions: ['web'],
+  ),
+  StreamingPreset(
     kind: StreamingSourceKind.custom,
     category: MultimediaSourceCategory.streaming,
     name: 'Custom Host',
@@ -500,7 +621,9 @@ class StreamingSource {
     StreamingSourceKind.ftp ||
     StreamingSourceKind.ampache ||
     StreamingSourceKind.subsonic ||
-    StreamingSourceKind.navidrome => true,
+    StreamingSourceKind.navidrome ||
+    StreamingSourceKind.anivexa ||
+    StreamingSourceKind.lustpress => true,
     _ => false,
   };
 }
@@ -702,7 +825,12 @@ bool streamingUrlIsNsfwService(String raw) {
       host.contains('pornhub.') ||
       host.contains('hentaila') ||
       host.contains('hanime') ||
-      host.contains('hentaihaven');
+      host.contains('hentaihaven') ||
+      host.contains('hentaiser') ||
+      host.contains('murrtube') ||
+      host.contains('jable') ||
+      host.contains('missav') ||
+      host.contains('supjav');
 }
 
 String _basicAuthUrl(String url, String username, String secret) {
@@ -755,6 +883,18 @@ Future<List<StreamingEntry>> browseStreamingSource(
       return _browseAmpache(source, dio: dio);
     case StreamingSourceKind.youtube:
       return _browseYouTube(source, dio: dio);
+    case StreamingSourceKind.picarto:
+      return _browsePicarto(source, dio: dio);
+    case StreamingSourceKind.twitch:
+      return _browseTwitch(source, dio: dio);
+    case StreamingSourceKind.kick:
+      return _browseKick(source, dio: dio);
+    case StreamingSourceKind.anivexa:
+      return _browseAnivexa(source, dio: dio);
+    case StreamingSourceKind.animeav1:
+      return _browseAnimeAv1(source, dio: dio);
+    case StreamingSourceKind.lustpress:
+      return _browseLustpress(source, dio: dio);
     default:
       return [
         StreamingEntry(
@@ -1151,7 +1291,12 @@ bool externalMediaUrlIsNsfw(String raw) {
       host.contains('pornhub.') ||
       host.contains('hentaila') ||
       host.contains('hanime') ||
-      host.contains('hentaihaven');
+      host.contains('hentaihaven') ||
+      host.contains('hentaiser') ||
+      host.contains('murrtube') ||
+      host.contains('jable') ||
+      host.contains('missav') ||
+      host.contains('supjav');
 }
 
 /// §443: a YouTube playlist/channel feed entry. The feed
@@ -1288,6 +1433,24 @@ Future<List<StreamingEntry>> _browseYouTube(
 }) async {
   final Dio client = dio ?? Dio();
   String input = source.baseUrl.trim();
+  // §662: optional own YouTube Data API key. Search terms
+  // (not a URL) use search.list; channel/playlist URLs keep
+  // the keyless official RSS/embed route below.
+  if (source.secret.isNotEmpty &&
+      source.authKind == 'api-key' &&
+      !input.startsWith('http')) {
+    final Response<Object?> response = await client.get<Object?>(
+      'https://www.googleapis.com/youtube/v3/search',
+      queryParameters: {
+        'part': 'snippet',
+        'type': 'video',
+        'maxResults': 50,
+        'q': input,
+        'key': source.secret,
+      },
+    );
+    return parseYouTubeApiSearch(response.data, source);
+  }
   // YouTube Music channel/playlist URLs map onto the same
   // official YouTube feed/embed ids.
   input = input.replaceFirst('music.youtube.com', 'www.youtube.com');
@@ -1465,4 +1628,491 @@ Future<List<StreamingEntry>> _browseAmpache(
           secretUrl: true,
         ),
   ].where((entry) => entry.url.isNotEmpty).toList();
+}
+
+/// §662 public OAuth clients Okami registered for
+/// FluffyHoofs. Client IDs are public; secrets/tokens are
+/// never bundled and stay in the local source secret field.
+const String picartoOAuthClientId = 'd24193f7-d091-45ad-b80d-ee4a35d49ed4';
+const String picartoOAuthRedirect =
+    'https://api.picarto.tv/api/oauth2-callback';
+const String kickOAuthClientId = '01MA2WVSA3VE75Q47J3TKD8G1J';
+const String twitchOAuthClientId = 'ojjcpbkwzkk0x3jjl4832v21dhlq1o';
+const String twitchOAuthRedirect = 'https://localhost:3000/oauth/twitch';
+const String youTubeOAuthScope =
+    'https://www.googleapis.com/auth/youtube.readonly';
+
+String twitchOAuthAuthorizeUrl({String state = ''}) =>
+    Uri.https('id.twitch.tv', '/oauth2/authorize', {
+      'client_id': twitchOAuthClientId,
+      'redirect_uri': twitchOAuthRedirect,
+      'response_type': 'token',
+      'scope': 'user:read:follows',
+      if (state.isNotEmpty) 'state': state,
+    }).toString();
+
+/// Kick needs a registered callback before its authorize
+/// flow can finish; Okami has not chosen one and neither
+/// GitHub nor okamiarata.xyz may be assumed. This builder
+/// is only usable once that callback exists.
+String? kickOAuthAuthorizeUrl({
+  required String? redirectUri,
+  required String codeChallenge,
+  String state = '',
+}) {
+  if (redirectUri == null || redirectUri.trim().isEmpty) return null;
+  return Uri.https('id.kick.com', '/oauth/authorize', {
+    'client_id': kickOAuthClientId,
+    'redirect_uri': redirectUri.trim(),
+    'response_type': 'code',
+    'scope': 'user:read channel:read',
+    'code_challenge': codeChallenge,
+    'code_challenge_method': 'S256',
+    if (state.isNotEmpty) 'state': state,
+  }).toString();
+}
+
+Object? _jsonBody(Object? data) => data is String ? jsonDecode(data) : data;
+
+List<Map<dynamic, dynamic>> _mapRows(Object? data, List<String> keys) {
+  final Object? body = _jsonBody(data);
+  Object? rows = body;
+  if (body is Map) {
+    for (final String key in keys) {
+      if (body[key] is List) {
+        rows = body[key];
+        break;
+      }
+      if (body[key] is Map) {
+        final Map<dynamic, dynamic> nested = body[key] as Map;
+        for (final String inner in keys) {
+          if (nested[inner] is List) {
+            rows = nested[inner];
+            break;
+          }
+        }
+        if (rows is List) break;
+      }
+    }
+  }
+  return [
+    if (rows is List)
+      for (final Object? row in rows)
+        if (row is Map) row,
+    if (rows is Map && rows.isNotEmpty) rows,
+  ];
+}
+
+String _pick(Map<dynamic, dynamic> row, List<String> keys) {
+  for (final String key in keys) {
+    final Object? value = row[key];
+    if (value != null && '$value'.trim().isNotEmpty) return '$value'.trim();
+    if (value is Map) {
+      final String nested = _pick(value, const [
+        'url',
+        'web',
+        'large',
+        'medium',
+        'small',
+        'name',
+        'title',
+      ]);
+      if (nested.isNotEmpty) return nested;
+    }
+  }
+  return '';
+}
+
+bool _truthy(Object? value) =>
+    value == true || value == 1 || '$value'.toLowerCase() == 'true';
+
+/// §662 Picarto live channels from the official public
+/// API. Playback stays on the official channel page; the
+/// API list is discovery/feed data, not a scraped stream.
+List<StreamingEntry> parsePicartoOnline(Object? data, StreamingSource source) {
+  return [
+    for (final Map<dynamic, dynamic> row in _mapRows(data, const [
+      'data',
+      'channels',
+      'online',
+      'results',
+    ]))
+      if (_pick(row, const ['name', 'channel', 'username']).isNotEmpty)
+        StreamingEntry(
+          title: [
+            _pick(row, const ['name', 'channel', 'username']),
+            _pick(row, const ['title', 'stream_title']),
+          ].where((part) => part.isNotEmpty).join(' — '),
+          url:
+              'https://picarto.tv/${Uri.encodeComponent(_pick(row, const ['name', 'channel', 'username']))}',
+          thumbnailUrl: _pick(row, const [
+            'thumbnail',
+            'thumbnails',
+            'preview',
+            'avatar',
+          ]),
+          nsfw:
+              source.nsfw ||
+              _truthy(row['adult']) ||
+              _truthy(row['nsfw']) ||
+              _truthy(row['is_adult']),
+        ),
+  ];
+}
+
+Future<List<StreamingEntry>> _browsePicarto(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final Uri? uri = Uri.tryParse(source.baseUrl.trim());
+  final List<String> segments =
+      uri?.pathSegments.where((part) => part.isNotEmpty).toList() ?? const [];
+  final bool explore =
+      source.baseUrl.trim().isEmpty ||
+      segments.isEmpty ||
+      segments.first == 'explore';
+  final Dio client = dio ?? Dio();
+  final Options options = Options(
+    headers: {
+      'Accept': 'application/json',
+      if (source.secret.isNotEmpty) 'Authorization': 'Bearer ${source.secret}',
+    },
+  );
+  if (!explore) {
+    final String channel = segments.first;
+    final Response<Object?> response = await client.get<Object?>(
+      'https://api.picarto.tv/api/v1/channel/name/${Uri.encodeComponent(channel)}',
+      options: options,
+    );
+    final List<StreamingEntry> entries = parsePicartoOnline(
+      response.data,
+      source,
+    );
+    if (entries.isNotEmpty) return entries;
+  }
+  final Response<Object?> response = await client.get<Object?>(
+    'https://api.picarto.tv/api/v1/online',
+    queryParameters: {'adult': source.nsfw, 'gaming': false},
+    options: options,
+  );
+  return parsePicartoOnline(response.data, source);
+}
+
+List<StreamingEntry> parseTwitchStreams(Object? data, StreamingSource source) {
+  return [
+    for (final Map<dynamic, dynamic> row in _mapRows(data, const ['data']))
+      if (_pick(row, const ['user_login', 'user_name']).isNotEmpty)
+        StreamingEntry(
+          title: [
+            _pick(row, const ['user_name', 'user_login']),
+            _pick(row, const ['title']),
+          ].where((part) => part.isNotEmpty).join(' — '),
+          url:
+              'https://www.twitch.tv/${Uri.encodeComponent(_pick(row, const ['user_login', 'user_name']))}',
+          thumbnailUrl: _pick(row, const [
+            'thumbnail_url',
+          ]).replaceAll('{width}', '640').replaceAll('{height}', '360'),
+          nsfw: source.nsfw || _truthy(row['is_mature']),
+        ),
+  ];
+}
+
+Future<List<StreamingEntry>> _browseTwitch(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  if (source.secret.isEmpty) {
+    return [
+      StreamingEntry(
+        title: source.name,
+        url: source.baseUrl.trim().isEmpty
+            ? 'https://www.twitch.tv/directory'
+            : source.baseUrl.trim(),
+        nsfw: source.nsfw,
+      ),
+    ];
+  }
+  final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
+    'https://api.twitch.tv/helix/streams',
+    queryParameters: {'first': 50},
+    options: Options(
+      headers: {
+        'Authorization': 'Bearer ${source.secret}',
+        'Client-Id': twitchOAuthClientId,
+      },
+    ),
+  );
+  return parseTwitchStreams(response.data, source);
+}
+
+List<StreamingEntry> parseKickLivestreams(
+  Object? data,
+  StreamingSource source,
+) {
+  return [
+    for (final Map<dynamic, dynamic> row in _mapRows(data, const [
+      'data',
+      'livestreams',
+      'results',
+    ]))
+      if (_pick(row, const ['slug', 'channel_slug', 'username']).isNotEmpty ||
+          row['channel'] is Map)
+        StreamingEntry(
+          title: [
+            _pick(row, const ['slug', 'channel_slug', 'username']),
+            if (row['channel'] is Map)
+              _pick(row['channel'] as Map, const ['slug', 'username', 'name']),
+            _pick(row, const ['stream_title', 'title', 'session_title']),
+          ].where((part) => part.isNotEmpty).join(' — '),
+          url:
+              'https://kick.com/${Uri.encodeComponent(_pick(row, const ['slug', 'channel_slug', 'username']).isNotEmpty ? _pick(row, const ['slug', 'channel_slug', 'username']) : _pick(row['channel'] as Map, const ['slug', 'username']))}',
+          thumbnailUrl: _pick(row, const [
+            'thumbnail',
+            'thumbnail_url',
+            'profile_picture',
+          ]),
+          nsfw: source.nsfw || _truthy(row['is_mature']),
+        ),
+  ];
+}
+
+Future<List<StreamingEntry>> _browseKick(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  if (source.secret.isEmpty) {
+    return [
+      StreamingEntry(
+        title: source.name,
+        url: source.baseUrl.trim().isEmpty
+            ? 'https://kick.com'
+            : source.baseUrl.trim(),
+        nsfw: source.nsfw,
+      ),
+    ];
+  }
+  final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
+    'https://api.kick.com/public/v2/livestreams',
+    queryParameters: {'limit': 50},
+    options: Options(headers: {'Authorization': 'Bearer ${source.secret}'}),
+  );
+  return parseKickLivestreams(response.data, source);
+}
+
+/// §663 Anivexa self-hosted: base URL is the user's own
+/// instance, Username is the AniList ID. Episode rows are
+/// flattened defensively because provider payloads vary;
+/// watch URLs use Anivexa's documented route shape.
+List<StreamingEntry> parseAnivexaEpisodes(
+  Object? data,
+  StreamingSource source,
+) {
+  final String base = source.baseUrl.replaceAll(RegExp(r'/+$'), '');
+  final String anilistId = source.username.trim();
+  final List<StreamingEntry> entries = [];
+  void visit(Object? node, String provider) {
+    if (node is List) {
+      for (final Object? item in node) {
+        visit(item, provider);
+      }
+      return;
+    }
+    if (node is! Map) return;
+    final Map<dynamic, dynamic> row = node;
+    final String rowProvider = _pick(row, const ['provider', 'source']);
+    final String effectiveProvider = rowProvider.isNotEmpty
+        ? rowProvider
+        : provider;
+    final String episode = _pick(row, const [
+      'episode',
+      'number',
+      'ep',
+      'episodeNumber',
+    ]);
+    final String title = _pick(row, const ['title', 'name']);
+    final String direct = _pick(row, const ['url', 'stream', 'streamUrl']);
+    if (episode.isNotEmpty && effectiveProvider.isNotEmpty) {
+      entries.add(
+        StreamingEntry(
+          title: title.isNotEmpty
+              ? '$effectiveProvider — $title'
+              : '$effectiveProvider — Episode $episode',
+          url: direct.startsWith('http')
+              ? direct
+              : '$base/watch/$effectiveProvider/$anilistId/sub/$effectiveProvider-$episode',
+          thumbnailUrl: _pick(row, const ['thumbnail', 'image', 'poster']),
+          nsfw: source.nsfw,
+        ),
+      );
+      return;
+    }
+    for (final MapEntry<dynamic, dynamic> entry in row.entries) {
+      final String key = '${entry.key}';
+      if (entry.value is List || entry.value is Map) {
+        visit(entry.value, key == 'data' || key == 'episodes' ? provider : key);
+      }
+    }
+  }
+
+  visit(_jsonBody(data), '');
+  return entries;
+}
+
+Future<List<StreamingEntry>> _browseAnivexa(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final String base = source.baseUrl.replaceAll(RegExp(r'/+$'), '');
+  final String id = source.username.trim();
+  if (!base.startsWith('http') || int.tryParse(id) == null) {
+    throw const FormatException(
+      'Enter your Anivexa instance URL and an AniList ID in Username.',
+    );
+  }
+  final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
+    '$base/episodes/$id',
+  );
+  return parseAnivexaEpisodes(response.data, source);
+}
+
+List<StreamingEntry> parseAnimeAv1Results(
+  Object? data,
+  StreamingSource source,
+) {
+  return [
+    for (final Map<dynamic, dynamic> row in _mapRows(data, const [
+      'data',
+      'results',
+      'animes',
+    ]))
+      if (_pick(row, const ['title', 'name', 'slug']).isNotEmpty)
+        StreamingEntry(
+          title: _pick(row, const ['title', 'name', 'slug']),
+          url: _pick(row, const ['url']).startsWith('http')
+              ? _pick(row, const ['url'])
+              : 'https://animeav1.com/media/${Uri.encodeComponent(_pick(row, const ['slug']))}',
+          thumbnailUrl: _pick(row, const [
+            'poster',
+            'cover',
+            'image',
+            'thumbnail',
+          ]),
+          nsfw: source.nsfw,
+        ),
+  ];
+}
+
+Future<List<StreamingEntry>> _browseAnimeAv1(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final String query = source.baseUrl.trim();
+  final Dio client = dio ?? Dio();
+  final Response<Object?> response = query.isEmpty || query == 'latest'
+      ? await client.get<Object?>(
+          'https://animeav1.ahmedrangel.com/api/list/latest-episodes',
+        )
+      : await client.get<Object?>(
+          'https://animeav1.ahmedrangel.com/api/search',
+          queryParameters: {'query': query},
+        );
+  return parseAnimeAv1Results(response.data, source);
+}
+
+/// §664 Lustpress self-hosted R18: Username chooses the
+/// site, the URL field is search terms when it is not the
+/// instance URL itself. Instance URL goes in Name? No:
+/// baseUrl is `instance|terms` or just instance + terms in
+/// Username is avoided; see preset note. Supported input:
+/// baseUrl = instance URL, username = site, and search
+/// terms after `#` in baseUrl.
+List<StreamingEntry> parseLustpressResults(
+  Object? data,
+  StreamingSource source,
+) {
+  return [
+    for (final Map<dynamic, dynamic> row in _mapRows(data, const [
+      'data',
+      'results',
+      'videos',
+      'search',
+    ]))
+      if (_pick(row, const ['title', 'name', 'link', 'video']).isNotEmpty)
+        StreamingEntry(
+          title: _pick(row, const ['title', 'name']).isEmpty
+              ? source.name
+              : _pick(row, const ['title', 'name']),
+          url: _pick(row, const ['video', 'embed', 'link', 'url']),
+          thumbnailUrl: _pick(row, const [
+            'thumbnail',
+            'image',
+            'poster',
+            'bigimg',
+          ]),
+          nsfw: true,
+        ),
+  ].where((entry) => entry.url.startsWith('http')).toList();
+}
+
+Future<List<StreamingEntry>> _browseLustpress(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final List<String> parts = source.baseUrl.split('#');
+  final String base = parts.first.replaceAll(RegExp(r'/+$'), '');
+  final String terms = parts.length > 1 ? parts.sublist(1).join('#') : '';
+  const Set<String> sites = {
+    'pornhub',
+    'xnxx',
+    'redtube',
+    'xvideos',
+    'xhamster',
+    'youporn',
+    'eporner',
+    'txxx',
+  };
+  final String site = source.username.trim().toLowerCase();
+  if (!base.startsWith('http') || !sites.contains(site)) {
+    throw const FormatException(
+      'Enter your Lustpress instance URL (add #search terms) and a site in Username.',
+    );
+  }
+  final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
+    terms.trim().isEmpty ? '$base/$site/random' : '$base/$site/search',
+    queryParameters: terms.trim().isEmpty ? null : {'key': terms.trim()},
+  );
+  return parseLustpressResults(response.data, source);
+}
+
+List<StreamingEntry> parseYouTubeApiSearch(
+  Object? data,
+  StreamingSource source,
+) {
+  final List<StreamingEntry> entries = [];
+  for (final Map<dynamic, dynamic> row in _mapRows(data, const ['items'])) {
+    final Object? id = row['id'];
+    final String videoId = id is Map ? '${id['videoId'] ?? ''}' : '';
+    if (videoId.isEmpty) continue;
+    final Map<dynamic, dynamic> snippet = row['snippet'] is Map
+        ? row['snippet'] as Map
+        : const {};
+    final Object? thumbs = snippet['thumbnails'];
+    final String thumbnail = thumbs is Map
+        ? _pick(thumbs, const ['high', 'medium', 'default'])
+        : '';
+    entries.add(
+      StreamingEntry(
+        title: _pick(snippet, const ['title']).isEmpty
+            ? 'YouTube video'
+            : _pick(snippet, const ['title']),
+        url: 'https://www.youtube-nocookie.com/embed/$videoId',
+        mediaKind: source.category == MultimediaSourceCategory.music
+            ? PlaylistMediaKind.audio
+            : PlaylistMediaKind.video,
+        thumbnailUrl: thumbnail,
+        nsfw: source.nsfw,
+      ),
+    );
+  }
+  return entries;
 }

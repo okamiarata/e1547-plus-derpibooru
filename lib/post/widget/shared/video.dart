@@ -557,8 +557,8 @@ class PostVideoRouteState extends State<PostVideoRoute> {
   /// next post, another route on top) must keep it
   /// sounding in the background, never pause it here.
   bool _inPlaybackBar(VideoPlayer held) =>
-      PlaylistPlayback.instance.item != null &&
-      PlaylistPlayback.instance.playerKey == _videos?.keyOf(held);
+      PlaylistPlayback.of(context).item != null &&
+      PlaylistPlayback.of(context).playerKey == _videos?.keyOf(held);
 
   @override
   void didChangeDependencies() {

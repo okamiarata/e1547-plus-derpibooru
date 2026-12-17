@@ -101,27 +101,24 @@ class PostDetailQuickSave extends StatelessWidget {
   const PostDetailQuickSave({
     super.key,
     required this.post,
-    this.bubble = false,
+    this.strip = false,
   });
 
   final Post post;
 
-  /// §638: dark bubble form for Gallery tiles (same menu).
-  final bool bubble;
+  /// §649: plain icon form for the Gallery tile strip
+  /// (same menu, no bubble over the translucent strip).
+  final bool strip;
 
   @override
-  Widget build(BuildContext context) => bubble
-      ? Material(
-          color: Colors.black45,
-          shape: const CircleBorder(),
-          child: IconButton(
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 36, height: 36),
-            icon: const Icon(Icons.add, color: Colors.white, size: 20),
-            tooltip: context.tr('Save post'),
-            onPressed: () => _showMenu(context),
-          ),
+  Widget build(BuildContext context) => strip
+      ? IconButton(
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+          icon: const Icon(Icons.add, color: Colors.white, size: 20),
+          tooltip: context.tr('Save post'),
+          onPressed: () => _showMenu(context),
         )
       : FloatingActionButton.small(
           heroTag: null,

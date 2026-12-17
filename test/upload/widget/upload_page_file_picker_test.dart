@@ -59,6 +59,15 @@ void main() {
       IdentityRequest(host: env.fake.url, username: 'tester'),
     );
     await identities.activate(tester.id);
+    await identities.add(
+      IdentityRequest(host: 'https://yerf.metafur.org', username: 'yerfuser'),
+    );
+    await identities.add(
+      IdentityRequest(host: 'https://www.pixiv.net/r18', username: 'r18user'),
+    );
+    await identities.add(
+      IdentityRequest(host: 'https://www.pixiv.net', username: 'pixivuser'),
+    );
     drawerController = RouterDrawerController(destinations: rootDestintations);
     supportDir = await Directory.systemTemp.createTemp('upload-picker');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -112,6 +121,23 @@ void main() {
     ],
   );
 
+  /// §652: walk the organic flow to the single-artwork form.
+  Future<void> toSingleArtworkForm(WidgetTester tester) async {
+    await tester.pumpWidget(wrapPage());
+    await env.settle(tester);
+    expect(find.text('What are you submitting?'), findsOneWidget);
+    expect(find.text('Single upload'), findsOneWidget);
+    expect(find.text('Multi upload'), findsOneWidget);
+    // itch.io future slot shows disabled; Pixiv Collections
+    // extra shows for the Pixiv account.
+    expect(find.text('itch.io'), findsOneWidget);
+    await tester.tap(find.text('Single upload'));
+    await env.settle(tester);
+    expect(find.text('What type of content?'), findsOneWidget);
+    await tester.tap(find.text('Artwork (image)'));
+    await env.settle(tester);
+  }
+
   displayTest('path-less pick with bytes stores the draft and previews it', (
     tester,
   ) async {
@@ -120,8 +146,7 @@ void main() {
     ]);
     FilePicker.platform = picker;
 
-    await tester.pumpWidget(wrapPage());
-    await env.settle(tester);
+    await toSingleArtworkForm(tester);
 
     await tester.tap(find.text('Pick a file'));
     await env.settle(tester);
@@ -173,6 +198,65 @@ void main() {
     });
   });
 
+  displayTest('§651 selection list, collapsed details, dropdowns', (
+    tester,
+  ) async {
+    await toSingleArtworkForm(tester);
+    expect(find.byType(SegmentedButton<String>), findsNothing);
+    expect(find.byType(ChoiceChip), findsNothing);
+    final Finder scrollable = find
+        .descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('Rating'),
+      400,
+      scrollable: scrollable,
+    );
+    await env.settle(tester);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget.runtimeType.toString().startsWith('DropdownMenu<'),
+      ),
+      findsWidgets,
+    );
+    await tester.scrollUntilVisible(
+      find.text('Upload to'),
+      400,
+      scrollable: scrollable,
+    );
+    await env.settle(tester);
+    expect(find.text('yerfuser'), findsNothing);
+    expect(find.text('r18user'), findsNothing);
+    expect(find.text('Pixiv details'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('pixivuser'),
+      300,
+      scrollable: scrollable,
+    );
+    await tester.tap(find.text('pixivuser'));
+    await env.settle(tester);
+    await tester.scrollUntilVisible(
+      find.text('Pixiv details'),
+      -400,
+      scrollable: scrollable,
+    );
+    await env.settle(tester);
+    expect(find.text('Pixiv details'), findsOneWidget);
+    final ExpansionTile tile = tester.widget<ExpansionTile>(
+      find.ancestor(
+        of: find.text('Pixiv details'),
+        matching: find.byType(ExpansionTile),
+      ),
+    );
+    expect(tile.initiallyExpanded, isFalse);
+    expect(tile.leading, isA<SiteFavicon>());
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 36));
+  });
+
   displayTest('path-less pick with no bytes shows an error, drops nothing', (
     tester,
   ) async {
@@ -180,8 +264,7 @@ void main() {
       PlatformFile(name: 'ghost.png', size: 0),
     ]);
 
-    await tester.pumpWidget(wrapPage());
-    await env.settle(tester);
+    await toSingleArtworkForm(tester);
 
     await tester.tap(find.text('Pick a file'));
     await env.settle(tester);

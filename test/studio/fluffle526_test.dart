@@ -35,10 +35,15 @@ void main() {
         'https://static1.e926.net/data/sample/ab/cd/x.webp',
         'https://e926.net/',
       ),
+      (
+        'https://static2.e926.net/data/preview/ab/cd/x.jpg',
+        'https://e926.net/',
+      ),
     ]) {
       final headers = mediaHttpHeaders(url);
       expect(headers?['Referer'], referer, reason: url);
       expect(headers?['User-Agent'], contains('Mozilla'), reason: url);
+      expect(headers?['User-Agent'], isNot(contains('Android')), reason: url);
     }
   });
 

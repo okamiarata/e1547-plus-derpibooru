@@ -2390,7 +2390,8 @@ Future<Object?> soFurryJsonGet(
       cancelToken: cancelToken,
       options: Options(
         headers: {
-          'Accept': 'application/json',
+          'Accept': '*/*',
+          'Referer': '$soFurryBaseUrl/browse',
           // Matrix: Bearer only api.sofurry.com, cookie only
           // sofurry/www, never both.
           if (bearerToken != null && auth.bearer)
@@ -2598,7 +2599,9 @@ soFurryBrowsePage(
   Future<({List<Post> posts, bool hasNextPage, bool foundList})?> pass({
     required SoFurrySession? passSession,
     required String? passCookie,
+    Map<String, dynamic>? passParams,
   }) async {
+    final Map<String, dynamic> effectiveParams = passParams ?? params;
     ({List<Post> posts, bool hasNextPage, bool foundList})? empty;
     for (final String route in routes) {
       try {
@@ -2607,11 +2610,11 @@ soFurryBrowsePage(
           '$soFurryBaseUrl$route',
           queryParameters: route == '/browse.data'
               ? {
-                  ...params,
+                  ...effectiveParams,
                   '_json': '1',
                   '_routes': 'features/browse/routes/browse',
                 }
-              : params,
+              : effectiveParams,
           session: passSession,
           websiteCookie: passCookie,
           cancelToken: cancelToken,
@@ -2639,6 +2642,22 @@ soFurryBrowsePage(
   final bool hasCredential =
       session != null || (websiteCookie != null && websiteCookie.isNotEmpty);
   var result = await pass(passSession: session, passCookie: websiteCookie);
+  if ((result == null || result.posts.isEmpty) && page <= 1) {
+    // §659 guest desktop: browse with max_rating answered
+    // an empty Home. The site's own HAR browse requests omit
+    // max_rating (filters ride the account/guest defaults);
+    // retry that exact shape. The local NSFW-off filter
+    // still hides Adult if the unfiltered page carries it.
+    final Map<String, dynamic> siteParams = Map.of(params)
+      ..remove('max_rating');
+    final site = await pass(
+      passSession: session,
+      passCookie: websiteCookie,
+      passParams: siteParams,
+    );
+    if (site != null && site.posts.isNotEmpty) return site;
+    result ??= site;
+  }
   if ((result == null || result.posts.isEmpty) && page <= 1 && hasCredential) {
     // Session-first browse came back empty/unreadable:
     // retry as guest, like the submission detail does.
@@ -2660,10 +2679,20 @@ soFurryBrowsePage(
           ? 'SoFurry browse answered with no posts. Your '
                 'website session may have expired — sign in '
                 'again to reconnect it, then retry.'
-          : soFurryBrowseFailedHelp,
+          : 'SoFurry guest browse answered with no posts. '
+                'Public browsing may need a signed-in account '
+                'right now — sign in with a Personal Access '
+                'Token or OAuth in Edit account, then retry.',
     );
   }
-  throw const SoFurryException(soFurryBrowseFailedHelp);
+  throw SoFurryException(
+    hasCredential
+        ? soFurryBrowseFailedHelp
+        : 'SoFurry guest browse did not answer. Public '
+              'browsing may need a signed-in account right '
+              'now — sign in with a Personal Access Token or '
+              'OAuth in Edit account, then retry.',
+  );
 }
 
 /// Fetches the submission a SoFurry link points at as guest,

@@ -439,10 +439,36 @@ class _FurTrackActionBanner extends StatelessWidget {
   }
 }
 
-class SliverPostList extends StatelessWidget {
+/// §650: a locally filtered page (Video chip, blacklist)
+/// must never read as the end of the source. While the raw
+/// query still has a next page, keep fetching when the
+/// visible remainder is too small to fill the screen or
+/// the last raw page added nothing visible at all (the
+/// paging grid cannot re-trigger on an unchanged item
+/// count). Only a raw empty page ends the list.
+bool shouldAutoFetchNextPostPage({
+  required int visibleCount,
+  required int lastPageVisibleCount,
+  required bool hasNextPage,
+  required bool isLoading,
+  required bool hasError,
+}) =>
+    hasNextPage &&
+    !isLoading &&
+    !hasError &&
+    (visibleCount < 24 || lastPageVisibleCount == 0);
+
+class SliverPostList extends StatefulWidget {
   const SliverPostList({super.key, this.displayType});
 
   final PostDisplayType? displayType;
+
+  @override
+  State<SliverPostList> createState() => _SliverPostListState();
+}
+
+class _SliverPostListState extends State<SliverPostList> {
+  String? _autoFetchSignature;
 
   @override
   Widget build(BuildContext context) => PostPageQueryBuilder(
@@ -479,7 +505,32 @@ class SliverPostList extends StatelessWidget {
               isLoading: state.paging.isLoading,
               hasNextPage: state.paging.hasNextPage,
             );
-      return switch (displayType ??
+      // §650 blep Video score:>20: the raw page held mostly
+      // images, the Video filter left 4 tiles and the grid
+      // declared "No more posts" although the source had
+      // more pages. Auto-fetch raw pages until enough is
+      // visible; the signature guard stops a retry loop on
+      // an unchanged (failed) page.
+      final int visibleCount =
+          paging.pages?.fold<int>(0, (sum, page) => sum + page.length) ?? 0;
+      final int lastPageVisibleCount = paging.pages?.lastOrNull?.length ?? 0;
+      if (shouldAutoFetchNextPostPage(
+        visibleCount: visibleCount,
+        lastPageVisibleCount: lastPageVisibleCount,
+        hasNextPage: paging.hasNextPage,
+        isLoading: paging.isLoading,
+        hasError: paging.error != null,
+      )) {
+        final String signature =
+            '${paging.keys?.join(',')}|$visibleCount|$filter';
+        if (_autoFetchSignature != signature) {
+          _autoFetchSignature = signature;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) query.getNextPage();
+          });
+        }
+      }
+      return switch (widget.displayType ??
           context.watch<PostDisplayController?>()?.value ??
           PostDisplayType.grid) {
         PostDisplayType.grid => PostGridSliver(
@@ -524,7 +575,9 @@ class PostGridSliver extends StatelessWidget {
       // banner above; no duplicate generic failure below.
       onError: Text(context.tr('Failed to load posts')),
       hideError:
-          isFurTrackHost(context.read<IdentityClient?>()?.identity.host ?? '') ||
+          isFurTrackHost(
+            context.read<IdentityClient?>()?.identity.host ?? '',
+          ) ||
           _readablePostError(state.error) != null ||
           state.error is PixivChallengeException ||
           state.error is FurAffinityChallengeException,
@@ -599,7 +652,9 @@ class PostComicSliver extends StatelessWidget {
           onEmpty: Text(context.tr('No posts')),
           onError: Text(context.tr('Failed to load posts')),
           hideError:
-              isFurTrackHost(context.read<IdentityClient?>()?.identity.host ?? '') ||
+              isFurTrackHost(
+                context.read<IdentityClient?>()?.identity.host ?? '',
+              ) ||
               _readablePostError(state.error) != null ||
               state.error is PixivChallengeException ||
               state.error is FurAffinityChallengeException,
@@ -754,7 +809,9 @@ class PostTimelineSliver extends StatelessWidget {
           onEmpty: Text(emptyText),
           onError: Text(context.tr('Failed to load posts')),
           hideError:
-              isFurTrackHost(context.read<IdentityClient?>()?.identity.host ?? '') ||
+              isFurTrackHost(
+                context.read<IdentityClient?>()?.identity.host ?? '',
+              ) ||
               _readablePostError(state.error) != null ||
               state.error is PixivChallengeException ||
               state.error is FurAffinityChallengeException,

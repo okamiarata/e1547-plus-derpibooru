@@ -152,6 +152,8 @@ class UploadMultiItem {
     this.channels = '',
     this.newgrounds = '',
     this.pawpalz = '',
+    this.deviantart = '',
+    this.submitExtra = '',
   });
 
   final String fileName;
@@ -215,6 +217,17 @@ class UploadMultiItem {
   final String newgrounds;
   final String pawpalz;
 
+  /// §652 DeviantArt panel JSON (submit type + details),
+  /// first item.
+  final String deviantart;
+
+  /// §652 first-step extra category name (SubmitExtraCategory)
+  /// when this draft is an extra, empty for single/multi.
+  /// Carried in the existing multi-items JSON column, so no
+  /// database migration; older drafts infer it from the panel
+  /// types instead.
+  final String submitExtra;
+
   UploadMultiItem copyWith({
     String? fileName,
     String? title,
@@ -245,6 +258,8 @@ class UploadMultiItem {
     String? channels,
     String? newgrounds,
     String? pawpalz,
+    String? deviantart,
+    String? submitExtra,
   }) => UploadMultiItem(
     fileName: fileName ?? this.fileName,
     title: title ?? this.title,
@@ -275,6 +290,8 @@ class UploadMultiItem {
     channels: channels ?? this.channels,
     newgrounds: newgrounds ?? this.newgrounds,
     pawpalz: pawpalz ?? this.pawpalz,
+    deviantart: deviantart ?? this.deviantart,
+    submitExtra: submitExtra ?? this.submitExtra,
   );
 
   Map<String, dynamic> toJson() => {
@@ -307,6 +324,8 @@ class UploadMultiItem {
     'channels': channels,
     'newgrounds': newgrounds,
     'pawpalz': pawpalz,
+    'deviantart': deviantart,
+    'submit_extra': submitExtra,
   };
 
   factory UploadMultiItem.fromJson(Map<String, dynamic> json) =>
@@ -340,6 +359,8 @@ class UploadMultiItem {
         channels: json['channels'] as String? ?? '',
         newgrounds: json['newgrounds'] as String? ?? '',
         pawpalz: json['pawpalz'] as String? ?? '',
+        deviantart: json['deviantart'] as String? ?? '',
+        submitExtra: json['submit_extra'] as String? ?? '',
       );
 }
 

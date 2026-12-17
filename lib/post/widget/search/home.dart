@@ -48,9 +48,14 @@ class HomePage extends StatelessWidget {
         create: (_) => PostFilter(client),
         keys: (_) => [client],
         child: ChangeNotifierProvider(
+          // §653: per source/account/mode/panel/tab —
+          // switching source restores that source's
+          // home query and chip atomically.
+          key: ValueKey('home-params-${client.identity.id}'),
           create: (_) =>
               PostParamsController(initial: PostParams(tags: homeTags)),
           builder: (context, _) => ChangeNotifierProvider(
+            key: ValueKey('home-type-${client.identity.id}'),
             create: (_) => GalleryContentTypeController(
               galleryContentTypeFromTags(homeTags),
             ),

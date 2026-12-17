@@ -28,10 +28,12 @@ class FavPage extends StatelessWidget {
               create: (_) => FavoritePostFilter(client),
               keys: (_) => [client],
               child: ChangeNotifierProvider(
+                key: ValueKey('favs-params-${client.identity.id}'),
                 create: (_) => PostParamsController(
                   initial: PostParams(tags: 'fav:${client.identity.username}'),
                 ),
                 child: ChangeNotifierProvider(
+                  key: ValueKey('favs-type-${client.identity.id}'),
                   create: (_) => GalleryContentTypeController(),
                   child: PostPageHistoryConnector(
                     child: PostPageQueryBuilder(

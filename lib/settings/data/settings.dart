@@ -17,6 +17,10 @@ class Settings extends NotifiedSettings {
     void syncNsfwSwitch() => nsfwHiddenSwitch.value = hideNsfwPublished.value;
     hideNsfwPublished.addListener(syncNsfwSwitch);
     syncNsfwSwitch();
+    void syncMangaDexLanguage() =>
+        mangaDexAppLanguage.value = normalizedInterfaceLanguage;
+    interfaceLanguage.addListener(syncMangaDexLanguage);
+    syncMangaDexLanguage();
     void syncAiSwitch() => aiHiddenSwitch.value = !aiEnabled.value;
     aiEnabled.addListener(syncAiSwitch);
     syncAiSwitch();
@@ -424,6 +428,16 @@ class Settings extends NotifiedSettings {
     key: 'quilt',
     initialValue: GridQuilt.square,
     values: GridQuilt.values,
+  );
+
+  /// §650: clean post tiles — hide the new post design's
+  /// text and buttons (title/artist strip with + / ⋮,
+  /// like/bookmark/type bubbles) leaving only the image.
+  /// Toggled from the Posts menu (Blacklist/Tags drawer),
+  /// persistent; turning it off restores the full design.
+  late final ValueNotifier<bool> cleanPostTiles = createSetting(
+    key: 'cleanPostTiles',
+    initialValue: false,
   );
 
   /// Hide NSFW-flagged works on the creator portfolio pages

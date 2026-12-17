@@ -569,7 +569,12 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
     } else if (_storageMode.purgesLocalBackups) {
       // Only after the verified upload: WebDAV now holds the only
       // backup copy.
-      final int removed = await purgeLocalBackupCopies(support);
+      final int removed = await purgeLocalBackupCopies(
+        support,
+        preservePreRestore: File(
+          '${await getAppDatabasePath()}.new',
+        ).existsSync(),
+      );
       modeNote =
           ' Online database: removed $removed local backup '
           'cop${removed == 1 ? 'y' : 'ies'}; WebDAV holds the only '
@@ -650,6 +655,13 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
       preferences: storage.preferences,
       stageDb: (String stagedPath) async =>
           stageDbImport(stagedPath, '${await getAppDatabasePath()}.new'),
+      rollbackStagedDb: () async {
+        final String target = '${await getAppDatabasePath()}.new';
+        for (final String path in [target, '$target.tmp']) {
+          final File f = File(path);
+          if (f.existsSync()) await f.delete();
+        }
+      },
     );
     if (generation != null) {
       await storage.preferences.setString(
@@ -1057,7 +1069,12 @@ class _WebDavSyncSectionState extends State<WebDavSyncSection> {
           ' Encrypted local backup copy kept on this device '
           '(newest $webDavRetainedGenerations).';
     } else if (_storageMode.purgesLocalBackups) {
-      final int removed = await purgeLocalBackupCopies(support);
+      final int removed = await purgeLocalBackupCopies(
+        support,
+        preservePreRestore: File(
+          '${await getAppDatabasePath()}.new',
+        ).existsSync(),
+      );
       modeNote =
           ' Online database: removed $removed local backup '
           'cop${removed == 1 ? 'y' : 'ies'}; Google Drive holds the '

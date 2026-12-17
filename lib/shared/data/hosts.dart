@@ -28,6 +28,7 @@ const Set<String> faviconHosts = {
   'tumbex.com',
   'newgrounds.com',
   'pawpalz.us',
+  'mangadex.org',
   'yiff.life',
   'weasyl.com',
   'webtoons.com',

@@ -525,16 +525,28 @@ Future<ItakuSearchPage> itakuSearchPage(
     },
     cancelToken: cancelToken,
   );
+  // §658: detail enrichment was one request at a time —
+  // a guest Home page of 30 rows took 31 sequential round
+  // trips and sat on empty tiles. Enrich in bounded
+  // parallel chunks, preserving row order; one
+  // unavailable row never empties the page.
+  final List<int> ids = [
+    for (final Map<String, dynamic> row in _maps(_map(data)['results']))
+      if (_int(row['id']) > 0) _int(row['id']),
+  ];
   final List<Post> posts = [];
-  for (final Map<String, dynamic> row in _maps(_map(data)['results'])) {
-    final int id = _int(row['id']);
-    if (id <= 0) continue;
-    try {
-      posts.add(await itakuSubmission(dio, id, cancelToken: cancelToken));
-    } on ItakuException {
-      // One unavailable row never empties the page.
-      continue;
-    }
+  for (int start = 0; start < ids.length; start += 8) {
+    final List<Post?> chunk = await Future.wait([
+      for (final int id in ids.skip(start).take(8))
+        () async {
+          try {
+            return await itakuSubmission(dio, id, cancelToken: cancelToken);
+          } on ItakuException {
+            return null;
+          }
+        }(),
+    ]);
+    posts.addAll(chunk.whereType<Post>());
   }
   return (posts: posts, nextCursor: _nextCursor(data));
 }

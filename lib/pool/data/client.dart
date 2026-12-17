@@ -75,6 +75,8 @@ class PoolClient {
 
   bool get _isKomga => isKomgaIdentity(identity.headers);
 
+  bool get _isMangaDex => isMangaDexHost(identity.host);
+
   String get _komgaBase =>
       normalizeKomgaServerUrl(identity.host) ?? identity.host;
 
@@ -162,6 +164,9 @@ class PoolClient {
     }
     if (_isKomga) {
       return _getKomgaPool(id: id, cancelToken: cancelToken);
+    }
+    if (_isMangaDex) {
+      return _getMangaDexPool(id: id, cancelToken: cancelToken);
     }
     if (_isFursuitDb) {
       throw UnsupportedError('Pools are not available on db.fursuit.me.');
@@ -271,6 +276,14 @@ class PoolClient {
     }
     if (_isKomga) {
       return _pageKomgaPools(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isMangaDex) {
+      return _pageMangaDexPools(
         page: page,
         limit: limit,
         query: query,
@@ -449,7 +462,7 @@ class PoolClient {
     required List<int> ids,
     CancelToken? cancelToken,
   }) async {
-    if (_isKomga) {
+    if (_isKomga || _isMangaDex) {
       final List<Pool> pools = [];
       for (final int id in ids) {
         try {
@@ -938,6 +951,124 @@ class PoolClient {
           : 0,
       active: true,
     );
+  }
+
+  /// §661 MangaDex pool: one manga in one chapter
+  /// language; chapters are the pool posts in reading
+  /// order, scanlator credited on each chapter.
+  Future<Pool> _getMangaDexPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final MangaDexRef? ref = mangaDexRefForId(id);
+    if (ref == null || ref.mangaId == null) {
+      throw UnsupportedError(
+        'That MangaDex pool is not loaded yet. Open it from '
+        'a Gallery search or the Pools page first.',
+      );
+    }
+    try {
+      final Map<String, dynamic> manga = await mangaDexManga(
+        dio,
+        ref.mangaId!,
+        cancelToken: cancelToken,
+      );
+      final String language =
+          ref.language ?? mangaDexPoolLanguage(manga, mangaDexPreferred);
+      final List<Post> chapters = await mangaDexChapters(
+        dio,
+        manga: manga,
+        language: language,
+        preferredLanguage: mangaDexPreferred,
+        cancelToken: cancelToken,
+      );
+      final List<int> postIds = [
+        for (final Post post in chapters)
+          if (!postIsProhibited(
+            host: identity.host,
+            post: post,
+            headers: identity.headers,
+          ))
+            post.id,
+      ];
+      final Post? mangaPost = mangaDexPostFromManga(
+        manga,
+        preferredLanguage: mangaDexPreferred,
+        poolLanguage: language,
+      );
+      if (mangaPost != null &&
+          postIsProhibited(
+            host: identity.host,
+            post: mangaPost,
+            headers: identity.headers,
+          )) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      final DateTime now = DateTime.now();
+      return Pool(
+        id: id,
+        name:
+            '${ref.name ?? mangaPost?.description.split('\n').first ?? 'MangaDex'} (${mangaDexLanguageName(language)})',
+        createdAt: mangaPost?.createdAt ?? now,
+        updatedAt: mangaPost?.updatedAt ?? now,
+        description: [
+          'Language: ${mangaDexLanguageName(language)}',
+          if (ref.languages.isNotEmpty)
+            'Available: ${ref.languages.map(mangaDexLanguageName).join(', ')}',
+          'Chapters via MangaDex; scanlation groups are credited on each chapter.',
+          mangaDexMangaUrl(ref.mangaId!),
+        ].join('\n'),
+        postIds: postIds,
+        postCount: postIds.length,
+        active: true,
+      );
+    } on MangaDexException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// Pools page on MangaDex: manga as pools in the
+  /// preferred language, name search.
+  Future<List<Pool>> _pageMangaDexPools({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final PoolParams params = PoolParams.fromQuery(query);
+    try {
+      final List<Post> posts = await mangaDexSearchPage(
+        dio,
+        query: MangaDexSearchQuery(title: (params.name ?? '').trim()),
+        preferredLanguage: mangaDexPreferred,
+        page: page ?? 1,
+        limit: (limit ?? 30).clamp(1, 60),
+        cancelToken: cancelToken,
+      );
+      return [
+        for (final Post post in posts)
+          if (!postIsProhibited(
+                host: identity.host,
+                post: post,
+                headers: identity.headers,
+              ) &&
+              (post.pools?.isNotEmpty ?? false))
+            Pool(
+              id: post.pools!.first,
+              name:
+                  '${post.description.split('\n').first}'
+                  ' (${mangaDexLanguageName(mangaDexRefForId(post.pools!.first)?.language ?? mangaDexPreferred)})',
+              createdAt: post.createdAt,
+              updatedAt: post.updatedAt ?? post.createdAt,
+              description: post.description,
+              postIds: [post.id],
+              postCount: 0,
+              active: true,
+            ),
+      ];
+    } on MangaDexException catch (e) {
+      throw UnsupportedError(e.message);
+    }
   }
 
   Future<Pool> _getPhilomena({

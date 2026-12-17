@@ -23,6 +23,82 @@ extension TrContext on BuildContext {
 
 /// Spanish translations keyed by the exact English UI string.
 const Map<String, String> spanishUiStrings = <String, String>{
+  'Active folder': 'Carpeta activa',
+  'Pool language': 'Idioma del pool',
+  'Guest manga gallery: no account or sign-in. Manga are pools; choose the chapter language in the pool (preferred from the app language). Scanlation groups are credited on each chapter.':
+      'Galería de manga como invitado: sin cuenta ni inicio de sesión. Los mangas son pools; elige el idioma de los capítulos en el pool (preferido según el idioma de la app). Cada capítulo acredita a su grupo de scanlation.',
+  'Add from Downloads': 'Agregar desde Descargas',
+  'Add from a post menu, Downloads, a file or a URL.':
+      'Agrega desde el menú de un post, Descargas, un archivo o una URL.',
+  'Add to Wallpapers': 'Agregar a Fondos',
+  'Add wallpaper': 'Agregar fondo',
+  'Add wallpaper URL': 'Agregar URL de fondo',
+  'Added to Wallpapers': 'Agregado a Fondos',
+  'Advance the active folder automatically. Android uses background work; desktop advances while FluffyHoofs can run.':
+      'Avanza la carpeta activa automáticamente. Android usa trabajo en segundo plano; en escritorio avanza mientras FluffyHoofs está abierto.',
+  'All wallpapers': 'Todos los fondos',
+  'Apply again': 'Aplicar otra vez',
+  'Apply as live wallpaper': 'Aplicar como fondo animado',
+  'Apply live wallpaper': 'Aplicar fondo animado',
+  'Apply wallpaper': 'Aplicar fondo',
+  'Autoplay rotation': 'Rotación automática',
+  'Blur': 'Desenfoque',
+  'Both': 'Ambas',
+  'Crop to fill': 'Recortar para llenar',
+  'Current': 'Actual',
+  'Delete wallpaper': 'Eliminar fondo',
+  'Dim': 'Oscurecer',
+  'Fit whole image': 'Mostrar imagen completa',
+  'Folder name': 'Nombre de la carpeta',
+  'Images, GIF and video downloads': 'Descargas de imágenes, GIF y video',
+  'In order': 'En orden',
+  'Limits: Android stills can target home, lock or both. Live GIF/video asks Android to confirm and the picker chooses home/lock; it is muted, loops and pauses when not visible to save battery. Desktop sets a still background (blur/dim baked in; fit is the desktop setting) and rotates while FluffyHoofs runs; animated desktop wallpapers need a per-desktop helper. iOS does not let apps set wallpapers.':
+      'Límites: en Android una imagen puede ir a inicio, bloqueo o ambas. El GIF/video animado pide confirmación de Android y el selector elige inicio/bloqueo; va sin sonido, en bucle y se pausa cuando no se ve para ahorrar batería. En escritorio se aplica una imagen fija (desenfoque/oscurecido incluidos; el ajuste lo manda el escritorio) y rota mientras FluffyHoofs está abierto; un fondo animado de escritorio necesita un ayudante propio de cada escritorio. iOS no deja que las apps cambien el fondo.',
+  'Lock': 'Bloqueo',
+  'Make active folder': 'Usar como carpeta activa',
+  'Move earlier': 'Mover antes',
+  'Move later': 'Mover después',
+  'Muzei provider (optional)': 'Proveedor Muzei (opcional)',
+  'No active folder': 'Sin carpeta activa',
+  'No current wallpaper yet': 'Todavía no hay fondo actual',
+  'No image, GIF or video downloads yet.':
+      'Todavía no hay descargas de imágenes, GIF o video.',
+  'No wallpaper file could be read.':
+      'No se pudo leer ningún archivo de fondo.',
+  'No wallpapers in this folder yet.': 'Todavía no hay fondos en esta carpeta.',
+  'Preview': 'Vista previa',
+  'Publish active-folder still images to Muzei. Muzei controls its own order and advance; GIF/video use FluffyHoofs live wallpaper.':
+      'Publica en Muzei las imágenes fijas de la carpeta activa. Muzei controla su orden y avance; GIF/video usan el fondo animado de FluffyHoofs.',
+  'Rotation and appearance': 'Rotación y apariencia',
+  'That URL is not an image, GIF or video file.':
+      'Esa URL no es un archivo de imagen, GIF o video.',
+  'This post is not an image, GIF or video wallpaper.':
+      'Este post no es una imagen, GIF o video para fondo.',
+  'Wallpaper options': 'Opciones del fondo',
+  'Wallpapers': 'Fondos',
+  'No references match': 'Ninguna referencia coincide',
+  'Grid study': 'Estudio con cuadrícula',
+  'Flip study': 'Estudio volteado',
+  'Grayscale study': 'Estudio en grises',
+  'Reference canvas': 'Lienzo de referencias',
+  'Smart folder name': 'Nombre de la carpeta inteligente',
+  'Save smart folder': 'Guardar carpeta inteligente',
+  'Search subtitles': 'Buscar subtítulos',
+  'Your OpenSubtitles API key': 'Tu clave API de OpenSubtitles',
+  'Search only with your own API key. Downloading also needs your OpenSubtitles account, so it stays on their site for now.':
+      'Busca solo con tu propia clave API. Descargar también necesita tu cuenta de OpenSubtitles, así que por ahora se queda en su sitio.',
+  'No timed lines parsed': 'No se pudieron leer líneas con tiempo',
+  'No .lrc, .srt or .vtt beside this file':
+      'No hay .lrc, .srt ni .vtt junto a este archivo',
+  'Local subtitle files': 'Archivos locales de subtítulos',
+  'Plain lyrics': 'Letra completa',
+  'Synced lyrics': 'Letra sincronizada',
+  'Instrumental': 'Instrumental',
+  'LRCLIB needs the track and artist names; edit the item info if they are missing.':
+      'LRCLIB necesita el nombre de la canción y del artista; edita la info si faltan.',
+  'No lyrics found': 'No se encontró la letra',
+  'Lyrics / subtitles': 'Letra / subtítulos',
+  'Wallpapers stay in the library.': 'Los fondos se quedan en la biblioteca.',
   '% of subtotal': '% del subtotal',
   '+ From the materials library': '+ Desde la biblioteca de materiales',
   '1. Sign in below with your username and API key.\\n':
@@ -37,7 +113,13 @@ const Map<String, String> spanishUiStrings = <String, String>{
       'Una bitácora de misiones por campaña: ',
   'A newer version is available: ': 'Hay una versión más nueva disponible: ',
   'A note for this item': 'Una nota para este elemento',
-  'A sophisticated booru browser.': 'Un sofisticado navegador de boorus.',
+  'Welcome to FluffyHoofs': 'Te damos la bienvenida a FluffyHoofs',
+  'A sophisticated booru browser, artist manager, writing helper, '
+          'multimedia gallery and more.':
+      'Un sofisticado explorador de boorus, gestor de artista, '
+      'ayudante de escritura, galería multimedia y más.',
+  'Specially for furries and bronies OwO':
+      'Especialmente para furries y bronies OwO',
   'AI': 'IA',
   'AI Content': 'Contenido de IA',
   'API / FAQ': 'API / Preguntas frecuentes',
@@ -337,6 +419,7 @@ const Map<String, String> spanishUiStrings = <String, String>{
       'Elige un modo: PAT, OAuth o Invitado. ',
   'Choose which character image is the reference ':
       'Elige qué imagen del personaje es la referencia ',
+  'Clean post images': 'Imágenes de posts limpias',
   'Clear': 'Limpiar',
   'Clear cover': 'Borrar portada',
   'Clear done': 'Borrar completados',
@@ -771,6 +854,7 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Hero image': 'Imagen principal',
   'Hidden while NSFW is off': 'Oculto mientras NSFW esté desactivado',
   'Hide tags edits': 'Ocultar ediciones de etiquetas',
+  'Hide text and buttons on post tiles': 'Ocultar texto y botones en los posts',
   'Hide this feed while NSFW is off.':
       'Ocultar este feed mientras NSFW esté desactivado.',
   'Hide this work when NSFW works are hidden':

@@ -665,6 +665,9 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
             child: DefaultAppBar(
               title: Text(character?.name ?? 'Character'),
               actions: [
+                // §650: like heart in the detail too.
+                if (character?.id != null)
+                  CharacterLikeButton(characterId: character!.id!),
                 if (character != null)
                   CharacterShareExportMenu(
                     character: character,

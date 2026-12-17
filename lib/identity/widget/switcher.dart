@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:e1547/app/data/drawer_mode.dart';
@@ -19,21 +20,71 @@ import 'package:flutter_sub/flutter_sub.dart';
 void activateIdentityForPanel(BuildContext context, int identityId) {
   final Settings settings = context.read<Settings>();
   final DrawerModeScope? scope = DrawerModeScope.maybeOf(context);
+  // §650: capture this panel's Navigator, route stack and
+  // account store before switching. The section open here
+  // stays open on the new source; only a section the new
+  // source does not have falls back to Home (never to
+  // whatever section was restored at app start).
+  final NavigatorState? navigator =
+      MenuNavigatorScope.maybeOf(context) ?? Navigator.maybeOf(context);
+  AnyRouteObserver? observer;
+  RouterDrawerController? controller;
+  IdentityClient? identities;
+  try {
+    observer = context.read<AnyRouteObserver?>();
+  } on Object catch (_) {
+    observer = null;
+  }
+  try {
+    controller = context.read<RouterDrawerController?>();
+  } on Object catch (_) {
+    controller = null;
+  }
+  try {
+    identities = context.read<IdentityClient?>();
+  } on Object catch (_) {
+    identities = null;
+  }
+  final String? section = observer?.currentSection(
+    controller?.routes.keys.toSet() ?? const {},
+  );
   if (scope?.onIdentityChanged != null) {
     scope!.onIdentityChanged!(identityId);
-    return;
-  }
-  if (scope?.isSecondaryPanel ?? false) {
+  } else if (scope?.isSecondaryPanel ?? false) {
     settings.splitViewIdentity.value = identityId;
+  } else {
+    if (settings.splitViewEnabled.value &&
+        settings.splitViewIdentity.value == 0 &&
+        settings.identity.value != 0 &&
+        settings.identity.value != identityId) {
+      settings.splitViewIdentity.value = settings.identity.value;
+    }
+    unawaited(context.read<IdentityClient>().activate(identityId));
+  }
+  if (navigator == null ||
+      identities == null ||
+      section == null ||
+      section == '/') {
     return;
   }
-  if (settings.splitViewEnabled.value &&
-      settings.splitViewIdentity.value == 0 &&
-      settings.identity.value != 0 &&
-      settings.identity.value != identityId) {
-    settings.splitViewIdentity.value = settings.identity.value;
-  }
-  context.read<IdentityClient>().activate(identityId);
+  unawaited(() async {
+    final Identity? target = await identities!.getOrNull(identityId);
+    if (target == null || !navigator.mounted) return;
+    if (gallerySectionAvailableForSource(
+      section,
+      host: target.host,
+      username: target.username,
+      headers: target.headers,
+      hideNsfw: settings.hideNsfwPublished.value,
+    )) {
+      return;
+    }
+    // After the switcher sheet closes, so the reset does
+    // not eat the sheet's own pop.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (navigator.mounted) resetNavigatorTo(navigator, '/');
+    });
+  }());
 }
 
 /// The colored setup-state dot shown on an identity's favicon.
@@ -534,8 +585,14 @@ Future<void> showAddSourceSheet(BuildContext context) {
           const SourceMenuSection('Compatible Custom Hosts'),
           // §482: Sheezy.Art is a preset above, not a
           // compatible Custom Host link.
+          // §660: NSFW Custom Hosts (E-Hentai/ExHentai) hide
+          // silently while NSFW is off, like NSFW presets —
+          // no sign, no tile.
           for (final CustomHostSource source in customHostGallerySources.where(
-            (source) => source.id != CustomHostSourceId.sheezy,
+            (source) =>
+                source.id != CustomHostSourceId.sheezy &&
+                (!sourceHiddenWhenNsfwOff(source.baseUrl) ||
+                    !settings.hideNsfwPublished.value),
           ))
             SourceMenuTile(
               leading: SiteFavicon(url: source.baseUrl, size: 32),

@@ -58,7 +58,7 @@ void main() {
     expect(playlist.entries.single.artist, 'Artist');
   });
 
-  test('§442 presets by section, no AnimeFenix clone preset', () {
+  test('§442 presets by section; §662 AnimeFenix official page preset', () {
     bool has(String name, MultimediaSourceCategory category) =>
         streamingPresets.any((p) => p.name == name && p.category == category);
     expect(
@@ -73,7 +73,7 @@ void main() {
       has('Podcast Index search', MultimediaSourceCategory.podcast),
       isTrue,
     );
-    expect(streamingPresets.any((p) => p.name.contains('AnimeFenix')), isFalse);
+    expect(has('AnimeFenix', MultimediaSourceCategory.video), isTrue);
   });
 
   test('§442 podcast search results normalize to RSS shows', () {

@@ -163,9 +163,20 @@ Dio createDefaultDio(
             : isBoothHost(identity.host)
             ? (philomenaBrowserUserAgent(identity.headers) ??
                   boothBrowserUserAgent)
+            // §659: SoFurry guest browse answered an empty
+            // Home under the app agent on desktop; the site
+            // HAR shape is a browser agent matching platform.
+            : isSoFurryHost(identity.host)
+            ? (philomenaBrowserUserAgent(identity.headers) ??
+                  browserUserAgentForPlatform)
             : isPixivHost(identity.host)
+            // §660: captured agent wins; otherwise a browser
+            // agent matching this platform. The fixed Android
+            // Mobile UA from Linux desktop challenged the
+            // Anonymous Discovery read (Okami 2026-12-17),
+            // while the HAR desktop shape answers 200.
             ? philomenaBrowserUserAgent(identity.headers) ??
-                  pixivBrowserUserAgent
+                  browserUserAgentForPlatform
             : isPhilomenaHost(identity.host) ||
                   isFurAffinityHost(identity.host) ||
                   isFListHost(identity.host) ||

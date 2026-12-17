@@ -229,6 +229,7 @@ class E621LinkParser extends BranchLinkParser {
     const WeasylLinkParser(),
     const ItakuLinkParser(),
     const KomgaLinkParser(),
+    const MangaDexLinkParser(),
     const Rule34LinkParser(),
     const EhentaiLinkParser(),
     const FursuitDbLinkParser(),
@@ -608,6 +609,38 @@ class KomgaLinkParser extends LinkParser {
       ),
       _ => null,
     };
+  }
+}
+
+/// MangaDex links (§661): manga opens the post (its pool
+/// holds the chapters), chapter opens the chapter post.
+class MangaDexLinkParser extends LinkParser {
+  const MangaDexLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final MangaDexLink? parsed = parseMangaDexLink(link);
+    if (parsed == null) return null;
+    if (parsed.kind == 'manga') {
+      registerMangaDexRef(
+        mangaDexMangaPostId(parsed.id),
+        MangaDexRef(kind: 'manga', id: parsed.id, mangaId: parsed.id),
+      );
+      return Link(
+        type: LinkType.post,
+        id: mangaDexMangaPostId(parsed.id),
+        host: mangaDexHost,
+      );
+    }
+    registerMangaDexRef(
+      mangaDexChapterPostId(parsed.id),
+      MangaDexRef(kind: 'chapter', id: parsed.id, chapterId: parsed.id),
+    );
+    return Link(
+      type: LinkType.post,
+      id: mangaDexChapterPostId(parsed.id),
+      host: mangaDexHost,
+    );
   }
 }
 

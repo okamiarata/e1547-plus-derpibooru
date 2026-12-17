@@ -70,6 +70,16 @@ void main() {
     );
   });
 
+  test('§658 e926 missing preview/sample derived on e926 CDN', () {
+    final Post post = E621Post.fromJson(
+      e621Json(
+        file: 'https://static1.e926.net/data/ab/cd/abcdef0123456789.png',
+      ),
+    );
+    expect(post.preview, startsWith('https://static1.e926.net/data/preview/'));
+    expect(post.sample, startsWith('https://static1.e926.net/data/sample/'));
+  });
+
   test('§499 hidden file (all urls null) is not reconstructed', () {
     final Post post = E621Post.fromJson(e621Json(file: null));
     expect(post.file, isNull);

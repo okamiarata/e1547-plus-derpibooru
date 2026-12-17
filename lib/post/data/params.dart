@@ -218,17 +218,29 @@ Set<GalleryContentType> galleryContentTypesFromTags(String? tags) {
       .where((token) => token.isNotEmpty)
       .toSet();
   return {
+    // §653: every server-side token a chip writes must
+    // read back as that chip on restore/source switch —
+    // Philomena animated:true/false, Pixiv manga/ugoira
+    // included. A stored Video query reopening with All
+    // selected over video-only results was the bug.
     if (tokens.contains('type:image') ||
+        tokens.contains('type:manga') ||
+        tokens.contains('animated:false') ||
         tokens.contains('category:artwork,photography'))
       GalleryContentType.image,
-    if (tokens.contains('type:video') || tokens.contains('category:video'))
+    if (tokens.contains('type:video') ||
+        tokens.contains('type:ugoira') ||
+        tokens.contains('animated:true') ||
+        tokens.contains('category:video'))
       GalleryContentType.video,
     if (tokens.contains('type:music') || tokens.contains('category:music'))
       GalleryContentType.music,
     if (tokens.contains('type:reading') || tokens.contains('category:writing'))
       GalleryContentType.reading,
     if (tokens.contains('type:web') ||
-        tokens.contains('category:threedee,games'))
+        tokens.contains('category:threedee,games') ||
+        tokens.contains('category:threedee') ||
+        tokens.contains('category:games'))
       GalleryContentType.web,
   };
 }

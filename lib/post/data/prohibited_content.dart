@@ -245,6 +245,7 @@ bool prohibitedSignals({
   final bool itaku = isItakuHost(host);
   // §289 Komga: arbitrary server host, marker in headers.
   final bool komga = isKomgaIdentity(headers);
+  final bool mangaDex = isMangaDexHost(host);
   if (!pixiv &&
       !fList &&
       !inkbunny &&
@@ -252,7 +253,8 @@ bool prohibitedSignals({
       !weasyl &&
       !ehentai &&
       !itaku &&
-      !komga) {
+      !komga &&
+      !mangaDex) {
     return false;
   }
   final List<String> tagList = tags.toList();

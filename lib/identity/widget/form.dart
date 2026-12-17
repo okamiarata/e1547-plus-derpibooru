@@ -243,7 +243,8 @@ class _AccountFormState extends State<AccountForm> {
             isYerfHost(hostController.text) ||
             isAnthroArtHost(hostController.text) ||
             isFursuitDbHost(hostController.text) ||
-            isFurPicHost(hostController.text)) &&
+            isFurPicHost(hostController.text) ||
+            isMangaDexHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
     }
@@ -558,6 +559,9 @@ class _AccountFormState extends State<AccountForm> {
                 if (isWildDreamHost(hostController.text)) {
                   return const _WildDreamAddInfoCard();
                 }
+                if (isMangaDexHost(hostController.text)) {
+                  return const _MangaDexAddInfoCard();
+                }
                 if (isBoothHost(hostController.text)) {
                   return const _BoothAddInfoCard();
                 }
@@ -650,9 +654,7 @@ class _AccountFormState extends State<AccountForm> {
                     withAuth: withAuth,
                     // FurAffinity is login-only: no guest mode.
                     showGuest:
-                        !_komgaMode &&
-                        !isFurAffinityHost(hostController.text) &&
-                        !isRule34Host(hostController.text),
+                        !_komgaMode && sourceGuestAllowed(hostController.text),
                     // Twitter and yerf are guest-only: no sign-in.
                     // DeviantArt sign-in is OAuth.
                     showSignIn:
@@ -661,7 +663,8 @@ class _AccountFormState extends State<AccountForm> {
                         !isYerfHost(hostController.text) &&
                         !isAnthroArtHost(hostController.text) &&
                         !isFursuitDbHost(hostController.text) &&
-                        !isFurPicHost(hostController.text),
+                        !isFurPicHost(hostController.text) &&
+                        !isMangaDexHost(hostController.text),
                     onChanged: (value) => setState(() {
                       withAuth = value;
                       error = null;
@@ -1436,6 +1439,26 @@ class _RedditAddInfoCard extends StatelessWidget {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MangaDexAddInfoCard extends StatelessWidget {
+  const _MangaDexAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: ListTile(
+        leading: const Icon(Icons.menu_book),
+        title: const Text('MangaDex'),
+        subtitle: Text(
+          context.tr(
+            'Guest manga gallery: no account or sign-in. Manga are pools; choose the chapter language in the pool (preferred from the app language). Scanlation groups are credited on each chapter.',
+          ),
         ),
       ),
     );
