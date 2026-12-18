@@ -142,6 +142,38 @@ Future<List<Post>> rule34Search({
   ];
 }
 
+/// §681: validates a manually typed Rule34 pair against
+/// the official API (one post) before it may save.
+/// Returns null when the pair works, otherwise the honest
+/// reason. The fetched post is discarded; nothing is
+/// stored here and the pair never leaves the device
+/// except to api.rule34.xxx itself.
+Future<String?> validateRule34Credentials(
+  ({String userId, String apiKey}) credentials,
+) async {
+  try {
+    await rule34Search(
+      dio: Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 20),
+          receiveTimeout: const Duration(seconds: 20),
+        ),
+      ),
+      userId: credentials.userId,
+      apiKey: credentials.apiKey,
+      tags: '',
+      page: 1,
+      limit: 1,
+    );
+    return null;
+  } on Rule34Exception catch (e) {
+    return e.message;
+  } on Object {
+    return 'Rule34 did not answer. Check your connection '
+        'and tap the check again; nothing was saved.';
+  }
+}
+
 /// Fetches the post a rule34.xxx link points at, for the
 /// shared References/tag-sync/template paths. Needs the
 /// user's own credentials, so without them it returns null

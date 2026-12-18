@@ -349,9 +349,28 @@ Future<bool> refreshInkbunnyMediaSid({bool force = false}) {
 /// same bare key replayed that failure forever (hexagon
 /// tiles on desktop guest). A new generation is a new
 /// cache entry, and nothing secret is persisted.
-String mediaCacheKeyForUrl(String url) => isInkbunnyPrivateMediaUrl(url)
-    ? '$url#inkbunny-sid-gen$_inkbunnyMediaSidGeneration'
-    : url;
+String mediaCacheKeyForUrl(String url) {
+  if (!isInkbunnyPrivateMediaUrl(url)) return url;
+  // §680: a sid baked into a cached post URL is not part
+  // of the image identity; the generation is.
+  final Uri? uri = Uri.tryParse(url.trim());
+  String bare = url;
+  if (uri != null && uri.queryParameters.containsKey('sid')) {
+    final Map<String, String> query = {...uri.queryParameters}..remove('sid');
+    // Uri.replace(queryParameters: null) keeps the old
+    // query in Dart, so rebuild the URI sid-free.
+    bare = Uri(
+      scheme: uri.scheme,
+      userInfo: uri.userInfo,
+      host: uri.host,
+      port: uri.hasPort ? uri.port : null,
+      path: uri.path,
+      queryParameters: query.isEmpty ? null : query,
+      fragment: uri.fragment.isEmpty ? null : uri.fragment,
+    ).toString();
+  }
+  return '$bare#inkbunny-sid-gen$_inkbunnyMediaSidGeneration';
+}
 
 /// Adds the in-memory Inkbunny sid to a `private_files`
 /// URL on inkbunny.net only; every other URL is unchanged
@@ -364,7 +383,8 @@ String resolveMediaUrl(String url) {
   final String host = uri.host.toLowerCase();
   if (host != 'inkbunny.net' && host != 'www.inkbunny.net') return url;
   if (!isInkbunnyPrivateMediaUrl(url)) return url;
-  if (uri.queryParameters.containsKey('sid')) return url;
+  // §680: replace a baked-in (possibly expired) sid with
+  // the current in-memory one; never keep the old.
   return uri
       .replace(queryParameters: {...uri.queryParameters, 'sid': sid})
       .toString();

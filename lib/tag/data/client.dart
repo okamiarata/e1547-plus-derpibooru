@@ -47,6 +47,25 @@ class TagClient {
         'tag system.',
       );
     }
+    if (isIwiftpHost(dio.options.baseUrl)) {
+      // §679: file archive, no tag system; folder paths
+      // ride as tags on posts only.
+      throw UnsupportedError(
+        'Tag lists are not available on IWIFTP: search by '
+        'file name words or folder:<path> instead.',
+      );
+    }
+    if (isYerfVclHost(dio.options.baseUrl)) {
+      // §678: /api/v1/tags?q=<prefix> (guest, verified live).
+      final String prefix = (query?['search[name_matches]'] ?? '')
+          .replaceAll('*', '')
+          .trim();
+      return _yerfVclTags(
+        prefix: prefix,
+        limit: limit ?? 50,
+        cancelToken: cancelToken,
+      );
+    }
     if (isBlueskyHost(dio.options.baseUrl)) {
       // Bluesky has hashtags, not a tag system: no tag list.
       throw UnsupportedError(
@@ -235,6 +254,17 @@ class TagClient {
     if (isInkbunnyHost(dio.options.baseUrl)) {
       return _autocompleteInkbunny(search: search, cancelToken: cancelToken);
     }
+    if (isIwiftpHost(dio.options.baseUrl)) {
+      return [];
+    }
+    if (isYerfVclHost(dio.options.baseUrl)) {
+      if (search.length < 3 || search.contains(':')) return [];
+      return _yerfVclTags(
+        prefix: search,
+        limit: 3,
+        cancelToken: cancelToken,
+      ).catchError((Object _) => <Tag>[]);
+    }
     if (isRule34Host(dio.options.baseUrl)) {
       // No credentials reach TagClient, and the API needs
       // them: no suggestions rather than a failing call.
@@ -279,6 +309,39 @@ class TagClient {
         }.toQuery(),
       );
     }
+  }
+
+  /// §678 Yerf VCL tags by name prefix, with the site's
+  /// category names mapped to the app's tag categories.
+  Future<List<Tag>> _yerfVclTags({
+    required String prefix,
+    required int limit,
+    CancelToken? cancelToken,
+  }) async {
+    if (prefix.isEmpty) return [];
+    final Response response = await dio.get(
+      'https://vcl.yerf.org/api/v1/tags',
+      queryParameters: {'q': prefix, 'limit': limit.clamp(1, 200)},
+      options: Options(
+        headers: const {'User-Agent': 'FluffyHoofs/1.0 (by okamiarata)'},
+      ),
+      cancelToken: cancelToken,
+    );
+    final Object? items = response.data is Map
+        ? (response.data as Map)['items']
+        : null;
+    if (items is! List) return [];
+    return [
+      for (final Object? row in items)
+        if (row is Map && '${row['name'] ?? ''}'.isNotEmpty)
+          Tag(
+            id: 0,
+            name: '${row['name']}',
+            count: (row['post_count'] as num?)?.toInt() ?? 0,
+            category:
+                TagCategory.byName('${row['category'] ?? 'general'}')?.id ?? 0,
+          ),
+    ];
   }
 
   Future<List<Tag>> _autocompleteInkbunny({

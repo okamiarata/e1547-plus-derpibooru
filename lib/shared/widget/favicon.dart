@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/user/widget/avatar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
@@ -42,6 +43,14 @@ const Map<String, List<String>> networkFaviconCandidates = {
   'static.fimfiction.net': [
     'https://static.fimfiction.net/images/favicon.png?9',
   ],
+  // §678 Yerf VCL: no bundled icon could be fetched from
+  // the VM (Cloudflare), so the site's own favicon loads
+  // on device before the hexagon placeholder.
+  'vcl.yerf.org': [
+    'https://vcl.yerf.org/favicon.ico',
+    'https://vcl.yerf.org/favicon.png',
+    'https://vcl.yerf.org/apple-touch-icon.png',
+  ],
   'fanlore.org': [
     'https://fanlore.org/favicon.ico',
     'https://fanlore.org/apple-touch-icon.png',
@@ -50,10 +59,22 @@ const Map<String, List<String>> networkFaviconCandidates = {
 };
 
 class SiteFavicon extends StatelessWidget {
-  const SiteFavicon({super.key, required this.url, this.size = 20});
+  const SiteFavicon({
+    super.key,
+    required this.url,
+    this.size = 20,
+    this.networkFallback = false,
+  });
 
   final String url;
   final double size;
+
+  /// §677: preset/source surfaces (Streaming Hanime,
+  /// HentaiLa, Kick, Nextcloud…) try the site's own
+  /// favicon candidates before the hexagon avatar
+  /// placeholder — never the generic globe. Arbitrary
+  /// linked URLs keep the scoped behavior by default.
+  final bool networkFallback;
 
   @override
   Widget build(BuildContext context) {
@@ -68,16 +89,13 @@ class SiteFavicon extends StatelessWidget {
       final List<String>? known = name == null
           ? null
           : networkFaviconCandidates[name];
-      if (name != null && (known != null || isCustomHostGalleryHost(name))) {
+      if (name != null &&
+          (known != null || isCustomHostGalleryHost(name) || networkFallback)) {
         final String declared =
             JsonGallerySpecs.instance.forHost(name)?.faviconUrl ?? '';
         final List<String> candidates =
             known ??
-            [
-              if (declared.isNotEmpty) declared,
-              'https://$name/favicon.ico',
-              'https://$name/apple-touch-icon.png',
-            ];
+            [if (declared.isNotEmpty) declared, ...siteFaviconCandidates(url)];
         Widget attempt(int index) => Image.network(
           candidates[index],
           width: size,
@@ -85,14 +103,14 @@ class SiteFavicon extends StatelessWidget {
           fit: BoxFit.cover,
           errorBuilder: (context, _, _) => index + 1 < candidates.length
               ? attempt(index + 1)
-              : Icon(Icons.public, size: size, color: dimTextColor(context)),
+              : EaredAvatarPlaceholder(radius: size / 2),
         );
         return ClipRRect(
           borderRadius: BorderRadius.circular(AppStyle.of(context).smallRadius),
           child: attempt(0),
         );
       }
-      return Icon(Icons.public, size: size, color: dimTextColor(context));
+      return EaredAvatarPlaceholder(radius: size / 2);
     }
     return ClipRRect(
       borderRadius: BorderRadius.circular(AppStyle.of(context).smallRadius),
@@ -104,7 +122,7 @@ class SiteFavicon extends StatelessWidget {
         // (or an image can go missing): fall back to the globe
         // instead of showing a broken image.
         errorBuilder: (context, _, _) =>
-            Icon(Icons.public, size: size, color: dimTextColor(context)),
+            EaredAvatarPlaceholder(radius: size / 2),
       ),
     );
   }

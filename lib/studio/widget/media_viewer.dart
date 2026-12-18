@@ -24,6 +24,9 @@ bool isDirectVideoUrl(String url) {
     '.m4v',
     '.mkv',
     '.avi',
+    // §677: HLS live streams (Picarto) are direct media
+    // for the player, not an embed page.
+    '.m3u8',
   }.any(path.endsWith);
 }
 
@@ -406,6 +409,68 @@ String? _embedUrl(String url) {
     if (id != null) return 'https://player.vimeo.com/video/$id';
   }
   if (uri.path.contains('/embed')) return url;
+  // §677: Twitch channel page → official embed player
+  // (parent matches the embedded base host).
+  if (uri.host == 'player.twitch.tv') return url;
+  if (uri.host.contains('twitch.tv')) {
+    final List<String> segments = uri.pathSegments
+        .where((part) => part.isNotEmpty)
+        .toList();
+    if (segments.isNotEmpty &&
+        !const {
+          'directory',
+          'videos',
+          'settings',
+          'login',
+          'signup',
+          'search',
+        }.contains(segments.first)) {
+      return 'https://player.twitch.tv/?channel='
+          '${Uri.encodeComponent(segments.first)}'
+          '&parent=net.e1547&muted=false';
+    }
+  }
+  // §677: Kick channel page → official embed player.
+  if (uri.host == 'player.kick.com') return url;
+  if (uri.host.contains('kick.com')) {
+    final List<String> segments = uri.pathSegments
+        .where((part) => part.isNotEmpty)
+        .toList();
+    if (segments.isNotEmpty &&
+        !const {
+          'categories',
+          'following',
+          'settings',
+          'login',
+          'signup',
+          'search',
+          'browse',
+        }.contains(segments.first)) {
+      return 'https://player.kick.com/'
+          '${Uri.encodeComponent(segments.first)}';
+    }
+  }
+  // §677: Picarto channel page → its official popout
+  // player embed, embedded in the app; the channel page
+  // itself is never handed to the media player.
+  if (uri.host.contains('picarto.tv')) {
+    final List<String> segments = uri.pathSegments
+        .where((part) => part.isNotEmpty)
+        .toList();
+    if (segments.length >= 2 && segments.first == 'streampopout') {
+      return url;
+    }
+    if (segments.isNotEmpty &&
+        !const {
+          'explore',
+          'videopopout',
+          'settings',
+          'login',
+        }.contains(segments.first)) {
+      return 'https://picarto.tv/streampopout/'
+          '${Uri.encodeComponent(segments.first)}/public';
+    }
+  }
   return null;
 }
 

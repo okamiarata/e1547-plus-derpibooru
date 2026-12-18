@@ -108,6 +108,17 @@ class ClientFactory {
     if (isFurAffinityHost(host)) {
       return null;
     }
+    if (isWeasylHost(host)) {
+      // §680: create the own API key signed in on the
+      // site, inside the app.
+      return weasylApiKeysUrl;
+    }
+    if (isYerfVclHost(host)) {
+      // §680: Account, API Keys on the site; signed out it
+      // redirects to /login, so the embedded page is the
+      // sign-in + create-key flow inside the app.
+      return yerfVclApiKeysUrl;
+    }
     if (isSoFurryHost(host)) {
       // The PAT is created in the user's own account settings.
       return soFurryPatCreateUrl;

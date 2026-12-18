@@ -1,4 +1,5 @@
 import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
 
 /// §660 Tumblr guest Gallery: a public blog's native RSS
 /// (`<blog>.tumblr.com/rss`) is guest-readable, no account
@@ -22,8 +23,9 @@ String? tumblrBlogName({
       blog = name.substring(0, name.length - '.tumblr.com'.length);
     }
   }
-  blog = blog?.replaceAll(RegExp(r'\.tumblr\.com$'), '').trim();
-  return blog == null || blog.isEmpty ? null : blog;
+  // §681: @name / name.tumblr.com / blog URL all mean
+  // the same blog username.
+  return blog == null ? null : normalizeTumblrBlogUsername(blog);
 }
 
 String tumblrRssUrl(String blog, int page) =>

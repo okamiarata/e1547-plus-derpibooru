@@ -287,6 +287,66 @@ String mangaDexChapterLabel(Map<String, dynamic> chapter) {
   ].join(' — ');
 }
 
+/// §682 short tile badge: `Vol. 2 · Ch. 12.5` / `Ch. 12`
+/// / `Oneshot`, so pool chapters sharing the manga cover
+/// are tellable apart at a glance (Okami 2026-12-18:
+/// 1282 identical covers, no number anywhere).
+String mangaDexChapterBadge(Map<String, dynamic> chapter) {
+  final Map<String, dynamic> attrs = _map(chapter['attributes']);
+  final String? volume = _string(attrs['volume']);
+  final String? number = _string(attrs['chapter']);
+  return [
+    if (volume != null) 'Vol. $volume',
+    if (number != null) 'Ch. $number' else 'Oneshot',
+  ].join(' · ');
+}
+
+/// §682 chapter UUID from a chapter post's source link.
+String? mangaDexChapterUuid(Post post) {
+  for (final String source in post.sources) {
+    final MangaDexLink? link = parseMangaDexLink(source);
+    if (link != null && link.kind == 'chapter') return link.id;
+  }
+  return null;
+}
+
+bool isMangaDexChapterPost(Post post) => mangaDexChapterUuid(post) != null;
+
+/// §682 badge parsed back from a chapter post (its first
+/// description line is the chapter label since §682).
+String? mangaDexChapterBadgeFromPost(Post post) {
+  if (!isMangaDexChapterPost(post)) return null;
+  final String first = post.description.split('\n').first.trim();
+  final RegExpMatch? match = RegExp(
+    r'^(?:Vol\. (\S+) — )?(?:Chapter (\S+)|Oneshot)',
+  ).firstMatch(first);
+  if (match == null) return null;
+  return [
+    if (match.group(1) != null) 'Vol. ${match.group(1)}',
+    if (match.group(2) != null) 'Ch. ${match.group(2)}' else 'Oneshot',
+  ].join(' · ');
+}
+
+/// §682 tile subtitle for a chapter: scanlator + publish
+/// date, instead of repeating the manga author on every
+/// chapter tile.
+String? mangaDexChapterTileSubtitle(Post post) {
+  if (!isMangaDexChapterPost(post)) return null;
+  final List<String> groups = (post.tags['scanlator'] ?? const <String>[])
+      .map((tag) => tag.replaceAll('_', ' '))
+      .toList();
+  final DateTime date = post.createdAt;
+  final String? day = date.millisecondsSinceEpoch == 0
+      ? null
+      : '${date.year}-${date.month.toString().padLeft(2, '0')}-'
+            '${date.day.toString().padLeft(2, '0')}';
+  final String subtitle = [
+    if (groups.isNotEmpty) groups.join(', '),
+    ?day,
+  ].join(' · ');
+  return subtitle.isEmpty ? null : subtitle;
+}
+
 /// One chapter as a pool post. [pageUrls] (from the
 /// at-home server) fills the reader children; without it
 /// the manga cover stands in until the detail resolves
@@ -353,7 +413,20 @@ Post? mangaDexPostFromChapter(
   for (final String group in groups) {
     addTag('scanlator', group);
   }
-  addTag('general', 'language:$language');
+  // Metatags keep their colon/dot (mangaDexTag would
+  // strip both: `languageen`, `chapter125`).
+  void addMetaTag(String tag) {
+    final List<String> list = tags.putIfAbsent('general', () => []);
+    if (!list.contains(tag)) list.add(tag);
+  }
+
+  addMetaTag('language:$language');
+  // §682 volume/chapter as tags: detail metadata and
+  // in-pool filtering can tell chapters apart too.
+  final String? volume = _string(attrs['volume']);
+  final String? number = _string(attrs['chapter']);
+  if (volume != null) addMetaTag('volume:$volume');
+  if (number != null) addMetaTag('chapter:$number');
   final List<String> authors = [
     ..._relationshipNames(manga, 'author'),
     ..._relationshipNames(manga, 'artist'),
@@ -381,7 +454,12 @@ Post? mangaDexPostFromChapter(
     isFavorited: false,
     commentCount: 0,
     description: [
-      if (mangaTitle.isNotEmpty) '$mangaTitle — $label' else label,
+      // §682 label first: the tile strip titles a post by
+      // its first description line, and every chapter used
+      // to title itself with the manga name, so a pool of
+      // 1282 chapters showed 1282 identical tiles.
+      label,
+      if (mangaTitle.isNotEmpty) mangaTitle,
       'Language: ${mangaDexLanguageName(language)}',
       if (groups.isNotEmpty)
         'Scanlation by ${groups.join(', ')} (via MangaDex)'
@@ -711,10 +789,14 @@ Future<List<Post>> mangaDexChapters(
   return chapters;
 }
 
-/// Temporary page URLs for one chapter from the at-home
-/// server. Never cached beyond the detail read: the
-/// base URL expires.
-Future<List<String>> mangaDexChapterPageUrls(
+typedef _AtHome = ({
+  String baseUrl,
+  String hash,
+  List<String> data,
+  List<String> dataSaver,
+});
+
+Future<_AtHome?> _mangaDexAtHome(
   Dio dio,
   String chapterId, {
   CancelToken? cancelToken,
@@ -728,11 +810,82 @@ Future<List<String>> mangaDexChapterPageUrls(
   final String? baseUrl = _string(root['baseUrl']);
   final Map<String, dynamic> chapter = _map(root['chapter']);
   final String? hash = _string(chapter['hash']);
-  if (baseUrl == null || hash == null) return const [];
+  if (baseUrl == null || hash == null) return null;
+  return (
+    baseUrl: baseUrl,
+    hash: hash,
+    data: _strings(chapter['data']),
+    dataSaver: _strings(chapter['dataSaver']),
+  );
+}
+
+/// Temporary page URLs for one chapter from the at-home
+/// server. Never cached beyond the detail read: the
+/// base URL expires.
+Future<List<String>> mangaDexChapterPageUrls(
+  Dio dio,
+  String chapterId, {
+  CancelToken? cancelToken,
+}) async {
+  final _AtHome? atHome = await _mangaDexAtHome(
+    dio,
+    chapterId,
+    cancelToken: cancelToken,
+  );
+  if (atHome == null) return const [];
   return [
-    for (final String file in _strings(chapter['data']))
-      '$baseUrl/data/$hash/$file',
+    for (final String file in atHome.data)
+      '${atHome.baseUrl}/data/${atHome.hash}/$file',
   ];
+}
+
+/// §682 first-page tile preview (data-saver tier), cached
+/// in memory under the at-home URL's short life and
+/// de-duplicated in flight, so a visible pool grid asks
+/// once per chapter instead of painting the manga cover
+/// 1282 times. External-only chapters have no pages here
+/// and keep the cover. Failures return null (cover stays,
+/// badge still tells chapters apart) and are not cached.
+final Map<String, ({String url, DateTime expires})> _firstPageCache = {};
+final Map<String, Future<String?>> _firstPageInFlight = {};
+
+Future<String?> mangaDexFirstPagePreview(
+  Dio dio,
+  Post post, {
+  CancelToken? cancelToken,
+}) {
+  final String? chapterId = mangaDexChapterUuid(post);
+  if (chapterId == null || post.description.contains('hosted externally')) {
+    return Future<String?>.value(null);
+  }
+  final ({String url, DateTime expires})? cached = _firstPageCache[chapterId];
+  if (cached != null && cached.expires.isAfter(DateTime.now())) {
+    return Future<String?>.value(cached.url);
+  }
+  return _firstPageInFlight.putIfAbsent(chapterId, () async {
+    try {
+      final _AtHome? atHome = await _mangaDexAtHome(
+        dio,
+        chapterId,
+        cancelToken: cancelToken,
+      );
+      final String? file =
+          atHome?.dataSaver.firstOrNull ?? atHome?.data.firstOrNull;
+      if (atHome == null || file == null) return null;
+      final String tier = atHome.dataSaver.isNotEmpty ? 'data-saver' : 'data';
+      final String url = '${atHome.baseUrl}/$tier/${atHome.hash}/$file';
+      if (_firstPageCache.length > 2000) _firstPageCache.clear();
+      _firstPageCache[chapterId] = (
+        url: url,
+        expires: DateTime.now().add(const Duration(minutes: 10)),
+      );
+      return url;
+    } on Object {
+      return null;
+    } finally {
+      _firstPageInFlight.remove(chapterId);
+    }
+  });
 }
 
 /// One chapter by UUID with its manga and scanlator.

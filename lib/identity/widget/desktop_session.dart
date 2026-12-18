@@ -302,13 +302,14 @@ class Rule34DesktopSessionCapturePage extends DesktopSessionCapturePage {
             'user_id and api_key there; when Preferences shows '
             'the complete pair, Confirm lights up and tapping '
             'it saves them. Google only syncs r34-react '
-            'preferences and may not provide the pair. Nothing '
-            'is saved automatically.',
+            'preferences and may not provide the pair. If '
+            'Preferences stays grey, enter user_id + api_key '
+            'manually below. Nothing is saved automatically.',
         notSignedInMessage:
             'No Rule34 credentials found yet — sign in on '
             'r34-react Preferences and enter or save your '
             'user_id and api_key there, then tap Confirm. Or '
-            'paste them manually in Edit account.',
+            'enter them manually below.',
         saveSession: saveRule34DesktopWebSession,
       );
 }
@@ -320,6 +321,13 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   bool _saving = false;
   bool _done = false;
   bool _browserClosed = false;
+
+  // §681: manual Rule34 pair typed in the app when
+  // r34-react Preferences stays grey in the window.
+  ({String userId, String apiKey})? _rule34ManualCredentials;
+  bool _rule34ManualOpen = false;
+
+  bool get _confirmReady => _signedIn || _rule34ManualCredentials != null;
   String? _error;
   Map<String, String> _cookies = {};
   String? _userAgent;
@@ -594,6 +602,39 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   Future<void> _save() async {
     if (_saving || _done) return;
     setState(() => _saving = true);
+    // §681: manual pair validates against the official
+    // API, then saves on this Confirm tap only.
+    final ({String userId, String apiKey})? manual = _rule34ManualCredentials;
+    if (manual != null && isRule34Host(widget.identity.host)) {
+      final String? problem = await validateRule34Credentials(manual);
+      if (!mounted) return;
+      if (problem != null) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(context.tr(problem))));
+        return;
+      }
+      final IdentityClient client = context.read<IdentityClient>();
+      final bool saved = await saveRule34CredentialsToIdentity(
+        client: client,
+        target: widget.identity,
+        credentials: manual,
+      );
+      if (!mounted) return;
+      if (!saved) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.tr(widget.notSignedInMessage))),
+        );
+        return;
+      }
+      _done = true;
+      await _closeBrowser();
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+      return;
+    }
     await _refreshCookies();
     if (!mounted) return;
     if (!_signedIn) {
@@ -731,16 +772,47 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                                       )
                                 ? 'r34-react Preferences did not load '
                                       '(grey page) — reload it in the '
-                                      'browser window, enter or save '
-                                      'your user_id and api_key there, '
-                                      'or paste them manually in Edit '
-                                      'account. Nothing was saved.'
+                                      'browser window, or enter your '
+                                      'user_id and api_key manually '
+                                      'below and tap Confirm. Nothing '
+                                      'was saved.'
                                 : 'Not signed in yet',
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
                         ),
                       ],
                     ),
+                    if (isRule34Host(widget.identity.host)) ...[
+                      const SizedBox(height: 12),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () => setState(
+                            () => _rule34ManualOpen = !_rule34ManualOpen,
+                          ),
+                          icon: Icon(
+                            _rule34ManualOpen
+                                ? Icons.expand_less
+                                : Icons.keyboard_outlined,
+                          ),
+                          label: Text(
+                            context.tr('Enter user_id + api_key manually'),
+                          ),
+                        ),
+                      ),
+                      if (_rule34ManualOpen ||
+                          rule34CaptureNeedsFallback(
+                            pageHtml: _pageHtml,
+                            pageUrl: _pageUrl,
+                          ))
+                        Rule34ManualCredentialsForm(
+                          onChanged: (pair) {
+                            if (pair != _rule34ManualCredentials && mounted) {
+                              setState(() => _rule34ManualCredentials = pair);
+                            }
+                          },
+                        ),
+                    ],
                     const SizedBox(height: 24),
                     if (_browserClosed) ...[
                       Text(
@@ -763,9 +835,9 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                     // no valid session is detected, lit when it
                     // is ready, and only the user's tap saves.
                     Opacity(
-                      opacity: _signedIn && !_saving ? 1 : 0.35,
+                      opacity: _confirmReady && !_saving ? 1 : 0.35,
                       child: FilledButton.icon(
-                        onPressed: _signedIn && !_saving ? _save : null,
+                        onPressed: _confirmReady && !_saving ? _save : null,
                         icon: const Icon(Icons.check),
                         label: Text(_saving ? 'Saving…' : 'Confirm session'),
                       ),

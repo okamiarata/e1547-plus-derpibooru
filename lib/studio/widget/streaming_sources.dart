@@ -100,7 +100,27 @@ class MultimediaSourcesButton extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (personal)
+          // §676: the active multimedia account marks the
+          // sources button itself — its favicon in an
+          // accent ring (Twitch selected showed only the
+          // generic live_tv icon, Okami tablet).
+          if (currentSource != null)
+            Container(
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.primary,
+                  width: 2,
+                ),
+              ),
+              child: SiteFavicon(
+                url: currentSource!.baseUrl,
+                size: 22,
+                networkFallback: true,
+              ),
+            )
+          else if (personal)
             const Icon(Icons.folder_outlined, size: 26)
           else if (identityFits)
             IdentityStatusBadgeForIdentity(
@@ -116,12 +136,15 @@ class MultimediaSourcesButton extends StatelessWidget {
               MultimediaSourceCategory.streaming => Icons.live_tv,
               _ => Icons.source,
             }, size: 26),
-          if (showLabel && (personal || identityFits)) ...[
+          if (showLabel &&
+              (personal || identityFits || currentSource != null)) ...[
             const SizedBox(width: 8),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 240),
               child: Text(
-                personal
+                currentSource != null
+                    ? currentSource!.name
+                    : personal
                     ? context.tr('Personal')
                     : identitySwitcherLabel(identity!),
                 maxLines: 1,
@@ -554,7 +577,11 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
                       selected:
                           widget.currentSource?.id != null &&
                           widget.currentSource!.id == source.id,
-                      leading: SiteFavicon(url: source.baseUrl, size: 32),
+                      leading: SiteFavicon(
+                        url: source.baseUrl,
+                        size: 32,
+                        networkFallback: true,
+                      ),
                       title: source.name,
                       subtitleWidget: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -924,6 +951,104 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
   }
 }
 
+/// §677: Edit one multimedia account (name, server URL,
+/// username) — shared by Manage and by the browse error
+/// card, where a 404 own-server address offers Edit
+/// account instead of only Retry. The secret is never
+/// shown or touched here; own-server URLs normalize on
+/// save so a typed server address becomes its API root.
+Future<StreamingSource?> showEditStreamingSourceDialog(
+  BuildContext context,
+  StreamingSource source,
+) async {
+  final TextEditingController name = TextEditingController(text: source.name);
+  final TextEditingController base = TextEditingController(
+    text: source.baseUrl,
+  );
+  final TextEditingController user = TextEditingController(
+    text: source.username,
+  );
+  bool nsfw = source.nsfw;
+  final bool? ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setDialogState) => AlertDialog(
+        title: Text(context.tr('Edit multimedia account')),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: name,
+                decoration: const InputDecoration(
+                  labelText: 'Name',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: base,
+                keyboardType: TextInputType.url,
+                decoration: InputDecoration(
+                  labelText: source.kind == StreamingSourceKind.nextcloud
+                      ? 'Nextcloud server URL'
+                      : 'URL',
+                  helperText: source.kind == StreamingSourceKind.nextcloud
+                      ? 'e.g. https://cloud.example.com — remote.php/dav/files/<user>/ '
+                            'is added automatically; a full WebDAV URL also works.'
+                      : null,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: user,
+                decoration: const InputDecoration(
+                  labelText: 'Username (optional)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(context.tr('NSFW source')),
+                value: nsfw,
+                onChanged: (value) => setDialogState(() => nsfw = value),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(context.tr('Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(context.tr('Save')),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (ok != true || !context.mounted) return null;
+  final StreamingSource edited = StreamingSource(
+    id: source.id,
+    name: name.text.trim().isEmpty ? source.name : name.text.trim(),
+    kind: source.kind,
+    baseUrl: base.text.trim(),
+    username: user.text.trim(),
+    secret: source.secret,
+    authKind: source.authKind,
+    nsfw: nsfw,
+    categoryOverride: source.categoryOverride,
+  );
+  final StreamingSource normalized = normalizedOwnServerSource(edited);
+  await StreamingSourcesRepository(
+    database: context.read<AppStorage>().sqlite,
+  ).update(normalized);
+  return normalized;
+}
+
 /// §475: Manage sources as an administrator page, like
 /// Gallery's Manage accounts: every Multimedia source by
 /// category with favicon, host and type label, a ⋮ menu to
@@ -964,84 +1089,11 @@ class _MultimediaSourcesAdminPageState
   });
 
   Future<void> _edit(StreamingSource source) async {
-    final TextEditingController name = TextEditingController(text: source.name);
-    final TextEditingController base = TextEditingController(
-      text: source.baseUrl,
+    final StreamingSource? edited = await showEditStreamingSourceDialog(
+      context,
+      source,
     );
-    final TextEditingController user = TextEditingController(
-      text: source.username,
-    );
-    bool nsfw = source.nsfw;
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(context.tr('Edit multimedia account')),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: name,
-                  decoration: const InputDecoration(
-                    labelText: 'Name',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: base,
-                  keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(
-                    labelText: 'URL',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: user,
-                  decoration: const InputDecoration(
-                    labelText: 'Username (optional)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(context.tr('NSFW source')),
-                  value: nsfw,
-                  onChanged: (value) => setDialogState(() => nsfw = value),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: Text(context.tr('Cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: Text(context.tr('Save')),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (ok != true || !mounted) return;
-    await _repository.update(
-      StreamingSource(
-        id: source.id,
-        name: name.text.trim().isEmpty ? source.name : name.text.trim(),
-        kind: source.kind,
-        baseUrl: base.text.trim(),
-        username: user.text.trim(),
-        secret: source.secret,
-        authKind: source.authKind,
-        nsfw: nsfw,
-        categoryOverride: source.categoryOverride,
-      ),
-    );
-    if (mounted) _reload();
+    if (edited != null && mounted) _reload();
   }
 
   @override
@@ -1107,7 +1159,11 @@ class _MultimediaSourcesAdminPageState
                     (s) => s.category == category,
                   ))
                     ListTile(
-                      leading: SiteFavicon(url: source.baseUrl, size: 32),
+                      leading: SiteFavicon(
+                        url: source.baseUrl,
+                        size: 32,
+                        networkFallback: true,
+                      ),
                       title: Text(source.name),
                       subtitle: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1334,6 +1390,7 @@ Future<bool> showAddMultimediaSourceSheet(
                       ? preset.defaultUrl
                       : 'https://${preset.name.toLowerCase().replaceAll(' ', '')}.com',
                   size: 32,
+                  networkFallback: true,
                 ),
                 title: preset.name,
                 subtitleWidget: Column(
@@ -1446,6 +1503,11 @@ class _AddMultimediaAccountPageState extends State<_AddMultimediaAccountPage> {
   );
   late bool _nsfw = _preset.nsfw;
   bool _creator = false;
+  // §677: own-server validation failure stays on the
+  // form (wrong URL/app password), never a saved
+  // account that only fails later with a raw 404.
+  String? _error;
+  bool _validating = false;
   final TextEditingController _name = TextEditingController();
   final TextEditingController _base = TextEditingController();
   final TextEditingController _user = TextEditingController();
@@ -1503,28 +1565,62 @@ class _AddMultimediaAccountPageState extends State<_AddMultimediaAccountPage> {
     };
   }
 
-  void _submit() {
-    if (_base.text.trim().isEmpty) return;
-    Navigator.of(context).pop(
-      StreamingSource(
-        name: _name.text.trim().isEmpty ? _preset.name : _name.text.trim(),
-        kind: _preset.kind,
-        baseUrl: _creator ? _creatorUrl() : _base.text.trim(),
-        username: _creator
-            ? _base.text.trim().replaceFirst('@', '')
-            : _withAuth
-            ? _user.text.trim()
-            : '',
-        secret:
-            _withAuth &&
-                (_auth == 'api-key' || _auth == 'pat' || _auth == 'oauth')
-            ? _secret.text.trim()
-            : '',
-        authKind: _creator || !_withAuth ? 'none' : _auth,
-        nsfw: _nsfw,
-        categoryOverride: widget.category ?? _preset.category,
-      ),
+  Future<void> _submit() async {
+    if (_base.text.trim().isEmpty || _validating) return;
+    StreamingSource candidate = StreamingSource(
+      name: _name.text.trim().isEmpty ? _preset.name : _name.text.trim(),
+      kind: _preset.kind,
+      baseUrl: _creator ? _creatorUrl() : _base.text.trim(),
+      username: _creator
+          ? _base.text.trim().replaceFirst('@', '')
+          : _withAuth
+          ? _user.text.trim()
+          : '',
+      secret:
+          _withAuth &&
+              (_auth == 'api-key' || _auth == 'pat' || _auth == 'oauth')
+          ? _secret.text.trim()
+          : '',
+      authKind: _creator || !_withAuth ? 'none' : _auth,
+      nsfw: _nsfw,
+      categoryOverride: widget.category ?? _preset.category,
     );
+    // §677: own servers normalize the typed address
+    // (Nextcloud server URL → remote.php/dav/files/
+    // <user>/, Jellyfin /web dropped, …) and validate
+    // the sign-in before the account is saved. Komga
+    // keeps its Gallery normalization.
+    if (!_creator && _preset.name == 'Komga') {
+      final String? komga = normalizeKomgaServerUrl(candidate.baseUrl);
+      if (komga == null) {
+        setState(() => _error = komgaServerUrlError(candidate.baseUrl));
+        return;
+      }
+      candidate = candidate.copyWith(baseUrl: komga);
+    }
+    if (!_creator && streamingKindIsOwnServerUrl(_preset.kind)) {
+      candidate = normalizedOwnServerSource(candidate);
+      if (_withAuth) {
+        setState(() {
+          _validating = true;
+          _error = null;
+        });
+        try {
+          candidate = await validateOwnServerSignIn(candidate);
+        } on StateError catch (e) {
+          if (mounted) {
+            setState(() {
+              _validating = false;
+              _error = e.message;
+            });
+          }
+          return;
+        }
+        if (!mounted) return;
+        setState(() => _validating = false);
+      }
+    }
+    if (mounted) Navigator.of(context).pop(candidate);
   }
 
   @override
@@ -1572,6 +1668,7 @@ class _AddMultimediaAccountPageState extends State<_AddMultimediaAccountPage> {
                               ? _preset.defaultUrl
                               : 'https://${_preset.name.toLowerCase().replaceAll(' ', '')}.com',
                           size: 32,
+                          networkFallback: true,
                         ),
                         title: Text(_preset.name),
                         subtitle: Text(_preset.note),
@@ -1652,7 +1749,7 @@ class _AddMultimediaAccountPageState extends State<_AddMultimediaAccountPage> {
                                   StreamingSourceKind.navidrome ||
                                   StreamingSourceKind.jellyfin => 'Server URL',
                                   StreamingSourceKind.nextcloud =>
-                                    'WebDAV URL (…/remote.php/dav/files/<user>/)',
+                                    'Nextcloud server URL',
                                   StreamingSourceKind.ftp =>
                                     'FTP URL (ftp://host/path)',
                                   StreamingSourceKind.anivexa =>
@@ -1665,6 +1762,11 @@ class _AddMultimediaAccountPageState extends State<_AddMultimediaAccountPage> {
                                     'Channel/playlist URL or search terms (API key)',
                                   _ => 'Channel / page / server URL',
                                 },
+                          helperText:
+                              _preset.kind == StreamingSourceKind.nextcloud
+                              ? 'e.g. https://cloud.example.com — remote.php/dav/files/<user>/ '
+                                    'is added automatically; a full WebDAV URL also works.'
+                              : null,
                           border: const OutlineInputBorder(),
                         ),
                       ),
@@ -1732,9 +1834,18 @@ class _AddMultimediaAccountPageState extends State<_AddMultimediaAccountPage> {
                           'Official API/embed/page only. Login, paywall and DRM stay with the service; nothing is bypassed.',
                         ),
                       ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          context.tr(_error!),
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 16),
                       ElevatedButton(
-                        onPressed: _submit,
+                        onPressed: _validating ? null : _submit,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           child: Row(
@@ -1789,13 +1900,16 @@ Future<StreamingSource?> showStreamingSignInDialog(
     text: source.username,
   );
   final TextEditingController secret = TextEditingController();
-  final String? authorizeUrl = switch (source.kind) {
-    StreamingSourceKind.twitch => twitchOAuthAuthorizeUrl(),
-    StreamingSourceKind.picarto => picartoOAuthAuthorizeUrl(
-      codeChallenge: 'fluffyhoofs',
-    ),
-    _ => null,
-  };
+  // §676: sign-in opens in the app's embedded WebView
+  // (Gallery OAuth page), never launch()/external
+  // browser chooser. Real PKCE + state per attempt.
+  final pkce = streamingOAuthPkce();
+  final Uri? authorizeUri = streamingOAuthAuthorizeUri(
+    source.kind,
+    codeChallenge: pkce.challenge,
+    state: pkce.state,
+  );
+  String? embeddedStatus;
   final String note = switch (source.kind) {
     StreamingSourceKind.kick =>
       'Kick OAuth callback is still pending, so the '
@@ -1809,8 +1923,21 @@ Future<StreamingSource?> showStreamingSignInDialog(
       'Public channels load as guest. Sign in with the '
           'Picarto OAuth client (PKCE) for your account.',
     StreamingSourceKind.twitch =>
-      'Sign in with Twitch OAuth. Username is your '
-          'Twitch user ID, needed for Follows.',
+      'Twitch does not use your password here: sign in '
+          'inside FluffyHoofs and the app captures the '
+          'OAuth token and your numeric user ID '
+          'automatically (your login name alone cannot '
+          'load Follows). Nothing is saved until you '
+          'tap Save sign-in.',
+    StreamingSourceKind.nextcloud =>
+      'Your Nextcloud server URL plus username and app '
+          'password (Settings → Security in Nextcloud; '
+          'your account password works where the server '
+          'allows WebDAV password login). The WebDAV '
+          'path remote.php/dav/files/<user>/ is built '
+          'automatically; the full WebDAV URL from '
+          'Files settings also works. Stored only on '
+          'this device.',
     _ =>
       source.isOwnServer
           ? 'Your own server/instance: username plus API '
@@ -1825,81 +1952,179 @@ Future<StreamingSource?> showStreamingSignInDialog(
   };
   final bool? ok = await showDialog<bool>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: Text('${context.tr('Sign in')} • ${source.name}'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(context.tr(note)),
-            if (authorizeUrl != null) ...[
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: () => launch(authorizeUrl),
-                icon: const Icon(Icons.open_in_new),
-                label: Text(context.tr('Open sign-in page')),
-              ),
-            ],
-            const SizedBox(height: 12),
-            TextField(
-              controller: user,
-              decoration: InputDecoration(
-                labelText: source.kind == StreamingSourceKind.twitch
-                    ? 'Twitch user ID'
-                    : 'Username (optional)',
-                border: const OutlineInputBorder(),
-              ),
-            ),
-            // §673: no secret field for web/none sources.
-            if (source.authKind != 'web' && source.authKind != 'none') ...[
+    builder: (context) => StatefulBuilder(
+      builder: (context, setDialogState) => AlertDialog(
+        title: Text('${context.tr('Sign in')} • ${source.name}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(context.tr(note)),
+              if (authorizeUri != null) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final Uri? callback = await showOAuthWebView(
+                      context,
+                      title: '${context.tr('Sign in')} • ${source.name}',
+                      authorizeUri: authorizeUri,
+                      isCallback: (uri) =>
+                          streamingOAuthIsCallback(source.kind, uri),
+                    );
+                    if (callback == null) return;
+                    final credential = streamingOAuthCredentialFromCallback(
+                      callback,
+                    );
+                    setDialogState(() {
+                      if (credential.token != null) {
+                        // Filled, not saved: Save sign-in
+                        // (checkmark) below is the confirm.
+                        secret.text = credential.token!;
+                        embeddedStatus =
+                            'Sign-in detected inside FluffyHoofs. '
+                            'Tap Save sign-in to confirm; nothing '
+                            'is saved yet.';
+                      } else if (credential.code != null) {
+                        embeddedStatus =
+                            'Picarto sent you back inside '
+                            'FluffyHoofs, but its token exchange '
+                            'is not verified yet. Paste a fixed '
+                            'token from oauth.picarto.tv below, '
+                            'or keep browsing as guest.';
+                      } else {
+                        embeddedStatus =
+                            credential.error ??
+                            'Sign-in did not return a token. '
+                                'Try again inside FluffyHoofs, or '
+                                'paste a token below.';
+                      }
+                    });
+                  },
+                  icon: const Icon(Icons.lock_outline),
+                  label: Text(context.tr('Sign in inside FluffyHoofs')),
+                ),
+              ],
+              if (embeddedStatus != null) ...[
+                const SizedBox(height: 12),
+                Text(context.tr(embeddedStatus!)),
+              ],
               const SizedBox(height: 12),
               TextField(
-                controller: secret,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'API key / token / app password',
-                  helperText: 'Stored only on this device; never exported.',
-                  border: OutlineInputBorder(),
+                controller: user,
+                decoration: InputDecoration(
+                  labelText: source.kind == StreamingSourceKind.twitch
+                      ? 'Twitch user ID'
+                      : 'Username (optional)',
+                  border: const OutlineInputBorder(),
                 ),
               ),
+              // §673: no secret field for web/none sources.
+              // §677: own servers always take their
+              // credential here, even when the account was
+              // added as website session (Nextcloud app
+              // password is the real WebDAV sign-in).
+              if (source.isOwnServer ||
+                  (source.authKind != 'web' && source.authKind != 'none')) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: secret,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'API key / token / app password',
+                    helperText: 'Stored only on this device; never exported.',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(context.tr('Cancel')),
+          ),
+          FilledButton.icon(
+            onPressed: () async {
+              // §676: Twitch validates before saving —
+              // empty/pasted-password token never becomes
+              // "Signed in"; user ID resolves from Helix.
+              if (source.kind == StreamingSourceKind.twitch) {
+                if (secret.text.trim().isEmpty) {
+                  setDialogState(
+                    () => embeddedStatus =
+                        'No token yet. Tap "Sign in inside '
+                        'FluffyHoofs" first — Twitch sign-in '
+                        'is an OAuth token, not your '
+                        'password, and the user ID fills in '
+                        'automatically.',
+                  );
+                  return;
+                }
+                try {
+                  final twitchUser = await twitchValidateToken(secret.text);
+                  user.text = twitchUser.id;
+                } on StateError catch (e) {
+                  setDialogState(() => embeddedStatus = e.message);
+                  return;
+                }
+              }
+              // §677: own-server sign-in validates against
+              // the server before saving — a wrong URL or
+              // app password never becomes "Signed in".
+              if (streamingKindIsOwnServerUrl(source.kind)) {
+                try {
+                  await validateOwnServerSignIn(
+                    source.copyWith(
+                      username: user.text.trim(),
+                      secret: secret.text.trim(),
+                    ),
+                  );
+                } on StateError catch (e) {
+                  setDialogState(() => embeddedStatus = e.message);
+                  return;
+                }
+              }
+              if (context.mounted) Navigator.of(context).pop(true);
+            },
+            icon: const Icon(Icons.check),
+            label: Text(context.tr('Save sign-in')),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: Text(context.tr('Cancel')),
-        ),
-        FilledButton.icon(
-          onPressed: () => Navigator.of(context).pop(true),
-          icon: const Icon(Icons.check),
-          label: Text(context.tr('Save sign-in')),
-        ),
-      ],
     ),
   );
   if (ok != true || !context.mounted) return null;
-  if (source.authKind != 'web' &&
-      source.authKind != 'none' &&
+  if ((source.isOwnServer ||
+          (source.authKind != 'web' && source.authKind != 'none')) &&
       secret.text.trim().isEmpty) {
     return null;
   }
-  final StreamingSource signed = source.copyWith(
-    username: user.text.trim(),
-    secret: secret.text.trim(),
-    authKind: switch (source.kind) {
-      StreamingSourceKind.picarto ||
-      StreamingSourceKind.twitch ||
-      StreamingSourceKind.kick => 'oauth',
-      StreamingSourceKind.youtube => 'api-key',
-      _ => source.authKind == 'none' ? 'pat' : source.authKind,
-    },
+  final StreamingSource signed = normalizedOwnServerSource(
+    source.copyWith(
+      username: user.text.trim(),
+      secret: secret.text.trim(),
+      authKind: switch (source.kind) {
+        StreamingSourceKind.picarto ||
+        StreamingSourceKind.twitch ||
+        StreamingSourceKind.kick => 'oauth',
+        StreamingSourceKind.youtube => 'api-key',
+        // §677: an own-server credential is a PAT/app
+        // password even if added as website session.
+        _ =>
+          source.isOwnServer || source.authKind == 'none'
+              ? 'pat'
+              : source.authKind,
+      },
+    ),
   );
-  await StreamingSourcesRepository(
+  final StreamingSourcesRepository repository = StreamingSourcesRepository(
     database: context.read<AppStorage>().sqlite,
-  ).updateSecret(signed);
+  );
+  // §677: persist the normalized server URL too.
+  await repository.update(signed);
+  await repository.updateSecret(signed);
   return signed;
 }
 
@@ -1972,6 +2197,22 @@ class MultimediaSearchButton extends StatelessWidget {
       onPressed: onPressed,
     );
   }
+}
+
+/// §677: Streaming video cards are rectangular 16:9
+/// Feed cards — tablet 3 columns (4 was too many),
+/// phone responsive (1 portrait, 2 landscape/small
+/// tablet). Card height = 16:9 preview + author/action
+/// rows, so the preview never squashes.
+({int columns, double aspectRatio}) streamingCardGridLayout(double width) {
+  final int columns = width >= 900
+      ? 3
+      : width >= 560
+      ? 2
+      : 1;
+  final double columnWidth = (width - 24 - (columns - 1) * 10) / columns;
+  final double cardHeight = columnWidth * 9 / 16 + 118;
+  return (columns: columns, aspectRatio: columnWidth / cardHeight);
 }
 
 class StreamingSourceBrowsePage extends StatefulWidget {
@@ -2096,6 +2337,21 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     });
   }
 
+  // §677: a 404/wrong own-server address offers Edit
+  // account for this exact source, then reloads with the
+  // corrected (normalized) URL.
+  Future<void> _editAccount() async {
+    final StreamingSource? edited = await showEditStreamingSourceDialog(
+      context,
+      _source,
+    );
+    if (edited == null || !mounted) return;
+    setState(() {
+      _source = edited;
+      _future = _load();
+    });
+  }
+
   // §464: NSFW filter applies live here too.
   void _nsfwChanged() {
     if (mounted) setState(() {});
@@ -2124,13 +2380,63 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       );
       return;
     }
+    // §677: guest Twitch directory asks to sign in;
+    // a Twitch channel plays via the official embed.
+    if (entry.needsSignIn) {
+      await _signIn();
+      return;
+    }
+    // §677: a Picarto live resolves to its HLS before
+    // the player sees it (guest or signed in); the
+    // channel page is never handed over as media. If
+    // resolution fails honestly, the official popout
+    // embed opens embedded instead.
+    String playUrl = entry.url;
+    if (_source.kind == StreamingSourceKind.picarto && entry.isLive) {
+      final String? channel = picartoChannelFromUrl(entry.url);
+      if (channel != null) {
+        try {
+          playUrl = await resolvePicartoLiveUrl(channel, token: _source.secret);
+        } on StateError catch (e) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(context.tr(e.message))));
+          playUrl =
+              'https://picarto.tv/streampopout/'
+              '${Uri.encodeComponent(channel)}/public';
+        }
+      }
+    }
+    if (_source.kind == StreamingSourceKind.twitch) {
+      final String? channel = twitchChannelFromUrl(entry.url);
+      if (channel != null) playUrl = twitchEmbedUrl(channel);
+    }
+    if (_source.kind == StreamingSourceKind.animeav1 &&
+        entry.url.contains('/ver/')) {
+      try {
+        playUrl = await resolveAnimeAv1EpisodeUrl(entry.url);
+      } on StateError catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(error.message)));
+        }
+        playUrl = entry.url;
+      }
+    }
+    if (_source.kind == StreamingSourceKind.kick) {
+      final String? channel = kickChannelFromUrl(entry.url);
+      if (channel != null) playUrl = kickEmbedUrl(channel);
+    }
+    if (!mounted) return;
     final PlaylistItem item = PlaylistItem(
       title: entry.title,
       mediaKind: entry.mediaKind,
       sourceKind: entry.playlistSourceKind,
-      artist: _source.name,
+      artist: entry.author.isNotEmpty ? entry.author : _source.name,
       sourceHost: Uri.tryParse(_source.baseUrl)?.host ?? '',
-      url: entry.url,
+      url: playUrl,
       thumbnailUrl: entry.secretUrl ? '' : entry.thumbnailUrl,
       nsfw: entry.nsfw,
       tags: [
@@ -2406,10 +2712,35 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                       padding: const EdgeInsets.all(24),
                       child: SessionErrorCard(
                         title: 'Could not browse ${_source.name}',
-                        message:
-                            'Check the server, auth and connection.\n\n'
-                            '${friendlySourceError('${snapshot.error}')}',
-                        onRetry: _retry,
+                        message: friendlySourceError('${snapshot.error}'),
+                        // §676: auth/401 asks to sign in
+                        // (embedded), Retry is only for
+                        // network/server failures.
+                        // §677: a wrong own-server address
+                        // (404) offers Edit account beside
+                        // Retry; never a raw DioException.
+                        onRetry:
+                            sessionErrorNeedsSignIn(
+                              friendlySourceError('${snapshot.error}'),
+                            )
+                            ? null
+                            : _retry,
+                        onSignIn:
+                            sessionErrorNeedsSignIn(
+                              friendlySourceError('${snapshot.error}'),
+                            )
+                            ? _signIn
+                            : sessionErrorNeedsEditAccount(
+                                friendlySourceError('${snapshot.error}'),
+                              )
+                            ? _editAccount
+                            : null,
+                        signInLabel:
+                            sessionErrorNeedsSignIn(
+                              friendlySourceError('${snapshot.error}'),
+                            )
+                            ? 'Sign in'
+                            : 'Edit account',
                       ),
                     ),
                   );
@@ -2446,246 +2777,338 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                     ),
                   );
                 }
-                return GridView.builder(
-                  padding: const EdgeInsets.all(12),
-                  // §671: grid density/quilt follow the same
-                  // Settings as Gallery, not a fixed extent.
-                  gridDelegate: customGridDelegate(
-                    context,
-                    aspectRatio: 0.78,
-                    spacing: 10,
-                  ),
-                  itemCount: entries.length,
-                  itemBuilder: (context, index) {
-                    final StreamingEntry entry = entries[index];
-                    return Card(
-                      child: InkWell(
-                        onTap: () => _play(entry),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(
-                                    entry.isFolder
-                                        ? Icons.folder
-                                        : entry.playlistSourceKind ==
-                                              PlaylistSourceKind.podcast
-                                        ? Icons.podcasts_outlined
-                                        : entry.mediaKind ==
-                                              PlaylistMediaKind.audio
-                                        ? Icons.music_note
-                                        : Icons.live_tv,
-                                  ),
-                                  const Spacer(),
-                                  if (!entry.isFolder)
-                                    ValueListenableBuilder<List<String>>(
-                                      valueListenable: context
-                                          .read<Settings>()
-                                          .likedStreamingEntries,
-                                      builder: (context, liked, _) {
-                                        final bool isLiked = liked.contains(
-                                          _likeKey(entry),
-                                        );
-                                        return IconButton(
-                                          icon: Icon(
-                                            isLiked
-                                                ? Icons.favorite
-                                                : Icons.favorite_border,
-                                            color: isLiked
-                                                ? Theme.of(
-                                                    context,
-                                                  ).colorScheme.primary
-                                                : null,
-                                          ),
-                                          tooltip: context.tr('Like'),
-                                          onPressed: () => _toggleLike(entry),
-                                        );
-                                      },
-                                    ),
-                                  if (!entry.isFolder)
-                                    PopupMenuButton<String>(
-                                      onSelected: (action) => switch (action) {
-                                        // §495: body/subtitle/tags from
-                                        // the source too; a secret URL
-                                        // and its thumbnail still never
-                                        // travel.
-                                        'share' => Share.chooseDocument(
-                                          context,
-                                          title: entry.title,
-                                          subtitle: _source.name,
-                                          body: entry.exportBody(
-                                            source: _source,
-                                          ),
-                                          tags: [entry.playlistSourceKind.name],
-                                          url: entry.secretUrl
-                                              ? null
-                                              : entry.url,
-                                          imageUrls:
-                                              entry.secretUrl ||
-                                                  entry.thumbnailUrl.isEmpty
-                                              ? const []
-                                              : [entry.thumbnailUrl],
-                                        ),
-                                        'export' => Share.chooseDocument(
-                                          context,
-                                          export: true,
-                                          title: entry.title,
-                                          subtitle: _source.name,
-                                          body: entry.exportBody(
-                                            source: _source,
-                                          ),
-                                          tags: [entry.playlistSourceKind.name],
-                                          url: entry.secretUrl
-                                              ? null
-                                              : entry.url,
-                                          imageUrls:
-                                              entry.secretUrl ||
-                                                  entry.thumbnailUrl.isEmpty
-                                              ? const []
-                                              : [entry.thumbnailUrl],
-                                        ),
-                                        'playlist' => _save(
-                                          entry,
-                                          watchLater: false,
-                                        ),
-                                        'sendVideos' => _saveToSection(
-                                          entry,
-                                          PlaylistMediaKind.video,
-                                        ),
-                                        'sendMusic' => _saveToSection(
-                                          entry,
-                                          PlaylistMediaKind.audio,
-                                        ),
-                                        'watchLater' => _save(
-                                          entry,
-                                          watchLater: true,
-                                        ),
-                                        'follow' => _followOrSubscribe(entry),
-                                        'sendPodcast' => _sendCreatorToPodcast(
-                                          entry,
-                                        ),
-                                        _ => _play(entry),
-                                      },
-                                      itemBuilder: (context) => [
-                                        PopupMenuItem(
-                                          value: 'play',
-                                          child: Text(context.tr('Play')),
-                                        ),
-                                        if (!entry.isLive)
-                                          PopupMenuItem(
-                                            value: 'playlist',
-                                            child: Text(
-                                              context.tr(
-                                                'Send to personal folder',
-                                              ),
-                                            ),
-                                          ),
-                                        if (!entry.isLive &&
-                                            entry.mediaKind ==
-                                                PlaylistMediaKind.video)
-                                          PopupMenuItem(
-                                            value: 'sendVideos',
-                                            child: Text(
-                                              context.tr('Send to Videos'),
-                                            ),
-                                          ),
-                                        if (!entry.isLive &&
-                                            entry.mediaKind ==
-                                                PlaylistMediaKind.audio)
-                                          PopupMenuItem(
-                                            value: 'sendMusic',
-                                            child: Text(
-                                              context.tr('Send to Music'),
-                                            ),
-                                          ),
-                                        if (!entry.isLive)
-                                          PopupMenuItem(
-                                            value: 'watchLater',
-                                            child: Text(
-                                              context.tr('Watch Later'),
-                                            ),
-                                          ),
-                                        PopupMenuItem(
-                                          value: 'follow',
-                                          child: Text(
-                                            context.tr(
-                                              streamingCanFollowCreator(_source)
-                                                  ? 'Follow creator'
-                                                  : 'Subscribe locally',
-                                            ),
-                                          ),
-                                        ),
-                                        if (streamingCreatorPodcastCategory(
-                                          entry.category,
-                                        ))
-                                          PopupMenuItem(
-                                            value: 'sendPodcast',
-                                            child: Text(
-                                              context.tr(
-                                                'Send creator to Podcast',
-                                              ),
-                                            ),
-                                          ),
-                                        PopupMenuItem(
-                                          value: 'share',
-                                          child: Text(context.tr('Share')),
-                                        ),
-                                        PopupMenuItem(
-                                          value: 'export',
-                                          child: Text(context.tr('Export')),
-                                        ),
-                                      ],
-                                    ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              if (entry.thumbnailUrl.isNotEmpty &&
-                                  !entry.secretUrl) ...[
-                                Expanded(
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: Image.network(
-                                      entry.thumbnailUrl,
-                                      fit: BoxFit.cover,
-                                      width: double.infinity,
-                                      errorBuilder: (_, _, _) =>
-                                          const Icon(Icons.live_tv, size: 40),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                              ],
-                              if (entry.isLive)
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Chip(
-                                    label: Text(context.tr('Live')),
-                                    visualDensity: VisualDensity.compact,
-                                  ),
-                                ),
-                              Text(
-                                entry.title,
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const Spacer(),
-                              Text(
-                                entry.isFolder
-                                    ? 'Folder'
-                                    : entry.playlistSourceKind ==
-                                          PlaylistSourceKind.podcast
-                                    ? 'Podcast'
-                                    : entry.mediaKind == PlaylistMediaKind.audio
-                                    ? 'Music'
-                                    : 'Video / Streaming',
-                              ),
-                            ],
-                          ),
-                        ),
+                // §677: rectangular 16:9 Feed cards,
+                // tablet 3 columns, phone responsive.
+                // Panel width, so splitview stays honest.
+                return LayoutBuilder(
+                  builder: (context, constraints) {
+                    final layout = streamingCardGridLayout(
+                      constraints.maxWidth,
+                    );
+                    return GridView.builder(
+                      padding: const EdgeInsets.all(12),
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: layout.columns,
+                        childAspectRatio: layout.aspectRatio,
+                        crossAxisSpacing: 10,
+                        mainAxisSpacing: 10,
                       ),
+                      itemCount: entries.length,
+                      itemBuilder: (context, index) {
+                        final StreamingEntry entry = entries[index];
+                        // §677: Feed video card design in
+                        // Streaming — preview with Live badge,
+                        // avatar + title + author row, and
+                        // like/bookmark/menu actions (Picarto
+                        // guest cards had no preview/avatar).
+                        return Card(
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () => _play(entry),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      if (entry.thumbnailUrl.isNotEmpty &&
+                                          !entry.secretUrl)
+                                        Image.network(
+                                          entry.thumbnailUrl,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, _, _) => Center(
+                                            child: Icon(
+                                              entry.isFolder
+                                                  ? Icons.folder
+                                                  : Icons.live_tv,
+                                              size: 40,
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        Center(
+                                          child: Icon(
+                                            entry.isFolder
+                                                ? Icons.folder
+                                                : entry.playlistSourceKind ==
+                                                      PlaylistSourceKind.podcast
+                                                ? Icons.podcasts_outlined
+                                                : entry.mediaKind ==
+                                                      PlaylistMediaKind.audio
+                                                ? Icons.music_note
+                                                : Icons.live_tv,
+                                            size: 40,
+                                          ),
+                                        ),
+                                      if (entry.isLive)
+                                        Positioned(
+                                          left: 8,
+                                          top: 8,
+                                          child: Chip(
+                                            label: Text(context.tr('Live')),
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                          ),
+                                        ),
+                                      if (!entry.isFolder &&
+                                          entry.mediaKind ==
+                                              PlaylistMediaKind.video)
+                                        Center(
+                                          child: Icon(
+                                            entry.needsSignIn
+                                                ? Icons.lock_outline
+                                                : Icons.play_circle_outline,
+                                            size: 40,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    10,
+                                    8,
+                                    10,
+                                    0,
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 16,
+                                        backgroundImage:
+                                            entry.avatarUrl.isNotEmpty
+                                            ? NetworkImage(entry.avatarUrl)
+                                            : null,
+                                        child: entry.avatarUrl.isEmpty
+                                            ? const Icon(
+                                                Icons.person_outline,
+                                                size: 18,
+                                              )
+                                            : null,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              entry.title,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            Text(
+                                              entry.author.isNotEmpty
+                                                  ? entry.author
+                                                  : entry.isFolder
+                                                  ? 'Folder'
+                                                  : _source.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: Theme.of(
+                                                context,
+                                              ).textTheme.bodySmall,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (!entry.isFolder)
+                                  Row(
+                                    children: [
+                                      ValueListenableBuilder<List<String>>(
+                                        valueListenable: context
+                                            .read<Settings>()
+                                            .likedStreamingEntries,
+                                        builder: (context, liked, _) {
+                                          final bool isLiked = liked.contains(
+                                            _likeKey(entry),
+                                          );
+                                          return IconButton(
+                                            icon: Icon(
+                                              isLiked
+                                                  ? Icons.favorite
+                                                  : Icons.favorite_border,
+                                              color: isLiked
+                                                  ? Theme.of(
+                                                      context,
+                                                    ).colorScheme.primary
+                                                  : null,
+                                            ),
+                                            tooltip: context.tr('Like'),
+                                            onPressed: () => _toggleLike(entry),
+                                          );
+                                        },
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(Icons.bookmark_border),
+                                        tooltip: context.tr(
+                                          entry.isLive
+                                              ? 'Subscribe locally'
+                                              : 'Watch Later',
+                                        ),
+                                        onPressed: () => entry.isLive
+                                            ? _followOrSubscribe(entry)
+                                            : _save(entry, watchLater: true),
+                                      ),
+                                      const Spacer(),
+                                      PopupMenuButton<String>(
+                                        onSelected: (action) =>
+                                            switch (action) {
+                                              // §495: body/subtitle/tags from
+                                              // the source too; a secret URL
+                                              // and its thumbnail still never
+                                              // travel.
+                                              'share' => Share.chooseDocument(
+                                                context,
+                                                title: entry.title,
+                                                subtitle: _source.name,
+                                                body: entry.exportBody(
+                                                  source: _source,
+                                                ),
+                                                tags: [
+                                                  entry.playlistSourceKind.name,
+                                                ],
+                                                url: entry.secretUrl
+                                                    ? null
+                                                    : entry.url,
+                                                imageUrls:
+                                                    entry.secretUrl ||
+                                                        entry
+                                                            .thumbnailUrl
+                                                            .isEmpty
+                                                    ? const []
+                                                    : [entry.thumbnailUrl],
+                                              ),
+                                              'export' => Share.chooseDocument(
+                                                context,
+                                                export: true,
+                                                title: entry.title,
+                                                subtitle: _source.name,
+                                                body: entry.exportBody(
+                                                  source: _source,
+                                                ),
+                                                tags: [
+                                                  entry.playlistSourceKind.name,
+                                                ],
+                                                url: entry.secretUrl
+                                                    ? null
+                                                    : entry.url,
+                                                imageUrls:
+                                                    entry.secretUrl ||
+                                                        entry
+                                                            .thumbnailUrl
+                                                            .isEmpty
+                                                    ? const []
+                                                    : [entry.thumbnailUrl],
+                                              ),
+                                              'playlist' => _save(
+                                                entry,
+                                                watchLater: false,
+                                              ),
+                                              'sendVideos' => _saveToSection(
+                                                entry,
+                                                PlaylistMediaKind.video,
+                                              ),
+                                              'sendMusic' => _saveToSection(
+                                                entry,
+                                                PlaylistMediaKind.audio,
+                                              ),
+                                              'watchLater' => _save(
+                                                entry,
+                                                watchLater: true,
+                                              ),
+                                              'follow' => _followOrSubscribe(
+                                                entry,
+                                              ),
+                                              'sendPodcast' =>
+                                                _sendCreatorToPodcast(entry),
+                                              _ => _play(entry),
+                                            },
+                                        itemBuilder: (context) => [
+                                          PopupMenuItem(
+                                            value: 'play',
+                                            child: Text(context.tr('Play')),
+                                          ),
+                                          if (!entry.isLive)
+                                            PopupMenuItem(
+                                              value: 'playlist',
+                                              child: Text(
+                                                context.tr(
+                                                  'Send to personal folder',
+                                                ),
+                                              ),
+                                            ),
+                                          if (!entry.isLive &&
+                                              entry.mediaKind ==
+                                                  PlaylistMediaKind.video)
+                                            PopupMenuItem(
+                                              value: 'sendVideos',
+                                              child: Text(
+                                                context.tr('Send to Videos'),
+                                              ),
+                                            ),
+                                          if (!entry.isLive &&
+                                              entry.mediaKind ==
+                                                  PlaylistMediaKind.audio)
+                                            PopupMenuItem(
+                                              value: 'sendMusic',
+                                              child: Text(
+                                                context.tr('Send to Music'),
+                                              ),
+                                            ),
+                                          if (!entry.isLive)
+                                            PopupMenuItem(
+                                              value: 'watchLater',
+                                              child: Text(
+                                                context.tr('Watch Later'),
+                                              ),
+                                            ),
+                                          PopupMenuItem(
+                                            value: 'follow',
+                                            child: Text(
+                                              context.tr(
+                                                streamingCanFollowCreator(
+                                                      _source,
+                                                    )
+                                                    ? 'Follow creator'
+                                                    : 'Subscribe locally',
+                                              ),
+                                            ),
+                                          ),
+                                          if (streamingCreatorPodcastCategory(
+                                            entry.category,
+                                          ))
+                                            PopupMenuItem(
+                                              value: 'sendPodcast',
+                                              child: Text(
+                                                context.tr(
+                                                  'Send creator to Podcast',
+                                                ),
+                                              ),
+                                            ),
+                                          PopupMenuItem(
+                                            value: 'share',
+                                            child: Text(context.tr('Share')),
+                                          ),
+                                          PopupMenuItem(
+                                            value: 'export',
+                                            child: Text(context.tr('Export')),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
                     );
                   },
                 );

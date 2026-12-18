@@ -57,6 +57,15 @@ class PoolClient {
   /// instead of an e621/Danbooru host. Yerf has no pools.
   bool get _isYerf => isYerfHost(identity.host);
 
+  /// §678 Yerf VCL: pools exist in its API but are not
+  /// wired yet; answer honestly instead of the generic
+  /// Danbooru route's 404.
+  bool get _isYerfVcl => isYerfVclHost(identity.host);
+
+  /// §679 IWIFTP folders are browsed with folder:<path>
+  /// search, not pools.
+  bool get _isIwiftp => isIwiftpHost(identity.host);
+
   bool get _isBluesky => isBlueskyHost(identity.host);
 
   bool get _isPixiv => isPixivHost(identity.host);
@@ -131,6 +140,19 @@ class PoolClient {
     if (_isYerf) {
       // Yerf has no pools.
       throw UnsupportedError('Pools are not available on Yerf.');
+    }
+    if (_isYerfVcl) {
+      throw UnsupportedError(
+        'Yerf VCL pools are not wired in the app yet; '
+        'search by tag or artist instead.',
+      );
+    }
+    if (_isIwiftp) {
+      throw UnsupportedError(
+        'IWIFTP folders are not pools: search '
+        'folder:<path> (for example folder:Furry/Comics) '
+        'or plain words instead.',
+      );
     }
     if (_isBluesky) {
       throw UnsupportedError('Pools are not available on Bluesky.');
@@ -237,6 +259,19 @@ class PoolClient {
     }
     if (_isYerf) {
       throw UnsupportedError('Pools are not available on Yerf.');
+    }
+    if (_isYerfVcl) {
+      throw UnsupportedError(
+        'Yerf VCL pools are not wired in the app yet; '
+        'search by tag or artist instead.',
+      );
+    }
+    if (_isIwiftp) {
+      throw UnsupportedError(
+        'IWIFTP folders are not pools: search '
+        'folder:<path> (for example folder:Furry/Comics) '
+        'or plain words instead.',
+      );
     }
     if (_isBluesky) {
       throw UnsupportedError('Pools are not available on Bluesky.');
@@ -1013,8 +1048,13 @@ class PoolClient {
         updatedAt: mangaPost?.updatedAt ?? now,
         description: [
           'Language: ${mangaDexLanguageName(language)}',
-          if (ref.languages.isNotEmpty)
-            'Available: ${ref.languages.map(mangaDexLanguageName).join(', ')}',
+          // §682 available languages from the manga itself,
+          // so the pool language chooser works even when
+          // the pool was opened from a chapter/detail ref
+          // that carried no language list.
+          if (mangaDexAvailableLanguages(manga, mangaDexPreferred)
+              case final List<String> available when available.isNotEmpty)
+            'Available: ${available.map(mangaDexLanguageName).join(', ')}',
           'Chapters via MangaDex; scanlation groups are credited on each chapter.',
           mangaDexMangaUrl(ref.mangaId!),
         ].join('\n'),

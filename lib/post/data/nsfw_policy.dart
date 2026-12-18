@@ -173,9 +173,11 @@ bool postHiddenWhenNsfwOff({required String host, required PostSummary post}) {
   // Yerf exposes no rating or usable tags: honest exception.
   if (isYerfHost(host)) return false;
 
-  if (isDanbooruUploadHost(host)) {
+  if (isDanbooruUploadHost(host) || isYerfVclHost(host)) {
     // e621/blep.art questionable + explicit; e926 only ever
-    // serves safe, so this is a no-op there.
+    // serves safe, so this is a no-op there. §678 Yerf VCL
+    // is a booru with the same s/q/e scale (unrated maps
+    // to e, never assumed safe).
     return post.rating != Rating.s;
   }
   if (isPhilomenaHost(host)) {

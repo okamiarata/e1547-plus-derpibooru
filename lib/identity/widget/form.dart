@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/settings/settings.dart';
@@ -52,6 +51,11 @@ class _AccountFormState extends State<AccountForm> {
             widget.identity?.headers?[philomenaApiKeyHeader] != null ||
             hasBlueskySession(widget.identity?.headers) ||
             komgaApiKey(widget.identity?.headers) != null ||
+            yerfVclApiKey(widget.identity?.headers) != null ||
+            (widget.identity?.headers?[weasylApiKeyHeader]?.isNotEmpty ??
+                false) ||
+            (widget.identity?.headers?[inkbunnyApiKeyHeader]?.isNotEmpty ??
+                false) ||
             (widget.identity?.headers?[jsonGalleryApiKeyHeader]?.isNotEmpty ??
                 false) ||
             (widget.identity?.headers?[jsonGalleryPatHeader]?.isNotEmpty ??
@@ -138,6 +142,11 @@ class _AccountFormState extends State<AccountForm> {
       case null:
         return false;
       case false:
+        // §681 Tumblr guest is one public blog: the blog
+        // username is the whole setup, so it is required.
+        if (isTumblrHost(hostController.text)) {
+          return normalizeTumblrBlogUsername(usernameController.text) != null;
+        }
         return true;
       case true:
         // FurAffinity has no API key: the username alone is enough
@@ -347,7 +356,14 @@ class _AccountFormState extends State<AccountForm> {
                   ? deviantArtSessionFromHeaders(
                       widget.identity?.headers,
                     )?.username
+                  : isTumblrHost(hostController.text)
+                  ? normalizeTumblrBlogUsername(usernameController.text) ??
+                        usernameController.text
                   : usernameController.text)
+            // §681: Tumblr guest keeps the blog username;
+            // it is not an anonymous global home.
+            : isTumblrHost(hostController.text)
+            ? normalizeTumblrBlogUsername(usernameController.text)
             : null,
         apikey:
             withAuth! &&
@@ -464,7 +480,13 @@ class _AccountFormState extends State<AccountForm> {
           return Align(
             alignment: Alignment.centerLeft,
             child: TextButton(
-              onPressed: () => launch(apiKeysUrl),
+              onPressed: () => showOAuthWebView(
+                context,
+                title: context.tr('Where do I find my API key?'),
+                authorizeUri: Uri.parse(apiKeysUrl),
+                isCallback: (_) => false,
+                manualConfirm: false,
+              ),
               child: Text(context.tr('Where do I find my API key?')),
             ),
           );
@@ -473,7 +495,13 @@ class _AccountFormState extends State<AccountForm> {
           return Align(
             alignment: Alignment.centerLeft,
             child: TextButton(
-              onPressed: () => launch(registrationUrl),
+              onPressed: () => showOAuthWebView(
+                context,
+                title: context.tr('Sign up'),
+                authorizeUri: Uri.parse(registrationUrl),
+                isCallback: (_) => false,
+                manualConfirm: false,
+              ),
               child: Text(context.tr('Don\'t have an account? Sign up here')),
             ),
           );
@@ -540,6 +568,9 @@ class _AccountFormState extends State<AccountForm> {
                 }
                 if (isHanimeHost(hostController.text)) {
                   return const _HanimeAddInfoCard();
+                }
+                if (isYerfVclHost(hostController.text)) {
+                  return const _YerfVclAddInfoCard();
                 }
                 if (isBlueskyHost(hostController.text)) {
                   return const _BlueskyAddInfoCard();
@@ -742,6 +773,8 @@ class _AccountFormState extends State<AccountForm> {
                                 ? 'BOOTH username'
                                 : isFanboxHost(hostController.text)
                                 ? 'FANBOX username'
+                                : isTumblrHost(hostController.text)
+                                ? 'Blog username'
                                 : isRule34Host(hostController.text)
                                 ? 'user_id (optional)'
                                 : _komgaMode
@@ -788,6 +821,12 @@ class _AccountFormState extends State<AccountForm> {
                                       'The website session is connected '
                                       'after adding; no password or '
                                       'API key is entered here.'
+                                : isTumblrHost(hostController.text)
+                                ? 'Your Tumblr blog name. Guest and '
+                                      'sign-in both read blogs by '
+                                      'username; search user:<blog> '
+                                      'in Gallery for another blog. '
+                                      'No password is entered here.'
                                 : isRule34Host(hostController.text)
                                 ? 'Leave empty to sign in on '
                                       'r34-react Preferences right '
@@ -809,6 +848,12 @@ class _AccountFormState extends State<AccountForm> {
                                       'key below is your own from '
                                       'itch.io account settings; '
                                       'no password is entered here.'
+                                : isYerfVclHost(hostController.text)
+                                ? 'Your Yerf VCL username. Sign '
+                                      'in on the site inside the '
+                                      'app with the link below to '
+                                      'create your API key; no '
+                                      'password is entered here.'
                                 : null,
                             optional:
                                 isRule34Host(hostController.text) || _komgaMode,
@@ -840,14 +885,22 @@ class _AccountFormState extends State<AccountForm> {
                             inkbunny: isInkbunnyHost(hostController.text),
                             weasyl: isWeasylHost(hostController.text),
                             e621Like: isDanbooruUploadHost(hostController.text),
-                            customLabel: isItchHost(hostController.text)
+                            customLabel: isYerfVclHost(hostController.text)
+                                ? 'Yerf VCL API key'
+                                : isItchHost(hostController.text)
                                 ? 'itch.io API key'
                                 : _jsonSpec == null
                                 ? null
                                 : _jsonSpec!.authPat && !_jsonSpec!.authApiKey
                                 ? 'Personal Access Token'
                                 : 'API key',
-                            customHelper: isItchHost(hostController.text)
+                            customHelper: isYerfVclHost(hostController.text)
+                                ? 'Your own API key from Account, '
+                                      'API Keys on vcl.yerf.org, '
+                                      'validated when saved and '
+                                      'stored only on this device. '
+                                      'Never your account password.'
+                                : isItchHost(hostController.text)
                                 ? 'Your own API key from itch.io '
                                       'account settings, stored '
                                       'only on this device. Never '
@@ -865,6 +918,31 @@ class _AccountFormState extends State<AccountForm> {
                     ],
                   )
                 : const SizedBox(width: double.infinity),
+          ),
+          // §681 Tumblr guest form: only the blog username,
+          // no password/API key. Other blogs are read by
+          // searching user:<blog> in Gallery.
+          ListenableBuilder(
+            listenable: hostController,
+            builder: (context, _) {
+              if (withAuth != false || !isTumblrHost(hostController.text)) {
+                return const SizedBox.shrink();
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  UsernameFormField(
+                    controller: usernameController,
+                    labelText: 'Blog username',
+                    helperText:
+                        'Guest reads this public blog by its RSS '
+                        '(<blog>.tumblr.com) — no password or API '
+                        'key. To read another blog later, search '
+                        'user:<blog> in Gallery.',
+                  ),
+                ],
+              );
+            },
           ),
           if (error != null)
             Padding(
@@ -1126,6 +1204,36 @@ class _HanimeAddInfoCard extends StatelessWidget {
             'adding (tap the check there). No password or '
             'API key is entered in the app. Hanime is NSFW: '
             'hidden while NSFW is off.',
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// §678/§680 Yerf VCL: guest reads its read-only API;
+/// the site has login, so sign-in opens inside the app
+/// to create the optional own API key (higher quota).
+class _YerfVclAddInfoCard extends StatelessWidget {
+  const _YerfVclAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: ListTile(
+        leading: const Icon(Icons.language),
+        title: Text(context.tr('Guest, or sign in for an API key')),
+        subtitle: Text(
+          context.tr(
+            'Yerf VCL has accounts and reads through its '
+            'read-only API: browse and search as guest, or '
+            'sign in on the site inside the app (link '
+            'below) and create an API key under Account, '
+            'API Keys for a higher quota and your '
+            'favourites list. Favoriting, voting and '
+            'uploading stay on the site; the key never '
+            'leaves this device except to vcl.yerf.org.',
           ),
         ),
       ),

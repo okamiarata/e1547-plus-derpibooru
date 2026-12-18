@@ -28,12 +28,46 @@ bool sessionErrorNeedsSignIn(String message) {
       lower.contains('connect the') && lower.contains('session');
 }
 
+/// §677: whether a source error is a wrong server
+/// address (own-server 404), so its error surface offers
+/// Edit account for that source instead of only Retry.
+bool sessionErrorNeedsEditAccount(String message) =>
+    message.toLowerCase().contains('edit account');
+
 /// Gallery Favourites capture: source errors reach the user as honest text, never
 /// as a raw Dart exception ("Unsupported operation: …" on
 /// the ExHentai Gallery Favourites card, Okami 2026-12-14).
 /// Strips exception-type prefixes; the message itself stays.
 String friendlySourceError(String message) {
   String text = message.trim();
+  // §676: an expired/invalid token (Twitch 401, Okami
+  // tablet) is a sign-in problem, not a raw DioException
+  // dump with validateStatus boilerplate.
+  final String lower = text.toLowerCase();
+  if (lower.contains('status code of 401') ||
+      lower.contains('http 401') ||
+      lower.contains('401 unauthorized')) {
+    return 'Sign-in expired or the token is not valid. '
+        'Please sign in again inside FluffyHoofs.';
+  }
+  if (lower.contains('status code of 403') ||
+      lower.contains('http 403') ||
+      lower.contains('403 forbidden')) {
+    return 'The source refused this sign-in (403). '
+        'Please sign in again inside FluffyHoofs.';
+  }
+  // §677: a 404 from an own server (Nextcloud tablet)
+  // is a wrong address, not a connection failure.
+  if (lower.contains('status code of 404') ||
+      lower.contains('http 404') ||
+      lower.contains('404 not found')) {
+    return 'The server answered 404 at this address. '
+        'Check the server URL in Edit account.';
+  }
+  if (lower.contains('dioexception')) {
+    return 'The source could not be reached. Check the '
+        'connection and try again.';
+  }
   text = text.replaceFirst(
     RegExp(
       r'^(Unsupported operation|UnsupportedError|Bad state|Exception):\s*',

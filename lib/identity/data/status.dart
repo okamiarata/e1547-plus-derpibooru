@@ -108,7 +108,10 @@ IdentityStatus identityStatus(Identity identity) {
         : IdentityStatus.warning;
   }
   if (isFListHost(identity.host)) {
-    if (identity.username == null) return IdentityStatus.ok;
+    // §680: no guest — Anonymous is incomplete, sign-in
+    // is the setup (warning, not error: import by public
+    // profile link still works).
+    if (identity.username == null) return IdentityStatus.warning;
     return hasFListSession(identity.headers)
         ? IdentityStatus.ok
         : IdentityStatus.warning;
@@ -165,6 +168,25 @@ IdentityStatus identityStatus(Identity identity) {
     // a warning (guest browsing still works).
     if (identity.username == null) return IdentityStatus.ok;
     return (identity.headers?[inkbunnyApiKeyHeader]?.isNotEmpty ?? false)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
+  }
+  if (isWeasylHost(identity.host)) {
+    // §680: guest is complete (public frontpage/API);
+    // named needs its API key or website session.
+    if (identity.username == null) return IdentityStatus.ok;
+    return weasylApiKeyForIdentity(identity.username, identity.headers) !=
+                null ||
+            hasWeasylSession(identity.headers)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
+  }
+  if (isYerfVclHost(identity.host)) {
+    // §680: guest is complete (public API reads); a named
+    // identity is complete with its validated API key,
+    // otherwise a warning — guest browsing still works.
+    if (identity.username == null) return IdentityStatus.ok;
+    return yerfVclApiKey(identity.headers) != null
         ? IdentityStatus.ok
         : IdentityStatus.warning;
   }
@@ -273,6 +295,8 @@ bool identityIsGuestOnlySource(Identity identity) =>
 bool identityLoginRequired(Identity identity) =>
     isFurAffinityHost(identity.host) ||
     isRule34Host(identity.host) ||
+    isFListHost(identity.host) ||
+    isSheezyHost(identity.host) ||
     isKomgaIdentity(identity.headers);
 
 IdentitySessionIssue identitySessionIssue(Identity identity) {

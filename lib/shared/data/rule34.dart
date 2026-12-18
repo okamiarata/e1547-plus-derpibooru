@@ -87,6 +87,32 @@ const String rule34CaptureProbeScript = r'''
 })()
 ''';
 
+/// §681 manual pair typed in the app when r34-react
+/// Preferences stays grey (Firebase/Google round-trip in
+/// the WebView never renders it — Okami tablet
+/// 2026-12-18). Complete only with a numeric user_id and
+/// an api_key of the documented shape; the whole
+/// `&api_key=...&user_id=...` line pasted into either
+/// field counts. Anything incomplete returns null, so
+/// the check stays opaque until the pair is whole.
+({String userId, String apiKey})? rule34ManualCredentials({
+  required String userId,
+  required String apiKey,
+}) {
+  String id = userId.trim();
+  String key = apiKey.trim();
+  for (final String field in [key, id]) {
+    final ({String? userId, String apiKey}) parsed = parseRule34Credentials(
+      field,
+    );
+    if (parsed.userId != null) id = parsed.userId!;
+    if (field.contains('api_key=')) key = parsed.apiKey;
+  }
+  if (!RegExp(r'^\d+$').hasMatch(id)) return null;
+  if (!RegExp(r'^[A-Za-z0-9_-]{8,}$').hasMatch(key)) return null;
+  return (userId: id, apiKey: key);
+}
+
 /// Identity header holding the user's own API key. Stripped
 /// from base Dio headers; only explicit API calls add it as a
 /// query parameter to api.rule34.xxx.

@@ -1,10 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/post/data/post.dart' show Rating;
+import 'package:e1547/post/data/prohibited_content.dart';
+import 'package:e1547/shared/data/file_listing.dart';
+import 'package:e1547/shared/data/hosts.dart' show isIwiftpHost;
+import 'package:e1547/shared/data/komga.dart';
 import 'package:e1547/shared/data/sha256.dart';
 import 'package:e1547/studio/data/feed_client.dart';
 import 'package:e1547/studio/data/playlist.dart';
@@ -60,6 +66,9 @@ enum StreamingSourceKind {
   missav,
   supjav,
   huangguo,
+  // §677: Komga gets its own kind; sharing `custom`
+  // made streamingPreset(custom) return Komga.
+  komga,
   custom,
   dev,
 }
@@ -182,7 +191,9 @@ const List<StreamingPreset> streamingPresets = [
     category: MultimediaSourceCategory.streaming,
     name: 'Nextcloud',
     group: 'My servers',
-    note: 'WebDAV files. Use an app password, never your main password.',
+    note:
+        'Your Nextcloud server URL plus username and app password '
+        '(account password works where the server allows it).',
     authOptions: ['web', 'pat'],
   ),
   StreamingPreset(
@@ -191,7 +202,24 @@ const List<StreamingPreset> streamingPresets = [
     name: 'WebDAV',
     group: 'My servers',
     note: 'Browse and play audio/video from a WebDAV server.',
-    authOptions: ['web', 'pat', 'oauth'],
+    authOptions: ['none', 'web', 'pat', 'oauth'],
+  ),
+  // §679 test source (Okami): the public iwiftp.yerf.org
+  // copyparty archive — guest folders with audio/video
+  // (and texts/images/PDFs for Gallery/Fiction), plus its
+  // ~search API. Adult archive: NSFW preset, hidden while
+  // NSFW is off.
+  StreamingPreset(
+    kind: StreamingSourceKind.webdav,
+    category: MultimediaSourceCategory.streaming,
+    name: iwiftpName,
+    group: 'My servers',
+    note:
+        'Public test archive (copyparty): guest folders, '
+        'audio/video here, search over the whole archive.',
+    nsfw: true,
+    authOptions: ['none'],
+    defaultUrl: iwiftpBaseUrl,
   ),
   StreamingPreset(
     kind: StreamingSourceKind.ftp,
@@ -215,6 +243,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.youtube,
     category: MultimediaSourceCategory.video,
     name: 'YouTube',
+    defaultUrl: 'https://www.youtube.com',
     group: 'External',
     note:
         'RSS/embed without a key; optional own YouTube Data API key for search. OAuth scope prepared, no secret bundled.',
@@ -224,6 +253,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.bilibili,
     category: MultimediaSourceCategory.video,
     name: 'Bilibili',
+    defaultUrl: 'https://www.bilibili.com',
     group: 'External',
     note: 'Official Bilibili player embed for BV links.',
     authOptions: ['none', 'web'],
@@ -242,6 +272,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.vimeo,
     category: MultimediaSourceCategory.video,
     name: 'Vimeo',
+    defaultUrl: 'https://vimeo.com',
     group: 'External',
     note: 'Official Vimeo player embed.',
     authOptions: ['none', 'web'],
@@ -250,6 +281,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.soundcloud,
     category: MultimediaSourceCategory.music,
     name: 'SoundCloud',
+    defaultUrl: 'https://soundcloud.com',
     group: 'External',
     note: 'Official track/set page and embed links.',
     authOptions: ['none', 'web'],
@@ -258,6 +290,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.bandcamp,
     category: MultimediaSourceCategory.music,
     name: 'Bandcamp',
+    defaultUrl: 'https://bandcamp.com',
     group: 'External',
     note: 'Official album/track page; purchases stay Bandcamp\'s.',
     authOptions: ['none', 'web'],
@@ -275,6 +308,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.spotifyPodcast,
     category: MultimediaSourceCategory.podcast,
     name: 'Spotify Podcasts',
+    defaultUrl: 'https://open.spotify.com',
     group: 'Podcasts',
     note:
         'Official Spotify show/episode page. Episodes open '
@@ -368,6 +402,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.tiktok,
     category: MultimediaSourceCategory.video,
     name: 'TikTok',
+    defaultUrl: 'https://www.tiktok.com',
     group: 'External',
     note: 'Creator/video page or official embed; no account scraping.',
   ),
@@ -375,6 +410,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.dailymotion,
     category: MultimediaSourceCategory.video,
     name: 'Dailymotion',
+    defaultUrl: 'https://www.dailymotion.com',
     group: 'External',
     note:
         'Channel/video page; playback needs a Dailymotion Player ID, otherwise official page.',
@@ -383,6 +419,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.okru,
     category: MultimediaSourceCategory.video,
     name: 'OK.ru',
+    defaultUrl: 'https://ok.ru',
     group: 'External',
     note: 'Video page/embed where the service allows it.',
   ),
@@ -390,6 +427,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.odysee,
     category: MultimediaSourceCategory.video,
     name: 'Odysee',
+    defaultUrl: 'https://odysee.com',
     group: 'External',
     note: 'Channel/video page or official embed.',
   ),
@@ -397,6 +435,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.pornhub,
     category: MultimediaSourceCategory.video,
     name: 'Pornhub',
+    defaultUrl: 'https://www.pornhub.com',
     group: 'Adult / NSFW',
     note: 'Official page/embed only; age/account rules stay with the service.',
     nsfw: true,
@@ -406,6 +445,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.hentaila,
     category: MultimediaSourceCategory.video,
     name: 'HentaiLa',
+    defaultUrl: 'https://hentaila.com',
     group: 'Adult / NSFW',
     note: 'Page/embed only; no login or paywall bypass.',
     nsfw: true,
@@ -415,6 +455,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.hanime,
     category: MultimediaSourceCategory.video,
     name: 'Hanime',
+    defaultUrl: 'https://hanime.tv',
     group: 'Adult / NSFW',
     note: 'Guest page/embed; optional web session. Hanime has no API key.',
     nsfw: true,
@@ -424,6 +465,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.hentaiHaven,
     category: MultimediaSourceCategory.video,
     name: 'Hentai Haven',
+    defaultUrl: 'https://hentaihaven.xxx',
     group: 'Adult / NSFW',
     note: 'Page/embed only; no login or paywall bypass.',
     nsfw: true,
@@ -433,6 +475,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.hentaila,
     category: MultimediaSourceCategory.streaming,
     name: 'HentaiLa',
+    defaultUrl: 'https://hentaila.com',
     group: 'Adult / NSFW',
     note: 'Streaming page/embed; sign-in stays with the service.',
     nsfw: true,
@@ -442,6 +485,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.hanime,
     category: MultimediaSourceCategory.streaming,
     name: 'Hanime',
+    defaultUrl: 'https://hanime.tv',
     group: 'Adult / NSFW',
     note:
         'Guest streaming page/embed; optional web session. Hanime has no API key.',
@@ -450,7 +494,8 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.ampache,
-    category: MultimediaSourceCategory.streaming,
+    // §677: music servers live in Music, not Streaming.
+    category: MultimediaSourceCategory.music,
     name: 'Ampache',
     group: 'My servers',
     note:
@@ -459,7 +504,8 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.subsonic,
-    category: MultimediaSourceCategory.streaming,
+    // §677: music servers live in Music, not Streaming.
+    category: MultimediaSourceCategory.music,
     name: 'Subsonic',
     group: 'My servers',
     note: 'Subsonic API server; username and password stay local.',
@@ -467,7 +513,8 @@ const List<StreamingPreset> streamingPresets = [
   ),
   StreamingPreset(
     kind: StreamingSourceKind.navidrome,
-    category: MultimediaSourceCategory.streaming,
+    // §677: music servers live in Music, not Streaming.
+    category: MultimediaSourceCategory.music,
     name: 'Navidrome',
     group: 'My servers',
     note: 'Navidrome via its Subsonic-compatible API.',
@@ -501,6 +548,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.iwara,
     category: MultimediaSourceCategory.video,
     name: 'Iwara',
+    defaultUrl: 'https://www.iwara.tv',
     group: 'Adult / NSFW',
     note: 'Adult anime video. Hidden while NSFW is off; account rules apply.',
     nsfw: true,
@@ -614,7 +662,7 @@ const List<StreamingPreset> streamingPresets = [
     authOptions: ['none', 'web'],
   ),
   // §674: Streaming Add list is the Gallery preset list
-  // design with only Streaming presets — YouTube/Komga/
+  // design with only Streaming presets — YouTube/
   // anime stream here too, NSFW anime behind the gate.
   StreamingPreset(
     kind: StreamingSourceKind.youtube,
@@ -626,15 +674,8 @@ const List<StreamingPreset> streamingPresets = [
     authOptions: ['none', 'api-key', 'oauth'],
     defaultUrl: 'https://www.youtube.com',
   ),
-  StreamingPreset(
-    kind: StreamingSourceKind.custom,
-    category: MultimediaSourceCategory.streaming,
-    name: 'Komga',
-    group: 'My servers',
-    note:
-        'Your Komga server URL plus its API key. Reading stays in Gallery; Streaming opens the server.',
-    authOptions: ['api-key'],
-  ),
+  // §677: Komga is Gallery only (Okami) — no Streaming
+  // preset; saved Komga accounts still open.
   StreamingPreset(
     kind: StreamingSourceKind.anivexa,
     category: MultimediaSourceCategory.streaming,
@@ -665,6 +706,7 @@ const List<StreamingPreset> streamingPresets = [
     kind: StreamingSourceKind.hentaiHaven,
     category: MultimediaSourceCategory.streaming,
     name: 'Hentai Haven',
+    defaultUrl: 'https://hentaihaven.xxx',
     group: 'Adult / NSFW',
     note: 'Streaming page/embed only; no login or paywall bypass.',
     nsfw: true,
@@ -777,6 +819,7 @@ class StreamingSource {
     StreamingSourceKind.subsonic ||
     StreamingSourceKind.navidrome ||
     StreamingSourceKind.anivexa ||
+    StreamingSourceKind.komga ||
     StreamingSourceKind.lustpress => true,
     _ => false,
   };
@@ -794,6 +837,9 @@ class StreamingEntry {
     this.playlistSourceKind = PlaylistSourceKind.streaming,
     this.isLive = false,
     this.category = '',
+    this.author = '',
+    this.avatarUrl = '',
+    this.needsSignIn = false,
   });
 
   final String title;
@@ -820,6 +866,17 @@ class StreamingEntry {
 
   /// Stream category (Twitch game_name, Kick category…).
   final String category;
+
+  /// §677: creator/channel author row for Feed-style
+  /// cards (Picarto guest cards showed no preview or
+  /// avatar). Empty when the source does not name one.
+  final String author;
+  final String avatarUrl;
+
+  /// §677: tapping asks to sign in (guest Twitch
+  /// directory has no real channels without a token)
+  /// instead of handing a web page to the player.
+  final bool needsSignIn;
 
   /// §495: the body for Share/Export. The entry itself
   /// carries no description or tags, so the document states
@@ -1030,6 +1087,324 @@ String _basicAuthUrl(String url, String username, String secret) {
       .toString();
 }
 
+/// §677: own-server kinds whose base URL is a server
+/// address the user types (Nextcloud/Jellyfin/Navidrome/
+/// Ampache/WebDAV — Komga already normalizes in
+/// shared/data/komga.dart). The typed address is almost
+/// never the API root: a Nextcloud server URL must become
+/// `<base>/remote.php/dav/files/<user>/` (Okami tablet
+/// 2026-12-17: server URL + username/password gave a raw
+/// 404), a Jellyfin web URL must drop `/web`, and so on.
+/// Normalizing here, once, fixes Add, Edit, sign-in and
+/// every already-saved account at browse time.
+bool streamingKindIsOwnServerUrl(StreamingSourceKind kind) => switch (kind) {
+  StreamingSourceKind.nextcloud ||
+  StreamingSourceKind.webdav ||
+  StreamingSourceKind.jellyfin ||
+  StreamingSourceKind.navidrome ||
+  StreamingSourceKind.subsonic ||
+  StreamingSourceKind.komga ||
+  StreamingSourceKind.ampache => true,
+  _ => false,
+};
+
+/// §677: normalize a typed own-server address to the API
+/// root that kind really answers on. Subpath installs are
+/// preserved (`https://host/nextcloud` →
+/// `…/nextcloud/remote.php/dav/files/<user>/`); a full
+/// WebDAV URL the user pasted is kept. Returns null when
+/// the address is unusable. The username is only used to
+/// build the Nextcloud files path; the secret never rides
+/// in the URL (userinfo is stripped).
+String? normalizeOwnServerUrl(
+  StreamingSourceKind kind,
+  String raw, {
+  String username = '',
+}) {
+  String text = raw.trim();
+  if (text.isEmpty) return null;
+  if (!text.contains('://')) text = 'https://$text';
+  final Uri? uri = Uri.tryParse(text);
+  if (uri == null || uri.host.isEmpty) return null;
+  if (uri.scheme != 'https' && uri.scheme != 'http') return null;
+  final List<String> segments = [
+    for (final String segment in uri.pathSegments)
+      if (segment.isNotEmpty) segment,
+  ];
+  String build(List<String> path, {bool trailingSlash = false}) {
+    final String joined = path.map(Uri.encodeComponent).join('/');
+    return Uri(
+      scheme: uri.scheme,
+      host: uri.host,
+      port: uri.hasPort ? uri.port : null,
+      path: joined.isEmpty
+          ? (trailingSlash ? '/' : '')
+          : '/$joined${trailingSlash ? '/' : ''}',
+    ).toString();
+  }
+
+  switch (kind) {
+    case StreamingSourceKind.nextcloud:
+      final String user = username.trim();
+      final int remote = segments.indexOf('remote.php');
+      if (remote >= 0) {
+        final List<String> prefix = segments.sublist(0, remote);
+        final List<String> rest = segments.sublist(remote + 1);
+        // Already a files WebDAV path (maybe a folder
+        // inside it): keep exactly what the user gave.
+        if (rest.length >= 3 && rest[0] == 'dav' && rest[1] == 'files') {
+          return build(segments, trailingSlash: true);
+        }
+        if (user.isEmpty) {
+          return build([
+            ...prefix,
+            'remote.php',
+            'webdav',
+          ], trailingSlash: true);
+        }
+        final List<String> inside = rest.isNotEmpty && rest[0] == 'webdav'
+            ? rest.sublist(1)
+            : const [];
+        return build([
+          ...prefix,
+          'remote.php',
+          'dav',
+          'files',
+          user,
+          ...inside,
+        ], trailingSlash: true);
+      }
+      // Web UI addresses: strip /index.php/… and a
+      // trailing /apps/<app> back to the install base.
+      List<String> prefix = segments;
+      final int indexPhp = segments.indexOf('index.php');
+      if (indexPhp >= 0) {
+        prefix = segments.sublist(0, indexPhp);
+      } else if (segments.length >= 2 &&
+          segments[segments.length - 2] == 'apps') {
+        prefix = segments.sublist(0, segments.length - 2);
+      }
+      if (user.isEmpty) {
+        return build([...prefix, 'remote.php', 'webdav'], trailingSlash: true);
+      }
+      return build([
+        ...prefix,
+        'remote.php',
+        'dav',
+        'files',
+        user,
+      ], trailingSlash: true);
+    case StreamingSourceKind.webdav:
+      return build(segments, trailingSlash: true);
+    case StreamingSourceKind.jellyfin:
+      List<String> path = segments;
+      final int web = path.indexOf('web');
+      if (web >= 0) path = path.sublist(0, web);
+      for (final String marker in ['Users', 'Items', 'Videos']) {
+        final int at = path.indexOf(marker);
+        if (at >= 0) path = path.sublist(0, at);
+      }
+      return build(path);
+    case StreamingSourceKind.navidrome:
+    case StreamingSourceKind.subsonic:
+      List<String> path = segments;
+      for (final String marker in ['app', 'rest']) {
+        final int at = path.indexOf(marker);
+        if (at >= 0) path = path.sublist(0, at);
+      }
+      return build(path);
+    case StreamingSourceKind.ampache:
+      List<String> path = segments;
+      for (final String marker in [
+        'server',
+        'login.php',
+        'index.php',
+        'play',
+      ]) {
+        final int at = path.indexOf(marker);
+        if (at >= 0) path = path.sublist(0, at);
+      }
+      return build(path);
+    case StreamingSourceKind.komga:
+      // §677: same normalization as Gallery Komga.
+      return normalizeKomgaServerUrl(raw);
+    default:
+      return text;
+  }
+}
+
+/// §677: the source with its server address normalized;
+/// other kinds pass through untouched.
+StreamingSource normalizedOwnServerSource(StreamingSource source) {
+  if (!streamingKindIsOwnServerUrl(source.kind)) return source;
+  final String? normalized = normalizeOwnServerUrl(
+    source.kind,
+    source.baseUrl,
+    username: source.username,
+  );
+  return normalized == null ? source : source.copyWith(baseUrl: normalized);
+}
+
+/// §677: honest own-server failure, by cause — auth asks
+/// to sign in again, a 404/wrong address asks to fix the
+/// URL in Edit account, network asks to retry. Never a
+/// raw DioException dump (Okami tablet 2026-12-17).
+String ownServerErrorMessage(StreamingSource source, Object error) {
+  final String name = streamingPreset(source.kind).name;
+  final int? status = error is DioException ? error.response?.statusCode : null;
+  if (status == 401 || status == 403) {
+    return 'Sign-in was rejected by your $name server '
+        '($status). Check the username and app password, '
+        'then sign in again.';
+  }
+  if (status == 404) {
+    return 'Your $name server answered 404 at this '
+        'address. Check the server URL in Edit account'
+        '${source.kind == StreamingSourceKind.nextcloud ? ' — the WebDAV path remote.php/dav/files/<user>/ is built from it automatically' : ''}.';
+  }
+  if (status != null) {
+    return 'Your $name server answered $status. Check '
+        'the server URL in Edit account, or try again.';
+  }
+  return 'Could not reach your $name server. Check the '
+      'connection and the server URL in Edit account.';
+}
+
+/// §677: run one own-server browse/validate call,
+/// translating transport failures to the honest message.
+Future<T> _ownServerCall<T>(
+  StreamingSource source,
+  Future<T> Function() run,
+) async {
+  try {
+    return await run();
+  } on DioException catch (e) {
+    throw StateError(ownServerErrorMessage(source, e));
+  } on SocketException catch (e) {
+    throw StateError(ownServerErrorMessage(source, e));
+  }
+}
+
+/// §677: validate an own-server sign-in before it is
+/// saved as Signed in — the same check Twitch got in
+/// §676. Nextcloud/WebDAV accept the username plus an
+/// app password (recommended) or the account password
+/// where the server allows WebDAV password login; the
+/// secret is only ever typed inside the app and stored
+/// on this device. Returns the normalized source.
+Future<StreamingSource> validateOwnServerSignIn(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final StreamingSource normalized = normalizedOwnServerSource(source);
+  if (!streamingKindIsOwnServerUrl(source.kind)) return normalized;
+  final String name = streamingPreset(source.kind).name;
+  if (normalizeOwnServerUrl(
+        source.kind,
+        source.baseUrl,
+        username: source.username,
+      ) ==
+      null) {
+    throw StateError(
+      'That $name server URL is not usable. Check it in '
+      'Edit account.',
+    );
+  }
+  if (source.kind == StreamingSourceKind.nextcloud &&
+      source.username.trim().isEmpty) {
+    throw StateError(
+      'Nextcloud needs your username: the WebDAV path '
+      'remote.php/dav/files/<user>/ is built from it. '
+      'Sign in again with username plus app password.',
+    );
+  }
+  if (source.secret.trim().isEmpty) {
+    // §679: a public file server (iwiftp guest listing)
+    // needs no credential; prove it by listing the root
+    // instead of demanding a sign-in that does not exist.
+    if (source.kind == StreamingSourceKind.webdav) {
+      try {
+        await fetchFileListing(dio ?? Dio(), normalized.baseUrl);
+        return normalized;
+      } on FileListingException catch (e) {
+        throw StateError(e.message);
+      }
+    }
+    throw StateError(
+      'No credential yet. Sign in again with your '
+      'username plus app password or token for your '
+      '$name server.',
+    );
+  }
+  final Dio client = dio ?? Dio();
+  await _ownServerCall(normalized, () async {
+    switch (source.kind) {
+      case StreamingSourceKind.nextcloud:
+      case StreamingSourceKind.webdav:
+        await client.request<String>(
+          normalized.baseUrl,
+          options: Options(
+            method: 'PROPFIND',
+            headers: {
+              'Depth': '0',
+              'Authorization':
+                  'Basic ${base64Encode(utf8.encode('${source.username}:${source.secret}'))}',
+            },
+            responseType: ResponseType.plain,
+          ),
+        );
+      case StreamingSourceKind.jellyfin:
+        await client.get<Object?>(
+          '${normalized.baseUrl}/System/Info',
+          options: Options(
+            headers: {
+              'X-Emby-Token': source.secret,
+              'Authorization': 'MediaBrowser Token="${source.secret}"',
+            },
+          ),
+        );
+      case StreamingSourceKind.navidrome:
+      case StreamingSourceKind.subsonic:
+        final Response<Object?> response = await client.get<Object?>(
+          '${normalized.baseUrl}/rest/ping.view',
+          queryParameters: {
+            'u': source.username,
+            'p': source.secret,
+            'v': '1.16.1',
+            'c': 'FluffyHoofs',
+            'f': 'json',
+          },
+        );
+        Object? data = response.data;
+        if (data is String) data = jsonDecode(data);
+        final Object? root = data is Map ? data['subsonic-response'] : null;
+        if (root is Map && root['status'] == 'failed') {
+          throw StateError(
+            'Sign-in was rejected by your $name server. '
+            'Check the username and password, then sign '
+            'in again.',
+          );
+        }
+      case StreamingSourceKind.ampache:
+        // The handshake is the validation; browse reuses it.
+        await _browseAmpache(normalized, dio: client);
+      case StreamingSourceKind.komga:
+        try {
+          await komgaMe(
+            client,
+            base: normalized.baseUrl,
+            apiKey: source.secret,
+          );
+        } on KomgaException catch (e) {
+          throw StateError(e.message);
+        }
+      default:
+        break;
+    }
+  });
+  return normalized;
+}
+
 /// Browse one own-server source. [path] is a folder URL/path
 /// for WebDAV/FTP; Jellyfin lists the library flat.
 Future<List<StreamingEntry>> browseStreamingSource(
@@ -1078,9 +1453,13 @@ Future<List<StreamingEntry>> browseStreamingSource(
     case StreamingSourceKind.anivexa:
       return _browseAnivexa(source, dio: dio);
     case StreamingSourceKind.animeav1:
-      return _browseAnimeAv1(source, dio: dio);
+      return _browseAnimeAv1(source, dio: dio, path: path);
     case StreamingSourceKind.lustpress:
       return _browseLustpress(source, dio: dio);
+    case StreamingSourceKind.hentaila:
+    case StreamingSourceKind.hanime:
+    case StreamingSourceKind.hentaiHaven:
+      return _browseAdultEpisodes(source, dio: dio);
     default:
       return [
         StreamingEntry(
@@ -1104,6 +1483,148 @@ Future<List<StreamingEntry>> browseStreamingSource(
         ),
       ];
   }
+}
+
+/// §677: real episode/video cards from an adult site's
+/// public listing page (HentaiLa /ver/<slug>, Hanime
+/// /videos/hentai/<slug>) — guest, behind the NSFW gate,
+/// sexual-minor signals hard-blocked, playback opens
+/// the episode page/embed honestly. No placeholder
+/// home card, no HLS scraping, no paywall bypass.
+List<StreamingEntry> parseAdultEpisodeCards(
+  String html,
+  StreamingSource source,
+) {
+  final Uri base = Uri.parse(
+    source.baseUrl.trim().isEmpty
+        ? switch (source.kind) {
+            StreamingSourceKind.hanime => 'https://hanime.tv',
+            StreamingSourceKind.hentaiHaven => 'https://hentaihaven.xxx',
+            _ => 'https://hentaila.com',
+          }
+        : source.baseUrl.trim(),
+  );
+  final RegExp linkPattern = switch (source.kind) {
+    StreamingSourceKind.hanime => RegExp(r'href="(/videos/hentai/[^"#?]+)"'),
+    StreamingSourceKind.hentaiHaven => RegExp(
+      r'href="((?:https?://[^"/]+)?/(?:watch|episode|video)/[^"#?]+)"',
+    ),
+    _ => RegExp(r'href="((?:https?://[^"/]+)?/ver/[^"#?]+)"'),
+  };
+  final Map<String, StreamingEntry> byUrl = {};
+  for (final RegExpMatch match in linkPattern.allMatches(html)) {
+    final String href = match.group(1) ?? '';
+    if (href.isEmpty) continue;
+    final String url = base.resolve(href).toString();
+    if (byUrl.containsKey(url)) continue;
+    // Card window around the link for title/poster.
+    final int start = match.start - 600 < 0 ? 0 : match.start - 600;
+    final int end = match.end + 600 > html.length
+        ? html.length
+        : match.end + 600;
+    final String window = html.substring(start, end);
+    String attr(String name) =>
+        RegExp(
+          '$name\\s*=\\s*"([^"]+)"',
+          caseSensitive: false,
+        ).firstMatch(window)?.group(1)?.trim() ??
+        '';
+    // Title from this card only (forward window), so a
+    // neighbouring card's alt never masks this slug.
+    final String forward = html.substring(
+      match.start,
+      match.end + 600 > html.length ? html.length : match.end + 600,
+    );
+    String forwardAttr(String name) =>
+        RegExp(
+          '$name\\s*=\\s*"([^"]+)"',
+          caseSensitive: false,
+        ).firstMatch(forward)?.group(1)?.trim() ??
+        '';
+    String title = forwardAttr('alt');
+    if (title.isEmpty) title = forwardAttr('title');
+    if (title.isEmpty) {
+      title = Uri.parse(url).pathSegments.last.replaceAll('-', ' ').trim();
+    }
+    title = title.replaceAll('&amp;', '&').replaceAll('&#39;', "'").trim();
+    if (title.isEmpty) continue;
+    // Hard block: sexual-minor signal in an explicit
+    // adult listing never shows, NSFW on or off.
+    if (prohibitedSignals(
+      host: base.host,
+      tags: [title],
+      description: title,
+      rating: Rating.e,
+    )) {
+      continue;
+    }
+    String poster = attr('src');
+    if (!poster.startsWith('http') ||
+        poster.contains('logo') ||
+        poster.contains('icon')) {
+      poster = attr('data-src');
+    }
+    if (!poster.startsWith('http') ||
+        poster.contains('logo') ||
+        poster.contains('icon')) {
+      poster = '';
+    }
+    byUrl[url] = StreamingEntry(
+      title: title,
+      url: url,
+      author: switch (source.kind) {
+        StreamingSourceKind.hanime => 'Hanime',
+        StreamingSourceKind.hentaiHaven => 'Hentai Haven',
+        _ => 'HentaiLa',
+      },
+      thumbnailUrl: poster,
+      nsfw: true,
+    );
+    if (byUrl.length >= 60) break;
+  }
+  return byUrl.values.toList();
+}
+
+Future<List<StreamingEntry>> _browseAdultEpisodes(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final String home = source.baseUrl.trim().isEmpty
+      ? switch (source.kind) {
+          StreamingSourceKind.hanime => 'https://hanime.tv/videos/hentai',
+          StreamingSourceKind.hentaiHaven => 'https://hentaihaven.xxx',
+          _ => 'https://hentaila.com',
+        }
+      : source.baseUrl.trim();
+  // A single episode/video URL plays as itself.
+  if (home.contains('/ver/') ||
+      home.contains('/videos/hentai/') ||
+      home.contains('/watch/')) {
+    final List<StreamingEntry> single = parseAdultEpisodeCards(
+      '<a href="$home">episode</a>',
+      source,
+    );
+    if (single.isNotEmpty) return single;
+  }
+  final Response<String> response = await (dio ?? Dio()).get<String>(
+    home,
+    options: Options(
+      responseType: ResponseType.plain,
+      headers: const {'User-Agent': 'Mozilla/5.0'},
+    ),
+  );
+  final List<StreamingEntry> entries = parseAdultEpisodeCards(
+    response.data ?? '',
+    source,
+  );
+  if (entries.isEmpty) {
+    throw StateError(
+      '${source.name} answered without episode cards. '
+      'Sign in with a website session or check the URL '
+      'in Edit account.',
+    );
+  }
+  return entries;
 }
 
 /// §671: every query token must appear in the entry
@@ -1162,6 +1683,27 @@ Future<List<StreamingEntry>> searchStreamingSource(
         source.copyWith(baseUrl: '$instance#$q'),
         dio: dio,
       );
+    case StreamingSourceKind.webdav:
+    case StreamingSourceKind.nextcloud:
+      // §679: iwiftp searches its whole archive through
+      // the ~search API; a generic WebDAV folder filters
+      // its listing by title (default branch below).
+      if (isIwiftpHost(source.baseUrl)) {
+        final result = await searchIwiftpFiles(dio ?? Dio(), q, limit: 200);
+        return [
+          for (final FileListingEntry entry in result.entries)
+            if (fileEntryFitsMultimedia(entry))
+              _fileListingStreamingEntry(entry, source),
+        ];
+      }
+      final List<StreamingEntry> entries = await browseStreamingSource(
+        source,
+        path: path,
+        dio: dio,
+      );
+      return entries
+          .where((entry) => streamingEntryMatchesQuery(entry, q))
+          .toList();
     case StreamingSourceKind.jellyfin:
       return _browseJellyfin(source, dio: dio, query: q);
     case StreamingSourceKind.subsonic:
@@ -1252,27 +1794,33 @@ List<StreamingEntry> parsePodcastRss(String xml, StreamingSource source) {
 }
 
 Future<List<StreamingEntry>> _browseJellyfin(
-  StreamingSource source, {
+  StreamingSource rawSource, {
   Dio? dio,
   String query = '',
 }) async {
+  // §677: typed web URL (/web) normalizes to API root;
+  // failures are honest by cause, never DioException.
+  final StreamingSource source = normalizedOwnServerSource(rawSource);
   final String base = source.baseUrl.replaceAll(RegExp(r'/+$'), '');
   final Dio client = dio ?? Dio();
-  final Response<Object?> response = await client.get<Object?>(
-    '$base/Users/${source.username}/Items',
-    queryParameters: {
-      'Recursive': true,
-      'IncludeItemTypes': 'Audio,Video,Movie,Episode,MusicVideo',
-      'Fields': 'MediaSources',
-      'Limit': 200,
-      // §671: server-side search of the whole library.
-      if (query.trim().isNotEmpty) 'SearchTerm': query.trim(),
-    },
-    options: Options(
-      headers: {
-        'X-Emby-Token': source.secret,
-        'Authorization': 'MediaBrowser Token="${source.secret}"',
+  final Response<Object?> response = await _ownServerCall(
+    source,
+    () => client.get<Object?>(
+      '$base/Users/${source.username}/Items',
+      queryParameters: {
+        'Recursive': true,
+        'IncludeItemTypes': 'Audio,Video,Movie,Episode,MusicVideo',
+        'Fields': 'MediaSources',
+        'Limit': 200,
+        // §671: server-side search of the whole library.
+        if (query.trim().isNotEmpty) 'SearchTerm': query.trim(),
       },
+      options: Options(
+        headers: {
+          'X-Emby-Token': source.secret,
+          'Authorization': 'MediaBrowser Token="${source.secret}"',
+        },
+      ),
     ),
   );
   final Object? data = response.data;
@@ -1299,27 +1847,56 @@ Future<List<StreamingEntry>> _browseJellyfin(
   ];
 }
 
+/// §679: one file-listing entry as a Multimedia entry.
+/// Folders navigate; audio/video play; the parent path
+/// rides as author so search results say where they live.
+StreamingEntry _fileListingStreamingEntry(
+  FileListingEntry entry,
+  StreamingSource source,
+) {
+  final PlaylistMediaKind? kind = streamingMediaKindForName(entry.name);
+  return StreamingEntry(
+    title: entry.name,
+    url: entry.isFolder
+        ? entry.url
+        : _basicAuthUrl(entry.url, source.username, source.secret),
+    isFolder: entry.isFolder,
+    mediaKind: kind ?? PlaylistMediaKind.video,
+    nsfw: source.nsfw || isIwiftpHost(source.baseUrl),
+    secretUrl: !entry.isFolder && source.secret.isNotEmpty,
+    author: entry.parentPath,
+  );
+}
+
 Future<List<StreamingEntry>> _browseWebDav(
-  StreamingSource source, {
+  StreamingSource rawSource, {
   String? path,
   Dio? dio,
 }) async {
+  // §677: a Nextcloud server URL becomes
+  // remote.php/dav/files/<user>/ here, so accounts saved
+  // before this round load too; folder paths from a
+  // listing are already resolved and pass through.
+  // §679: PROPFIND first, copyparty `?ls` guest listing
+  // as fallback (iwiftp refuses PROPFIND to guests).
+  final StreamingSource source = normalizedOwnServerSource(rawSource);
   final String url = path ?? source.baseUrl;
   final Dio client = dio ?? Dio();
-  final Response<String> response = await client.request<String>(
-    url,
-    options: Options(
-      method: 'PROPFIND',
-      headers: {
-        'Depth': '1',
-        if (source.username.isNotEmpty)
-          'Authorization':
-              'Basic ${base64Encode(utf8.encode('${source.username}:${source.secret}'))}',
-      },
-      responseType: ResponseType.plain,
-    ),
-  );
-  return parseWebDavListing(response.data ?? '', url, source);
+  try {
+    final List<FileListingEntry> entries = await fetchFileListing(
+      client,
+      url,
+      username: source.username,
+      secret: source.secret,
+    );
+    return [
+      for (final FileListingEntry entry in entries)
+        if (fileEntryFitsMultimedia(entry))
+          _fileListingStreamingEntry(entry, source),
+    ];
+  } on FileListingException catch (e) {
+    throw StateError(e.message);
+  }
 }
 
 /// Parses a PROPFIND multistatus body into folders + media.
@@ -1327,49 +1904,11 @@ List<StreamingEntry> parseWebDavListing(
   String xml,
   String requestUrl,
   StreamingSource source,
-) {
-  final List<StreamingEntry> entries = [];
-  final Uri base = Uri.parse(requestUrl);
-  for (final RegExpMatch response in RegExp(
-    r'<[^>]*response[^>]*>(.*?)</[^>]*response>',
-    dotAll: true,
-  ).allMatches(xml)) {
-    final String body = response.group(1)!;
-    final String href =
-        RegExp(r'<[^>]*href[^>]*>([^<]+)</').firstMatch(body)?.group(1) ?? '';
-    if (href.isEmpty) continue;
-    final Uri resolved = base.resolve(Uri.decodeFull(href.trim()));
-    if (resolved.path == base.path) continue;
-    final bool isFolder =
-        body.contains('collection') || resolved.path.endsWith('/');
-    final String name = Uri.decodeComponent(
-      resolved.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? href,
-    );
-    final PlaylistMediaKind? kind = streamingMediaKindForName(name);
-    if (!isFolder && kind == null) continue;
-    entries.add(
-      StreamingEntry(
-        title: name,
-        url: isFolder
-            ? resolved.toString()
-            : _basicAuthUrl(
-                resolved.toString(),
-                source.username,
-                source.secret,
-              ),
-        isFolder: isFolder,
-        mediaKind: kind ?? PlaylistMediaKind.video,
-        nsfw: source.nsfw,
-        secretUrl: !isFolder && source.secret.isNotEmpty,
-      ),
-    );
-  }
-  entries.sort((a, b) {
-    if (a.isFolder != b.isFolder) return a.isFolder ? -1 : 1;
-    return a.title.toLowerCase().compareTo(b.title.toLowerCase());
-  });
-  return entries;
-}
+) => [
+  for (final FileListingEntry entry in parsePropfindListing(xml, requestUrl))
+    if (fileEntryFitsMultimedia(entry))
+      _fileListingStreamingEntry(entry, source),
+];
 
 Future<List<StreamingEntry>> _browseFtp(
   StreamingSource source, {
@@ -1732,17 +2271,48 @@ Future<List<StreamingEntry>> _browseYouTube(
               ? PlaylistMediaKind.audio
               : PlaylistMediaKind.video,
           thumbnailUrl: entry.thumbnailUrl,
+          author: entry.artist,
           nsfw: source.nsfw,
         ),
     ];
   }
+  // §677: a single video URL plays via the official
+  // embed; bare youtube.com / search terms without an
+  // API key ask for Add a creator (channel/playlist
+  // RSS, guest) or the user's own API key — never a
+  // youtube.com placeholder card that cannot play.
+  final Uri? uri = Uri.tryParse(input);
+  final String? videoId =
+      uri?.queryParameters['v'] ??
+      (uri != null && uri.host == 'youtu.be' && uri.pathSegments.isNotEmpty
+          ? uri.pathSegments.first
+          : null);
+  if (videoId != null && videoId.isNotEmpty) {
+    return [
+      StreamingEntry(
+        title: source.name,
+        url: 'https://www.youtube-nocookie.com/embed/$videoId',
+        mediaKind: source.category == MultimediaSourceCategory.music
+            ? PlaylistMediaKind.audio
+            : PlaylistMediaKind.video,
+        thumbnailUrl: 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+        author: 'YouTube',
+        nsfw: source.nsfw,
+      ),
+    ];
+  }
   return [
     StreamingEntry(
-      title: source.name,
-      url: externalMediaResolvedUrl(source.baseUrl),
+      title: 'Add a YouTube creator or your API key',
+      url: 'https://www.youtube.com',
+      author: 'YouTube',
+      category:
+          'Guest plays channel/playlist videos via RSS; '
+          'search needs your own YouTube Data API key.',
       mediaKind: source.category == MultimediaSourceCategory.music
           ? PlaylistMediaKind.audio
           : PlaylistMediaKind.video,
+      needsSignIn: true,
       nsfw: source.nsfw,
     ),
   ];
@@ -1793,10 +2363,11 @@ Future<List<StreamingEntry>> _browsePodcastSearch(
 /// stay local; stream/cover URLs carry them, so entries
 /// are secretUrl and never persist in Playlist/exports.
 Future<List<StreamingEntry>> _browseSubsonic(
-  StreamingSource source, {
+  StreamingSource rawSource, {
   Dio? dio,
   String query = '',
 }) async {
+  final StreamingSource source = normalizedOwnServerSource(rawSource);
   final String base = source.baseUrl.replaceAll(RegExp(r'/+$'), '');
   final Map<String, String> auth = {
     'u': source.username,
@@ -1808,15 +2379,29 @@ Future<List<StreamingEntry>> _browseSubsonic(
   // §671: search3 searches the whole server library;
   // the default browse stays random songs.
   final bool searching = query.trim().isNotEmpty;
-  final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
-    searching ? '$base/rest/search3.view' : '$base/rest/getRandomSongs.view',
-    queryParameters: searching
-        ? {...auth, 'query': query.trim(), 'songCount': 100}
-        : {...auth, 'size': 100},
+  final Response<Object?> response = await _ownServerCall(
+    source,
+    () => (dio ?? Dio()).get<Object?>(
+      searching ? '$base/rest/search3.view' : '$base/rest/getRandomSongs.view',
+      queryParameters: searching
+          ? {...auth, 'query': query.trim(), 'songCount': 100}
+          : {...auth, 'size': 100},
+    ),
   );
   Object? data = response.data;
   if (data is String) data = jsonDecode(data);
   final Object? root = data is Map ? data['subsonic-response'] : null;
+  // §677: Subsonic answers 200 with status failed for a
+  // wrong username/password — that is a sign-in problem,
+  // not an empty library.
+  if (root is Map && root['status'] == 'failed') {
+    throw StateError(
+      'Sign-in was rejected by your '
+      '${streamingPreset(source.kind).name} server. '
+      'Check the username and password, then sign in '
+      'again.',
+    );
+  }
   final Object? songs = root is Map
       ? (searching ? root['searchResult3'] : root['randomSongs'])
       : null;
@@ -1851,9 +2436,10 @@ Future<List<StreamingEntry>> _browseSubsonic(
 /// SHA256 handshake; stream URLs are session-bearing and
 /// therefore secretUrl.
 Future<List<StreamingEntry>> _browseAmpache(
-  StreamingSource source, {
+  StreamingSource rawSource, {
   Dio? dio,
 }) async {
+  final StreamingSource source = normalizedOwnServerSource(rawSource);
   final String base = source.baseUrl.replaceAll(RegExp(r'/+$'), '');
   final Dio client = dio ?? Dio();
   String hex(List<int> bytes) =>
@@ -1861,25 +2447,35 @@ Future<List<StreamingEntry>> _browseAmpache(
   final int timestamp = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   final String passwordHash = hex(sha256Digest(utf8.encode(source.secret)));
   final String auth = hex(sha256Digest(utf8.encode('$timestamp$passwordHash')));
-  final Response<Object?> handshake = await client.get<Object?>(
-    '$base/server/json.server.php',
-    queryParameters: {
-      'action': 'handshake',
-      'auth': auth,
-      'timestamp': timestamp,
-      'version': '6.0.0',
-      'user': source.username,
-    },
+  final Response<Object?> handshake = await _ownServerCall(
+    source,
+    () => client.get<Object?>(
+      '$base/server/json.server.php',
+      queryParameters: {
+        'action': 'handshake',
+        'auth': auth,
+        'timestamp': timestamp,
+        'version': '6.0.0',
+        'user': source.username,
+      },
+    ),
   );
   Object? data = handshake.data;
   if (data is String) data = jsonDecode(data);
   final String token = data is Map ? '${data['auth'] ?? ''}' : '';
   if (token.isEmpty) {
-    throw const FormatException('Ampache handshake failed.');
+    throw StateError(
+      'Sign-in was rejected by your Ampache server. '
+      'Check the username and password, then sign in '
+      'again.',
+    );
   }
-  final Response<Object?> response = await client.get<Object?>(
-    '$base/server/json.server.php',
-    queryParameters: {'action': 'songs', 'auth': token, 'limit': 100},
+  final Response<Object?> response = await _ownServerCall(
+    source,
+    () => client.get<Object?>(
+      '$base/server/json.server.php',
+      queryParameters: {'action': 'songs', 'auth': token, 'limit': 100},
+    ),
   );
   Object? body = response.data;
   if (body is String) body = jsonDecode(body);
@@ -2138,6 +2734,83 @@ String? kickOAuthAuthorizeUrl({
   }).toString();
 }
 
+/// §676: real PKCE + state for one embedded Streaming
+/// OAuth sign-in (the old fixed challenge could never
+/// finish a PKCE exchange). Verifier/state live only for
+/// this attempt, on this device.
+({String verifier, String challenge, String state}) streamingOAuthPkce([
+  Random? random,
+]) {
+  final Random rng = random ?? Random.secure();
+  const String alphabet =
+      'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+  final String verifier = String.fromCharCodes(
+    List.generate(64, (_) => alphabet.codeUnitAt(rng.nextInt(alphabet.length))),
+  );
+  return (
+    verifier: verifier,
+    challenge: base64UrlEncode(
+      sha256Digest(utf8.encode(verifier)),
+    ).replaceAll('=', ''),
+    state: base64UrlEncode(
+      List.generate(24, (_) => rng.nextInt(256)),
+    ).replaceAll('=', ''),
+  );
+}
+
+/// §676: authorize page for the embedded sign-in WebView,
+/// or null where no flow can honestly finish in-app yet
+/// (Kick callback pending, YouTube has no registered
+/// OAuth client here — API key/guest only). Never an
+/// external-browser URL.
+Uri? streamingOAuthAuthorizeUri(
+  StreamingSourceKind kind, {
+  required String codeChallenge,
+  required String state,
+}) => switch (kind) {
+  StreamingSourceKind.twitch => Uri.parse(
+    twitchOAuthAuthorizeUrl(state: state),
+  ),
+  StreamingSourceKind.picarto => Uri.parse(
+    picartoOAuthAuthorizeUrl(codeChallenge: codeChallenge, state: state),
+  ),
+  _ => null,
+};
+
+/// §676: the provider redirect the embedded WebView
+/// intercepts before it can bounce to an external
+/// browser/app chooser (Twitch localhost, Picarto
+/// oauth2-callback).
+bool streamingOAuthIsCallback(StreamingSourceKind kind, Uri uri) =>
+    switch (kind) {
+      StreamingSourceKind.twitch =>
+        uri.host == 'localhost' && uri.path == '/oauth/twitch',
+      StreamingSourceKind.picarto =>
+        uri.host == 'api.picarto.tv' && uri.path == '/api/oauth2-callback',
+      _ => false,
+    };
+
+/// §676: credential carried by an intercepted callback —
+/// Twitch implicit `access_token` in the fragment, or an
+/// authorization `code` (Picarto). Nothing is saved until
+/// the user confirms with the checkmark/Save.
+({String? token, String? code, String? error})
+streamingOAuthCredentialFromCallback(Uri uri) {
+  final Map<String, String> fragment = uri.fragment.isEmpty
+      ? const {}
+      : Uri.splitQueryString(uri.fragment);
+  String? pick(String key) {
+    final String? value = fragment[key] ?? uri.queryParameters[key];
+    return (value == null || value.isEmpty) ? null : value;
+  }
+
+  return (
+    token: pick('access_token'),
+    code: pick('code'),
+    error: pick('error_description') ?? pick('error'),
+  );
+}
+
 Object? _jsonBody(Object? data) => data is String ? jsonDecode(data) : data;
 
 List<Map<dynamic, dynamic>> _mapRows(Object? data, List<String> keys) {
@@ -2172,19 +2845,27 @@ List<Map<dynamic, dynamic>> _mapRows(Object? data, List<String> keys) {
 String _pick(Map<dynamic, dynamic> row, List<String> keys) {
   for (final String key in keys) {
     final Object? value = row[key];
-    if (value != null && '$value'.trim().isNotEmpty) return '$value'.trim();
+    // §677: a nested map (Picarto thumbnails {web,
+    // web_large, mobile, tablet}) resolves inside it —
+    // never its toString as a thumbnail URL, which left
+    // guest Picarto cards without preview/avatar.
     if (value is Map) {
       final String nested = _pick(value, const [
-        'url',
+        'web_large',
         'web',
+        'url',
         'large',
+        'tablet',
+        'mobile',
         'medium',
         'small',
         'name',
         'title',
       ]);
       if (nested.isNotEmpty) return nested;
+      continue;
     }
+    if (value != null && '$value'.trim().isNotEmpty) return '$value'.trim();
   }
   return '';
 }
@@ -2212,11 +2893,14 @@ List<StreamingEntry> parsePicartoOnline(Object? data, StreamingSource source) {
           url:
               'https://picarto.tv/${Uri.encodeComponent(_pick(row, const ['name', 'channel', 'username']))}',
           thumbnailUrl: _pick(row, const [
-            'thumbnail',
             'thumbnails',
+            'thumbnail',
             'preview',
             'avatar',
           ]),
+          author: _pick(row, const ['name', 'channel', 'username']),
+          avatarUrl: _pick(row, const ['avatar', 'avatar_url']),
+          category: _pick(row, const ['category']),
           isLive: true,
           nsfw:
               source.nsfw ||
@@ -2225,6 +2909,108 @@ List<StreamingEntry> parsePicartoOnline(Object? data, StreamingSource source) {
               _truthy(row['is_adult']),
         ),
   ];
+}
+
+/// §677: Picarto live playback (Okami guest tablet:
+/// KDhynamo live → "Video did not play"). The channel
+/// page is not a media file, so the player must never
+/// be handed it as one. Picarto's own web player
+/// resolves the live HLS from its channel detail API
+/// (guest, or with the account token): load balancer
+/// host + the channel's stream_name →
+/// https://<edge>/stream/hls/<stream_name>/index.m3u8.
+/// No mp4 is faked and a private stream stays private.
+String? parsePicartoHlsUrl(Object? data) {
+  if (data is! Map) return null;
+  final Object? channel = data['channel'];
+  final Object? multi = data['getMultiStreams'];
+  final Object? balancer = data['getLoadBalancerUrl'];
+  if (channel is! Map || multi is! Map || balancer is! Map) {
+    return null;
+  }
+  if (_truthy(channel['private'])) return null;
+  final Object? channelId = channel['id'];
+  final Object? streams = multi['streams'];
+  if (streams is! List) return null;
+  String streamName = '';
+  for (final Object? row in streams) {
+    if (row is Map && row['channelId'] == channelId) {
+      streamName = '${row['stream_name'] ?? ''}'.trim();
+      break;
+    }
+  }
+  final String balancerUrl = '${balancer['url'] ?? ''}'.trim();
+  final String host = Uri.tryParse(balancerUrl)?.host ?? '';
+  if (streamName.isEmpty || host.isEmpty) return null;
+  return 'https://$host/stream/hls/'
+      '${Uri.encodeComponent(streamName)}/index.m3u8';
+}
+
+/// §677: channel name from a Picarto channel page URL.
+String? picartoChannelFromUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || !uri.host.contains('picarto.tv')) return null;
+  final List<String> segments = uri.pathSegments
+      .where((part) => part.isNotEmpty)
+      .toList();
+  if (segments.isEmpty) return null;
+  if (segments.first == 'streampopout' && segments.length > 1) {
+    return segments[1];
+  }
+  if (const {
+    'explore',
+    'videopopout',
+    'settings',
+    'login',
+  }.contains(segments.first)) {
+    return null;
+  }
+  return segments.first;
+}
+
+/// §677: resolve one live Picarto channel to its HLS
+/// URL, or throw the honest reason (offline, private,
+/// or unreachable) — never a fake media URL.
+Future<String> resolvePicartoLiveUrl(
+  String channel, {
+  Dio? dio,
+  String token = '',
+}) async {
+  final Dio client = dio ?? Dio();
+  Object? data;
+  try {
+    final Response<Object?> response = await client.get<Object?>(
+      'https://ptvintern.picarto.tv/api/channel/detail/'
+      '${Uri.encodeComponent(channel)}',
+      options: Options(
+        headers: {
+          'Accept': 'application/json',
+          if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+        },
+      ),
+    );
+    data = response.data;
+    if (data is String) data = jsonDecode(data);
+  } on DioException {
+    throw StateError(
+      'Picarto live could not be reached. Check the '
+      'connection, or open the channel page.',
+    );
+  }
+  final String? hls = parsePicartoHlsUrl(data);
+  if (hls != null) return hls;
+  final Object? channelData = data is Map ? data['channel'] : null;
+  if (channelData is Map && _truthy(channelData['private'])) {
+    throw StateError(
+      'This Picarto stream is private. Sign in with an '
+      'account the channel allows, or open the channel '
+      'page.',
+    );
+  }
+  throw StateError(
+    'This Picarto channel is not live right now, or '
+    'its stream could not be resolved.',
+  );
 }
 
 Future<List<StreamingEntry>> _browsePicarto(
@@ -2281,10 +3067,40 @@ List<StreamingEntry> parseTwitchStreams(Object? data, StreamingSource source) {
           ]).replaceAll('{width}', '640').replaceAll('{height}', '360'),
           nsfw: source.nsfw || _truthy(row['is_mature']),
           isLive: true,
+          author: _pick(row, const ['user_name', 'user_login']),
           category: _pick(row, const ['game_name', 'category']),
         ),
   ];
 }
+
+/// §677: Twitch channel name from a channel page URL.
+String? twitchChannelFromUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || !uri.host.contains('twitch.tv')) return null;
+  final List<String> segments = uri.pathSegments
+      .where((part) => part.isNotEmpty)
+      .toList();
+  if (segments.isEmpty ||
+      const {
+        'directory',
+        'videos',
+        'settings',
+        'login',
+        'signup',
+        'search',
+      }.contains(segments.first)) {
+    return null;
+  }
+  return segments.first;
+}
+
+/// §677: official Twitch embed player for one channel.
+/// The parent matches the embedded player's base host
+/// (net.e1547, see embedPlayerBaseUrl); no HLS is
+/// scraped and no mp4 is faked.
+String twitchEmbedUrl(String channel) =>
+    'https://player.twitch.tv/?channel='
+    '${Uri.encodeComponent(channel)}&parent=net.e1547&muted=false';
 
 Future<List<StreamingEntry>> _browseTwitch(
   StreamingSource source, {
@@ -2292,12 +3108,33 @@ Future<List<StreamingEntry>> _browseTwitch(
   bool follows = false,
 }) async {
   if (source.secret.isEmpty) {
+    // §677: guest Twitch — Helix needs a token, so the
+    // directory cannot list real channels as guest
+    // (Okami: one Twitch/directory card that does not
+    // play). A creator channel added by name plays via
+    // the official embed; the directory asks to sign
+    // in instead of pretending to be a stream.
+    final String? channel = twitchChannelFromUrl(source.baseUrl);
+    if (channel != null) {
+      return [
+        StreamingEntry(
+          title: channel,
+          url: 'https://www.twitch.tv/${Uri.encodeComponent(channel)}',
+          author: channel,
+          isLive: true,
+          nsfw: source.nsfw,
+        ),
+      ];
+    }
     return [
       StreamingEntry(
-        title: source.name,
-        url: source.baseUrl.trim().isEmpty
-            ? 'https://www.twitch.tv/directory'
-            : source.baseUrl.trim(),
+        title: 'Sign in to Twitch to browse live channels',
+        url: 'https://www.twitch.tv/directory',
+        author: 'Twitch',
+        category:
+            'Guest cannot list channels; Add a creator '
+            'plays a channel without signing in.',
+        needsSignIn: true,
         nsfw: source.nsfw,
       ),
     ];
@@ -2321,6 +3158,59 @@ Future<List<StreamingEntry>> _browseTwitch(
     ),
   );
   return parseTwitchStreams(response.data, source);
+}
+
+/// §676: Twitch sign-in is an OAuth token, never a
+/// password, and Follows needs the numeric user ID —
+/// not the login name (Okami typed `okamiarata`).
+/// Validate the token against Helix `/users` and resolve
+/// ID + login automatically before anything is saved, so
+/// "Signed in" only ever means a token Twitch accepts.
+({String id, String login})? parseTwitchUser(Object? data) {
+  final List<Map<dynamic, dynamic>> rows = _mapRows(data, const ['data']);
+  if (rows.isEmpty) return null;
+  final String id = _pick(rows.first, const ['id']);
+  final String login = _pick(rows.first, const ['login', 'display_name']);
+  if (id.isEmpty) return null;
+  return (id: id, login: login);
+}
+
+Future<({String id, String login})> twitchValidateToken(
+  String token, {
+  Dio? dio,
+}) async {
+  try {
+    final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
+      'https://api.twitch.tv/helix/users',
+      options: Options(
+        headers: {
+          'Authorization': 'Bearer ${token.trim()}',
+          'Client-Id': twitchOAuthClientId,
+        },
+      ),
+    );
+    final ({String id, String login})? user = parseTwitchUser(response.data);
+    if (user == null) {
+      throw StateError(
+        'Twitch did not return your user for that token. '
+        'Sign in inside FluffyHoofs instead of pasting a '
+        'password.',
+      );
+    }
+    return user;
+  } on DioException catch (e) {
+    if (e.response?.statusCode == 401) {
+      throw StateError(
+        'Twitch rejected that token (401). It is not a '
+        'password: sign in inside FluffyHoofs so the app '
+        'captures the OAuth token and your user ID.',
+      );
+    }
+    throw StateError(
+      'Twitch could not be reached to check the token. '
+      'Check the connection and try again.',
+    );
+  }
 }
 
 List<StreamingEntry> parseKickLivestreams(
@@ -2349,23 +3239,72 @@ List<StreamingEntry> parseKickLivestreams(
             'thumbnail_url',
             'profile_picture',
           ]),
+          author: _pick(row, const ['slug', 'channel_slug', 'username']),
+          avatarUrl: _pick(row, const ['profile_picture']),
           nsfw: source.nsfw || _truthy(row['is_mature']),
           isLive: true,
         ),
   ];
 }
 
+/// §677: Kick channel name from a channel page URL.
+String? kickChannelFromUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || !uri.host.contains('kick.com')) return null;
+  final List<String> segments = uri.pathSegments
+      .where((part) => part.isNotEmpty)
+      .toList();
+  if (segments.isEmpty ||
+      const {
+        'categories',
+        'following',
+        'settings',
+        'login',
+        'signup',
+        'search',
+        'browse',
+      }.contains(segments.first)) {
+    return null;
+  }
+  return segments.first;
+}
+
+/// §677: official Kick embed player for one channel;
+/// no HLS scraped, no mp4 faked.
+String kickEmbedUrl(String channel) =>
+    'https://player.kick.com/${Uri.encodeComponent(channel)}';
+
 Future<List<StreamingEntry>> _browseKick(
   StreamingSource source, {
   Dio? dio,
 }) async {
   if (source.secret.isEmpty) {
+    // §677: guest Kick — the public API needs a token,
+    // so the directory cannot list real channels as
+    // guest (Okami: kick.com placeholder that does not
+    // play). A creator channel plays via the official
+    // embed; the directory asks to sign in.
+    final String? channel = kickChannelFromUrl(source.baseUrl);
+    if (channel != null) {
+      return [
+        StreamingEntry(
+          title: channel,
+          url: 'https://kick.com/${Uri.encodeComponent(channel)}',
+          author: channel,
+          isLive: true,
+          nsfw: source.nsfw,
+        ),
+      ];
+    }
     return [
       StreamingEntry(
-        title: source.name,
-        url: source.baseUrl.trim().isEmpty
-            ? 'https://kick.com'
-            : source.baseUrl.trim(),
+        title: 'Sign in to Kick to browse live channels',
+        url: 'https://kick.com',
+        author: 'Kick',
+        category:
+            'Guest cannot list channels; Add a creator '
+            'plays a channel without signing in.',
+        needsSignIn: true,
         nsfw: source.nsfw,
       ),
     ];
@@ -2458,33 +3397,141 @@ List<StreamingEntry> parseAnimeAv1Results(
   Object? data,
   StreamingSource source,
 ) {
-  return [
-    for (final Map<dynamic, dynamic> row in _mapRows(data, const [
-      'data',
-      'results',
-      'animes',
-    ]))
-      if (_pick(row, const ['title', 'name', 'slug']).isNotEmpty)
-        StreamingEntry(
-          title: _pick(row, const ['title', 'name', 'slug']),
-          url: _pick(row, const ['url']).startsWith('http')
-              ? _pick(row, const ['url'])
-              : 'https://animeav1.com/media/${Uri.encodeComponent(_pick(row, const ['slug']))}',
-          thumbnailUrl: _pick(row, const [
-            'poster',
-            'cover',
-            'image',
-            'thumbnail',
-          ]),
-          nsfw: source.nsfw,
-        ),
-  ];
+  final List<StreamingEntry> entries = [];
+  for (final Map<dynamic, dynamic> row in _mapRows(data, const [
+    'data',
+    'results',
+    'animes',
+    'episodes',
+  ])) {
+    final String title = _pick(row, const ['title', 'name', 'slug']);
+    if (title.isEmpty) continue;
+    final String slug = _pick(row, const ['slug']);
+    final String episode = _pick(row, const [
+      'episode',
+      'episodeNumber',
+      'number',
+      'ep',
+    ]);
+    final String rawUrl = _pick(row, const ['url', 'link']);
+    final bool isEpisode = episode.isNotEmpty || rawUrl.contains('/ver/');
+    entries.add(
+      StreamingEntry(
+        title: episode.isEmpty ? title : '$title — Episode $episode',
+        url: rawUrl.startsWith('http')
+            ? rawUrl
+            : isEpisode && slug.isNotEmpty
+            ? 'https://animeav1.com/ver/'
+                  '${Uri.encodeComponent(slug)}-$episode'
+            : 'https://animeav1.com/media/'
+                  '${Uri.encodeComponent(slug)}',
+        // Anime pages open their episode list; episode
+        // cards play (resolved to embed/HLS on tap).
+        isFolder: !isEpisode,
+        author: 'AnimeAV1',
+        thumbnailUrl: _pick(row, const [
+          'poster',
+          'cover',
+          'image',
+          'thumbnail',
+          'screenshot',
+        ]),
+        nsfw: source.nsfw,
+      ),
+    );
+  }
+  return entries;
+}
+
+/// §677: episode cards from an AnimeAV1 anime page.
+List<StreamingEntry> parseAnimeAv1Episodes(
+  String html,
+  StreamingSource source, {
+  String poster = '',
+}) {
+  final Map<String, StreamingEntry> byUrl = {};
+  for (final RegExpMatch match in RegExp(
+    r'href="((?:https?://[^"/]+)?/ver/[^"#?]+)"',
+  ).allMatches(html)) {
+    final String url = Uri.parse(
+      'https://animeav1.com',
+    ).resolve(match.group(1) ?? '').toString();
+    if (byUrl.containsKey(url)) continue;
+    final String slug = Uri.parse(url).pathSegments.last;
+    byUrl[url] = StreamingEntry(
+      title: slug.replaceAll('-', ' '),
+      url: url,
+      author: 'AnimeAV1',
+      thumbnailUrl: poster,
+      nsfw: source.nsfw,
+    );
+    if (byUrl.length >= 200) break;
+  }
+  return byUrl.values.toList();
+}
+
+/// §677: resolve an AnimeAV1 episode page to its
+/// embedded player or HLS. Never a fake mp4; failure is
+/// an honest StateError and the caller opens the
+/// episode page embedded instead.
+Future<String> resolveAnimeAv1EpisodeUrl(String episodeUrl, {Dio? dio}) async {
+  final Response<String> response;
+  try {
+    response = await (dio ?? Dio()).get<String>(
+      episodeUrl,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: const {'User-Agent': 'Mozilla/5.0'},
+      ),
+    );
+  } on DioException {
+    throw StateError('AnimeAV1 episode could not be reached.');
+  }
+  final String html = response.data ?? '';
+  final String? hls = RegExp(
+    r"""https?://[^"\s]+\.m3u8[^"\s]*""",
+  ).firstMatch(html)?.group(0);
+  if (hls != null) return hls.replaceAll(r'\/', '/');
+  for (final RegExpMatch iframe in RegExp(
+    r'<iframe[^>]+src="([^"]+)"',
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final String src = (iframe.group(1) ?? '').replaceAll('&amp;', '&');
+    if (src.startsWith('http') &&
+        !src.contains('youtube') &&
+        !src.contains('disqus')) {
+      return src;
+    }
+  }
+  throw StateError(
+    'AnimeAV1 episode player could not be resolved; '
+    'opening the episode page embedded.',
+  );
 }
 
 Future<List<StreamingEntry>> _browseAnimeAv1(
   StreamingSource source, {
   Dio? dio,
+  String? path,
 }) async {
+  // Anime folder: its episode list from the anime page.
+  if (path != null && path.contains('/media/')) {
+    final Response<String> page = await (dio ?? Dio()).get<String>(
+      path,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: const {'User-Agent': 'Mozilla/5.0'},
+      ),
+    );
+    final List<StreamingEntry> episodes = parseAnimeAv1Episodes(
+      page.data ?? '',
+      source,
+    );
+    if (episodes.isEmpty) {
+      throw StateError('AnimeAV1 answered without episodes for this anime.');
+    }
+    return episodes;
+  }
   final String query = source.baseUrl.trim();
   final Dio client = dio ?? Dio();
   final Response<Object?> response = query.isEmpty || query == 'latest'
@@ -2589,6 +3636,7 @@ List<StreamingEntry> parseYouTubeApiSearch(
             ? PlaylistMediaKind.audio
             : PlaylistMediaKind.video,
         thumbnailUrl: thumbnail,
+        author: _pick(snippet, const ['channelTitle']),
         nsfw: source.nsfw,
         isLive:
             '${snippet['liveBroadcastContent'] ?? ''}' == 'live' ||

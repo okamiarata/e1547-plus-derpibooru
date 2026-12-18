@@ -242,6 +242,7 @@ class E621LinkParser extends BranchLinkParser {
     const FurAffinityLinkParser(),
     const PhilomenaLinkParser(),
     const YerfLinkParser(),
+    const YerfVclLinkParser(),
     const BoothLinkParser(),
     const ItchLinkParser(),
   ];
@@ -1170,6 +1171,34 @@ class YerfLinkParser extends LinkParser {
       id: parsed.slug,
       host: 'https://yerf.metafur.org',
     );
+  }
+}
+
+/// §678 Yerf VCL links: `/post/<id>` to the Gallery post,
+/// a search query to the Gallery search.
+class YerfVclLinkParser extends LinkParser {
+  const YerfVclLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final Uri? uri = Uri.tryParse(link.trim());
+    if (uri == null || !isYerfVclHost(uri.host)) return null;
+    final List<String> seg = uri.pathSegments;
+    if (seg.length >= 2 && seg[0] == 'post') {
+      final int? id = int.tryParse(seg[1]);
+      if (id != null) {
+        return Link(type: LinkType.post, id: id, host: 'https://vcl.yerf.org');
+      }
+    }
+    final String? q = uri.queryParameters['q'];
+    if (q != null && q.isNotEmpty) {
+      return Link(
+        type: LinkType.post,
+        query: {'tags': q},
+        host: 'https://vcl.yerf.org',
+      );
+    }
+    return null;
   }
 }
 

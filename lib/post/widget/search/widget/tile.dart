@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
@@ -119,11 +121,32 @@ class PostImageTile extends StatelessWidget {
     if (settings == null || !showActions) return _build(context, false);
     return ValueListenableBuilder<bool>(
       valueListenable: settings.cleanPostTiles,
-      builder: (context, clean, _) => _build(context, clean),
+      builder: (context, clean, _) => _maybeFirstPage(context, clean),
     );
   }
 
-  Widget _build(BuildContext context, bool clean) {
+  /// §682 MangaDex chapter tiles resolve their first page
+  /// (data-saver, cached) once visible, instead of every
+  /// chapter painting the same manga cover. Only grid
+  /// tiles (showActions) ask; detail/reader already
+  /// resolve full pages, and the cover + chapter badge
+  /// stay until/if the preview lands.
+  Widget _maybeFirstPage(BuildContext context, bool clean) {
+    final bool coverStandIn = (post.preview ?? '').contains(
+      'uploads.mangadex.org/covers/',
+    );
+    if (!isMangaDexChapterPost(post) || !coverStandIn) {
+      return _build(context, clean);
+    }
+    return _MangaDexFirstPageTile(
+      post: post,
+      client: actionClient,
+      builder: (display) => _build(context, clean, display),
+    );
+  }
+
+  Widget _build(BuildContext context, bool clean, [Post? displayPost]) {
+    final Post post = displayPost ?? this.post;
     if (isSkeleton(context)) {
       final CardThemeData card = Theme.of(context).cardTheme;
       final ShapeBorder? shape = card.shape;
@@ -265,9 +288,112 @@ class PostImageTile extends StatelessWidget {
                 bottom: 0,
                 child: PostTileStrip(post: post, client: actionClient),
               ),
+            // §682 chapter badge above the strip: chapters
+            // sharing one cover stay tellable apart even
+            // before the first-page preview resolves.
+            if (showActions && !clean)
+              if (mangaDexChapterBadgeFromPost(post) case final String badge)
+                Positioned(
+                  left: 8,
+                  bottom: actionsStrip ? 58 : 8,
+                  child: IgnorePointer(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        badge,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// §682 visible MangaDex chapter tile: after a short
+/// settle (fast scrolling past chapters asks nothing),
+/// resolve the first page through the shared cache and
+/// swap it in over the manga cover. Disposal cancels the
+/// pending ask; failure keeps the cover.
+class _MangaDexFirstPageTile extends StatefulWidget {
+  const _MangaDexFirstPageTile({
+    required this.post,
+    required this.client,
+    required this.builder,
+  });
+
+  final Post post;
+  final Client? client;
+  final Widget Function(Post display) builder;
+
+  @override
+  State<_MangaDexFirstPageTile> createState() => _MangaDexFirstPageTileState();
+}
+
+class _MangaDexFirstPageTileState extends State<_MangaDexFirstPageTile> {
+  Timer? _settle;
+  CancelToken? _cancel;
+  String? _firstPage;
+
+  @override
+  void initState() {
+    super.initState();
+    _settle = Timer(const Duration(milliseconds: 400), _resolve);
+  }
+
+  @override
+  void didUpdateWidget(_MangaDexFirstPageTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.id != widget.post.id) {
+      _firstPage = null;
+      _cancel?.cancel();
+      _settle?.cancel();
+      _settle = Timer(const Duration(milliseconds: 400), _resolve);
+    }
+  }
+
+  Future<void> _resolve() async {
+    if (!mounted) return;
+    final Client? client = widget.client ?? context.read<Client?>();
+    if (client == null) return;
+    _cancel = CancelToken();
+    final String? url = await mangaDexFirstPagePreview(
+      client.dio,
+      widget.post,
+      cancelToken: _cancel,
+    );
+    if (!mounted || url == null) return;
+    setState(() => _firstPage = url);
+  }
+
+  @override
+  void dispose() {
+    _settle?.cancel();
+    _cancel?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String? url = _firstPage;
+    return widget.builder(
+      url == null
+          ? widget.post
+          : widget.post.copyWith(file: url, sample: url, preview: url),
     );
   }
 }
@@ -366,7 +492,10 @@ class PostTileStrip extends StatelessWidget {
       host: host,
       postId: post.id,
     );
+    // §682 chapter tiles subtitle scanlator + date; the
+    // manga author repeated on every chapter said nothing.
     final String? artist =
+        mangaDexChapterTileSubtitle(post) ??
         (post.tags['artist'] ?? const <String>[]).firstOrNull?.replaceAll(
           '_',
           ' ',

@@ -160,17 +160,17 @@ const List<CustomHostSource> customHostGallerySources = [
     websiteSession: true,
     defaultRating: 'e',
   ),
-  // §482 Sheezy.Art preset: guest browse/search/artist/
-  // detail HTML; optional website session unlocks the
-  // account's own rating view (explicit needs the site's
-  // age verification). Read-only: no like/follow writes
-  // are guessed without a HAR.
+  // §482 Sheezy.Art preset: browse/search/artist/detail
+  // HTML. §681: guest browse did not load on Okami's
+  // tablet, so the website session is required (explicit
+  // also needs the site's age verification). Read-only:
+  // no like/follow writes are guessed without a HAR.
   CustomHostSource(
     id: CustomHostSourceId.sheezy,
     name: 'Sheezy.Art',
     host: 'sheezy.art',
     baseUrl: 'https://sheezy.art',
-    signInMethod: 'Website session (optional)',
+    signInMethod: 'Website session (required)',
     websiteSession: true,
     defaultRating: 'q',
   ),

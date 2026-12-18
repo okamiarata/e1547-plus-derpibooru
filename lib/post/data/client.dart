@@ -178,7 +178,8 @@ class PostClient {
 
   String? get _komgaApiKey => komgaApiKey(identity.headers);
 
-  String? get _weasylApiKey => identity.headers?[weasylApiKeyHeader];
+  String? get _weasylApiKey =>
+      weasylApiKeyForIdentity(identity.username, identity.headers);
 
   /// E-Hentai/ExHentai Custom Host compatibility (§213):
   /// manually added only, lazy page images; the heart
@@ -248,6 +249,20 @@ class PostClient {
 
   /// §669 Hanime Gallery images (browse/images page).
   bool get _isHanime => isHanimeHost(identity.host);
+
+  /// §682 Picarto Gallery: public channel videos/search;
+  /// artwork has no public API route (HAR/session).
+  bool get _isPicarto => isPicartoHost(identity.host);
+
+  /// §678 Yerf VCL img-booru: documented read-only API,
+  /// guest + optional own API key (see `yerfvcl.dart`).
+  bool get _isYerfVcl => isYerfVclHost(identity.host);
+
+  /// §679 IWIFTP file archive: guest image/video files
+  /// via its ~search API and folder listings.
+  bool get _isIwiftp => isIwiftpHost(identity.host);
+
+  static final Map<int, Post> _iwiftpPosts = {};
 
   final Map<int, Post> _boothPosts = {};
   final Map<String, Set<int>> _boothSeenIds = {};
@@ -649,6 +664,26 @@ class PostClient {
       throw UnsupportedError(
         '$action is not supported on Yerf: the archive is '
         'read-only and has no account.',
+      );
+    }
+  }
+
+  void _throwIfYerfVcl(String action) {
+    if (_isYerfVcl) {
+      throw UnsupportedError(
+        '$action is not supported on Yerf VCL: its API '
+        'only reads. Use local bookmarks or Subscribe, or '
+        'do it on the site.',
+      );
+    }
+  }
+
+  void _throwIfIwiftp(String action) {
+    if (_isIwiftp) {
+      throw UnsupportedError(
+        '$action is not supported on IWIFTP: the file '
+        'archive only reads. Use local bookmarks or '
+        'Subscribe instead.',
       );
     }
   }
@@ -1715,6 +1750,22 @@ class PostClient {
   }
 
   Future<Post> get({required int id, CancelToken? cancelToken}) async {
+    if (_isIwiftp) {
+      final Post? cached = _iwiftpPosts[id];
+      if (cached == null) {
+        throw UnsupportedError(
+          'This IWIFTP file is not in the current listing. '
+          'Search or open its folder again to load it.',
+        );
+      }
+      if (postIsProhibited(host: identity.host, post: cached)) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return cached;
+    }
+    if (_isYerfVcl) {
+      return _getYerfVcl(id, cancelToken: cancelToken);
+    }
     if (_isMangaDex) {
       try {
         final Post post = await mangaDexSubmission(
@@ -2216,6 +2267,9 @@ class PostClient {
         _isNewgrounds ||
         _isMangaDex ||
         _isHanime ||
+        _isPicarto ||
+        _isYerfVcl ||
+        _isIwiftp ||
         _isSoFurry) {
       // Text-only tweets/posts have no file (the tile shows the
       // unavailable icon and the detail page shows the text), so
@@ -2266,6 +2320,20 @@ class PostClient {
     }
     if (_isHanime) {
       return _searchHanime(page: page, query: query, cancelToken: cancelToken);
+    }
+    if (_isPicarto) {
+      return _searchPicarto(page: page, query: query, cancelToken: cancelToken);
+    }
+    if (_isIwiftp) {
+      return _searchIwiftp(page: page, limit: limit, query: query);
+    }
+    if (_isYerfVcl) {
+      return _searchYerfVcl(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
     }
     if (_isTumblr) {
       return _searchTumblr(page: page, query: query, cancelToken: cancelToken);
@@ -2836,6 +2904,7 @@ class PostClient {
     }
     if (_isDeviantArt ||
         _isYerf ||
+        _isYerfVcl ||
         _isAnthroArt ||
         _isFursuitDb ||
         _isTailspace ||
@@ -2943,6 +3012,7 @@ class PostClient {
         !_isTwitter &&
         !_isDeviantArt &&
         !_isYerf &&
+        !_isYerfVcl &&
         !_isBluesky &&
         !_isPixiv &&
         !_isReddit &&
@@ -3261,6 +3331,8 @@ class PostClient {
     _throwIfTwitter('Editing posts');
     _throwIfDeviantArt('Editing posts');
     _throwIfYerf('Editing posts');
+    _throwIfYerfVcl('Editing posts');
+    _throwIfIwiftp('Editing posts');
     _throwIfBluesky('Editing posts');
     _throwIfPixiv('Editing posts');
     _throwIfReddit('Editing posts');
@@ -3288,6 +3360,8 @@ class PostClient {
     _throwIfTwitter('Voting');
     _throwIfDeviantArt('Voting');
     _throwIfYerf('Voting');
+    _throwIfYerfVcl('Voting');
+    _throwIfIwiftp('Voting');
     // Bluesky has likes (the heart), not up/down votes.
     _throwIfBluesky('Voting');
     _throwIfPixiv('Voting');
@@ -3419,6 +3493,8 @@ class PostClient {
       );
     }
     _throwIfYerf('Server-side favorites');
+    _throwIfYerfVcl('Server-side favorites');
+    _throwIfIwiftp('Server-side favorites');
     _throwIfReddit('Server-side favorites');
     _throwIfAnthroArt('Server-side favorites');
     // §505: itch Favorites is its Favorites collection via
@@ -3795,6 +3871,8 @@ class PostClient {
     }
     _throwIfTwitter('Adding server-side favorites');
     _throwIfYerf('Adding server-side favorites');
+    _throwIfYerfVcl('Adding server-side favorites');
+    _throwIfIwiftp('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
     _throwIfAnthroArt('Adding server-side favorites');
     _throwIfRule34('Adding server-side favorites');
@@ -3866,6 +3944,8 @@ class PostClient {
     }
     _throwIfTwitter('Removing server-side favorites');
     _throwIfYerf('Removing server-side favorites');
+    _throwIfYerfVcl('Removing server-side favorites');
+    _throwIfIwiftp('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
     _throwIfAnthroArt('Removing server-side favorites');
     _throwIfItch('Removing server-side favorites');
@@ -6589,6 +6669,222 @@ class PostClient {
     }
   }
 
+  /// §678 Yerf VCL read headers: the API requires a
+  /// User-Agent naming the tool; the user's own optional
+  /// API key rides only to vcl.yerf.org as Bearer.
+  Map<String, String> get _yerfVclHeaders {
+    final String? key = identity.headers?[yerfVclApiKeyHeader]?.trim();
+    return {
+      'User-Agent': yerfVclUserAgent,
+      'Accept': 'application/json',
+      if (key != null && key.isNotEmpty)
+        HttpHeaders.authorizationHeader: 'Bearer $key',
+    };
+  }
+
+  Future<Response> _yerfVclGet(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      return await dio.get(
+        '$yerfVclBaseUrl$path',
+        queryParameters: queryParameters,
+        options: Options(headers: _yerfVclHeaders),
+        cancelToken: cancelToken,
+      );
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) rethrow;
+      throw UnsupportedError(
+        yerfVclErrorMessage(error.response?.data, error.response?.statusCode),
+      );
+    }
+  }
+
+  /// §678 Yerf VCL search: `/api/v1/posts` with the site's
+  /// search language, page pagination (verified live;
+  /// cursors also exist for the default order), NSFW off
+  /// as server-side `rating:s` so pages stay full, and
+  /// the shared prohibited filter on every result.
+  Future<List<Post>> _searchYerfVcl({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String translated;
+    try {
+      translated = yerfVclSearchQuery(query?['tags'] ?? '');
+    } on YerfVclException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+    final String q = nsfwHiddenSwitch.value
+        ? danbooruSafeOnlyTags(translated)
+        : translated;
+    final Response response = await _yerfVclGet(
+      '/api/v1/posts',
+      queryParameters: {
+        if (q.isNotEmpty) 'q': q,
+        'limit': (limit ?? 50).clamp(1, 200),
+        'page': page ?? 1,
+      },
+      cancelToken: cancelToken,
+    );
+    return yerfVclPostsFromJson(response.data)
+        .where(
+          (post) => !postIsProhibited(
+            host: identity.host,
+            post: post,
+            headers: identity.headers,
+          ),
+        )
+        .toList();
+  }
+
+  /// §678 Yerf VCL detail: `/api/v1/posts/{id}` — full
+  /// file, tags by category, description, parent/children.
+  Future<Post> _getYerfVcl(int id, {CancelToken? cancelToken}) async {
+    final Response response = await _yerfVclGet(
+      '/api/v1/posts/$id',
+      cancelToken: cancelToken,
+    );
+    final Object? data = response.data;
+    if (data is! Map) {
+      throw UnsupportedError(
+        'Yerf VCL answered the post without its data. '
+        'Try again in a moment.',
+      );
+    }
+    final Post post = yerfVclPostFromJson(data.cast<String, dynamic>());
+    if (postIsProhibited(
+      host: identity.host,
+      post: post,
+      headers: identity.headers,
+    )) {
+      throw UnsupportedError(prohibitedContentMessage);
+    }
+    return post;
+  }
+
+  /// §679 IWIFTP Gallery: plain words search the whole
+  /// archive through its ~search API (image/video files
+  /// only); `folder:<path>` lists one folder; an empty
+  /// query browses recent images (`jpg` name search,
+  /// newest first) so Home paints a real grid instead of
+  /// root folders. Rating e on every post; the shared
+  /// prohibited filter runs on name/path signals.
+  Future<List<Post>> _searchIwiftp({
+    int? page,
+    int? limit,
+    QueryMap? query,
+  }) async {
+    final String tags = (query?['tags'] ?? '').trim();
+    final int perPage = (limit ?? 50).clamp(1, 200);
+    final int pageNumber = page ?? 1;
+    try {
+      final List<FileListingEntry> entries;
+      final RegExpMatch? folder = RegExp(
+        r'(?:^|\s)folder:(\S+)',
+      ).firstMatch(tags);
+      if (folder != null) {
+        final String path = folder.group(1)!.replaceAll('_', ' ');
+        entries = await fetchFileListing(
+          dio,
+          '$iwiftpBaseUrl${path.split('/').map(Uri.encodeComponent).join('/')}/',
+        );
+      } else {
+        final String q = tags
+            .split(RegExp(r'\s+'))
+            .where(
+              (token) =>
+                  token.isNotEmpty &&
+                  !token.contains(':') &&
+                  !token.startsWith('-'),
+            )
+            .join(' ');
+        final result = await searchIwiftpFiles(
+          dio,
+          q.isEmpty ? 'jpg' : q,
+          offset: (pageNumber - 1) * perPage,
+          limit: perPage,
+          filesOnly: true,
+        );
+        entries = result.entries;
+      }
+      final List<Post> posts = iwiftpPostsFromEntries(entries)
+          .where(
+            (post) => !postIsProhibited(
+              host: identity.host,
+              post: post,
+              headers: identity.headers,
+            ),
+          )
+          .toList();
+      for (final Post post in posts) {
+        _iwiftpPosts[post.id] = post;
+      }
+      return posts;
+    } on FileListingException catch (e) {
+      throw UnsupportedError(e.message);
+    } on DioException catch (e) {
+      throw UnsupportedError(
+        'IWIFTP did not answer'
+        '${e.response?.statusCode == null ? '' : ' (HTTP ${e.response!.statusCode})'}'
+        '. Check your connection and try again.',
+      );
+    }
+  }
+
+  /// §682 Picarto Gallery guest: public API channel
+  /// videos (`user:<channel>`) and video search (plain
+  /// words). Artwork/recent has no public API route, so
+  /// the empty home is the honest sign-in/HAR prompt,
+  /// never the generic Failed load (Okami 2026-12-18).
+  Future<List<Post>> _searchPicarto({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    final String? channel = picartoChannelFromTags(tags);
+    final String words = picartoSearchWords(tags);
+    try {
+      if (channel != null) {
+        if ((page ?? 1) > 1) return const [];
+        final Response response = await dio.get(
+          'https://api.picarto.tv/api/v1/channel/name/'
+          '${Uri.encodeComponent(channel)}/videos',
+          options: Options(
+            responseType: ResponseType.json,
+            headers: {'Accept': 'application/json'},
+          ),
+          cancelToken: cancelToken,
+        );
+        return picartoPostsFromChannelVideos(response.data, channel);
+      }
+      if (words.isNotEmpty) {
+        final Response response = await dio.get(
+          'https://api.picarto.tv/api/v1/search/videos',
+          queryParameters: {'q': words, 'page': page ?? 1},
+          options: Options(
+            responseType: ResponseType.json,
+            headers: {'Accept': 'application/json'},
+          ),
+          cancelToken: cancelToken,
+        );
+        return picartoPostsFromVideoSearch(response.data);
+      }
+    } on DioException catch (e) {
+      throw UnsupportedError(
+        'Picarto did not answer'
+        '${e.response?.statusCode == null ? '' : ' (HTTP ${e.response!.statusCode})'}'
+        '. $picartoGalleryHelp',
+      );
+    }
+    throw UnsupportedError(picartoGalleryHelp);
+  }
+
   /// §669 Hanime Gallery: public browse/images page,
   /// channels from the search tags. No image cards in the
   /// answer (JS/sign-in wall or layout change) is an
@@ -6639,9 +6935,11 @@ class PostClient {
     );
     if (blog == null) {
       throw UnsupportedError(
-        'Tumblr guest reads a public blog by its RSS: set this '
-        'account username to the blog name, or search '
-        'user:<blog>. There is no anonymous global Tumblr home.',
+        'Tumblr guest reads one public blog by its RSS: '
+        'enter the blog username in Edit account (Guest '
+        'only asks for that username), or search '
+        'user:<blog> here for another blog. There is no '
+        'anonymous global Tumblr home.',
       );
     }
     final Response response = await dio.get(
@@ -6685,6 +6983,18 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     final String tags = query?['tags'] ?? '';
+    // §680: Anonymous browse/search only ever gets the
+    // warning/login page back, which painted as a bare
+    // "No posts" + Retry. F-List Gallery needs the
+    // website session; say so and offer Sign in.
+    if (!hasFListSession(identity.headers)) {
+      throw UnsupportedError(
+        'F-List needs sign-in: character search and the '
+        'gallery only answer signed-in accounts. Sign in '
+        'on F-List itself and tap the check to save the '
+        'session.',
+      );
+    }
     final String? favoritesUser = fListFavoritesUser(tags);
     final String? searchQuery = favoritesUser != null
         ? 'fav:${favoritesUser.toLowerCase()}'
@@ -9965,6 +10275,17 @@ class PostClient {
   }) async {
     final CustomHostSource source = _customHostSource!;
     final int pageNumber = page ?? 1;
+    // §681: Sheezy guest browse did not load on Okami's
+    // tablet; an old Anonymous identity gets the honest
+    // Sign in route instead of a failed/empty gallery.
+    if (source.id == CustomHostSourceId.sheezy &&
+        !hasCustomHostSession(identity.headers)) {
+      throw UnsupportedError(
+        'Sheezy.Art needs sign-in: guest browsing does not '
+        'load in the app. Sign in on Sheezy.Art itself and '
+        'tap the check to save the session.',
+      );
+    }
     if (source.id == CustomHostSourceId.userJson) {
       // §261: one JSON read, filtered locally by the tag box
       // (plain words, tag:, category:, rating:, user:/artist:

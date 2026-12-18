@@ -12,6 +12,7 @@ import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_cookie_manager_plus/webview_cookie_manager_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 class CookieCapturePage extends StatefulWidget {
   const CookieCapturePage({
@@ -151,6 +152,14 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   // Preferences page at the last readiness probe. Saved only
   // on the manual check tap, never by itself.
   ({String userId, String apiKey})? _rule34Credentials;
+
+  // §681: manual user_id + api_key typed in the app when
+  // r34-react Preferences stays grey. Complete pair only;
+  // the check lights for it exactly like the page pair.
+  ({String userId, String apiKey})? _rule34ManualCredentials;
+  bool _rule34ManualOpen = false;
+
+  bool get _checkReady => _sessionReady || _rule34ManualCredentials != null;
   final Map<String, int> _httpsUpgradeAttempts = {};
 
   // Confirmation elements and clearance cookies can settle after
@@ -285,6 +294,24 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       );
     if (!widget.useDefaultUserAgent) {
       controller.setUserAgent(AppInfo.instance.userAgent);
+    }
+    // §681 root cause of the grey r34-react Preferences:
+    // Firebase/Google sign-in runs through a cross-site
+    // auth handler/iframe (firebaseapp.com) whose cookies
+    // Android WebView blocks by default (third-party
+    // cookies off), so the SPA never finishes auth and
+    // paints grey. This capture WebView exists only for
+    // the user's own sign-in, so accept them here; DOM
+    // storage and multiple windows are already on in the
+    // plugin. Sweep: every capture with a Google/Firebase
+    // round-trip benefits, not just Rule34.
+    final Object platform = controller.platform;
+    if (platform is AndroidWebViewController) {
+      unawaited(
+        AndroidWebViewCookieManager(
+          const PlatformWebViewCookieManagerCreationParams(),
+        ).setAcceptThirdPartyCookies(platform, true).catchError((Object _) {}),
+      );
     }
     // The stale Cloudflare clearance is dropped before the sign-in
     // page loads (see [clearCloudflareCookiesForHost]); the page
@@ -457,7 +484,8 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     }
     if (!context.mounted) return false;
     if (isRule34Host(_targetHost)) {
-      final ({String userId, String apiKey})? credentials = _rule34Credentials;
+      final ({String userId, String apiKey})? credentials =
+          _rule34ManualCredentials ?? _rule34Credentials;
       if (credentials == null) return false;
       // §502: save only the pair read from r34-react
       // Preferences; no rule34.xxx cookies are harvested.
@@ -554,17 +582,19 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       return;
     }
     if (mounted && _loadError == null) {
-      setState(
-        () => _loadError =
+      setState(() {
+        _loadError =
             'r34-react Preferences did not load (grey page) '
             'or Google sign-in did not provide Rule34 '
             'credentials — Google only syncs r34-react '
             'preferences. Tap Preferences or Reload to '
-            'retry, enter or save your user_id and api_key '
-            'in Preferences, or go back and paste user_id + '
-            'api_key manually in Edit account. Nothing was '
-            'saved.',
-      );
+            'retry, or enter your user_id and api_key '
+            'manually below and tap the lit check. Nothing '
+            'was saved.';
+        // §681: the manual form is the way out of the
+        // grey page; open it with the banner.
+        _rule34ManualOpen = true;
+      });
     }
   }
 
@@ -846,12 +876,26 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   /// incomplete capture is never saved — the page stays open with
   /// the check disabled until the session and clearance settle.
   Future<void> _saveFromCheckButton() async {
-    if (_saving || !_sessionReady) return;
+    if (_saving || !_checkReady) return;
     _saving = true;
     try {
+      // §681: a manually typed pair is validated against
+      // the official API before anything saves; a refused
+      // pair stays on screen with the honest reason.
+      final ({String userId, String apiKey})? manual = _rule34ManualCredentials;
+      if (manual != null) {
+        final String? problem = await validateRule34Credentials(manual);
+        if (!mounted) return;
+        if (problem != null) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(context.tr(problem))));
+          return;
+        }
+      }
       await _refreshReadiness();
       if (!mounted) return;
-      if (!_sessionReady) {
+      if (!_checkReady) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -1047,6 +1091,35 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
                   ),
                 ],
               ),
+            if (isRule34Host(_targetHost)) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () =>
+                        setState(() => _rule34ManualOpen = !_rule34ManualOpen),
+                    icon: Icon(
+                      _rule34ManualOpen
+                          ? Icons.expand_less
+                          : Icons.keyboard_outlined,
+                    ),
+                    label: Text(context.tr('Enter user_id + api_key manually')),
+                  ),
+                ),
+              ),
+              if (_rule34ManualOpen)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Rule34ManualCredentialsForm(
+                    onChanged: (pair) {
+                      if (pair != _rule34ManualCredentials && mounted) {
+                        setState(() => _rule34ManualCredentials = pair);
+                      }
+                    },
+                  ),
+                ),
+            ],
             Expanded(child: WebViewWidget(controller: controller)),
           ],
         ),
@@ -1058,15 +1131,94 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         child: Opacity(
           // Opaque while the session/clearance are incomplete, full
           // color once they are ready to save.
-          opacity: _sessionReady && !_saving ? 1 : 0.35,
+          opacity: _checkReady && !_saving ? 1 : 0.35,
           child: FloatingActionButton(
-            onPressed: _sessionReady && !_saving
+            onPressed: _checkReady && !_saving
                 ? () => unawaited(_saveFromCheckButton())
                 : null,
             child: const Icon(Icons.check),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// §681 manual Rule34 pair form, shared by the mobile
+/// capture page and the desktop capture page: shown when
+/// r34-react Preferences stays grey, so the user never
+/// has to leave for Edit account. Reports the complete
+/// pair (or null while incomplete) through [onChanged];
+/// the check/Confirm lights only for a whole pair and
+/// only its tap saves. The key field is obscured and
+/// accepts the whole `&api_key=...&user_id=...` line.
+class Rule34ManualCredentialsForm extends StatefulWidget {
+  const Rule34ManualCredentialsForm({super.key, required this.onChanged});
+
+  final ValueChanged<({String userId, String apiKey})?> onChanged;
+
+  @override
+  State<Rule34ManualCredentialsForm> createState() =>
+      _Rule34ManualCredentialsFormState();
+}
+
+class _Rule34ManualCredentialsFormState
+    extends State<Rule34ManualCredentialsForm> {
+  final TextEditingController _userId = TextEditingController();
+  final TextEditingController _apiKey = TextEditingController();
+  bool _showKey = false;
+
+  @override
+  void dispose() {
+    _userId.dispose();
+    _apiKey.dispose();
+    super.dispose();
+  }
+
+  void _changed() => widget.onChanged(
+    rule34ManualCredentials(userId: _userId.text, apiKey: _apiKey.text),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _userId,
+          keyboardType: TextInputType.number,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            labelText: context.tr('user_id'),
+            helperText: context.tr('Your numeric Rule34 user_id.'),
+            border: const OutlineInputBorder(),
+          ),
+          onChanged: (_) => _changed(),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _apiKey,
+          obscureText: !_showKey,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            labelText: context.tr('api_key'),
+            helperText: context.tr(
+              'Your own api_key, or paste the whole '
+              '&api_key=...&user_id=... line. It stays on '
+              'this device and is sent only to the official '
+              'API. Never your account password.',
+            ),
+            border: const OutlineInputBorder(),
+            suffixIcon: IconButton(
+              onPressed: () => setState(() => _showKey = !_showKey),
+              icon: Icon(_showKey ? Icons.visibility_off : Icons.visibility),
+            ),
+          ),
+          onChanged: (_) => _changed(),
+        ),
+      ],
     );
   }
 }

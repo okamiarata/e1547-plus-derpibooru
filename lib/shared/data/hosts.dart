@@ -216,6 +216,29 @@ bool isTumblrHost(String input) {
   return name == 'tumblr.com' || name.endsWith('.tumblr.com');
 }
 
+/// §681 Tumblr guest is one public blog: normalize the
+/// typed blog username (`@name`, `name.tumblr.com`, or a
+/// blog URL) to the bare blog name, or null when it is
+/// not a blog name at all.
+String? normalizeTumblrBlogUsername(String input) {
+  String name = input.trim().toLowerCase();
+  if (name.isEmpty) return null;
+  name = name.replaceFirst('@', '');
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty && name.contains('.')) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first.split('?').first.split('#').first;
+  }
+  if (name.endsWith('.tumblr.com')) {
+    name = name.substring(0, name.length - '.tumblr.com'.length);
+  }
+  if (name == 'www' || !RegExp(r'^[a-z0-9][a-z0-9-]*$').hasMatch(name)) {
+    return null;
+  }
+  return name;
+}
+
 /// §646 Newgrounds host (Submit prepared; Gallery
 /// Movies/Video preset planned).
 bool isNewgroundsHost(String input) {
@@ -258,4 +281,52 @@ bool isHanimeHost(String input) {
   }
   if (name.startsWith('www.')) name = name.substring(4);
   return name == 'hanime.tv' || name.endsWith('.hanime.tv');
+}
+
+/// §678 Yerf VCL host (vcl.yerf.org img-booru, read-only
+/// API, guest + optional own API key). Distinct from the
+/// Yerf Historical Archive (yerf.metafur.org, isYerfHost
+/// in yerf.dart): different site, different adapter.
+/// §679 IWIFTP host (iwiftp.yerf.org copyparty file
+/// archive, guest read-only test source for WebDAV-style
+/// browsing in Gallery/Multimedia/Fiction).
+bool isIwiftpHost(String input) {
+  String name = input.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first.split('?').first.split('#').first;
+  }
+  return name == 'iwiftp.yerf.org';
+}
+
+/// §680 Yerf VCL login (Okami 2026-12-18): the site has
+/// accounts; signing in happens on the site itself
+/// (`/login`, embedded in the app), and the app credential
+/// is the user's own API key created under Account, API
+/// Keys. The API is read-only and never reads the site
+/// login cookie, so no website session is stored.
+const String yerfVclLoginUrl = 'https://vcl.yerf.org/login';
+const String yerfVclApiKeysUrl = 'https://vcl.yerf.org/account/api-keys';
+
+/// Identity header carrying the user's own optional VCL
+/// API key (never sent anywhere but vcl.yerf.org, and
+/// only as the Bearer header the API documents).
+const String yerfVclApiKeyHeader = 'x-fluffyhoof-yerf-vcl-api-key';
+
+String? yerfVclApiKey(Map<String, String>? headers) {
+  final String? key = headers?[yerfVclApiKeyHeader]?.trim();
+  return key == null || key.isEmpty ? null : key;
+}
+
+bool isYerfVclHost(String input) {
+  String name = input.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first.split('?').first.split('#').first;
+  }
+  return name == 'vcl.yerf.org';
 }

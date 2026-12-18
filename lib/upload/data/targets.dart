@@ -24,6 +24,11 @@ bool isUploadTargetListed(Identity identity) =>
     // publishing — Hanime (no API), Rule34 r34-react,
     // BOOTH/itch.io shops stay out of Submit entirely.
     !isHanimeHost(identity.host) &&
+    // §678: Yerf VCL's API only reads; uploading happens
+    // on the site, so it never implies publishing here.
+    !isYerfVclHost(identity.host) &&
+    // §679: IWIFTP file archive only reads.
+    !isIwiftpHost(identity.host) &&
     !isRule34Host(identity.host) &&
     !isBoothHost(identity.host) &&
     !isItchHost(identity.host);

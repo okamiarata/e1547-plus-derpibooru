@@ -381,99 +381,123 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
               0,
               specs.length,
             );
+            // §675: edge-to-edge puts this tab bar at y=0,
+            // so on a tablet it painted under the status /
+            // notification bar (tab label over the clock).
+            // The bar background still fills the status
+            // area, but the chips sit below viewPadding.top;
+            // the content below then sees the top inset as
+            // consumed, so its AppBars, menu and split
+            // panels do not add it a second time. Desktop
+            // viewPadding.top is 0, narrow layouts return
+            // the child untouched above, and the fullscreen
+            // player (immersive, inset already 0) is intact.
+            final MediaQueryData media = MediaQuery.of(context);
+            final double topInset = media.viewPadding.top;
             return Column(
               children: [
                 Material(
                   color: Theme.of(context).colorScheme.surfaceContainerLow,
-                  child: SizedBox(
-                    height: 40,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
-                                _tabChip(
-                                  context,
-                                  settings,
-                                  tabIndex: 0,
-                                  label: settings.drawerMode.value.label,
-                                  icon: settings.drawerMode.value.icon,
-                                ),
-                                for (int i = 0; i < specs.length; i++)
+                  child: Padding(
+                    padding: EdgeInsets.only(top: topInset),
+                    child: SizedBox(
+                      height: 40,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
                                   _tabChip(
                                     context,
                                     settings,
-                                    tabIndex: i + 1,
-                                    label: specs[i].mode.label,
-                                    icon: specs[i].mode.icon,
-                                    spec: specs[i],
+                                    tabIndex: 0,
+                                    label: settings.drawerMode.value.label,
+                                    icon: settings.drawerMode.value.icon,
                                   ),
-                                IconButton(
-                                  tooltip: 'New tab',
-                                  icon: const Icon(Icons.add),
-                                  onPressed: () => _newTab(settings),
-                                ),
-                              ],
+                                  for (int i = 0; i < specs.length; i++)
+                                    _tabChip(
+                                      context,
+                                      settings,
+                                      tabIndex: i + 1,
+                                      label: specs[i].mode.label,
+                                      icon: specs[i].mode.icon,
+                                      spec: specs[i],
+                                    ),
+                                  IconButton(
+                                    tooltip: 'New tab',
+                                    icon: const Icon(Icons.add),
+                                    onPressed: () => _newTab(settings),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                        // §606: drop a post here to open it in
-                        // a new tab with its panel's source.
-                        DragTarget<FluffyDragItem>(
-                          onAcceptWithDetails: (details) => _newTab(
-                            settings,
-                            spec: WorkspaceTabSpec(
-                              mode: details.data.mode,
-                              identityId: details.data.identityId,
+                          // §606: drop a post here to open it in
+                          // a new tab with its panel's source.
+                          DragTarget<FluffyDragItem>(
+                            onAcceptWithDetails: (details) => _newTab(
+                              settings,
+                              spec: WorkspaceTabSpec(
+                                mode: details.data.mode,
+                                identityId: details.data.identityId,
+                              ),
+                              post: details.data.post,
                             ),
-                            post: details.data.post,
-                          ),
-                          builder: (context, candidate, rejected) => Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            child: Icon(
-                              Icons.open_in_new,
-                              color: candidate.isNotEmpty
-                                  ? Theme.of(context).colorScheme.primary
-                                  : Theme.of(context).disabledColor,
+                            builder: (context, candidate, rejected) => Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              child: Icon(
+                                Icons.open_in_new,
+                                color: candidate.isNotEmpty
+                                    ? Theme.of(context).colorScheme.primary
+                                    : Theme.of(context).disabledColor,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
                 Expanded(
-                  child: IndexedStack(
-                    index: active,
-                    children: [
-                      MoveSplitToTabScope(
-                        onMove: (mode, identityId, routes) {
-                          _newTab(
-                            settings,
-                            spec: WorkspaceTabSpec(
-                              mode: mode,
-                              identityId: identityId,
-                              route: routes.isEmpty ? '/' : routes.first,
-                            ),
-                          );
-                          if (routes.length > 1) {
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              final NavigatorState? nav = _keyFor(
-                                _ids.last,
-                              ).currentState;
-                              for (final String route in routes.skip(1)) {
-                                nav?.pushNamed(route);
-                              }
-                            });
-                          }
-                        },
-                        child: widget.child,
-                      ),
-                      for (int i = 0; i < specs.length; i++)
-                        _tabContent(context, settings, i, specs[i]),
-                    ],
+                  child: MediaQuery(
+                    data: media.copyWith(
+                      padding: media.padding.copyWith(top: 0),
+                      viewPadding: media.viewPadding.copyWith(top: 0),
+                    ),
+                    child: IndexedStack(
+                      index: active,
+                      children: [
+                        MoveSplitToTabScope(
+                          onMove: (mode, identityId, routes) {
+                            _newTab(
+                              settings,
+                              spec: WorkspaceTabSpec(
+                                mode: mode,
+                                identityId: identityId,
+                                route: routes.isEmpty ? '/' : routes.first,
+                              ),
+                            );
+                            if (routes.length > 1) {
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                final NavigatorState? nav = _keyFor(
+                                  _ids.last,
+                                ).currentState;
+                                for (final String route in routes.skip(1)) {
+                                  nav?.pushNamed(route);
+                                }
+                              });
+                            }
+                          },
+                          child: widget.child,
+                        ),
+                        for (int i = 0; i < specs.length; i++)
+                          _tabContent(context, settings, i, specs[i]),
+                      ],
+                    ),
                   ),
                 ),
               ],

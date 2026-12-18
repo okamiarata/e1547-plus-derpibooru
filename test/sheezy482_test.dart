@@ -112,10 +112,10 @@ void main() {
 
     test('§660 guest matrix: public stays, forced sign-in hides guest', () {
       // Public guest evidence: Pixiv Discovery/ranking,
-      // Sheezy indexed public artworks, SoFurry not proven
-      // login-forced (§659).
+      // SoFurry not proven login-forced (§659). Sheezy
+      // left guest in §681 (tablet guest did not load).
       expect(sourceGuestAllowed('https://www.pixiv.net'), isTrue);
-      expect(sourceGuestAllowed('https://sheezy.art'), isTrue);
+      expect(sourceGuestAllowed('https://sheezy.art'), isFalse);
       expect(sourceGuestAllowed('https://sofurry.com'), isTrue);
       expect(sourceGuestAllowed('https://deviantart.com'), isTrue);
       // Forced sign-in: no Guest option, like FurAffinity.

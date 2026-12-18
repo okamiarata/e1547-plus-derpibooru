@@ -1715,6 +1715,7 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
     furrySearchEngineSource,
     mlpFictionsSource,
     ao3Source,
+    iwiftpSource,
     for (final JsonSourceSpec spec in JsonSourceSpecs.instance.ofKind(
       JsonSourceKind.fanfic,
     ))
@@ -1737,6 +1738,7 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
       furrySearchEngineSource => 'fse.anthro.fr',
       mlpFictionsSource => 'mlpfictions.com',
       ao3Source => 'archiveofourown.org',
+      iwiftpSource => 'iwiftp.yerf.org',
       _ => source,
     };
   }

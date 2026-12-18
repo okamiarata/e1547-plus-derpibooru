@@ -66,12 +66,14 @@ Future<Uri?> showOAuthWebView(
   required String title,
   required Uri authorizeUri,
   required bool Function(Uri uri) isCallback,
+  bool manualConfirm = true,
 }) => Navigator.of(context).push<Uri>(
   MaterialPageRoute(
     builder: (context) => OAuthWebViewPage(
       title: title,
       authorizeUri: authorizeUri,
       isCallback: isCallback,
+      manualConfirm: manualConfirm,
     ),
   ),
 );
@@ -82,11 +84,16 @@ class OAuthWebViewPage extends StatefulWidget {
     required this.title,
     required this.authorizeUri,
     required this.isCallback,
+    this.manualConfirm = true,
   });
 
   final String title;
   final Uri authorizeUri;
   final bool Function(Uri uri) isCallback;
+
+  /// §676: false only for embedded help/signup pages
+  /// with no callback to confirm.
+  final bool manualConfirm;
 
   @override
   State<OAuthWebViewPage> createState() => _OAuthWebViewPageState();
@@ -161,7 +168,9 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
           onNavigationRequest: (NavigationRequest request) {
             final Uri? uri = Uri.tryParse(request.url);
             if (uri != null && widget.isCallback(uri)) {
-              _finish(uri);
+              // §676: capture only — the checkmark below
+              // completes sign-in, never auto-close/save.
+              _captureCallback(uri);
               return NavigationDecision.prevent;
             }
             if (uri == null || !oauthWebViewMayLoad(uri)) {
@@ -177,7 +186,7 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
           onPageStarted: (String url) {
             final Uri? uri = Uri.tryParse(url);
             if (uri != null && widget.isCallback(uri)) {
-              _finish(uri);
+              _captureCallback(uri);
               return;
             }
             if (mounted && !_finished) {
@@ -190,7 +199,7 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
           onPageFinished: (String url) {
             final Uri? uri = Uri.tryParse(url);
             if (uri != null && widget.isCallback(uri)) {
-              _finish(uri);
+              _captureCallback(uri);
               return;
             }
             if (mounted && !_finished) {
@@ -445,6 +454,20 @@ class _OAuthWebViewPageState extends State<OAuthWebViewPage> {
                       controller: _controller ??= _createController(),
                     ),
             ),
+            if (!desktop && widget.manualConfirm)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: Opacity(
+                  opacity: _pendingCallback != null ? 1 : 0.35,
+                  child: FilledButton.icon(
+                    onPressed: _pendingCallback == null
+                        ? null
+                        : () => _finish(_pendingCallback),
+                    icon: const Icon(Icons.check),
+                    label: Text(context.tr('Confirm session')),
+                  ),
+                ),
+              ),
           ],
         ),
       ),

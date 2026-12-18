@@ -5,6 +5,8 @@ import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/data/itch.dart';
+import 'package:e1547/post/data/rule34.dart';
+import 'package:e1547/post/data/yerfvcl.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
@@ -350,7 +352,65 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
           if (apikey != null &&
               apikey.trim().isNotEmpty &&
               apikey != OmittedPasswordTextInputFormatter.passwordOmitted) {
+            // §680: validate against /api/whoami before
+            // storing; a refused key is an honest error,
+            // and the owner name corrects the username.
+            try {
+              final String? owner = await weasylWhoami(
+                Dio(
+                  BaseOptions(
+                    connectTimeout: const Duration(seconds: 30),
+                    receiveTimeout: const Duration(seconds: 30),
+                  ),
+                ),
+                apiKey: apikey.trim(),
+              );
+              if (owner != null) username = owner;
+            } on WeasylException catch (e) {
+              throw StateError(e.message);
+            }
             headers[weasylApiKeyHeader] = apikey.trim();
+          }
+        }
+      } else if (isYerfVclHost(host)) {
+        // §678 own API key, optional: guest keeps public
+        // reads; empty/omitted keeps the stored key, Guest
+        // clears it (logout). A new key is validated
+        // against /api/v1/me before it is stored.
+        headers.remove(HttpHeaders.authorizationHeader);
+        if (username == null) {
+          headers.remove(yerfVclApiKeyHeader);
+        } else {
+          username = username.trim().replaceFirst('@', '');
+          if (apikey != null &&
+              apikey.trim().isNotEmpty &&
+              apikey != OmittedPasswordTextInputFormatter.passwordOmitted) {
+            final Response me;
+            try {
+              me =
+                  await Dio(
+                    BaseOptions(
+                      connectTimeout: const Duration(seconds: 30),
+                      receiveTimeout: const Duration(seconds: 30),
+                    ),
+                  ).get(
+                    '$yerfVclBaseUrl/api/v1/me',
+                    options: Options(
+                      headers: {
+                        'User-Agent': yerfVclUserAgent,
+                        HttpHeaders.authorizationHeader:
+                            'Bearer ${apikey.trim()}',
+                      },
+                    ),
+                  );
+            } on DioException catch (e) {
+              throw StateError(
+                yerfVclErrorMessage(e.response?.data, e.response?.statusCode),
+              );
+            }
+            // §680: the key owner is the account name.
+            username = yerfVclMeUsername(me.data) ?? username;
+            headers[yerfVclApiKeyHeader] = apikey.trim();
           }
         }
       } else if (isRule34Host(host)) {
@@ -365,10 +425,24 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
             apikey != OmittedPasswordTextInputFormatter.passwordOmitted) {
           final ({String? userId, String apiKey}) parsed =
               parseRule34Credentials(apikey);
-          if (parsed.apiKey.isNotEmpty) {
+          // §681: a newly pasted complete pair validates
+          // against the official API before it is stored,
+          // like Yerf VCL/Weasyl keys; a refused pair is an
+          // honest error and nothing saves.
+          final ({String userId, String apiKey})? pair =
+              rule34ManualCredentials(
+                userId: parsed.userId ?? username ?? '',
+                apiKey: parsed.apiKey,
+              );
+          if (pair != null) {
+            final String? problem = await validateRule34Credentials(pair);
+            if (problem != null) throw StateError(problem);
+            headers[rule34ApiKeyHeader] = pair.apiKey;
+            username = pair.userId;
+          } else if (parsed.apiKey.isNotEmpty) {
             headers[rule34ApiKeyHeader] = parsed.apiKey;
+            username = parsed.userId ?? username;
           }
-          username = parsed.userId ?? username;
         }
         username = username?.trim();
         if (username != null && username.isEmpty) {

@@ -5,6 +5,15 @@ import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
+/// §682 wide/tablet detail sidebar top inset: the body
+/// extends behind the transparent app bar (options ⋮ +
+/// source switcher at the right, over the sidebar), so
+/// the first sidebar section (Parent/Pools) must start
+/// below status bar + app bar. A fixed 56 overlapped
+/// them on tablet (Okami 2026-12-18).
+double postDetailSideBarTopInset(double paddingTop) =>
+    paddingTop + defaultAppBarHeight + 8;
+
 /// §405: marks a Multimedia item (local file, radio,
 /// streaming, direct link) shown in the full Gallery
 /// detail from a synthetic post: artist/tags/player/file/
@@ -392,7 +401,14 @@ class PostDetail extends StatelessWidget {
                                             child: Column(
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
-                                                const SizedBox(height: 56),
+                                                SizedBox(
+                                                  height:
+                                                      postDetailSideBarTopInset(
+                                                        MediaQuery.of(
+                                                          context,
+                                                        ).padding.top,
+                                                      ),
+                                                ),
                                                 lowerBody(context),
                                               ],
                                             ),

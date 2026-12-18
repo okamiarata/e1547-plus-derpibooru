@@ -246,6 +246,16 @@ bool prohibitedSignals({
   // §289 Komga: arbitrary server host, marker in headers.
   final bool komga = isKomgaIdentity(headers);
   final bool mangaDex = isMangaDexHost(host);
+  // §678 Yerf VCL: a booru mirror carrying explicit
+  // ratings and minor-signal tags, same hard block.
+  final bool yerfVcl = isYerfVclHost(host);
+  // §677: adult streaming hosts (HentaiLa/Hanime/Hentai
+  // Haven) carry the same hard block.
+  final String bare = host.toLowerCase();
+  final bool adultStreaming =
+      bare.contains('hentaila') ||
+      bare.contains('hanime') ||
+      bare.contains('hentaihaven');
   if (!pixiv &&
       !fList &&
       !inkbunny &&
@@ -254,7 +264,9 @@ bool prohibitedSignals({
       !ehentai &&
       !itaku &&
       !komga &&
-      !mangaDex) {
+      !mangaDex &&
+      !yerfVcl &&
+      !adultStreaming) {
     return false;
   }
   final List<String> tagList = tags.toList();

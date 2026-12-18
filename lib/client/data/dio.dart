@@ -6,6 +6,7 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/data/furaffinity.dart';
+import 'package:e1547/post/data/yerfvcl.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -78,6 +79,9 @@ Dio createDefaultDio(
   }
   headers.remove(weasylApiKeyHeader);
   headers.remove(itchApiKeyHeader);
+  // §678 Yerf VCL key: config only, sent as Bearer by
+  // the VCL client to vcl.yerf.org alone.
+  headers.remove(yerfVclApiKeyHeader);
   // §354 Dev Tools secrets are per-identity config, never
   // base headers; explicit spec requests add them only
   // for the declared host.

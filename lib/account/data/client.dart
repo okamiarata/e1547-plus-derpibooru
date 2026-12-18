@@ -708,7 +708,7 @@ class AccountClient with Disposable {
       // key, when saved, is accepted).
       await weasylFrontpage(
         dio,
-        apiKey: identity.headers?[weasylApiKeyHeader],
+        apiKey: weasylApiKeyForIdentity(identity.username, identity.headers),
         count: 1,
       );
       return;

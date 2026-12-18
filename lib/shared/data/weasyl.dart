@@ -20,6 +20,33 @@ const String weasylBaseUrl = 'https://www.weasyl.com';
 /// it into `X-Weasyl-API-Key` for weasyl.com only.
 const String weasylApiKeyHeader = 'x-fluffyhoof-weasyl-api-key';
 
+const String weasylApiKeysUrl = 'https://www.weasyl.com/control/apikeys';
+
+/// §680: the API key belongs to a named identity only.
+/// An Anonymous (guest) identity must never send a stale
+/// key left in its headers — Weasyl answers 401 for a bad
+/// key where guest frontpage would have loaded.
+String? weasylApiKeyForIdentity(
+  String? username,
+  Map<String, String>? headers,
+) {
+  if ((username ?? '').trim().isEmpty) return null;
+  final String? key = headers?[weasylApiKeyHeader]?.trim();
+  return key == null || key.isEmpty ? null : key;
+}
+
+/// Username from a `/api/whoami` answer, for validating a
+/// new key at save and correcting the typed username.
+String? weasylWhoamiUsername(Object? data) {
+  if (data is Map) {
+    for (final String field in ['login', 'username', 'name']) {
+      final String value = '${data[field] ?? ''}'.trim();
+      if (value.isNotEmpty && value != 'null') return value;
+    }
+  }
+  return null;
+}
+
 class WeasylException implements Exception {
   const WeasylException(this.message);
 
@@ -144,6 +171,22 @@ Future<Object?> weasylApi(
     );
   }
   return response.data;
+}
+
+/// Validates [apiKey] against `/api/whoami` (login
+/// required there) and returns the owner's username.
+Future<String?> weasylWhoami(
+  Dio dio, {
+  required String apiKey,
+  CancelToken? cancelToken,
+}) async {
+  final Object? data = await weasylApi(
+    dio,
+    '/api/whoami',
+    apiKey: apiKey,
+    cancelToken: cancelToken,
+  );
+  return weasylWhoamiUsername(data);
 }
 
 /// §330 Weasyl website session (HAR 2026-12-14): Follow is a

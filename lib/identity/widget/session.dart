@@ -1185,20 +1185,28 @@ CookieCapturePage customHostWebSessionCapturePage(
   BuildContext context,
   Identity identity,
 ) {
-  final CustomHostSource source = customHostGallerySourceForHost(
+  // §680: website-session presets that are not Custom
+  // Hosts (PawPalz, Hanime, Sheezy, Tumblr, Newgrounds)
+  // reach this page too; the old `!` crashed Sign in
+  // with a Null check on PawPalz. Fall back to the
+  // identity's own host/name, embedded and manual.
+  final CustomHostSource? source = customHostGallerySourceForHost(
     identity.host,
-  )!;
+  );
+  final String sourceName =
+      source?.name ?? customHostDisplayName(identity.host);
+  final String sourceBase = source?.baseUrl ?? normalizeHostUrl(identity.host);
   final bool ehentai = isEhentaiFamilyHost(identity.host);
   // §278: a JSON gallery with likes declares its login page.
   final String loginUrl =
       JsonGallerySpecs.instance.forHost(identity.host)?.loginUrl ?? '';
   return CookieCapturePage(
-    title: Text('Sign in on ${source.name}'),
+    title: Text('Sign in on $sourceName'),
     initialUrl: ehentai
         ? ehentaiLoginUrl
         : loginUrl.isNotEmpty
         ? loginUrl
-        : '${source.baseUrl}/',
+        : '$sourceBase/',
     captureAllCookies: true,
     useDefaultUserAgent: true,
     sessionCookieNames: const {},
@@ -1207,7 +1215,7 @@ CookieCapturePage customHostWebSessionCapturePage(
     navigationShortcuts: ehentai
         ? [
             (label: context.tr('Sign in'), url: ehentaiLoginUrl),
-            (label: context.tr('Home'), url: '${source.baseUrl}/'),
+            (label: context.tr('Home'), url: '$sourceBase/'),
           ]
         : const [],
     instructions: Text(
@@ -1219,12 +1227,12 @@ CookieCapturePage customHostWebSessionCapturePage(
                 'check button lights up, tap it to save the '
                 'session; cookies stay on this host only. '
                 'Nothing saves itself.'
-          : source.id == CustomHostSourceId.furTrack
+          : source?.id == CustomHostSourceId.furTrack
           ? 'Tap the profile icon at the top right of '
                 'FurTrack and choose Log In. When the check '
                 'button lights up, tap it to save the session. '
                 'Guest browsing keeps working without it.'
-          : 'Sign in on ${source.name} itself (solve the bot '
+          : 'Sign in on $sourceName itself (solve the bot '
                 'check if it appears). When the check button '
                 'lights up, tap it to save the session. Guest '
                 'browsing keeps working without it.',
@@ -1447,7 +1455,7 @@ CookieCapturePage rule34WebSessionCapturePage(
     ],
     instructions: Text(
       context.tr(
-        'Sign in on r34-react Preferences only. Enter or save your own user_id and api_key there: when Preferences shows the complete pair, the check button lights up and tapping it saves them. Google sign-in only syncs r34-react preferences and may not provide the pair. If Preferences does not show both values, go back and paste user_id + api_key manually in Edit account. Nothing is saved automatically.',
+        'Sign in on r34-react Preferences only. Enter or save your own user_id and api_key there: when Preferences shows the complete pair, the check button lights up and tapping it saves them. Google sign-in only syncs r34-react preferences and may not provide the pair. If Preferences stays grey or does not show both values, enter user_id + api_key manually below and tap the lit check. Nothing is saved automatically.',
       ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
@@ -1491,7 +1499,7 @@ class Rule34WebSessionSection extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               context.tr(
-                'Sign in on r34-react Preferences only, enter or save your user_id and api_key there, then tap the lit check when Preferences shows the complete pair. Google only syncs r34-react preferences and may not provide the pair; you can also paste it manually above.',
+                'Sign in on r34-react Preferences only, enter or save your user_id and api_key there, then tap the lit check when Preferences shows the complete pair. Google only syncs r34-react preferences and may not provide the pair; if Preferences stays grey, enter the pair manually on the sign-in page or paste it above.',
               ),
               style: Theme.of(context).textTheme.bodySmall,
             ),

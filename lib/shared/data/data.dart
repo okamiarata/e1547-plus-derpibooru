@@ -29,6 +29,7 @@ export 'hosts.dart';
 export 'inkbunny.dart';
 export 'itch.dart';
 export 'itaku.dart';
+export 'file_listing.dart';
 export 'komga.dart';
 export 'mangadex.dart';
 export 'rule34.dart';

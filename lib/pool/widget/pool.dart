@@ -46,6 +46,10 @@ class PoolPage extends StatelessWidget {
                         title: Text(tagToName(pool.name)),
                         actions: [
                           const PoolReaderMenuButton(),
+                          // §682 language choice visible on
+                          // opening the pool, not buried in
+                          // the end drawer (Okami 2026-12-18).
+                          MangaDexPoolLanguageButton(pool: pool),
                           IconButton(
                             icon: const Icon(Icons.info_outline),
                             tooltip: 'Info',
@@ -240,11 +244,104 @@ class PoolReaderMenuButton extends StatelessWidget {
   }
 }
 
-/// §661 MangaDex pool language chooser: one pool per
-/// manga + language. The preferred language follows the
-/// app locale; choosing another language opens that
-/// language's pool (chapters never mix languages or
-/// scanlation groups across the switch).
+/// §661/§682 MangaDex pool language chooser: one pool
+/// per manga + language. The preferred language follows
+/// the app locale and is listed first; choosing another
+/// language opens that language's pool (chapters never
+/// mix languages across the switch). §682: visible as an
+/// app-bar button on opening the pool (Okami 2026-12-18:
+/// buried in the drawer it read as no choice at all),
+/// with the drawer dropdown kept in sync.
+({MangaDexRef ref, String current, List<String> languages})?
+_mangaDexPoolLanguages(BuildContext context, Pool pool) {
+  final Client client = context.read<Client>();
+  if (!isMangaDexHost(client.identity.host)) return null;
+  final MangaDexRef? ref = mangaDexRefForId(pool.id);
+  if (ref == null || ref.mangaId == null || ref.languages.length < 2) {
+    return null;
+  }
+  final List<String> preferred = mangaDexLanguageVariants(mangaDexPreferred);
+  final List<String> languages = [
+    for (final String code in preferred)
+      if (ref.languages.contains(code)) code,
+    for (final String code in ref.languages)
+      if (!preferred.contains(code)) code,
+  ];
+  return (
+    ref: ref,
+    current: ref.language ?? languages.first,
+    languages: languages,
+  );
+}
+
+Future<void> _openMangaDexPoolLanguage(
+  BuildContext context,
+  Pool pool,
+  String code,
+) async {
+  final Client client = context.read<Client>();
+  final MangaDexRef? ref = mangaDexRefForId(pool.id);
+  if (ref == null || ref.mangaId == null || code == ref.language) return;
+  final int poolId = mangaDexPoolId(ref.mangaId!, code);
+  registerMangaDexRef(
+    poolId,
+    MangaDexRef(
+      kind: 'pool',
+      id: ref.mangaId!,
+      mangaId: ref.mangaId,
+      language: code,
+      name: ref.name,
+      languages: ref.languages,
+    ),
+  );
+  try {
+    final Pool next = await client.pools.get(id: poolId);
+    if (!context.mounted) return;
+    await Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(builder: (_) => PoolPage(pool: next)),
+    );
+  } on Object catch (e) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+  }
+}
+
+class MangaDexPoolLanguageButton extends StatelessWidget {
+  const MangaDexPoolLanguageButton({super.key, required this.pool});
+
+  final Pool pool;
+
+  @override
+  Widget build(BuildContext context) {
+    context.watch<Client>();
+    final choice = _mangaDexPoolLanguages(context, pool);
+    if (choice == null) return const SizedBox.shrink();
+    final List<String> preferred = mangaDexLanguageVariants(mangaDexPreferred);
+    return PopupMenuButton<String>(
+      tooltip: context.tr('Pool language'),
+      icon: const Icon(Icons.translate),
+      onSelected: (code) => _openMangaDexPoolLanguage(context, pool, code),
+      itemBuilder: (context) => [
+        for (final String code in choice.languages)
+          PopupMenuItem<String>(
+            value: code,
+            child: Row(
+              children: [
+                Icon(
+                  code == choice.current ? Icons.check : Icons.translate,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: Text(mangaDexLanguageName(code))),
+                if (preferred.contains(code)) const Icon(Icons.star, size: 16),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class MangaDexPoolLanguageSwitch extends StatelessWidget {
   const MangaDexPoolLanguageSwitch({super.key, required this.pool});
 
@@ -252,54 +349,26 @@ class MangaDexPoolLanguageSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Client client = context.watch<Client>();
-    if (!isMangaDexHost(client.identity.host)) {
-      return const SizedBox.shrink();
-    }
-    final MangaDexRef? ref = mangaDexRefForId(pool.id);
-    if (ref == null || ref.mangaId == null || ref.languages.length < 2) {
-      return const SizedBox.shrink();
-    }
-    final String current = ref.language ?? mangaDexPreferred;
+    context.watch<Client>();
+    final choice = _mangaDexPoolLanguages(context, pool);
+    if (choice == null) return const SizedBox.shrink();
     return ListTile(
       leading: const Icon(Icons.translate),
       title: Text(context.tr('Pool language')),
       subtitle: DropdownButton<String>(
-        value: ref.languages.contains(current) ? current : ref.languages.first,
+        value: choice.languages.contains(choice.current)
+            ? choice.current
+            : choice.languages.first,
         isExpanded: true,
         items: [
-          for (final String code in ref.languages)
+          for (final String code in choice.languages)
             DropdownMenuItem<String>(
               value: code,
               child: Text(mangaDexLanguageName(code)),
             ),
         ],
-        onChanged: (code) async {
-          if (code == null || code == current) return;
-          final int poolId = mangaDexPoolId(ref.mangaId!, code);
-          registerMangaDexRef(
-            poolId,
-            MangaDexRef(
-              kind: 'pool',
-              id: ref.mangaId!,
-              mangaId: ref.mangaId,
-              language: code,
-              name: ref.name,
-              languages: ref.languages,
-            ),
-          );
-          try {
-            final Pool next = await client.pools.get(id: poolId);
-            if (!context.mounted) return;
-            await Navigator.of(context).pushReplacement(
-              MaterialPageRoute<void>(builder: (_) => PoolPage(pool: next)),
-            );
-          } on Object catch (e) {
-            if (!context.mounted) return;
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(SnackBar(content: Text('$e')));
-          }
+        onChanged: (code) {
+          if (code != null) _openMangaDexPoolLanguage(context, pool, code);
         },
       ),
     );

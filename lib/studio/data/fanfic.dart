@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
@@ -15,6 +16,7 @@ import 'package:e1547/post/data/wilddream.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/character_story.dart';
+import 'package:e1547/studio/data/book_import.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/flist_groups.dart';
 import 'package:e1547/studio/data/journal_block.dart';
@@ -100,6 +102,13 @@ const String pixivSource = 'pixiv';
 
 const String pixivSourceLabel = 'Pixiv';
 
+/// §679 IWIFTP file archive (iwiftp.yerf.org): guest
+/// text/PDF/ebook files through its ~search API and
+/// folder listings; adult archive, imports NSFW-marked.
+const String iwiftpSource = 'iwiftp';
+
+const String iwiftpSourceLabel = 'IWIFTP (Yerf files)';
+
 const String mlpFictionsSourceLabel = 'MLP Fictions';
 
 /// Furry Search Engine search source key. Imported stories
@@ -133,6 +142,7 @@ String fanficSourceLabel(String? source) {
     mlpFictionsSource => mlpFictionsSourceLabel,
     fListSource => fListSourceLabel,
     pixivSource => pixivSourceLabel,
+    iwiftpSource => iwiftpSourceLabel,
     furrySearchEngineSource => 'Furry Search Engine',
     'epub' => 'EPUB',
     'pdf' => 'PDF',
@@ -3011,11 +3021,20 @@ class FanficClient {
         if (id.isNotEmpty) return _fetchJsonFanfic(spec, id);
       }
     }
+    final Uri? iwiftpUri = Uri.tryParse(input.trim());
+    if (iwiftpUri != null &&
+        isIwiftpHost(iwiftpUri.host) &&
+        fileEntryFitsFiction(
+          FileListingEntry(name: iwiftpUri.path, url: input.trim()),
+        ) &&
+        !input.trim().endsWith('/')) {
+      return _fetchIwiftpFile(input.trim());
+    }
     final int? id = parseFimfictionStoryId(input);
     if (id == null) {
       throw const FanficException(
         'Paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, FanFiction.net, Archive of Our Own, Pixiv novel, MLP '
-        'Fictions, Furry Search Engine or F-List group thread URL.',
+        'Fictions, Furry Search Engine, F-List group thread or IWIFTP text/PDF/ebook file URL.',
       );
     }
     return _fetchFimfiction(id);
@@ -4152,6 +4171,7 @@ class FanficClient {
       furrySearchEngineSource,
       mlpFictionsSource,
       ao3Source,
+      iwiftpSource,
     },
     int page = 1,
   }) async {
@@ -4205,6 +4225,7 @@ class FanficClient {
     );
     await run(mlpFictionsSource, () => _searchMlpFictions(text, page));
     await run(ao3Source, () => _searchAo3(forSource(ao3Source), page));
+    await run(iwiftpSource, () => _searchIwiftp(text, page));
     // §267: user-declared fanfic JSON sources join search.
     await JsonSourceSpecs.instance.load();
     for (final JsonSourceSpec spec in JsonSourceSpecs.instance.ofKind(
@@ -4225,6 +4246,180 @@ class FanficClient {
           soFurryIds.contains(result.externalId),
     );
     return FanficSearchPage(results: results, errors: errors, hasMore: hasMore);
+  }
+
+  /// §679 IWIFTP Fiction search: the archive ~search API,
+  /// text/PDF/ebook/comic files only, NSFW-marked (adult
+  /// archive). Folder path rides as synopsis/tags.
+  Future<({List<FanficSearchResult> results, bool hasMore})> _searchIwiftp(
+    String query,
+    int page,
+  ) async {
+    try {
+      final result = await searchIwiftpFiles(
+        _dio,
+        query,
+        offset: (page - 1) * 100,
+        limit: 100,
+        filesOnly: true,
+      );
+      final List<FanficSearchResult> results = [
+        for (final FileListingEntry entry in result.entries)
+          if (fileEntryFitsFiction(entry))
+            FanficSearchResult(
+              source: iwiftpSource,
+              externalId: entry.url,
+              url: entry.url,
+              title: entry.name,
+              rating: 'Adult',
+              nsfw: true,
+              synopsis: entry.parentPath,
+              tags: [
+                'iwiftp',
+                if (entry.extension.isNotEmpty) entry.extension,
+                for (final String segment in entry.parentPath.split('/'))
+                  if (segment.trim().isNotEmpty)
+                    segment.trim().toLowerCase().replaceAll(
+                      RegExp(r'\s+'),
+                      '_',
+                    ),
+              ],
+            ),
+      ];
+      return (results: results, hasMore: page * 100 < result.total);
+    } on FileListingException catch (e) {
+      throw FanficException(e.message);
+    } on DioException catch (e) {
+      throw FanficException(
+        'IWIFTP search did not answer'
+        '${e.response?.statusCode == null ? '' : ' (HTTP ${e.response!.statusCode})'}.',
+      );
+    }
+  }
+
+  /// §679 IWIFTP file import: txt/md/html read as chapter
+  /// text in the shared reader; EPUB parses through the
+  /// book importer; PDF attaches and opens externally
+  /// (same as a picked PDF); doc/mobi/comic archives
+  /// import as honest metadata + original link.
+  Future<FanficStory> _fetchIwiftpFile(String url) async {
+    final Uri uri = Uri.parse(url);
+    final String name = uri.pathSegments.isEmpty
+        ? 'IWIFTP file'
+        : Uri.decodeComponent(uri.pathSegments.last);
+    final String ext = fileEntryExtension(name);
+    final String parent = uri.pathSegments.length > 1
+        ? uri.pathSegments.sublist(0, uri.pathSegments.length - 1).join('/')
+        : '';
+    FanficStory story({
+      required List<FanficChapterMeta> chapters,
+      String? contentNote,
+      int wordCount = 0,
+    }) => FanficStory(
+      externalId: url,
+      title: name,
+      source: iwiftpSource,
+      sourceUrl: url,
+      rating: 'Adult',
+      ratingValue: 2,
+      synopsis: parent,
+      description: parent,
+      wordCount: wordCount,
+      tags: ['iwiftp', if (ext.isNotEmpty) ext],
+      chapters: chapters,
+      contentNote: contentNote,
+      nsfwOverride: true,
+    );
+    try {
+      if (ext == 'epub') {
+        final Response<List<int>> response = await _dio.get<List<int>>(
+          url,
+          options: Options(responseType: ResponseType.bytes),
+        );
+        final bytes = response.data;
+        if (bytes == null || bytes.isEmpty) {
+          throw const FanficException('IWIFTP sent an empty EPUB file.');
+        }
+        final EpubBook book = parseEpub(
+          Uint8List.fromList(bytes),
+          fallbackTitle: name,
+        );
+        final FanficStory imported = epubFanficStory(
+          book,
+          storedName: await storeBookFile(Uint8List.fromList(bytes), name),
+        );
+        return story(
+          chapters: imported.chapters,
+          wordCount: imported.wordCount,
+        );
+      }
+      if (ext == 'pdf') {
+        final Response<List<int>> response = await _dio.get<List<int>>(
+          url,
+          options: Options(responseType: ResponseType.bytes),
+        );
+        final bytes = response.data;
+        if (bytes == null || bytes.isEmpty) {
+          throw const FanficException('IWIFTP sent an empty PDF file.');
+        }
+        final String stored = await storeBookFile(
+          Uint8List.fromList(bytes),
+          name,
+        );
+        return pdfFanficStory(
+          title: name,
+          storedName: stored,
+        ).copyWith(synopsis: parent, nsfw: true);
+      }
+      if (ext == 'txt' || ext == 'md' || ext == 'html' || ext == 'htm') {
+        final Response<String> response = await _dio.get<String>(
+          url,
+          options: Options(responseType: ResponseType.plain),
+        );
+        String text = response.data ?? '';
+        if (ext == 'html' || ext == 'htm') {
+          text = html_parser.parse(text).body?.text ?? text;
+        }
+        final List<String> paragraphs = text
+            .split(RegExp(r'\n\s*\n'))
+            .map((p) => p.trim())
+            .where((p) => p.isNotEmpty)
+            .toList();
+        if (paragraphs.isEmpty) {
+          throw const FanficException('That IWIFTP text file is empty.');
+        }
+        return story(
+          wordCount: text.split(RegExp(r'\s+')).length,
+          chapters: [
+            FanficChapterMeta(
+              externalId: url,
+              title: name,
+              link: url,
+              words: text.split(RegExp(r'\s+')).length,
+              blocks: [
+                for (final String paragraph in paragraphs)
+                  JournalBlock.text(paragraph),
+              ],
+            ),
+          ],
+        );
+      }
+    } on FanficException {
+      rethrow;
+    } on BookImportException catch (e) {
+      throw FanficException(e.message);
+    } on DioException catch (e) {
+      throw FanficException(
+        'IWIFTP did not send that file'
+        '${e.response?.statusCode == null ? '' : ' (HTTP ${e.response!.statusCode})'}.',
+      );
+    }
+    return story(
+      contentNote:
+          'This .$ext file is not rendered inside the app; '
+          'open the original IWIFTP file to read it.',
+      chapters: [FanficChapterMeta(externalId: url, title: name, link: url)],
+    );
   }
 
   /// §267: stories.json items, local title/author/tag search.

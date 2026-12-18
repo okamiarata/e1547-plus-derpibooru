@@ -25,6 +25,10 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     !isMangaDexHost(host) &&
     !isTwitterHost(host) &&
     !isYerfHost(host) &&
+    // §678: Yerf VCL's API only reads; no heart to fail.
+    !isYerfVclHost(host) &&
+    // §679: IWIFTP file archive is read-only guest.
+    !isIwiftpHost(host) &&
     !isRedditHost(host) &&
     !isAnthroArtHost(host) &&
     !isRule34Host(host) &&
@@ -181,6 +185,7 @@ class LikeDisplay extends StatelessWidget {
         !isTwitterHost(host) &&
         !isDeviantArtHost(host) &&
         !isYerfHost(host) &&
+        !isYerfVclHost(host) &&
         !isBlueskyHost(host) &&
         !isPixivHost(host) &&
         !isRedditHost(host) &&

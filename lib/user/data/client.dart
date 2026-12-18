@@ -67,6 +67,9 @@ class UserClient {
   /// gallery pages (`/<slug>`); there is no numeric user id.
   bool get _isYerf => isYerfHost(identity.host);
 
+  /// §678 Yerf VCL: artists are artist tags, no user ids.
+  bool get _isYerfVcl => isYerfVclHost(identity.host);
+
   /// Whether this client talks to Bluesky: profiles by handle/DID
   /// and actor search through the AT Protocol AppView.
   bool get _isBluesky => isBlueskyHost(identity.host);
@@ -1511,6 +1514,12 @@ class UserClient {
         'Use the artist name instead.',
       );
     }
+    if (_isYerfVcl) {
+      throw UnsupportedError(
+        'Yerf VCL artists cannot be looked up by numeric '
+        'id. Use the artist name instead.',
+      );
+    }
     if (_isTwitter) {
       // FxTwitter has no user-by-id endpoint: there is no integer
       // id to look up. Use [getByName] instead.
@@ -1642,6 +1651,43 @@ class UserClient {
         );
       }
       return user;
+    }
+    if (_isYerfVcl) {
+      // §678: the artist is an artist tag; one tag lookup
+      // proves it and carries the post count. No avatar or
+      // profile is invented.
+      final String username = name.trim().replaceFirst('@', '');
+      final Response response = await dio.get(
+        'https://vcl.yerf.org/api/v1/tags',
+        queryParameters: {'q': username, 'limit': 10},
+        options: Options(
+          headers: const {'User-Agent': 'FluffyHoofs/1.0 (by okamiarata)'},
+        ),
+        cancelToken: cancelToken,
+      );
+      final Object? items = response.data is Map
+          ? (response.data as Map)['items']
+          : null;
+      final bool exists =
+          items is List &&
+          items.any(
+            (row) =>
+                row is Map &&
+                '${row['name']}'.toLowerCase() == username.toLowerCase(),
+          );
+      if (!exists) {
+        throw UnsupportedError(
+          'Could not load artist $name on Yerf VCL: no '
+          'such artist tag.',
+        );
+      }
+      return User(
+        id: 0,
+        name: username,
+        avatarId: null,
+        about: null,
+        stats: null,
+      );
     }
     if (_isRule34) {
       final String username = name.trim().replaceFirst('@', '');

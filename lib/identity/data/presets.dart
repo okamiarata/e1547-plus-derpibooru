@@ -39,6 +39,16 @@ class SourcePreset {
   /// all, no sign-in).
   bool get isYerf => isYerfHost(host);
 
+  /// Whether the site is Yerf VCL (vcl.yerf.org img-booru,
+  /// §678: documented read-only API, guest reads plus an
+  /// optional own API key for a higher quota; no writes).
+  bool get isYerfVcl => isYerfVclHost(host);
+
+  /// Whether the site is IWIFTP (§679: iwiftp.yerf.org
+  /// copyparty file archive — guest read-only test source
+  /// for WebDAV-style browsing; no account, no API key).
+  bool get isIwiftp => isIwiftpHost(host);
+
   /// Whether the site is Bluesky (AT Protocol: guest public
   /// reads, optional app-password sign-in for search and likes).
   bool get isBluesky => isBlueskyHost(host);
@@ -188,6 +198,21 @@ const List<SourcePreset> sourcePresets = [
   // account at all — so isYerf is true for it and there is no
   // sign-in.
   SourcePreset(name: 'Yerf Archive', host: 'https://yerf.metafur.org'),
+  // Yerf VCL (§678/§680, Okami): the vcl.yerf.org
+  // img-booru — a different site from the frozen archive
+  // above. It has login: embedded sign-in opens Account,
+  // API Keys to create the optional own API key
+  // (permission-gated, validated at save, higher quota,
+  // fav:<username> favourites readable). Guest reads
+  // stay. The API only reads — no like/fav/follow writes,
+  // out of Submit.
+  SourcePreset(name: 'Yerf VCL', host: 'https://vcl.yerf.org'),
+  // IWIFTP (§679, Okami): public copyparty file archive,
+  // guest read-only; Gallery images/video via its ~search
+  // API and folder listings, Multimedia/Fiction read the
+  // same archive. Adult archive: NSFW-classified, hidden
+  // while NSFW is off, out of Submit.
+  SourcePreset(name: 'IWIFTP (Yerf files)', host: 'https://iwiftp.yerf.org'),
   // Bluesky speaks the AT Protocol: guest reads go through the
   // public AppView, and the optional sign-in is an app password
   // (never the main password) that unlocks hashtag/text search,
@@ -306,20 +331,28 @@ const List<SourcePreset> sourcePresets = [
 /// boorus/Philomena, DeviantArt RSS, Yerf, Bluesky public
 /// AppView, Pixiv public Discovery/ranking/search,
 /// anthro.art, Inkbunny/Weasyl APIs, Itaku public JSON,
-/// WildDream, BOOTH/itch.io shops, Sheezy public HTML
-/// (indexed public artworks), Tumblr RSS, Newgrounds
-/// public pages/RSS, F-List public characters. SoFurry
+/// WildDream, BOOTH/itch.io shops, Tumblr RSS, Newgrounds
+/// public pages/RSS. F-List left guest in §680: tablet
+/// Anonymous browse answered the warning/login page and
+/// painted "No posts" — character search/gallery need
+/// the website session (public profile-link import in
+/// Characters still works without it). SoFurry
 /// stays guest: public browse is not proven login-forced
 /// (§659), only challenged/empty on one desktop read.
 /// Login-forced: FurAffinity, Rule34 API credentials,
 /// Komga own server key, Pixiv R-18 (R18 needs the Pixiv
 /// session; general Pixiv guest stays), PawPalz 18+
-/// (feed requires an account, §647).
+/// (feed requires an account, §647), F-List (§680) and
+/// Sheezy.Art (§681: Okami tablet guest browse did not
+/// load; indexed public pages are not a working guest
+/// Gallery, so only the website session is offered).
 bool sourceGuestAllowed(String host) =>
     !isFurAffinityHost(host) &&
     !isRule34Host(host) &&
     !isPixivR18Host(host) &&
-    !isPawpalzHost(host);
+    !isPawpalzHost(host) &&
+    !isFListHost(host) &&
+    !isSheezyHost(host);
 
 /// §673 verified auth matrix (Okami: Hanime also asked for
 /// an API, but Hanime has no API). A mode is offered only
@@ -331,9 +364,9 @@ bool sourceGuestAllowed(String host) =>
 /// r34-react credentials, Bluesky app password, SoFurry
 /// PAT/OAuth, DeviantArt OAuth, Komga own server).
 /// Hanime, PawPalz, Sheezy, Tumblr and Newgrounds have no
-/// reader API key to ask for: Hanime/Sheezy/Tumblr/
-/// Newgrounds are guest + optional web session, PawPalz is
-/// web-session only (no guest, §672).
+/// reader API key to ask for: Hanime/Tumblr/Newgrounds are
+/// guest + optional web session; PawPalz (§672) and
+/// Sheezy (§681) are web-session only, no guest.
 bool sourceWebsiteSessionOnly(String host) =>
     isFurAffinityHost(host) ||
     isPixivHost(host) ||
@@ -358,6 +391,7 @@ bool sourceOffersApiKeyField(String host) =>
     !sourceWebsiteSessionOnly(host) &&
     !isDeviantArtHost(host) &&
     !isYerfHost(host) &&
+    !isIwiftpHost(host) &&
     !isAnthroArtHost(host) &&
     !isFursuitDbHost(host) &&
     !isFurPicHost(host) &&
@@ -473,6 +507,8 @@ const Map<String, SourceCategory> _sourceCategoriesByHost = {
   'furpic.net': SourceCategory.furry,
   'anthro.art': SourceCategory.furry,
   'yerf.metafur.org': SourceCategory.furry,
+  'vcl.yerf.org': SourceCategory.furry,
+  'iwiftp.yerf.org': SourceCategory.furry,
   'wilddream.net': SourceCategory.furry,
   'db.fursuit.me': SourceCategory.furry,
   'inkbunny.net': SourceCategory.furry,
@@ -544,6 +580,8 @@ bool isNsfwClassifiedSourceHost(String host) =>
     isRule34ReactFrontendHost(host) ||
     _bareHost(host) == 'pawpalz.us' ||
     _bareHost(host) == 'hanime.tv' ||
+    // §679: adult file archive, NSFW by default.
+    _bareHost(host) == 'iwiftp.yerf.org' ||
     // Almost everything is adult except Non-H (§212/§213):
     // NSFW by default, hidden while NSFW is off.
     isEhentaiFamilyHost(host);

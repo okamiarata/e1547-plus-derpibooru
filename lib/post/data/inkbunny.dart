@@ -73,7 +73,15 @@ String? _publicUrl(Object? value) {
   // black/warning tiles); the sid is added at load time
   // from memory, and any sid already in the URL is stripped
   // so it is never persisted in a post/cache/share.
-  if (url.contains('/private_files/')) {
+  // §680: custom thumbnails (/thumbnails/) and screens
+  // (/files/) also arrive with the search session's sid
+  // baked in. Stripping only private_files left that sid
+  // persisted in the post/cache; once it expired, tiles
+  // stayed hexagon and the force-refresh retry could not
+  // help because resolveMediaUrl kept the baked-in sid.
+  if (url.contains('/private_files/') ||
+      url.contains('/thumbnails/') ||
+      url.contains('/files/')) {
     final Uri? uri = Uri.tryParse(url);
     if (uri != null && uri.queryParameters.containsKey('sid')) {
       final Map<String, String> query = {...uri.queryParameters}..remove('sid');
