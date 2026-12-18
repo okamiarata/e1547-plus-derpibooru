@@ -85,17 +85,27 @@ class SiteFavicon extends StatelessWidget {
       // before the generic globe. §272: a Dev Tools JSON
       // spec carries the favicon detected from the site
       // page; then /favicon.ico, then apple-touch-icon.
-      final String? name = Uri.tryParse(url)?.host.toLowerCase();
-      final List<String>? known = name == null
-          ? null
-          : networkFaviconCandidates[name];
-      if (name != null &&
+      // §683: an own-server source saved before its URL
+      // was typed has an empty baseUrl; Uri.tryParse('')
+      // yields host '' (not null), so the networkFallback
+      // branch built an empty candidate list and
+      // attempt(0) threw RangeError in the Streaming
+      // sources sheet (Okami tablet). Empty host or empty
+      // candidates fall through to the hexagon
+      // placeholder, in every section sharing this widget
+      // (Streaming/Music/Video/Radio/Podcast/Gallery).
+      final String name = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+      final List<String>? known = networkFaviconCandidates[name];
+      if (name.isNotEmpty &&
           (known != null || isCustomHostGalleryHost(name) || networkFallback)) {
         final String declared =
             JsonGallerySpecs.instance.forHost(name)?.faviconUrl ?? '';
         final List<String> candidates =
             known ??
             [if (declared.isNotEmpty) declared, ...siteFaviconCandidates(url)];
+        if (candidates.isEmpty) {
+          return EaredAvatarPlaceholder(radius: size / 2);
+        }
         Widget attempt(int index) => Image.network(
           candidates[index],
           width: size,

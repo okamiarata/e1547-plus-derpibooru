@@ -100,7 +100,7 @@ class CommentClient {
     }
     if (_isRule34) {
       throw UnsupportedError(
-        'Comments are not available in the app for Rule34 (r34-react).',
+        'Comments are not available in the app for Rule34 (Kurosearch).',
       );
     }
     if (_isFursuitDb) {

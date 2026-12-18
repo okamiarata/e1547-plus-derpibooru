@@ -44,6 +44,11 @@ class SourcePreset {
   /// optional own API key for a higher quota; no writes).
   bool get isYerfVcl => isYerfVclHost(host);
 
+  /// Whether the site is Pawchive (§689: Kemono-based
+  /// creator archive, guest API reads plus an optional
+  /// website session for favorites; read-only, NSFW).
+  bool get isPawchive => isPawchiveHost(host);
+
   /// Whether the site is IWIFTP (§679: iwiftp.yerf.org
   /// copyparty file archive — guest read-only test source
   /// for WebDAV-style browsing; no account, no API key).
@@ -76,7 +81,7 @@ class SourcePreset {
   /// password).
   bool get isInkbunny => isInkbunnyHost(host);
 
-  /// Rule34 (r34-react): tag search over rule34.xxx with
+  /// Rule34 (Kurosearch): tag search over rule34.xxx with
   /// the user's own api_key/user_id, read-only.
   bool get isRule34 => isRule34Host(host);
 
@@ -159,6 +164,11 @@ class SourcePreset {
   /// (browse/images, channels as tags) plus Streaming
   /// video. Hidden silently while NSFW is off.
   bool get isHanime => isHanimeHost(host);
+
+  /// ToonKotsu (§694): General manga source, guest
+  /// reads plus optional website session; manga pools
+  /// with chapters/pages like MangaDex, read-only.
+  bool get isToonkotsu => isToonkotsuHost(host);
 }
 
 /// The sites offered in the picker, in picker order.
@@ -240,10 +250,10 @@ const List<SourcePreset> sourcePresets = [
   // search/detail/artist/pool reads, local NSFW filtering,
   // no account password, cookies, favorites or votes.
   SourcePreset(name: 'Inkbunny', host: 'https://inkbunny.net'),
-  // Rule34 as r34-react (§210): tag-based browsing of
+  // Rule34 as Kurosearch (§210): tag-based browsing of
   // rule34.xxx; official API needs the user's own
   // api_key + user_id, read-only, NSFW by default.
-  SourcePreset(name: 'Rule34 (r34-react)', host: 'https://rule34.xxx'),
+  SourcePreset(name: 'Rule34 (Kurosearch)', host: 'https://rule34.xxx'),
   // Weasyl (§240): official API, guest frontpage/artist
   // galleries + web search (§257), optional own API key.
   SourcePreset(name: 'Weasyl', host: 'https://www.weasyl.com'),
@@ -323,6 +333,20 @@ const List<SourcePreset> sourcePresets = [
   // HAR — a wall answers honestly, nothing invented.
   // Shop/commissions sit in Commissions Shop catalog.
   SourcePreset(name: 'Picarto', host: 'https://picarto.tv'),
+  // Pawchive (§689, Okami): Kemono-based public archive
+  // of Patreon/Fanbox/SubscribeStar creators. Guest API
+  // reads (recent/search/creator/post), optional manual
+  // website session for account favorites, no API key.
+  // Read-only in the app, out of Submit; NSFW-classified,
+  // hidden while NSFW is off.
+  SourcePreset(name: 'Pawchive', host: 'https://pawchive.pw'),
+  // ToonKotsu (§694, Okami): manga/manhwa/manhua reader,
+  // Gallery alternative to MangaDex. Guest reads the
+  // public JSON API, optional manual website session,
+  // no API key. Manga are pools, chapters pool posts,
+  // pages reader children (AES-CTR page blobs decrypted
+  // in the app). Read-only, out of Submit.
+  SourcePreset(name: 'ToonKotsu', host: 'https://toonkotsu.com'),
 ];
 
 /// §660 guest matrix (Okami rule): a source whose sign-in
@@ -361,7 +385,7 @@ bool sourceGuestAllowed(String host) =>
 /// optional manual website session (checkmark, never
 /// auto-saved); API/OAuth/app-password only where verified
 /// (boorus/Philomena, Inkbunny, Weasyl, itch.io, Rule34
-/// r34-react credentials, Bluesky app password, SoFurry
+/// Kurosearch credentials, Bluesky app password, SoFurry
 /// PAT/OAuth, DeviantArt OAuth, Komga own server).
 /// Hanime, PawPalz, Sheezy, Tumblr and Newgrounds have no
 /// reader API key to ask for: Hanime/Tumblr/Newgrounds are
@@ -378,6 +402,8 @@ bool sourceWebsiteSessionOnly(String host) =>
     isItakuHost(host) ||
     isPawpalzHost(host) ||
     isHanimeHost(host) ||
+    isPawchiveHost(host) ||
+    isToonkotsuHost(host) ||
     isSheezyHost(host) ||
     isTumblrHost(host) ||
     isNewgroundsHost(host) ||
@@ -554,6 +580,8 @@ const Map<String, SourceCategory> _sourceCategoriesByHost = {
   'newgrounds.com': SourceCategory.general,
   'mangadex.org': SourceCategory.general,
   'hanime.tv': SourceCategory.general,
+  'pawchive.pw': SourceCategory.general,
+  'toonkotsu.com': SourceCategory.general,
 };
 
 String _bareHost(String host) {
@@ -577,9 +605,11 @@ bool isNsfwClassifiedSourceHost(String host) =>
     isPixivR18Host(host) ||
     _bareHost(host) == 'f-list.net' ||
     _bareHost(host) == 'rule34.xxx' ||
-    isRule34ReactFrontendHost(host) ||
+    isRule34KurosearchFrontendHost(host) ||
     _bareHost(host) == 'pawpalz.us' ||
     _bareHost(host) == 'hanime.tv' ||
+    // §689: adult creator archive, NSFW by default.
+    _bareHost(host) == 'pawchive.pw' ||
     // §679: adult file archive, NSFW by default.
     _bareHost(host) == 'iwiftp.yerf.org' ||
     // Almost everything is adult except Non-H (§212/§213):
@@ -605,18 +635,23 @@ bool sourceAiChecked(String host) =>
 bool sourceHiddenWhenNsfwOff(String host) => sourceNsfwChecked(host);
 
 /// §674: one Rule34 row in every source list. A saved
-/// r34-react-frontend identity next to the preset/API
+/// Kurosearch-frontend identity next to the preset/API
 /// identity is the same source twice (Okami's sheet
 /// showed both, one labelled with the rejected
 /// variant); keep the credentialed preset identity —
-/// displayed as r34-react via linkToDisplay — and drop
+/// displayed as Kurosearch via linkToDisplay — and drop
 /// the duplicate frontend row. A lone frontend identity
 /// stays, so nobody loses their only Rule34 entry.
-bool isRule34ReactFrontendHost(String host) {
+bool isRule34KurosearchFrontendHost(String host) {
   final Uri? uri = Uri.tryParse(host.trim());
-  return uri != null &&
-      uri.host.toLowerCase() == 'kurozenzen.github.io' &&
-      uri.path.startsWith('/r34-react');
+  if (uri == null) return false;
+  final String name = uri.host.toLowerCase();
+  // §686: published Kurosearch, plus the old r34-react demo
+  // identity a saved list may still carry (dedupe only —
+  // the demo is never opened or read).
+  return name == 'kurosearch.com' ||
+      name == 'www.kurosearch.com' ||
+      (name == 'kurozenzen.github.io' && uri.path.startsWith('/r34-react'));
 }
 
 List<Identity> dedupeRule34Identities(List<Identity> identities) {
@@ -626,7 +661,7 @@ List<Identity> dedupeRule34Identities(List<Identity> identities) {
   if (!hasPreset) return identities;
   return [
     for (final Identity identity in identities)
-      if (!isRule34ReactFrontendHost(identity.host)) identity,
+      if (!isRule34KurosearchFrontendHost(identity.host)) identity,
   ];
 }
 

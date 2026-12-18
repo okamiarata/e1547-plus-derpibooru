@@ -127,7 +127,7 @@ class UsernameFormField extends StatelessWidget {
   final String? helperText;
 
   /// Rule34 (§211, §254): user_id may stay empty when
-  /// signing in on r34-react Preferences right after adding.
+  /// signing in on Kurosearch Account right after adding.
   final bool optional;
 
   @override
@@ -194,9 +194,9 @@ class ApikeyFormField extends StatefulWidget {
   final bool soFurry;
 
   /// Whether the host is Rule34 (§211, §254): the field may
-  /// stay empty (r34-react Preferences sign-in next) or
+  /// stay empty (Kurosearch Account sign-in next) or
   /// carry the whole `&api_key=...&user_id=...` line pasted
-  /// entered in r34-react Preferences — no strict key shape.
+  /// entered in Kurosearch Account — no strict key shape.
   final bool rule34;
 
   /// Komga (§289): the user's own API key from their
@@ -277,7 +277,7 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
                         'Never use your account password here.'
                   : widget.rule34
                   ? 'Optional: leave empty to sign in on '
-                        'r34-react Preferences right after adding, '
+                        'Kurosearch Account right after adding, '
                         'or paste the whole '
                         '&api_key=...&user_id=... line.'
                   : null),

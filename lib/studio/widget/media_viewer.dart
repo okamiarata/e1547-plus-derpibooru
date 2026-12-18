@@ -266,6 +266,11 @@ class MediaViewerPage extends StatelessWidget {
     final String? video = videoUrl?.trim();
     if (video != null && video.isNotEmpty) {
       if (isDirectVideoUrl(video)) return _DirectVideoPlayer(url: video);
+      // §685: episode pages (Hanime/HentaiLa/Hentai
+      // Haven/Anikoto) load embedded, page and player.
+      if (isEpisodePageUrl(video)) {
+        return Center(child: EmbeddedPagePlayer(url: video));
+      }
       final String? embed = _embedUrl(video);
       if (embed != null && !philomenaDesktopWebView) {
         return _EmbedVideoPlayer(url: embed);
@@ -581,7 +586,15 @@ class _EmbedVideoPlayerState extends State<_EmbedVideoPlayer> {
           const SizedBox(height: 8),
           TextButton.icon(
             icon: const Icon(Icons.open_in_new),
-            label: Text(context.tr('Open on YouTube')),
+            // §683: the embed may be Twitch/Kick/Picarto,
+            // not only YouTube.
+            label: Text(
+              context.tr(
+                widget.url.contains('youtube')
+                    ? 'Open on YouTube'
+                    : 'Open externally',
+              ),
+            ),
             onPressed: () => launch(canonicalExternalVideoUrl(widget.url)),
           ),
         ],

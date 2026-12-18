@@ -29,7 +29,7 @@ class FlagClient {
       throw UnsupportedError('Flags are not available on Inkbunny.');
     }
     if (isRule34Host(dio.options.baseUrl)) {
-      throw UnsupportedError('Flags are not available on Rule34 (r34-react).');
+      throw UnsupportedError('Flags are not available on Rule34 (Kurosearch).');
     }
     if (isReadOnlyCustomHostGalleryHost(dio.options.baseUrl)) {
       throw UnsupportedError(
@@ -76,7 +76,7 @@ class FlagClient {
       throw UnsupportedError('Flags are not available on Inkbunny.');
     }
     if (isRule34Host(dio.options.baseUrl)) {
-      throw UnsupportedError('Flags are not available on Rule34 (r34-react).');
+      throw UnsupportedError('Flags are not available on Rule34 (Kurosearch).');
     }
     if (isReadOnlyCustomHostGalleryHost(dio.options.baseUrl)) {
       throw UnsupportedError(

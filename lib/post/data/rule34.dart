@@ -1,11 +1,17 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:e1547/post/data/post.dart';
 import 'package:e1547/post/data/prohibited_content.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:notified_preferences/notified_preferences.dart';
 
-/// Rule34 (r34-react) post adapter (§210): official
-/// rule34.xxx dapi JSON with the user's own api_key/user_id.
-/// Read-only: no votes, favorites or comments are written.
+/// Rule34 (Kurosearch) post adapter (§210, §687):
+/// Kurosearch only — tag browsing over the official
+/// rule34.xxx dapi JSON with the user's own api_key/user_id,
+/// favourites kept locally like kurosearch.com/favourites,
+/// and Kurosearch's advanced-search select (sort
+/// Date/Score/Updated + score filter + tag modifiers).
 
 int _int(Object? value) =>
     value is int ? value : int.tryParse('${value ?? ''}') ?? 0;
@@ -38,6 +44,25 @@ Post rule34PostFromJson(Map<String, dynamic> json) {
       .split(RegExp(r'\s+'))
       .where((tag) => tag.isNotEmpty)
       .toList();
+  // §688 HAR: posts carry tag_info [{tag,type,count}]
+  // with type tag/artist/character/copyright/metadata.
+  final Map<String, List<String>> categorized = {};
+  final Object? tagInfo = json['tag_info'];
+  if (tagInfo is List) {
+    for (final Object? row in tagInfo) {
+      if (row is! Map) continue;
+      final String? name = _string(row['tag']);
+      if (name == null) continue;
+      final String category = switch ('${row['type']}'.toLowerCase()) {
+        'artist' => 'artist',
+        'character' => 'character',
+        'copyright' => 'copyright',
+        'metadata' => 'meta',
+        _ => 'general',
+      };
+      (categorized[category] ??= []).add(name);
+    }
+  }
   final int parentId = _int(json['parent_id']);
   final String? source = _string(json['source']);
   return Post(
@@ -50,7 +75,7 @@ Post rule34PostFromJson(Map<String, dynamic> json) {
     ext: _extOf(file, 'jpg'),
     size: 0,
     variants: null,
-    tags: {'general': tags},
+    tags: categorized.isEmpty ? {'general': tags} : categorized,
     uploaderId: _int(json['creator_id']),
     uploaderName: _string(json['owner']),
     createdAt:
@@ -103,6 +128,8 @@ Future<List<Post>> rule34Search({
         's': 'post',
         'q': 'index',
         'json': 1,
+        // §688 HAR: Kurosearch asks fields=tag_info.
+        'fields': 'tag_info',
         'limit': limit.clamp(1, 1000),
         'pid': page - 1,
         if (tags.trim().isNotEmpty) 'tags': tags.trim(),
@@ -203,4 +230,159 @@ Future<Post?> fetchRule34PostByLink(
   final Post post = posts.first;
   if (postIsProhibited(host: rule34BaseUrl, post: post)) return null;
   return post;
+}
+
+/// §687 Kurosearch advanced-search select/filters,
+/// translated from the app's advanced search tags:
+/// sort select Date (default) / Score / Updated / Random,
+/// score filter (`score:>=N`), rating select, upload-date
+/// select (local), content type (local), and Kurosearch
+/// tag modifiers: `+tag` include, `-tag` exclude,
+/// `~tag` optional (two or more become an OR group).
+class Rule34SearchSelect {
+  const Rule34SearchSelect({
+    required this.apiTags,
+    this.rating,
+    this.contentType,
+    this.date,
+  });
+
+  final List<String> apiTags;
+  final String? rating;
+  final String? contentType;
+  final String? date;
+}
+
+Rule34SearchSelect rule34SearchSelect(String tags) {
+  String? contentType;
+  String? rating;
+  String? date;
+  final List<String> apiTags = [];
+  final List<String> optional = [];
+  for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
+    if (raw.isEmpty) continue;
+    final String lower = raw.toLowerCase();
+    if (lower.startsWith('type:')) {
+      contentType = lower.substring(5);
+      // §688 HAR kurosearch-play-video: video type is the
+      // `video` tag itself in the API search.
+      if (contentType == 'video') apiTags.add('video');
+    } else if (lower.startsWith('rating:')) {
+      rating = lower.substring(7);
+      // Rating select goes to the API so pagination stays
+      // full; local check in the client is the backstop.
+      final String apiRating = switch (rating) {
+        's' || 'safe' => 'safe',
+        'q' || 'questionable' => 'questionable',
+        'e' || 'explicit' => 'explicit',
+        _ => '',
+      };
+      if (apiRating.isNotEmpty) apiTags.add('rating:$apiRating');
+    } else if (lower.startsWith('date:')) {
+      date = lower.substring(5);
+    } else if (lower == 'order:score' ||
+        lower == 'order:favs' ||
+        lower == 'order:favcount' ||
+        lower == 'sort:score') {
+      apiTags.add('sort:score:desc');
+    } else if (lower == 'order:updated' || lower == 'sort:updated') {
+      apiTags.add('sort:updated:desc');
+    } else if (lower == 'order:random' || lower == 'sort:random') {
+      apiTags.add('sort:random:desc');
+    } else if (lower.startsWith('order:') || lower.startsWith('sort:')) {
+      // Date/New/id is the API default order.
+      continue;
+    } else if (lower == 'ai:only' || lower == 'ai:yes') {
+      // §688 HAR kurosearch-ai: AI filter is the tag.
+      apiTags.add('ai_generated');
+    } else if (lower == 'ai:none' ||
+        lower == 'ai:no' ||
+        lower == 'noai' ||
+        lower == '-ai') {
+      // §688 HAR kurosearch-no-ai.
+      apiTags.add('-ai_generated');
+    } else if (lower.startsWith('favcount:') ||
+        lower.startsWith('inpool:') ||
+        lower.startsWith('ischild:') ||
+        lower.startsWith('isparent:') ||
+        lower.startsWith('status:')) {
+      // Advanced filters with no Kurosearch/API equivalent:
+      // dropped, never faked.
+      continue;
+    } else if (raw.startsWith('~') && raw.length > 1) {
+      optional.add(raw.substring(1));
+    } else if (raw.startsWith('+') && raw.length > 1) {
+      apiTags.add(raw.substring(1));
+    } else {
+      // Plain include, -exclude, score:>=N filter, fav:<id>,
+      // id:, parent:, user: pass to the API as Kurosearch does.
+      apiTags.add(raw);
+    }
+  }
+  if (optional.length == 1) {
+    apiTags.add(optional.single);
+  } else if (optional.length > 1) {
+    apiTags.add('( ${optional.join(' ~ ')} )');
+  }
+  return Rule34SearchSelect(
+    apiTags: apiTags,
+    rating: rating,
+    contentType: contentType,
+    date: date,
+  );
+}
+
+/// §687 local Kurosearch favourites (kurosearch.com/
+/// favourites has no dedicated account: favourites live
+/// locally, Drive backup optional on the site). Stored
+/// per user_id on this device only; newest first.
+class KurosearchFavourites {
+  KurosearchFavourites._();
+
+  static final KurosearchFavourites instance = KurosearchFavourites._();
+
+  static String _key(String? userId) =>
+      'kurosearchFavourites.v1.${userId ?? 'local'}';
+
+  final Map<String, List<int>> _cache = {};
+
+  Future<List<int>> ids(String? userId) async {
+    final List<int>? cached = _cache[_key(userId)];
+    if (cached != null) return List.of(cached);
+    List<int> loaded = [];
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? raw = prefs.getString(_key(userId));
+      if (raw != null && raw.isNotEmpty) {
+        loaded = [
+          for (final Object? value in jsonDecode(raw) as List)
+            if (value is int) value,
+        ];
+      }
+    } on Object {
+      loaded = [];
+    }
+    _cache[_key(userId)] = loaded;
+    return List.of(loaded);
+  }
+
+  Future<bool> contains(String? userId, int postId) async =>
+      (await ids(userId)).contains(postId);
+
+  Future<void> setFavourite(
+    String? userId,
+    int postId, {
+    required bool favourite,
+  }) async {
+    final List<int> current = await ids(userId);
+    current.remove(postId);
+    if (favourite) current.insert(0, postId);
+    _cache[_key(userId)] = current;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_key(userId), jsonEncode(current));
+    } on Object {
+      // In-memory state still applies this run.
+    }
+  }
 }

@@ -120,6 +120,37 @@ class PlaylistPlayback extends ChangeNotifier {
   String? nowPlaying;
   StreamSubscription<String?>? _titleSubscription;
 
+  /// §693: LISTEN.moe now-playing from its public
+  /// gateway WebSocket (title/artists/album cover),
+  /// richer than the MP3 fallback's ICY title. The ICY
+  /// path stays as backstop until the first gateway
+  /// song lands; after that the gateway wins so the
+  /// bar/detail/cover never flap between the two.
+  StreamSubscription<ListenMoeNowPlaying>? _listenSubscription;
+  bool _listenSongReceived = false;
+
+  void _watchListenMoe(String playerKey) {
+    unawaited(_listenSubscription?.cancel());
+    _listenSubscription = null;
+    _listenSongReceived = false;
+    if (listenMoeChannelForUrl(playerKey) == null) return;
+    _listenSubscription = listenMoeNowPlayingStream(playerKey).listen((song) {
+      if (item == null || this.playerKey != playerKey) return;
+      _listenSongReceived = true;
+      nowPlaying = song.display;
+      // Session-only cover: paints the bar background
+      // and the synthetic detail; never persisted over
+      // a saved station cover (coverPath still wins).
+      if (song.coverUrl.isNotEmpty && item!.thumbnailUrl != song.coverUrl) {
+        item = item!.copyWith(thumbnailUrl: song.coverUrl);
+        if (queueIndex >= 0 && queueIndex < queue.length) {
+          queue = [...queue]..[queueIndex] = item!;
+        }
+      }
+      notifyListeners();
+    });
+  }
+
   /// §249: Play All / Shuffle queue.
   /// §624: the queue is the visible context the item was
   /// opened from — source section (New/Follows/
@@ -293,6 +324,7 @@ class PlaylistPlayback extends ChangeNotifier {
     queueStepping = false;
     error = null;
     nowPlaying = null;
+    _watchListenMoe(playerKey);
     _leasePlayer(player ?? VideoService.playerForKey(playerKey));
     notifyListeners();
   }
@@ -314,6 +346,9 @@ class PlaylistPlayback extends ChangeNotifier {
     _errorSubscription = null;
     unawaited(_titleSubscription?.cancel());
     _titleSubscription = null;
+    unawaited(_listenSubscription?.cancel());
+    _listenSubscription = null;
+    _listenSongReceived = false;
     notifyListeners();
   }
 
@@ -347,6 +382,9 @@ class PlaylistPlayback extends ChangeNotifier {
       if (item == null || playerKey != playing.playableUrl) {
         return;
       }
+      // §693: once the LISTEN.moe gateway delivered a
+      // song, its metadata wins over the ICY title.
+      if (_listenSongReceived) return;
       if (nowPlaying == title) return;
       nowPlaying = title;
       notifyListeners();
@@ -374,6 +412,12 @@ bool playlistItemDirectlyPlayable(PlaylistItem item) {
       (uri.scheme == 'http' || uri.scheme == 'https') &&
       uri.host.isNotEmpty;
   return key.isNotEmpty &&
+      // §683: embed/page players (Twitch live, Kick,
+      // YouTube, Picarto popout) are HTML for the
+      // viewer's embedded WebView, never native-bar
+      // media — a Twitch live handed to mpv as a
+      // streaming URL did not play (Okami tablet).
+      !isEmbedPlayerUrl(key) &&
       (item.sourceKind == PlaylistSourceKind.file ||
           // §368: radio streams often have no extension.
           ((item.isRadio || item.isStreaming) && web) ||

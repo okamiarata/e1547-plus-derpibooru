@@ -29,9 +29,13 @@ bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     !isYerfVclHost(host) &&
     // §679: IWIFTP file archive is read-only guest.
     !isIwiftpHost(host) &&
+    // §689: Pawchive favorites write is not wired; no heart.
+    !isPawchiveHost(host) &&
+    // §694: ToonKotsu reads are read-only; no heart.
+    !isToonkotsuHost(host) &&
     !isRedditHost(host) &&
     !isAnthroArtHost(host) &&
-    !isRule34Host(host) &&
+    // §687 Kurosearch heart = local favourite, shown.
     !isFursuitDbHost(host) &&
     !isFurPicHost(host) &&
     // §278: a user JSON gallery with a declared like
@@ -86,6 +90,8 @@ bool postFavoriteSessionReady(Client client) {
   if (isInkbunnyHost(host)) {
     return headers?[inkbunnyApiKeyHeader]?.isNotEmpty ?? false;
   }
+  // §687 local Kurosearch favourites need only the pair.
+  if (isRule34Host(host)) return true;
   if (isItchHost(host)) return itchApiKey(headers) != null;
   final JsonGallerySpec? spec = jsonGallerySpecForHost(host);
   if (spec != null && spec.needsSignIn) {
@@ -200,7 +206,8 @@ class LikeDisplay extends StatelessWidget {
         !isBoothHost(host) &&
         !isItchHost(host) &&
         !isSoFurryHost(host) &&
-        !isFListHost(host);
+        !isFListHost(host) &&
+        !isPawchiveHost(host);
 
     return Column(
       children: [

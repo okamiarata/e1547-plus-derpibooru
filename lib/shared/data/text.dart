@@ -49,13 +49,13 @@ extension StringInfixRegexing on String {
 String linkToDisplay(String link) {
   Uri? url = Uri.tryParse(link.trim());
   if (url == null) return link;
-  // §674: Rule34 is r34-react only (Okami, repeated).
+  // §674: Rule34 is Kurosearch only (Okami, repeated).
   // The internal API host stays in code/DB, but no list,
   // tile or default ever displays the rejected
   // rule34.xxx variant as a source.
   final String bareHost = url.host.toLowerCase().replaceFirst('www.', '');
   if (bareHost == 'rule34.xxx' || bareHost == 'api.rule34.xxx') {
-    return 'kurozenzen.github.io/r34-react';
+    return 'kurosearch.com';
   }
   List<String> allowed = ['v'];
   Map<String, dynamic> parameters = Map.of(url.queryParameters);

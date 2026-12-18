@@ -148,13 +148,12 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   // there, not in cookies). Saved only on the manual tap.
   Map<String, String> _webStorage = const {};
 
-  // Rule34 (§502): credentials read only from the r34-react
-  // Preferences page at the last readiness probe. Saved only
-  // on the manual check tap, never by itself.
+  // Rule34 (§686/§687): API pair read only from the
+  // Kurosearch Account page. Saved only on manual tap.
   ({String userId, String apiKey})? _rule34Credentials;
 
   // §681: manual user_id + api_key typed in the app when
-  // r34-react Preferences stays grey. Complete pair only;
+  // Kurosearch Account does not show it. Complete pair only;
   // the check lights for it exactly like the page pair.
   ({String userId, String apiKey})? _rule34ManualCredentials;
   bool _rule34ManualOpen = false;
@@ -188,7 +187,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   int _rule34BlankPolls = 0;
 
   // §527: one automatic grey-page recovery per capture
-  // (drop r34-react's stale service worker/app-shell cache
+  // (drop Kurosearch's stale service worker/app-shell cache
   // and reload Preferences) before the banner. Reset when
   // the user taps Preferences/Reload themselves.
   bool _rule34RecoveryTried = false;
@@ -227,10 +226,12 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             final Uri? uri = Uri.tryParse(request.url);
             if (uri == null) return NavigationDecision.navigate;
             final String navHost = uri.host.toLowerCase();
-            // §502: the Rule34 sign-in is r34-react only. A
-            // link out of Preferences must never take this
-            // capture to rule34.xxx.
-            if (isRule34Host(_targetHost) && isRule34Host(navHost)) {
+            // §686/§687: Kurosearch only — never rule34.xxx
+            // or the r34-react demo in the capture.
+            if (isRule34Host(_targetHost) &&
+                (navHost == 'rule34.xxx' ||
+                    navHost == 'www.rule34.xxx' ||
+                    navHost.endsWith('.github.io'))) {
               return NavigationDecision.prevent;
             }
             if (navHost == 'accounts.google.com' ||
@@ -295,7 +296,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     if (!widget.useDefaultUserAgent) {
       controller.setUserAgent(AppInfo.instance.userAgent);
     }
-    // §681 root cause of the grey r34-react Preferences:
+    // §681 root cause of the grey Kurosearch Account:
     // Firebase/Google sign-in runs through a cross-site
     // auth handler/iframe (firebaseapp.com) whose cookies
     // Android WebView blocks by default (third-party
@@ -373,9 +374,8 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   /// null when it cannot be read. `outerHTML` comes back
   /// JSON-encoded on Android (see [_decodeJavaScriptString]).
   Future<String?> _readCapturePageHtml([String? pageUrl]) async {
-    // §502: never probe an external auth page (Google/Apple)
-    // or rule34.xxx for Rule34 — no password, cookie or
-    // storage reading there at all; only r34-react pages.
+    // §686/§687: probe only Kurosearch pages; never
+    // rule34.xxx/Google/external auth pages.
     if (isRule34Host(_targetHost) && pageUrl != null) {
       final Uri? uri = Uri.tryParse(pageUrl);
       if (uri == null || !isRule34CapturePageUrl(uri)) return null;
@@ -385,8 +385,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     // isLoggedIn meta marker with &quot; quotes, which kept
     // the save check opaque on the signed-in home.
     if (isRule34Host(_targetHost)) {
-      // §254: Preferences is a SPA — typed credential fields
-      // are not in outerHTML, so probe them explicitly.
+      // §254: typed credential fields are not in
+      // outerHTML, so probe them explicitly (never the
+      // login password: descriptor-gated in the script).
       try {
         final Object probe = await controller.runJavaScriptReturningResult(
           rule34CaptureProbeScript,
@@ -486,9 +487,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     if (isRule34Host(_targetHost)) {
       final ({String userId, String apiKey})? credentials =
           _rule34ManualCredentials ?? _rule34Credentials;
+      // §686/§687: only the pair saves (manual or shown on
+      // Kurosearch Account); no website session is kept.
       if (credentials == null) return false;
-      // §502: save only the pair read from r34-react
-      // Preferences; no rule34.xxx cookies are harvested.
       return saveRule34CredentialsToIdentity(
         client: client,
         target: target,
@@ -545,9 +546,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       return;
     }
     final bool returnedToPreferences =
-        _sawExternalAuth &&
-        url != null &&
-        url.contains('kurozenzen.github.io/r34-react');
+        _sawExternalAuth && url != null && url.contains('kurosearch.com');
     final bool blank =
         returnedToPreferences ||
         (current != null && isRule34AuthHandlerUrl(current)) ||
@@ -577,17 +576,17 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         }
       }
       if (mounted) {
-        await controller.loadRequest(Uri.parse(rule34ReactPreferencesUrl));
+        await controller.loadRequest(Uri.parse(rule34KurosearchAccountUrl));
       }
       return;
     }
     if (mounted && _loadError == null) {
       setState(() {
         _loadError =
-            'r34-react Preferences did not load (grey page) '
+            'Kurosearch Account did not load (grey page) '
             'or Google sign-in did not provide Rule34 '
-            'credentials — Google only syncs r34-react '
-            'preferences. Tap Preferences or Reload to '
+            'credentials — Google only syncs Kurosearch '
+            'preferences. Tap Account or Reload to '
             'retry, or enter your user_id and api_key '
             'manually below and tap the lit check. Nothing '
             'was saved.';
@@ -724,7 +723,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             pageUrl: url,
           );
         } else if (isRule34Host(host)) {
-          // §502: ready only when r34-react Preferences shows
+          // §502: ready only when Kurosearch Account shows
           // the complete credentials entered/saved there;
           // Google sign-in alone never lights the check.
           _rule34Credentials = parseRule34CredentialsFromPage(
@@ -844,7 +843,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         await _rule34BlankCheck(html: null, url: url, ready: false);
         if (!mounted) return;
       }
-      // §527: r34-react is a hash-routed SPA; same-document
+      // §527: Kurosearch is a hash-routed SPA; same-document
       // navigation to #/preferences can fire onPageStarted
       // without onPageFinished, leaving _pageFinished false
       // and the check dim even with the complete pair on
@@ -1068,7 +1067,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
                         _rule34BlankPolls = 0;
                         unawaited(
                           controller.loadRequest(
-                            Uri.parse(rule34ReactPreferencesUrl),
+                            Uri.parse(rule34KurosearchAccountUrl),
                           ),
                         );
                       },
@@ -1146,7 +1145,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
 
 /// §681 manual Rule34 pair form, shared by the mobile
 /// capture page and the desktop capture page: shown when
-/// r34-react Preferences stays grey, so the user never
+/// Kurosearch Account stays grey, so the user never
 /// has to leave for Edit account. Reports the complete
 /// pair (or null while incomplete) through [onChanged];
 /// the check/Confirm lights only for a whole pair and
@@ -1288,7 +1287,7 @@ Future<bool> saveCapturedCookiesToIdentity({
   return true;
 }
 
-/// Saves Rule34 credentials read from r34-react Preferences
+/// Saves Rule34 credentials read from Kurosearch Account
 /// (§502) into [target]: username becomes the numeric
 /// user_id and the api_key goes to its device-only header
 /// (sent only to api.rule34.xxx, stripped from base Dio
@@ -1487,7 +1486,7 @@ List<String> captureUrlsForHost(String host, {String? currentUrl}) {
     // Cookies only ever come from the source's own host (and
     // its www. variant): an OAuth detour to Google/Discord or
     // a portfolio subdomain must not be harvested. Rule34
-    // (§502) signs in only on r34-react Preferences and saves
+    // (§502) signs in only on Kurosearch Account and saves
     // no website cookies at all.
     return urls;
   }

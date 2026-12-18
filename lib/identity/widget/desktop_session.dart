@@ -288,28 +288,24 @@ class TailspaceDesktopSessionCapturePage extends DesktopSessionCapturePage {
       );
 }
 
-/// Desktop Rule34 capture (§502): only r34-react Preferences
-/// opens in the window, never rule34.xxx; Confirm lights only
-/// when Preferences shows the complete API credentials.
+/// Desktop Rule34 capture (§686/§687): Kurosearch Account
+/// opens in the window; never rule34.xxx or the demo.
+/// Confirm lights on the complete API pair.
 class Rule34DesktopSessionCapturePage extends DesktopSessionCapturePage {
   const Rule34DesktopSessionCapturePage({super.key, required super.identity})
     : super(
         signInUrl: rule34LoginUrl,
         sessionCookieNames: const {},
         instructions:
-            'Sign in on r34-react Preferences in the browser '
-            'window that just opened. Enter or save your own '
-            'user_id and api_key there; when Preferences shows '
-            'the complete pair, Confirm lights up and tapping '
-            'it saves them. Google only syncs r34-react '
-            'preferences and may not provide the pair. If '
-            'Preferences stays grey, enter user_id + api_key '
-            'manually below. Nothing is saved automatically.',
+            'Open Kurosearch Account in the browser window '
+            'that just opened and save your user_id + '
+            'api_key there, or enter the pair manually '
+            'below. Favourites stay local in the app, like '
+            'Kurosearch. Nothing is saved automatically.',
         notSignedInMessage:
-            'No Rule34 credentials found yet — sign in on '
-            'r34-react Preferences and enter or save your '
-            'user_id and api_key there, then tap Confirm. Or '
-            'enter them manually below.',
+            'No complete pair found on Kurosearch Account '
+            'yet — save it there, then tap Confirm. Or '
+            'enter user_id + api_key manually below.',
         saveSession: saveRule34DesktopWebSession,
       );
 }
@@ -323,7 +319,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   bool _browserClosed = false;
 
   // §681: manual Rule34 pair typed in the app when
-  // r34-react Preferences stays grey in the window.
+  // Kurosearch Account does not show it in the window.
   ({String userId, String apiKey})? _rule34ManualCredentials;
   bool _rule34ManualOpen = false;
 
@@ -567,7 +563,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       // outerHTML serializes the FANBOX isLoggedIn meta
       // marker with &quot; quotes.
       if (isRule34Host(widget.identity.host)) {
-        // §351: never probe Google/external auth pages.
+        // §686/§687: probe only Kurosearch pages.
         final Uri? uri = Uri.tryParse(_pageUrl ?? '');
         if (uri != null && !isRule34CapturePageUrl(uri)) return null;
         // §254: same credential probe as mobile.
@@ -615,11 +611,14 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         ).showSnackBar(SnackBar(content: Text(context.tr(problem))));
         return;
       }
+      await _refreshCookies();
+      if (!mounted) return;
       final IdentityClient client = context.read<IdentityClient>();
       final bool saved = await saveRule34CredentialsToIdentity(
         client: client,
         target: widget.identity,
         credentials: manual,
+        userAgent: _userAgent,
       );
       if (!mounted) return;
       if (!saved) {
@@ -762,20 +761,19 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                           child: Text(
                             _signedIn
                                 ? 'Signed in — tap Confirm to keep the session'
-                                // §527: a grey/blank r34-react
-                                // Preferences page says so instead
-                                // of sitting at "Not signed in".
+                                // §527: a blank Kurosearch page
+                                // says so instead of sitting
+                                // at "Not signed in".
                                 : isRule34Host(widget.identity.host) &&
                                       rule34CaptureNeedsFallback(
                                         pageHtml: _pageHtml,
                                         pageUrl: _pageUrl,
                                       )
-                                ? 'r34-react Preferences did not load '
-                                      '(grey page) — reload it in the '
-                                      'browser window, or enter your '
-                                      'user_id and api_key manually '
-                                      'below and tap Confirm. Nothing '
-                                      'was saved.'
+                                ? 'Kurosearch Account did not '
+                                      'load — reload it in the '
+                                      'browser window, or enter '
+                                      'user_id + api_key manually '
+                                      'below. Nothing was saved.'
                                 : 'Not signed in yet',
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
@@ -1102,9 +1100,8 @@ Future<bool> saveCustomHostDesktopWebSession({
   webStorage: webStorage,
 );
 
-/// Saves Rule34 credentials from the desktop capture (§502):
-/// parses only the r34-react Preferences page and stores
-/// user_id + api_key. No website cookies are saved.
+/// Saves Rule34 from the desktop capture (§686/§687):
+/// only the API pair shown on Kurosearch Account saves.
 Future<bool> saveRule34DesktopWebSession({
   required IdentityClient client,
   required Identity identity,

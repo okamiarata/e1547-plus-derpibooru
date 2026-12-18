@@ -26,8 +26,11 @@ void main() {
       has('Anivexa (self-hosted)', MultimediaSourceCategory.video),
       isTrue,
     );
-    expect(has('AnimeAV1', MultimediaSourceCategory.video), isTrue);
-    expect(has('AnimeFenix', MultimediaSourceCategory.video), isTrue);
+    expect(has('AnimeAV1', MultimediaSourceCategory.video), isFalse);
+    expect(has('Anikoto', MultimediaSourceCategory.video), isTrue);
+    // §690: AnimeFenix removed (no longer active).
+    expect(has('AnimeFenix', MultimediaSourceCategory.video), isFalse);
+    expect(has('AnimeFenix', MultimediaSourceCategory.streaming), isFalse);
     for (final String name in [
       'Hentaiser',
       'Murrtube',

@@ -749,6 +749,12 @@ class PostVideoWidget extends StatelessWidget {
     }
 
     if (post.type == PostType.audio) return PostAudioCover(post: post);
+    // §685: embed/episode page plays embedded in the
+    // viewer (detail and fullscreen share this widget),
+    // never native "Video did not play".
+    if (post.file != null && isEmbedPlayerUrl(post.file!)) {
+      return EmbeddedPagePlayer(url: post.file!);
+    }
     if (player == null) return placeholder();
 
     return SubStream<bool>(

@@ -176,7 +176,7 @@ Future<PublicationLinkResolution> resolvePublicationLink(
       case 'rule34':
         return const PublicationLinkFailed(
           'Rule34 posts need your own API key in the Rule34 '
-          '(r34-react) source; open the post there instead.',
+          '(Kurosearch) source; open the post there instead.',
         );
       case 'inkbunny':
         final Post? post = await fetchInkbunnyPostByLink(client, link);

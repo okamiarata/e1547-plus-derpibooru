@@ -23,11 +23,9 @@ bool isPicartoHost(String input) {
 }
 
 const String picartoGalleryHelp =
-    'Picarto artwork has no public API route yet: sign in '
-    'with the website session or capture a HAR of the '
-    'artwork page so it can be wired. Guest Gallery reads '
-    'public channel videos: search user:<channel>, or '
-    'plain words to search videos.';
+    'Picarto Gallery reads public artwork (home, '
+    'user:<channel>, plain words search artworks). '
+    'Check your connection and try again.';
 
 int _fnv(String key) {
   int hash = 0x811c9dc5;
@@ -156,3 +154,89 @@ String picartoSearchWords(String tags) => [
   for (final String raw in tags.trim().split(RegExp(r'\s+')))
     if (raw.isNotEmpty && !raw.contains(':') && !raw.startsWith('-')) raw,
 ].join(' ');
+
+/// §696 Picarto artwork (HARs Okami 2026-12-18): the
+/// website gallery API on ptvintern.picarto.tv —
+/// `GET /api/explore-gallery?first=&page=&order_by[field]=
+/// published_at&order_by[order]=DESC`,
+/// `/api/channel-gallery?filter_params[channel_name]=`,
+/// `/api/search?q=&type=searchArtworks`. Rows carry
+/// default_image/thumbnail_image {name,width,height,size}
+/// served from images.picarto.tv/gallery/<name>,
+/// channel {name,avatar}, category (Adult/Creative),
+/// tags, title/description. Guest-readable in the HARs
+/// (no cookie/auth headers were present).
+Post? picartoPostFromArtwork(Map<String, dynamic> row) {
+  final Map<String, dynamic> image = _map(row['default_image']);
+  final Map<String, dynamic> thumb = _map(row['thumbnail_image']);
+  final String? name = _string(image['name']);
+  if (name == null) return null;
+  final Map<String, dynamic> channel = _map(row['channel']);
+  final String channelName = _string(channel['name']) ?? 'Picarto';
+  final String category = (_string(row['category']) ?? '').toLowerCase();
+  final String title = _string(row['title']) ?? 'Picarto artwork';
+  final String ext = name.contains('.')
+      ? name.split('.').last.toLowerCase()
+      : 'jpg';
+  int dim(Object? v, int fallback) =>
+      v is num ? v.round() : int.tryParse('$v') ?? fallback;
+  return Post(
+    id: _fnv('picarto/artwork/${row['id'] ?? name}'),
+    file: 'https://images.picarto.tv/gallery/$name',
+    sample: 'https://images.picarto.tv/gallery/$name',
+    preview: _string(thumb['name']) == null
+        ? 'https://images.picarto.tv/gallery/$name'
+        : 'https://images.picarto.tv/gallery/${_string(thumb['name'])}',
+    width: dim(image['width'], 1280),
+    height: dim(image['height'], 1280),
+    ext: ext,
+    size: dim(image['size'], 0),
+    variants: null,
+    tags: {
+      'artist': [channelName.toLowerCase().replaceAll(' ', '_')],
+      'general': [
+        'picarto',
+        if (category.isNotEmpty) category,
+        if (row['tags'] is List)
+          for (final Object? tag in row['tags'] as List)
+            if (_string(tag) != null)
+              _string(tag)!.toLowerCase().replaceAll(' ', '_'),
+      ],
+    },
+    uploaderId: _fnv('picarto/channel/${channelName.toLowerCase()}'),
+    uploaderName: channelName,
+    createdAt:
+        DateTime.tryParse(_string(row['published_at']) ?? '') ??
+        DateTime.fromMillisecondsSinceEpoch(0),
+    updatedAt: null,
+    score: dim(row['trending_score'], 0),
+    vote: null,
+    isDeleted: false,
+    rating: category == 'adult' ? Rating.e : Rating.q,
+    favCount: 0,
+    isFavorited: false,
+    commentCount: 0,
+    description: [
+      title,
+      if (_string(row['description']) != null) _string(row['description'])!,
+      'Channel: $channelName (via Picarto)',
+    ].join('\n\n'),
+    sources: ['https://picarto.tv/$channelName'],
+    pools: null,
+    relationships: const Relationships(
+      parentId: null,
+      hasChildren: false,
+      hasActiveChildren: false,
+      children: [],
+    ),
+  );
+}
+
+List<Post> picartoPostsFromArtwork(Object? data) {
+  final Object? rows = data is Map ? data['data'] : data;
+  return [
+    if (rows is List)
+      for (final Object? item in rows)
+        if (picartoPostFromArtwork(_map(item)) case final Post post) post,
+  ];
+}

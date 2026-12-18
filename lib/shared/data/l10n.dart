@@ -1647,8 +1647,8 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Roll a Dice': 'Tirar un dado',
   'Roll copied': 'Tirada copiada',
   'Root (no folder)': 'Raíz (sin carpeta)',
-  'Rule34 (r34-react) is read-only tag search over ':
-      'Rule34 (r34-react) es búsqueda de etiquetas de solo lectura sobre ',
+  'Rule34 (Kurosearch) is read-only tag search over ':
+      'Rule34 (Kurosearch) es búsqueda de etiquetas de solo lectura sobre ',
   'Rush / urgent fee': 'Tarifa urgente / exprés',
   'Same encrypted generations as WebDAV, stored in ':
       'Las mismas generaciones cifradas que WebDAV, almacenadas en ',
@@ -1811,7 +1811,7 @@ const Map<String, String> spanishUiStrings = <String, String>{
       'Inicia sesión en el propio Itaku. Cuando el botón de comprobación ',
   'Sign in on Itch itself. When the check button ':
       'Iniciar sesión en el propio Itch. Cuando el botón de verificación ',
-  'Sign in on Rule34 (r34-react)': 'Iniciar sesión en Rule34 (r34-react)',
+  'Sign in on Rule34 (Kurosearch)': 'Iniciar sesión en Rule34 (Kurosearch)',
   'Sign in on SoFurry': 'Iniciar sesión en SoFurry',
   'Sign in on Tailspace': 'Iniciar sesión en Tailspace',
   'Sign in on Tailspace itself for your personal feed. ':
@@ -1828,14 +1828,26 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Sign in on WildDream itself. When the check button ':
       'Inicia sesión en el propio WildDream. Cuando el botón de comprobación ',
   'Sign in on itch.io': 'Iniciar sesión en itch.io',
-  'Rule34 (r34-react) is read-only tag search with no guest mode: the official API needs your own credentials and r34-react guest browsing runs through its own backend, which FluffyHoofs will not borrow. Sign in on r34-react Preferences right after adding, enter or save your user_id and api_key there, and tap the lit check when Preferences shows the complete pair. Or paste the whole credential line into the API key field instead. Use exactly one key per account. The key stays on this device and is sent only to the official API.':
-      'Rule34 (r34-react) es búsqueda por etiquetas de solo lectura y sin modo invitado: la API oficial necesita tus propias credenciales y la navegación invitada de r34-react pasa por su propio backend, que FluffyHoofs no tomará prestado. Inicia sesión en las preferencias de r34-react justo después de agregarla, ingresa o guarda allí tu user_id y tu api_key, y toca la verificación iluminada cuando Preferencias muestre el par completo. O pega la línea completa de credenciales en el campo de clave API. Usa exactamente una clave por cuenta. La clave se queda en este dispositivo y solo se envía a la API oficial.',
-  'Sign in on r34-react Preferences':
-      'Iniciar sesión en las preferencias de r34-react',
-  'Sign in on r34-react Preferences only. Enter or save your own user_id and api_key there: when Preferences shows the complete pair, the check button lights up and tapping it saves them. Google sign-in only syncs r34-react preferences and may not provide the pair. If Preferences does not show both values, go back and paste user_id + api_key manually in Edit account. Nothing is saved automatically.':
-      'Inicia sesión solo en las preferencias de r34-react. Ingresa o guarda allí tu user_id y tu api_key: cuando Preferencias muestre el par completo, el botón de verificación se iluminará y al tocarlo se guardarán. Iniciar sesión con Google solo sincroniza las preferencias de r34-react y puede no proporcionar el par. Si Preferencias no muestra ambos valores, vuelve y pega user_id + api_key manualmente en Editar cuenta. Nada se guarda automáticamente.',
-  'Sign in on r34-react Preferences only, enter or save your user_id and api_key there, then tap the lit check when Preferences shows the complete pair. Google only syncs r34-react preferences and may not provide the pair; you can also paste it manually above.':
-      'Inicia sesión solo en las preferencias de r34-react, ingresa o guarda allí tu user_id y tu api_key, y toca la verificación iluminada cuando Preferencias muestre el par completo. Google solo sincroniza las preferencias de r34-react y puede no proporcionar el par; también puedes pegarlo manualmente arriba.',
+  'Rule34 (Kurosearch) is read-only tag search with no guest mode: the official API needs your own credentials and Kurosearch guest browsing runs through its own backend, which FluffyHoofs will not borrow. Sign in on Kurosearch Account right after adding, enter or save your user_id and api_key there, and tap the lit check when the Account page shows the complete pair. Or paste the whole credential line into the API key field instead. Use exactly one key per account. The key stays on this device and is sent only to the official API.':
+      'Rule34 (Kurosearch) es búsqueda por etiquetas de solo lectura y sin modo invitado: la API oficial necesita tus propias credenciales y la navegación invitada de Kurosearch pasa por su propio backend, que FluffyHoofs no tomará prestado. Inicia sesión en la cuenta de Kurosearch justo después de agregarla, ingresa o guarda allí tu user_id y tu api_key, y toca la verificación iluminada cuando la página de cuenta muestre el par completo. O pega la línea completa de credenciales en el campo de clave API. Usa exactamente una clave por cuenta. La clave se queda en este dispositivo y solo se envía a la API oficial.',
+  'Kurosearch search: +tag includes, -tag excludes, ~tag optional (two or more, at least one matches). Sort by Date, Score or Updated and filter by score in advanced search. Supertags group tags locally: search super:<name>, or -super:<name> to exclude them all.':
+      'Búsqueda Kurosearch: +tag incluye, -tag excluye, ~tag opcional (dos o más, al menos uno coincide). Ordena por fecha, puntaje o actualización y filtra por puntaje en la búsqueda avanzada. Los supertags agrupan etiquetas localmente: busca super:<nombre>, o -super:<nombre> para excluirlas todas.',
+  'Supertags': 'Supertags',
+  'Kurosearch help': 'Ayuda de Kurosearch',
+  'A supertag groups tags under one name, saved on this device. Search super:<name> to use it, -super:<name> to exclude every tag in it.':
+      'Un supertag agrupa etiquetas bajo un nombre, guardado en este dispositivo. Busca super:<nombre> para usarlo, -super:<nombre> para excluir todas sus etiquetas.',
+  'Supertag name': 'Nombre del supertag',
+  'Tags, separated by spaces': 'Etiquetas, separadas por espacios',
+  'Sign in on Kurosearch Account': 'Iniciar sesión en la cuenta de Kurosearch',
+  'Sign in on Kurosearch': 'Iniciar sesión en Kurosearch',
+  'Save your user_id + api_key on Kurosearch Account, or enter the pair manually below. Favourites stay local in the app, like Kurosearch favourites. Tap the lit check to save. Nothing is saved automatically.':
+      'Guarda tu user_id + api_key en la cuenta de Kurosearch o ingresa el par manualmente abajo. Los favoritos se quedan locales en la app, como los favoritos de Kurosearch. Toca la verificación iluminada para guardar. Nada se guarda automáticamente.',
+  'Kurosearch only: save your user_id + api_key from Kurosearch Account or paste the pair above. Favourites stay local in the app, like Kurosearch favourites.':
+      'Solo Kurosearch: guarda tu user_id + api_key desde la cuenta de Kurosearch o pega el par arriba. Los favoritos se quedan locales en la app, como los favoritos de Kurosearch.',
+  'Sign in on Kurosearch Account only. Enter or save your own user_id and api_key there: when the Account page shows the complete pair, the check button lights up and tapping it saves them. Google sign-in only syncs Kurosearch account and may not provide the pair. If the Account page does not show both values, go back and paste user_id + api_key manually in Edit account. Nothing is saved automatically.':
+      'Inicia sesión solo en la cuenta de Kurosearch. Ingresa o guarda allí tu user_id y tu api_key: cuando la página de cuenta muestre el par completo, el botón de verificación se iluminará y al tocarlo se guardarán. Iniciar sesión con Google solo sincroniza la cuenta de Kurosearch y puede no proporcionar el par. Si la página de cuenta no muestra ambos valores, vuelve y pega user_id + api_key manualmente en Editar cuenta. Nada se guarda automáticamente.',
+  'Sign in on Kurosearch Account only, enter or save your user_id and api_key there, then tap the lit check when the Account page shows the complete pair. Google only syncs Kurosearch account and may not provide the pair; you can also paste it manually above.':
+      'Inicia sesión solo en la cuenta de Kurosearch, ingresa o guarda allí tu user_id y tu api_key, y toca la verificación iluminada cuando la página de cuenta muestre el par completo. Google solo sincroniza la cuenta de Kurosearch y puede no proporcionar el par; también puedes pegarlo manualmente arriba.',
   'Sign in on the website to connect':
       'Inicia sesión en el sitio web para conectar',
   'Sign in to Bluesky (Edit account) to like posts.':

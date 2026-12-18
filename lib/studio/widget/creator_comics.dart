@@ -2544,7 +2544,7 @@ class CreatorComicOptionsButton extends StatelessWidget {
   final Uri? uri = Uri.tryParse(link);
   if (uri == null || uri.host.isEmpty) return null;
   final String host = comicBareHost(uri.host);
-  // Only r34-react, never rule34.xxx — not even as import.
+  // Only Kurosearch, never rule34.xxx — not even as import.
   if (host == 'rule34.xxx' || host.endsWith('.rule34.xxx')) return null;
   final FurAffinityFolder? faFolder = parseFurAffinityFolderUrl(link);
   if (faFolder != null) {

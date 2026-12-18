@@ -9,17 +9,17 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../_support/harness.dart';
 
-/// Rule34 (r34-react) tests (§210). Synthetic dapi shapes;
+/// Rule34 (Kurosearch) tests (§210). Synthetic dapi shapes;
 /// nothing touches the live site or any real key.
 void main() {
   setUpAll(initializeTestApp);
 
   test('preset is NSFW by default and General', () {
     final SourcePreset preset = sourcePresets.singleWhere(
-      (preset) => preset.name == 'Rule34 (r34-react)',
+      (preset) => preset.name == 'Rule34 (Kurosearch)',
     );
     expect(preset.host, 'https://rule34.xxx');
-    // §445: the preset is r34-react only — no plain
+    // §445: the preset is Kurosearch only — no plain
     // "Rule34" preset beside it.
     expect(sourcePresets.where((p) => p.name == 'Rule34'), isEmpty);
     expect(sourcePresets.where((p) => p.host.contains('rule34')), hasLength(1));
@@ -65,7 +65,7 @@ void main() {
     expect(
       parseRule34CredentialsFromPage(
         '<textarea>&amp;api_key=&amp;user_id=42</textarea>',
-        pageUrl: rule34ReactPreferencesUrl,
+        pageUrl: rule34KurosearchAccountUrl,
       ),
       isNull,
     );
@@ -78,25 +78,25 @@ void main() {
     );
   });
 
-  test('§254 credentials parse from r34-react Preferences', () {
+  test('§254 credentials parse from Kurosearch Account', () {
     // Capture-probe synthetic lines from typed fields.
     final probe = parseRule34CredentialsFromPage(
       'api_key=abc123XYZ\nuser_id=42',
-      pageUrl: rule34ReactPreferencesUrl,
+      pageUrl: rule34KurosearchAccountUrl,
     );
     expect(probe?.userId, '42');
     expect(probe?.apiKey, 'abc123XYZ');
     expect(
       rule34CaptureSessionReady(
         pageHtml: 'api_key=abc123XYZ\nuser_id=42',
-        pageUrl: rule34ReactPreferencesUrl,
+        pageUrl: rule34KurosearchAccountUrl,
       ),
       isTrue,
     );
     // JSON-ish web-storage shape.
     final stored = parseRule34CredentialsFromPage(
       '{"apiKey":"abc123XYZ","userId":"42"}',
-      pageUrl: rule34ReactPreferencesUrl,
+      pageUrl: rule34KurosearchAccountUrl,
     );
     expect(stored?.userId, '42');
     expect(stored?.apiKey, 'abc123XYZ');
@@ -108,14 +108,14 @@ void main() {
       ),
       isNull,
     );
-    expect(rule34LoginUrl, rule34ReactPreferencesUrl);
+    expect(rule34LoginUrl, rule34KurosearchAccountUrl);
   });
 
   test('§351 blank/grey capture needs fallback, real page does not', () {
     expect(
       rule34CaptureNeedsFallback(
         pageHtml: '<html><body><div id="root"></div></body></html>',
-        pageUrl: rule34ReactPreferencesUrl,
+        pageUrl: rule34KurosearchAccountUrl,
       ),
       isTrue,
     );
@@ -129,9 +129,9 @@ void main() {
     expect(
       rule34CaptureNeedsFallback(
         pageHtml:
-            '<body>r34-react Preferences API credentials '
+            '<body>Kurosearch Account API credentials '
             'Save your user id and api key for your account</body>',
-        pageUrl: rule34ReactPreferencesUrl,
+        pageUrl: rule34KurosearchAccountUrl,
       ),
       isFalse,
     );
@@ -139,7 +139,7 @@ void main() {
     expect(
       rule34CaptureNeedsFallback(
         pageHtml: 'api_key=abc123XYZ&user_id=42',
-        pageUrl: rule34ReactPreferencesUrl,
+        pageUrl: rule34KurosearchAccountUrl,
       ),
       isFalse,
     );
@@ -158,7 +158,7 @@ void main() {
     expect(
       rule34CaptureNeedsFallback(
         pageHtml: shell,
-        pageUrl: rule34ReactPreferencesUrl,
+        pageUrl: rule34KurosearchAccountUrl,
       ),
       isTrue,
     );
@@ -169,7 +169,7 @@ void main() {
             '<html><head><title>r34-react</title></head><body>'
             'Preferences API credentials user_id api_key Save '
             '</body></html>',
-        pageUrl: rule34ReactPreferencesUrl,
+        pageUrl: rule34KurosearchAccountUrl,
       ),
       isFalse,
     );
@@ -178,17 +178,17 @@ void main() {
   test('§527 pair parses from generic-key JSON storage shapes', () {
     // Probe emits storage values carrying the pair even
     // under a generic key; parser reads plain and escaped
-    // JSON. Still r34-react only, never rule34.xxx.
+    // JSON. Still Kurosearch only, never rule34.xxx.
     expect(rule34CaptureProbeScript, contains(r'/api_?key|user_?id/i'));
     final plain = parseRule34CredentialsFromPage(
       '{"preferences":{"apiKey":"abc123XYZ","userId":42}}',
-      pageUrl: rule34ReactPreferencesUrl,
+      pageUrl: rule34KurosearchAccountUrl,
     );
     expect(plain?.userId, '42');
     expect(plain?.apiKey, 'abc123XYZ');
     final escaped = parseRule34CredentialsFromPage(
       r'{\"apiKey\":\"abc123XYZ\",\"userId\":\"42\"}',
-      pageUrl: rule34ReactPreferencesUrl,
+      pageUrl: rule34KurosearchAccountUrl,
     );
     expect(escaped?.userId, '42');
     expect(escaped?.apiKey, 'abc123XYZ');
@@ -210,7 +210,7 @@ void main() {
     expect(rule34GuestExplanation, contains('no guest mode'));
     expect(rule34GuestExplanation, contains('your own user_id and api_key'));
     expect(rule34GuestExplanation, contains('will not borrow'));
-    expect(rule34GuestExplanation, contains('r34-react Preferences'));
+    expect(rule34GuestExplanation, contains('Kurosearch Account'));
     expect(rule34GuestExplanation, isNot(contains('Account options')));
   });
 

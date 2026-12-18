@@ -1386,9 +1386,10 @@ Future<bool> showAddMultimediaSourceSheet(
             ))
               SourceMenuTile(
                 leading: SiteFavicon(
-                  url: preset.defaultUrl.isNotEmpty
-                      ? preset.defaultUrl
-                      : 'https://${preset.name.toLowerCase().replaceAll(' ', '')}.com',
+                  // §690: a prefilled search term is not a
+                  // host — placeholder instead of the
+                  // RangeError tile.
+                  url: preset.faviconUrl,
                   size: 32,
                   networkFallback: true,
                 ),
@@ -1664,9 +1665,7 @@ class _AddMultimediaAccountPageState extends State<_AddMultimediaAccountPage> {
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: SiteFavicon(
-                          url: _preset.defaultUrl.isNotEmpty
-                              ? _preset.defaultUrl
-                              : 'https://${_preset.name.toLowerCase().replaceAll(' ', '')}.com',
+                          url: _preset.faviconUrl,
                           size: 32,
                           networkFallback: true,
                         ),
@@ -1756,6 +1755,11 @@ class _AddMultimediaAccountPageState extends State<_AddMultimediaAccountPage> {
                                     'Anivexa instance URL',
                                   StreamingSourceKind.lustpress =>
                                     'Lustpress instance URL (#search terms)',
+                                  StreamingSourceKind.anikoto =>
+                                    'Anikoto home/search URL',
+                                  StreamingSourceKind.animeonsen =>
+                                    'AnimeOnsen URL',
+                                  StreamingSourceKind.anipm => 'AniPM URL',
                                   StreamingSourceKind.animeav1 =>
                                     'Search terms or latest',
                                   StreamingSourceKind.youtube =>
@@ -2945,17 +2949,38 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                                           );
                                         },
                                       ),
+                                      // §683: bookmark and Watch
+                                      // Later are separate buttons
+                                      // beside like/menu (Okami:
+                                      // Watch Later was missing
+                                      // from Streaming cards; it
+                                      // hid behind the bookmark
+                                      // tooltip/menu). Bookmark
+                                      // sends to the personal
+                                      // folder (live: Subscribe
+                                      // locally); the clock is
+                                      // Watch Later, VOD only —
+                                      // lives stay in Streaming.
                                       IconButton(
                                         icon: const Icon(Icons.bookmark_border),
                                         tooltip: context.tr(
                                           entry.isLive
                                               ? 'Subscribe locally'
-                                              : 'Watch Later',
+                                              : 'Send to personal folder',
                                         ),
                                         onPressed: () => entry.isLive
                                             ? _followOrSubscribe(entry)
-                                            : _save(entry, watchLater: true),
+                                            : _save(entry, watchLater: false),
                                       ),
+                                      if (!entry.isLive)
+                                        IconButton(
+                                          icon: const Icon(
+                                            Icons.watch_later_outlined,
+                                          ),
+                                          tooltip: context.tr('Watch Later'),
+                                          onPressed: () =>
+                                              _save(entry, watchLater: true),
+                                        ),
                                       const Spacer(),
                                       PopupMenuButton<String>(
                                         onSelected: (action) =>

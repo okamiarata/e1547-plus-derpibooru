@@ -1,7 +1,7 @@
-/// Rule34 (r34-react) support (§210, website session §211,
-/// Preferences-only sign-in §502).
+/// Rule34 (Kurosearch) support (§210, website session §211,
+/// Account sign-in §502, Kurosearch §686, favourites/select §687).
 ///
-/// Okami asked for r34-react (kurozenzen.github.io/r34-react),
+/// Okami asked for Kurosearch (kurosearch.com),
 /// never the rule34.xxx website. FluffyHoofs keeps that
 /// tag-based browsing in Gallery and reads the official API
 /// directly. Since July 2025 that API requires the user's own
@@ -11,25 +11,42 @@
 /// to the account.
 library;
 
+import 'dart:convert';
+
+import 'package:notified_preferences/notified_preferences.dart';
+
 const String rule34BaseUrl = 'https://rule34.xxx';
 const String rule34ApiBaseUrl = 'https://api.rule34.xxx';
-const String rule34ReactUrl = 'https://kurozenzen.github.io/r34-react/';
+const String rule34KurosearchUrl = 'https://kurosearch.com/';
 
-/// Website sign-in (§502): r34-react Preferences is the only
+/// Website sign-in (§502): Kurosearch Account is the only
 /// sign-in page. The capture never opens, navigates to, or
 /// reads credentials from rule34.xxx. Google sign-in there is
 /// Firebase preference sync and may not itself provide a
 /// user_id/api_key pair, so the check lights only when the
-/// Preferences page itself shows the complete pair the user
+/// Account page itself shows the complete pair the user
 /// entered/saved there; otherwise the honest fallback is
 /// pasting the pair manually in Edit account. Nothing saves
 /// without the manual check tap.
-const String rule34ReactPreferencesUrl =
-    'https://kurozenzen.github.io/r34-react/#/preferences';
-const String rule34LoginUrl = rule34ReactPreferencesUrl;
+/// §688 (Okami 2026-12-18): sign-in opens the API-key
+/// section of Kurosearch Account directly.
+const String rule34KurosearchAccountUrl =
+    'https://kurosearch.com/account#api-key';
+const String rule34LoginUrl = rule34KurosearchAccountUrl;
 
-/// §352: why there is no guest mode. r34-react guest browsing
-/// goes through r34-react's own backend proxy, which must
+/// §688 Kurosearch documentation (searching, tag types,
+/// modifiers, supertags, keyboard navigation).
+const String rule34KurosearchHelpUrl = 'https://kurosearch.com/help';
+
+/// §687 Kurosearch favourites: no dedicated Kurosearch
+/// account — favourites live locally (Google Drive backup
+/// optional on the site). FluffyHoofs keeps them locally
+/// in the app the same way; the heart is that favourite.
+const String rule34KurosearchFavouritesUrl =
+    'https://kurosearch.com/favourites';
+
+/// §352: why there is no guest mode. Kurosearch guest browsing
+/// goes through Kurosearch's own backend proxy, which must
 /// supply credentials server-side because the official API
 /// has required them since July 2025. That backend is not a
 /// public guest API for other apps, and FluffyHoofs will not
@@ -38,12 +55,12 @@ const String rule34LoginUrl = rule34ReactPreferencesUrl;
 const String rule34GuestExplanation =
     'Rule34 has no guest mode in FluffyHoofs: the official '
     'API requires your own user_id and api_key, and '
-    'r34-react guest browsing only works through '
-    'r34-react\'s own backend, which FluffyHoofs will not '
-    'borrow. Sign in on r34-react Preferences and save your '
+    'Kurosearch guest browsing only works through '
+    'Kurosearch\'s own backend, which FluffyHoofs will not '
+    'borrow. Sign in on Kurosearch Account and save your '
     'own credentials there, or paste them in Edit account.';
 
-/// Capture probe for the r34-react Preferences SPA (§254):
+/// Capture probe for the Kurosearch Account SPA (§254):
 /// outerHTML alone does not serialize typed input values, so
 /// append synthetic `api_key=` / `user_id=` lines for fields
 /// (and web-storage entries) whose descriptor names them.
@@ -87,7 +104,7 @@ const String rule34CaptureProbeScript = r'''
 })()
 ''';
 
-/// §681 manual pair typed in the app when r34-react
+/// §681 manual pair typed in the app when Kurosearch
 /// Preferences stays grey (Firebase/Google round-trip in
 /// the WebView never renders it — Okami tablet
 /// 2026-12-18). Complete only with a numeric user_id and
@@ -144,7 +161,7 @@ String rule34UserUrl(String username) =>
     '$rule34BaseUrl/index.php?page=post&s=list&tags=user%3A'
     '${Uri.encodeQueryComponent(username)}';
 
-/// Parses a credential line entered in r34-react Preferences
+/// Parses a credential line entered in Kurosearch Account
 /// (`&api_key=...&user_id=...`) or a bare key. Returns the
 /// user id when the line carries one.
 ({String? userId, String apiKey}) parseRule34Credentials(String input) {
@@ -154,7 +171,7 @@ String rule34UserUrl(String username) =>
   return (userId: user?.group(1), apiKey: key?.group(1) ?? text);
 }
 
-/// Credentials read from the r34-react Preferences page
+/// Credentials read from the Kurosearch Account page
 /// (§254, §502), or
 /// null when the page does not show a complete pair yet
 /// (still signing in, key not generated, or another site's
@@ -191,13 +208,12 @@ String rule34UserUrl(String username) =>
 }
 
 /// Whether [uri] is a page the Rule34 capture may read
-/// credentials from (§502): only r34-react on
-/// kurozenzen.github.io — never rule34.xxx, Google, or any
-/// other site.
+/// (§686/§687): only Kurosearch — never rule34.xxx, the
+/// r34-react demo, Google, or any other site.
 bool isRule34CapturePageUrl(Uri uri) {
+  final String host = uri.host.toLowerCase();
   return uri.scheme == 'https' &&
-      uri.host.toLowerCase() == 'kurozenzen.github.io' &&
-      uri.path.startsWith('/r34-react');
+      (host == 'kurosearch.com' || host == 'www.kurosearch.com');
 }
 
 /// §672: Firebase's transient Google auth handler
@@ -216,7 +232,7 @@ bool isRule34AuthHandlerUrl(Uri uri) {
 }
 
 /// Manual-save proof for the Rule34 website session (§502):
-/// the check lights only when the loaded r34-react
+/// the check lights only when the loaded Kurosearch
 /// Preferences page itself shows the complete API
 /// credentials. Signing in alone is not enough, and nothing
 /// saves or closes by itself.
@@ -260,8 +276,8 @@ bool rule34CaptureNeedsFallback({String? pageHtml, String? pageUrl}) {
   return text.length < 20;
 }
 
-/// §527 grey-page recovery, run only on the r34-react
-/// origin: r34-react is a cached PWA, and a stale service
+/// §527 grey-page recovery, run only on the Kurosearch
+/// origin: Kurosearch is a cached PWA, and a stale service
 /// worker / app-shell cache can leave Preferences a grey
 /// blank in the WebView. Drop that origin's service
 /// workers and Cache Storage (never localStorage, where
@@ -309,4 +325,118 @@ Rule34Link? parseRule34Link(String link) {
     return Rule34Link(kind: 'search', searchTags: 'fav:${query['id']}');
   }
   return null;
+}
+
+/// §688 Kurosearch supertags (help: a supertag is a
+/// collection of tags; its count is how many tags are in
+/// it; an exclude supertag saves your turnoffs between
+/// visits). Like favourites they live locally in the app
+/// (the site keeps them locally / Google Drive optional).
+/// Search syntax: `super:<name>` expands to its tags,
+/// `-super:<name>` excludes every member, `~super:<name>`
+/// makes every member optional, `+super:<name>` includes.
+/// Members may carry their own +/-/~ modifier, kept when
+/// the supertag itself has no outer modifier.
+class KurosearchSupertags {
+  KurosearchSupertags._();
+
+  static final KurosearchSupertags instance = KurosearchSupertags._();
+
+  static const String _key = 'kurosearchSupertags.v1';
+
+  Map<String, List<String>>? _cache;
+
+  static String normalizeName(String name) =>
+      name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '_');
+
+  Future<Map<String, List<String>>> all() async {
+    final Map<String, List<String>>? cached = _cache;
+    if (cached != null) {
+      return {for (final e in cached.entries) e.key: List.of(e.value)};
+    }
+    Map<String, List<String>> loaded = {};
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? raw = prefs.getString(_key);
+      if (raw != null && raw.isNotEmpty) {
+        final Object? decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          loaded = {
+            for (final MapEntry<dynamic, dynamic> entry in decoded.entries)
+              if (entry.value is List)
+                normalizeName('${entry.key}'): [
+                  for (final Object? tag in entry.value as List)
+                    if ('$tag'.trim().isNotEmpty) '$tag'.trim(),
+                ],
+          };
+        }
+      }
+    } on Object {
+      loaded = {};
+    }
+    _cache = loaded;
+    return {for (final e in loaded.entries) e.key: List.of(e.value)};
+  }
+
+  Future<void> save(String name, List<String> tags) async {
+    final Map<String, List<String>> current = await all();
+    final String key = normalizeName(name);
+    final List<String> members = [
+      for (final String tag in tags)
+        if (tag.trim().isNotEmpty) tag.trim(),
+    ];
+    if (key.isEmpty || members.isEmpty) {
+      current.remove(key);
+    } else {
+      current[key] = members;
+    }
+    _cache = current;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_key, jsonEncode(current));
+    } on Object {
+      // In-memory state still applies this run.
+    }
+  }
+
+  Future<void> remove(String name) => save(name, const []);
+}
+
+/// §688 pure supertag expansion. Unknown supertags are
+/// reported, never silently dropped or searched as tags.
+({String tags, List<String> unknown}) expandRule34Supertags(
+  String tags,
+  Map<String, List<String>> supertags,
+) {
+  final List<String> out = [];
+  final List<String> unknown = [];
+  for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
+    if (raw.isEmpty) continue;
+    final RegExpMatch? match = RegExp(
+      r'^([+\-~])?super:(.+)$',
+      caseSensitive: false,
+    ).firstMatch(raw);
+    if (match == null) {
+      out.add(raw);
+      continue;
+    }
+    final String? outer = match.group(1);
+    final String name = KurosearchSupertags.normalizeName(match.group(2)!);
+    final List<String>? members = supertags[name];
+    if (members == null || members.isEmpty) {
+      unknown.add(name);
+      continue;
+    }
+    for (final String member in members) {
+      if (outer == null) {
+        out.add(member);
+      } else if (outer == '+') {
+        out.add(member.startsWith(RegExp(r'[+\-~]')) ? member : '+$member');
+      } else {
+        // Outer - / ~ wins over a member's own modifier.
+        out.add('$outer${member.replaceFirst(RegExp(r'^[+\-~]'), '')}');
+      }
+    }
+  }
+  return (tags: out.join(' '), unknown: unknown);
 }

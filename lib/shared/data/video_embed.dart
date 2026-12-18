@@ -89,3 +89,216 @@ String canonicalExternalVideoUrl(String url) {
 
   return trimmed;
 }
+
+/// §685: an episode *page* (Hanime /videos/hentai/<slug>,
+/// HentaiLa /ver/<slug>, Hentai Haven /watch/<slug>,
+/// AnimeAV1 /ver/<slug> saved accounts, §691 Anikoto
+/// /watch/<slug>/ep-<n>, AnimeOnsen watch/details
+/// and §692 AniPM /anime/<slug>/episode-<n>)
+/// is HTML with its own player —
+/// never direct media. Okami tablet: a Hanime episode
+/// handed to the native player as a streaming mp4 did
+/// not play; the episode page opens embedded in the
+/// viewer instead. No API key exists for these sites
+/// and none is asked for; guest page / website session
+/// only, behind the NSFW gate where the source is NSFW.
+bool isEpisodePageUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return false;
+  final String host = uri.host.toLowerCase();
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  bool hostIs(String domain) => host == domain || host.endsWith('.$domain');
+  if (hostIs('hanime.tv')) {
+    return segments.length >= 3 &&
+        segments[0] == 'videos' &&
+        segments[1] == 'hentai';
+  }
+  if (hostIs('hentaila.com')) {
+    // §688 HAR: episode page is /media/<slug>/<episode>
+    // (legacy /ver/<slug> kept).
+    return segments.length >= 2 &&
+        (segments[0] == 'ver' ||
+            (segments[0] == 'media' && segments.length >= 3));
+  }
+  if (hostIs('animeav1.com')) {
+    // §691: saved AnimeAV1 accounts/Watch Later only;
+    // no AnimeAV1 preset remains.
+    return segments.length >= 2 && segments[0] == 'ver';
+  }
+  if (hostIs('anikototv.bz')) {
+    // §691: /watch/<slug>/ep-<n> (and the anime page)
+    // keeps its subtitle/dub choice in its own player.
+    return segments.length >= 2 && segments[0] == 'watch';
+  }
+  if (hostIs('anipm.pk')) {
+    // §692: /anime/<slug>/episode-<n> (or ?ep=<n>) keeps
+    // its sub/dub choice in its own player.
+    return segments.length >= 2 &&
+        segments[0] == 'anime' &&
+        ((segments.length >= 3 && segments[2].startsWith('episode-')) ||
+            uri.queryParameters.containsKey('ep'));
+  }
+  if (hostIs('animeonsen.xyz')) {
+    return segments.isEmpty ||
+        const {'watch', 'details', 'anime'}.contains(segments[0]);
+  }
+  if (hostIs('hentaihaven.xxx')) {
+    return segments.length >= 2 &&
+        const {'watch', 'episode', 'video'}.contains(segments[0]);
+  }
+  return false;
+}
+
+/// §685: the URL the embedded viewer actually loads for
+/// an embed/episode page: channel/watch pages become
+/// their official embed player, episode pages load as
+/// themselves (their own player lives in the page; an
+/// iframe wrapper can be refused by the site), anything
+/// else passes through unchanged.
+String embeddedPlayerUrlFor(String url) {
+  final String trimmed = url.trim();
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri == null || uri.host.isEmpty) return trimmed;
+  final String host = uri.host.toLowerCase();
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (host == 'youtu.be' && segments.isNotEmpty) {
+    return 'https://www.youtube.com/embed/${segments.first}';
+  }
+  if (host.contains('youtube.com') &&
+      segments.isNotEmpty &&
+      segments.first == 'watch' &&
+      (uri.queryParameters['v'] ?? '').isNotEmpty) {
+    return 'https://www.youtube.com/embed/${uri.queryParameters['v']}';
+  }
+  if ((host == 'twitch.tv' || host.endsWith('.twitch.tv')) &&
+      host != 'player.twitch.tv' &&
+      segments.isNotEmpty &&
+      !const {
+        'directory',
+        'videos',
+        'settings',
+        'login',
+        'signup',
+        'search',
+      }.contains(segments.first)) {
+    return 'https://player.twitch.tv/?channel='
+        '${Uri.encodeComponent(segments.first)}'
+        '&parent=net.e1547&muted=false';
+  }
+  if ((host == 'kick.com' || host.endsWith('.kick.com')) &&
+      host != 'player.kick.com' &&
+      segments.isNotEmpty &&
+      !const {
+        'categories',
+        'following',
+        'settings',
+        'login',
+        'signup',
+        'search',
+        'browse',
+      }.contains(segments.first)) {
+    return 'https://player.kick.com/'
+        '${Uri.encodeComponent(segments.first)}';
+  }
+  if (host.contains('picarto.tv') &&
+      segments.isNotEmpty &&
+      segments.first != 'streampopout' &&
+      !const {
+        'explore',
+        'videopopout',
+        'settings',
+        'login',
+      }.contains(segments.first)) {
+    return 'https://picarto.tv/streampopout/'
+        '${Uri.encodeComponent(segments.first)}/public';
+  }
+  if ((host == 'vimeo.com' || host == 'www.vimeo.com') &&
+      segments.isNotEmpty &&
+      int.tryParse(segments.first) != null) {
+    return 'https://player.vimeo.com/video/${segments.first}';
+  }
+  return trimmed;
+}
+
+/// §683: an official embed/page player URL (Twitch
+/// player.twitch.tv or channel page, Kick player/channel,
+/// YouTube/Vimeo watch/embed, Picarto streampopout) is
+/// HTML for the embedded viewer — never direct media for
+/// the native playback bar. Okami tablet: a Twitch live
+/// handed to the native player as a streaming URL did
+/// not play; it belongs in the viewer's embed WebView.
+bool isEmbedPlayerUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return false;
+  // Direct media stays native even on an episode host
+  // (CDN mp4/HLS), and episode pages are embed pages.
+  final String path = uri.path.toLowerCase();
+  if (const {
+    '.mp4',
+    '.webm',
+    '.mov',
+    '.m4v',
+    '.mkv',
+    '.m3u8',
+    '.mp3',
+    '.ogg',
+    '.opus',
+    '.wav',
+    '.flac',
+    '.m4a',
+  }.any(path.endsWith)) {
+    return false;
+  }
+  if (isEpisodePageUrl(url)) return true;
+  final String host = uri.host.toLowerCase();
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (host == 'player.twitch.tv' || host == 'player.kick.com') return true;
+  if (host == 'twitch.tv' || host.endsWith('.twitch.tv')) {
+    return segments.isNotEmpty &&
+        !const {
+          'directory',
+          'videos',
+          'settings',
+          'login',
+          'signup',
+          'search',
+        }.contains(segments.first);
+  }
+  if (host == 'kick.com' || host.endsWith('.kick.com')) {
+    return segments.isNotEmpty &&
+        !const {
+          'categories',
+          'following',
+          'settings',
+          'login',
+          'signup',
+          'search',
+          'browse',
+        }.contains(segments.first);
+  }
+  if (host.contains('picarto.tv')) {
+    return segments.isNotEmpty &&
+        !const {'explore', 'settings', 'login'}.contains(segments.first);
+  }
+  if (const {
+    'youtube.com',
+    'www.youtube.com',
+    'm.youtube.com',
+    'music.youtube.com',
+    'youtube-nocookie.com',
+    'www.youtube-nocookie.com',
+    'youtu.be',
+    'vimeo.com',
+    'www.vimeo.com',
+    'player.vimeo.com',
+  }.contains(host)) {
+    return true;
+  }
+  return uri.path.contains('/embed');
+}

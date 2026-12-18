@@ -265,6 +265,34 @@ void resetNavigatorTo(NavigatorState navigator, String path) {
   }
 }
 
+/// §684 (Okami 2026-12-18): the same Home-beneath shape for
+/// a Navigator that STARTS on a section. Restoring the last
+/// screen (§468) or opening a workspace tab on its saved
+/// route used that route as the only initial route, so the
+/// Android back button had nothing to pop and closed the
+/// app from Streaming instead of returning. Initial routes
+/// now stack Home beneath the section, exactly like
+/// [resetNavigatorTo]; Home itself stays a single route, so
+/// back from Home still leaves the app as expected.
+/// Detail/fullscreen/menu routes are pushed above this
+/// stack and keep popping first, unchanged.
+List<Route<dynamic>> initialRoutesWithHome(
+  String route,
+  Map<String, WidgetBuilder> routes, {
+  WidgetBuilder? unknownBuilder,
+}) {
+  Route<dynamic> page(String name) {
+    final WidgetBuilder? builder = routes[name] ?? unknownBuilder;
+    return MaterialPageRoute<dynamic>(
+      settings: RouteSettings(name: name),
+      builder: builder ?? (_) => const Scaffold(body: SizedBox.shrink()),
+    );
+  }
+
+  if (route == '/') return [page('/')];
+  return [page('/'), page(route)];
+}
+
 /// §418: the one menu (rail + unrolled form) lives in
 /// MaterialApp's builder, ABOVE the Navigator, so widgets
 /// inside it have no Navigator ancestor: Navigator.of

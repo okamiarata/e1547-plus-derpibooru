@@ -41,6 +41,8 @@ export 'sofurry.dart';
 export 'tailspace.dart';
 export 'thread_comment.dart';
 export 'newgrounds.dart';
+export 'pawchive.dart';
+export 'toonkotsu.dart';
 export 'tumblr.dart';
 export 'hanime.dart';
 export 'iwiftp.dart';

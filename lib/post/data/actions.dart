@@ -305,6 +305,11 @@ bool postVisibleInGallery(PostSummary post, GalleryContentType filter) =>
 
 extension PostVideoPlaying on Post {
   VideoPlayer? getVideo(BuildContext context) {
+    // §685: an embed/episode page (Hanime episode, Twitch
+    // live…) is HTML for the embedded viewer, never a
+    // native player — detail/fullscreen/bar all share
+    // this guard, so none of them hands the page to mpv.
+    if (file != null && isEmbedPlayerUrl(file!)) return null;
     if ((type == PostType.video || type == PostType.audio) && file != null) {
       // An inactive subtree holds no player, so that a stack of post routes
       // cannot pin one video each.

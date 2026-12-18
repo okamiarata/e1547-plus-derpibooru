@@ -14,6 +14,7 @@ import 'package:e1547/traits/traits.dart';
 import 'package:flutter/foundation.dart';
 import 'package:html/dom.dart';
 import 'package:notified_preferences/notified_preferences.dart';
+import 'package:path_provider/path_provider.dart';
 
 /// Test hook for the hidden-WebView FurAffinity document read:
 /// returns the page HTML for [url] on [host].
@@ -157,7 +158,7 @@ class PostClient {
   /// app never asks for.
   bool get _isInkbunny => isInkbunnyHost(identity.host);
 
-  /// Rule34 (r34-react, §210): official API with the user's
+  /// Rule34 (Kurosearch, §210): official API with the user's
   /// own api_key/user_id, read-only.
   bool get _isRule34 => isRule34Host(identity.host);
 
@@ -261,6 +262,16 @@ class PostClient {
   /// §679 IWIFTP file archive: guest image/video files
   /// via its ~search API and folder listings.
   bool get _isIwiftp => isIwiftpHost(identity.host);
+
+  /// §689 Pawchive creator archive: guest API reads,
+  /// optional website session for account favorites.
+  bool get _isPawchive => isPawchiveHost(identity.host);
+
+  /// §694 ToonKotsu manga reader: guest JSON API,
+  /// optional website session, pools/chapters/pages.
+  bool get _isToonkotsu => isToonkotsuHost(identity.host);
+
+  static final Map<String, String> _pawchiveCreatorNames = {};
 
   static final Map<int, Post> _iwiftpPosts = {};
 
@@ -678,6 +689,26 @@ class PostClient {
     }
   }
 
+  void _throwIfPawchive(String action) {
+    if (_isPawchive) {
+      throw UnsupportedError(
+        '$action is not supported on Pawchive: the '
+        'archive only reads in the app. Use local '
+        'bookmarks or Subscribe, or do it on the site.',
+      );
+    }
+  }
+
+  void _throwIfToonkotsu(String action) {
+    if (_isToonkotsu) {
+      throw UnsupportedError(
+        '$action is not supported on ToonKotsu: reads '
+        'only in the app. Use local bookmarks or '
+        'Subscribe, or do it on the site.',
+      );
+    }
+  }
+
   void _throwIfIwiftp(String action) {
     if (_isIwiftp) {
       throw UnsupportedError(
@@ -730,8 +761,9 @@ class PostClient {
   void _throwIfRule34(String action) {
     if (_isRule34) {
       throw UnsupportedError(
-        '$action is not supported on Rule34 (r34-react): the source is '
-        'read-only in the app.',
+        '$action is not supported on Rule34 (Kurosearch): '
+        'Kurosearch has no votes; the heart keeps local '
+        'Kurosearch favourites in the app.',
       );
     }
   }
@@ -1766,6 +1798,20 @@ class PostClient {
     if (_isYerfVcl) {
       return _getYerfVcl(id, cancelToken: cancelToken);
     }
+    if (_isPawchive) {
+      return _getPawchive(id, cancelToken: cancelToken);
+    }
+    if (_isToonkotsu) {
+      final Post post = await _getToonkotsu(id, cancelToken: cancelToken);
+      if (postIsProhibited(
+        host: identity.host,
+        post: post,
+        headers: identity.headers,
+      )) {
+        throw UnsupportedError(prohibitedContentMessage);
+      }
+      return post;
+    }
     if (_isMangaDex) {
       try {
         final Post post = await mangaDexSubmission(
@@ -2266,6 +2312,7 @@ class PostClient {
         _isTumblr ||
         _isNewgrounds ||
         _isMangaDex ||
+        _isToonkotsu ||
         _isHanime ||
         _isPicarto ||
         _isYerfVcl ||
@@ -2318,6 +2365,14 @@ class PostClient {
         cancelToken: cancelToken,
       );
     }
+    if (_isToonkotsu) {
+      return _searchToonkotsu(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
     if (_isHanime) {
       return _searchHanime(page: page, query: query, cancelToken: cancelToken);
     }
@@ -2326,6 +2381,14 @@ class PostClient {
     }
     if (_isIwiftp) {
       return _searchIwiftp(page: page, limit: limit, query: query);
+    }
+    if (_isPawchive) {
+      return _searchPawchive(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
     }
     if (_isYerfVcl) {
       return _searchYerfVcl(
@@ -2813,6 +2876,27 @@ class PostClient {
       final List<Post> found = [];
       for (final int id in ids) {
         final Post? known = mangaDexKnownPost(id);
+        if (known != null) {
+          found.add(known);
+          continue;
+        }
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (e) {
+          if (isNetworkError(e)) rethrow;
+          continue;
+        }
+      }
+      found.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
+      return found;
+    }
+    if (_isToonkotsu) {
+      // §694: pool postIds are synthetic chapter ids;
+      // serve listed chapters from the known registry,
+      // fetch only unknown ids (detail resolves pages).
+      final List<Post> found = [];
+      for (final int id in ids) {
+        final Post? known = toonkotsuKnownPost(id);
         if (known != null) {
           found.add(known);
           continue;
@@ -3333,6 +3417,8 @@ class PostClient {
     _throwIfYerf('Editing posts');
     _throwIfYerfVcl('Editing posts');
     _throwIfIwiftp('Editing posts');
+    _throwIfPawchive('Editing posts');
+    _throwIfToonkotsu('Editing posts');
     _throwIfBluesky('Editing posts');
     _throwIfPixiv('Editing posts');
     _throwIfReddit('Editing posts');
@@ -3362,12 +3448,15 @@ class PostClient {
     _throwIfYerf('Voting');
     _throwIfYerfVcl('Voting');
     _throwIfIwiftp('Voting');
+    _throwIfPawchive('Voting');
+    _throwIfToonkotsu('Voting');
     // Bluesky has likes (the heart), not up/down votes.
     _throwIfBluesky('Voting');
     _throwIfPixiv('Voting');
     _throwIfReddit('Voting');
     _throwIfAnthroArt('Voting');
     _throwIfInkbunny('Voting');
+    // §687 Kurosearch has no votes; heart = local favourite.
     _throwIfRule34('Voting');
     _throwIfFursuitDb('Voting');
     _throwIfTailspace('Voting');
@@ -3492,6 +3581,19 @@ class PostClient {
         'the app. Use local bookmarks or Subscribe instead.',
       );
     }
+    if (_isToonkotsu) {
+      throw UnsupportedError(
+        'ToonKotsu favorites are not wired in the app. '
+        'Use local bookmarks or Subscribe instead.',
+      );
+    }
+    if (_isPawchive) {
+      return _pawchiveFavorites(
+        page: page,
+        limit: limit,
+        cancelToken: cancelToken,
+      );
+    }
     _throwIfYerf('Server-side favorites');
     _throwIfYerfVcl('Server-side favorites');
     _throwIfIwiftp('Server-side favorites');
@@ -3515,7 +3617,35 @@ class PostClient {
         cancelToken: cancelToken,
       );
     }
-    _throwIfRule34('Server-side favorites');
+    if (_isRule34) {
+      // §687 Kurosearch favourites are local in the app
+      // (kurosearch.com/favourites, no dedicated account):
+      // newest first, posts refetched by id with the pair.
+      final List<int> ids = await KurosearchFavourites.instance.ids(
+        identity.username,
+      );
+      final int pageNumber = page ?? 1;
+      final int perPage = (limit ?? 30).clamp(1, 100);
+      final List<int> slice = ids
+          .skip((pageNumber - 1) * perPage)
+          .take(perPage)
+          .toList();
+      final List<Post> posts = [];
+      for (final int id in slice) {
+        try {
+          posts.add(
+            (await _getRule34(
+              id,
+              cancelToken: cancelToken,
+            )).copyWith(isFavorited: true),
+          );
+        } on Object {
+          // A deleted/unavailable favourite never breaks
+          // the whole Favourites page.
+        }
+      }
+      return posts;
+    }
     _throwIfFursuitDb('Server-side favorites');
     if (_isTailspace) {
       final String? username = identity.username;
@@ -3873,9 +4003,18 @@ class PostClient {
     _throwIfYerf('Adding server-side favorites');
     _throwIfYerfVcl('Adding server-side favorites');
     _throwIfIwiftp('Adding server-side favorites');
+    _throwIfPawchive('Adding server-side favorites');
+    _throwIfToonkotsu('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
     _throwIfAnthroArt('Adding server-side favorites');
-    _throwIfRule34('Adding server-side favorites');
+    if (_isRule34) {
+      // §687 heart = local Kurosearch favourite.
+      return KurosearchFavourites.instance.setFavourite(
+        identity.username,
+        postId,
+        favourite: true,
+      );
+    }
     _throwIfFursuitDb('Adding server-side favorites');
     _throwIfTailspace('Adding server-side favorites');
     _throwIfFurPic('Adding server-side favorites');
@@ -3946,10 +4085,18 @@ class PostClient {
     _throwIfYerf('Removing server-side favorites');
     _throwIfYerfVcl('Removing server-side favorites');
     _throwIfIwiftp('Removing server-side favorites');
+    _throwIfPawchive('Removing server-side favorites');
+    _throwIfToonkotsu('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
     _throwIfAnthroArt('Removing server-side favorites');
     _throwIfItch('Removing server-side favorites');
-    _throwIfRule34('Removing server-side favorites');
+    if (_isRule34) {
+      return KurosearchFavourites.instance.setFavourite(
+        identity.username,
+        postId,
+        favourite: false,
+      );
+    }
     _throwIfFursuitDb('Removing server-side favorites');
     _throwIfTailspace('Removing server-side favorites');
     _throwIfFurPic('Removing server-side favorites');
@@ -6669,6 +6816,309 @@ class PostClient {
     }
   }
 
+  /// §694 ToonKotsu read headers: non-browser agent
+  /// (a browser-like agent over a non-browser TLS stack
+  /// trips Cloudflare, public plugin documentation);
+  /// the optional website session cookie rides only to
+  /// toonkotsu.com, never elsewhere.
+  Map<String, String> get _toonkotsuHeaders {
+    final String? cookie = identity.headers?[HttpHeaders.cookieHeader]?.trim();
+    return {
+      'User-Agent': toonkotsuUserAgent,
+      'Accept': 'application/json',
+      if (cookie != null && cookie.isNotEmpty) HttpHeaders.cookieHeader: cookie,
+    };
+  }
+
+  Future<Response> _toonkotsuGet(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      return await dio.get(
+        '$toonkotsuBaseUrl$path',
+        queryParameters: queryParameters,
+        options: Options(headers: _toonkotsuHeaders),
+        cancelToken: cancelToken,
+      );
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) rethrow;
+      throw UnsupportedError(toonkotsuErrorMessage(error.response?.statusCode));
+    }
+  }
+
+  bool _toonkotsuVisible(Post post) =>
+      !postIsProhibited(
+        host: identity.host,
+        post: post,
+        headers: identity.headers,
+      ) &&
+      !(nsfwHiddenSwitch.value && post.rating == Rating.e);
+
+  /// §694 one series with its chapters in reading order.
+  Future<({Post manga, List<Post> chapters})> _toonkotsuSeries(
+    String code, {
+    CancelToken? cancelToken,
+  }) async {
+    final Response response = await _toonkotsuGet(
+      '/cdn/v1/series/${Uri.encodeComponent(code)}',
+      cancelToken: cancelToken,
+    );
+    final parts = toonkotsuSeriesParts(response.data);
+    final Map<String, dynamic> row = {
+      ...parts.series,
+      if (parts.series['code'] == null && parts.series['hid'] == null)
+        'code': code,
+    };
+    final Post? manga = toonkotsuPostFromSeries(row);
+    if (manga == null) {
+      throw UnsupportedError(
+        'ToonKotsu answered the manga without its data. '
+        'Try again in a moment.',
+      );
+    }
+    registerToonkotsuKnownPost(manga);
+    return (
+      manga: manga,
+      chapters: toonkotsuChapterPosts(parts.chapters, manga: manga, code: code),
+    );
+  }
+
+  /// §694 ToonKotsu search: title search over the JSON
+  /// API, pool chapters (`pool:<id>`), single synthetic
+  /// ids; local author/tag/rating/exclusion filters and
+  /// NSFW-off explicit drop, prohibited filter on top.
+  Future<List<Post>> _searchToonkotsu({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final int pageNumber = page ?? 1;
+    final ToonkotsuQuery parsed = toonkotsuParseQuery(query?['tags'] ?? '');
+    if (parsed.postId != null) {
+      if (pageNumber > 1) return const [];
+      final Post post = await _getToonkotsu(
+        parsed.postId!,
+        cancelToken: cancelToken,
+      );
+      return _toonkotsuVisible(post) ? [post] : const [];
+    }
+    if (parsed.poolRef != null) {
+      final int? poolId = int.tryParse(parsed.poolRef!);
+      final ToonkotsuRef? ref = poolId == null
+          ? null
+          : toonkotsuRefForId(poolId);
+      if (ref == null) {
+        throw UnsupportedError(
+          'That ToonKotsu pool is not loaded yet. Open it '
+          'from a Gallery search or the Pools page first.',
+        );
+      }
+      if (pageNumber > 1) return const [];
+      final series = await _toonkotsuSeries(ref.code, cancelToken: cancelToken);
+      if (!_toonkotsuVisible(series.manga)) return const [];
+      return series.chapters.where(_toonkotsuVisible).toList();
+    }
+    final Response response = await _toonkotsuGet(
+      '/api/search',
+      queryParameters: {
+        'q': parsed.searchText,
+        'limit': (limit ?? 30).clamp(1, 60),
+        'page': pageNumber,
+      },
+      cancelToken: cancelToken,
+    );
+    final List<Post> posts = [
+      for (final Map<String, dynamic> row in toonkotsuSearchRows(response.data))
+        if (toonkotsuPostFromSeries(row) case final Post post)
+          if (_toonkotsuVisible(post) && toonkotsuPostMatches(parsed, post))
+            post,
+    ];
+    for (final Post post in posts) {
+      registerToonkotsuKnownPost(post);
+    }
+    if (parsed.orderScore) {
+      posts.sort((a, b) => b.score.compareTo(a.score));
+    }
+    return posts;
+  }
+
+  /// §694 one reader page as a displayable file: plain
+  /// pages keep their URL; encrypted blobs download,
+  /// AES-CTR decrypt and land in the temp cache (one
+  /// page at a time, never the whole chapter upfront).
+  Future<String> _toonkotsuPageFile(
+    ToonkotsuPage page, {
+    required String chapterKey,
+    required int pageNumber,
+    CancelToken? cancelToken,
+  }) async {
+    if (!page.encrypted) return page.url;
+    final Directory temp = await getTemporaryDirectory();
+    final Directory dir = Directory('${temp.path}/toonkotsu');
+    await dir.create(recursive: true);
+    final String stem =
+        '${chapterKey.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')}-$pageNumber';
+    for (final String ext in const ['jpg', 'png', 'webp', 'avif', 'gif']) {
+      final File cached = File('${dir.path}/$stem.$ext');
+      if (await cached.exists() && await cached.length() > 0) {
+        return cached.path;
+      }
+    }
+    final Response<List<int>> response;
+    try {
+      response = await dio.get<List<int>>(
+        page.url,
+        options: Options(
+          headers: _toonkotsuHeaders,
+          responseType: ResponseType.bytes,
+        ),
+        cancelToken: cancelToken,
+      );
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) rethrow;
+      throw UnsupportedError(toonkotsuErrorMessage(error.response?.statusCode));
+    }
+    final List<int> bytes = toonkotsuDecryptPage(
+      response.data ?? const [],
+      keyBase64Url: page.key!,
+      nonceBase64Url: page.nonce!,
+    );
+    final File file = File('${dir.path}/$stem.${toonkotsuImageExt(bytes)}');
+    await file.writeAsBytes(bytes, flush: true);
+    return file.path;
+  }
+
+  /// §694 ToonKotsu detail: manga refetch, chapter with
+  /// reader children (first page resolved, the rest on
+  /// demand), single page.
+  Future<Post> _getToonkotsu(int id, {CancelToken? cancelToken}) async {
+    final ToonkotsuRef? ref = toonkotsuRefForId(id);
+    if (ref == null) {
+      final Post? known = toonkotsuKnownPost(id);
+      if (known != null) return known;
+      throw UnsupportedError(
+        'That ToonKotsu item is not loaded yet. Open it '
+        'from a Gallery search or a pool first.',
+      );
+    }
+    if (ref.kind == 'manga' || ref.kind == 'pool') {
+      final series = await _toonkotsuSeries(ref.code, cancelToken: cancelToken);
+      return series.manga;
+    }
+    // Chapter/page: resolve the chapter row from the
+    // series (a pasted read link carries no API id, so
+    // match by chapter number there).
+    final series = await _toonkotsuSeries(ref.code, cancelToken: cancelToken);
+    Post? chapterPost;
+    for (final Post candidate in series.chapters) {
+      final ToonkotsuRef? candidateRef = toonkotsuRefForId(candidate.id);
+      if (candidateRef?.chapterId == ref.chapterId ||
+          candidate.id == toonkotsuChapterPostId(ref.chapterKey)) {
+        chapterPost = candidate;
+        break;
+      }
+    }
+    if (chapterPost == null && ref.chapterLabel != null) {
+      for (final Post candidate in series.chapters) {
+        if (candidate.description.split('\n').first == ref.chapterLabel) {
+          chapterPost = candidate;
+          break;
+        }
+      }
+    }
+    chapterPost ??= series.chapters.firstOrNull;
+    if (chapterPost == null) {
+      throw UnsupportedError(
+        'That ToonKotsu chapter was not found in the '
+        'series chapter list.',
+      );
+    }
+    final String chapterId =
+        toonkotsuRefForId(chapterPost.id)?.chapterId ?? ref.chapterKey;
+    final Response response = await _toonkotsuGet(
+      '/api/manga/chapter/${Uri.encodeComponent(chapterId)}',
+      cancelToken: cancelToken,
+    );
+    final List<ToonkotsuPage> pages = toonkotsuPagesFromJson(response.data);
+    if (pages.isEmpty) {
+      throw UnsupportedError(
+        'ToonKotsu answered the chapter without pages. '
+        'The reader format may have changed; a HAR of '
+        'the chapter page would wire it.',
+      );
+    }
+    if (ref.kind == 'page') {
+      final int pageNumber = ref.page ?? 1;
+      if (pageNumber < 1 || pageNumber > pages.length) {
+        throw UnsupportedError(
+          'That ToonKotsu chapter page is no longer '
+          'available.',
+        );
+      }
+      final String file = await _toonkotsuPageFile(
+        pages[pageNumber - 1],
+        chapterKey: chapterId,
+        pageNumber: pageNumber,
+        cancelToken: cancelToken,
+      );
+      return chapterPost.copyWith(
+        id: toonkotsuPagePostId(chapterId, pageNumber),
+        file: file,
+        sample: file,
+        preview: file,
+        ext: file.split('.').last.toLowerCase(),
+        description: '${chapterPost.description}\n\nPage $pageNumber',
+        relationships: Relationships(
+          parentId: chapterPost.id,
+          hasChildren: false,
+          hasActiveChildren: false,
+          children: const [],
+        ),
+      );
+    }
+    final String firstFile = await _toonkotsuPageFile(
+      pages.first,
+      chapterKey: chapterId,
+      pageNumber: 1,
+      cancelToken: cancelToken,
+    );
+    final List<int> children = [
+      for (int page = 2; page <= pages.length; page++)
+        toonkotsuPagePostId(chapterId, page),
+    ];
+    for (int page = 2; page <= pages.length; page++) {
+      registerToonkotsuRef(
+        toonkotsuPagePostId(chapterId, page),
+        ToonkotsuRef(
+          kind: 'page',
+          code: ref.code,
+          chapterId: chapterId,
+          page: page,
+          title: series.manga.description.split('\n').first,
+          cover: series.manga.preview,
+          author: series.manga.uploaderName,
+          rating: series.manga.rating,
+          chapterLabel: chapterPost.description.split('\n').first,
+        ),
+      );
+    }
+    final Post resolved = chapterPost.copyWith(
+      file: firstFile,
+      ext: firstFile.split('.').last.toLowerCase(),
+      relationships: Relationships(
+        parentId: null,
+        hasChildren: children.isNotEmpty,
+        hasActiveChildren: children.isNotEmpty,
+        children: children,
+      ),
+    );
+    registerToonkotsuKnownPost(resolved);
+    return resolved;
+  }
+
   /// §678 Yerf VCL read headers: the API requires a
   /// User-Agent naming the tool; the user's own optional
   /// API key rides only to vcl.yerf.org as Bearer.
@@ -6767,6 +7217,231 @@ class PostClient {
     return post;
   }
 
+  /// §689 Pawchive read headers: guest by default; the
+  /// optional website session cookie rides only to
+  /// pawchive.pw (account favorites), never elsewhere.
+  Map<String, String> get _pawchiveHeaders {
+    final String? cookie = identity.headers?[HttpHeaders.cookieHeader]?.trim();
+    return {
+      'User-Agent': pawchiveUserAgent,
+      'Accept': 'application/json',
+      if (cookie != null && cookie.isNotEmpty) HttpHeaders.cookieHeader: cookie,
+    };
+  }
+
+  Future<Response> _pawchiveGet(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      return await dio.get(
+        '$pawchiveBaseUrl$path',
+        queryParameters: queryParameters,
+        options: Options(headers: _pawchiveHeaders),
+        cancelToken: cancelToken,
+      );
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) rethrow;
+      throw UnsupportedError(pawchiveErrorMessage(error.response?.statusCode));
+    }
+  }
+
+  /// Creator names for one page, from the profile
+  /// endpoint, cached per service/id. Bounded and
+  /// best-effort: a failed profile leaves the
+  /// service/id name, never blocks the grid.
+  Future<void> _pawchiveEnrichCreators(
+    List<Map<String, dynamic>> rows, {
+    CancelToken? cancelToken,
+  }) async {
+    final Set<String> wanted = {
+      for (final Map<String, dynamic> row in rows)
+        '${row['service']}/${row['user']}',
+    }.where((key) => !_pawchiveCreatorNames.containsKey(key)).toSet();
+    await Future.wait([
+      for (final String key in wanted.take(20))
+        () async {
+          final List<String> parts = key.split('/');
+          if (parts.length != 2 || parts.any((part) => part.isEmpty)) {
+            return;
+          }
+          try {
+            final Response response = await _pawchiveGet(
+              '/api/v1/${parts[0]}/user/${parts[1]}/profile',
+              cancelToken: cancelToken,
+            );
+            final String? name = pawchiveCreatorName(response.data);
+            if (name != null) _pawchiveCreatorNames[key] = name;
+          } on Object {
+            // Unnamed creator paints as service/id.
+          }
+        }(),
+    ]);
+  }
+
+  List<Post> _pawchivePosts(
+    List<Map<String, dynamic>> rows,
+    PawchiveQuery query,
+  ) {
+    final List<Post> out = [];
+    for (final Map<String, dynamic> row in rows) {
+      final String key = '${row['service']}/${row['user']}';
+      final built = pawchivePostFromJson(
+        row,
+        creatorName: _pawchiveCreatorNames[key],
+      );
+      final PawchiveRef ref = PawchiveRef(
+        service: '${row['service'] ?? ''}',
+        creatorId: '${row['user'] ?? ''}',
+        postId: '${row['id'] ?? ''}',
+      );
+      pawchiveRegisterRef(ref);
+      for (int i = 0; i < built.children.length; i++) {
+        pawchiveRegisterRef(ref, attachment: i + 1);
+      }
+      if (!pawchivePostMatches(query, built.post)) continue;
+      if (postIsProhibited(
+        host: identity.host,
+        post: built.post,
+        headers: identity.headers,
+      )) {
+        continue;
+      }
+      out.add(built.post);
+    }
+    return out;
+  }
+
+  /// §689 Pawchive search: recent posts / text search
+  /// (`/api/v1/posts?q=&o=`, offset steps of 50), or one
+  /// creator's posts (`creator:<service>:<id>`). Local
+  /// service/exclusion filters fetch extra offsets to
+  /// fill the page instead of painting it half empty.
+  Future<List<Post>> _searchPawchive({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final PawchiveQuery parsed = pawchiveParseQuery(query?['tags'] ?? '');
+    final int perPage = (limit ?? 50).clamp(1, 50);
+    int offset = ((page ?? 1) - 1) * 50;
+    final List<Post> out = [];
+    for (int fetch = 0; fetch < 4 && out.length < perPage; fetch++) {
+      final Response response = parsed.isCreator
+          ? await _pawchiveGet(
+              '/api/v1/${parsed.service}/user/${parsed.creatorId}/posts',
+              queryParameters: {
+                if (parsed.text.isNotEmpty) 'q': parsed.text,
+                'o': offset,
+              },
+              cancelToken: cancelToken,
+            )
+          : await _pawchiveGet(
+              '/api/v1/posts',
+              queryParameters: {
+                if (parsed.text.isNotEmpty) 'q': parsed.text,
+                'o': offset,
+              },
+              cancelToken: cancelToken,
+            );
+      final List<Map<String, dynamic>> rows = pawchivePostRows(response.data);
+      if (rows.isEmpty) break;
+      await _pawchiveEnrichCreators(rows, cancelToken: cancelToken);
+      out.addAll(_pawchivePosts(rows, parsed));
+      offset += 50;
+      if (rows.length < 50) break;
+    }
+    return out.take(perPage).toList();
+  }
+
+  /// §689 Pawchive detail: refetch the archived post so
+  /// every attachment child is registered and reachable.
+  Future<Post> _getPawchive(int id, {CancelToken? cancelToken}) async {
+    final entry = pawchiveRefForAppId(id);
+    if (entry == null) {
+      throw UnsupportedError(
+        'This Pawchive post is not loaded yet. Open it '
+        'from search, a creator page or its link.',
+      );
+    }
+    final PawchiveRef ref = entry.ref;
+    final Response response = await _pawchiveGet(
+      '/api/v1/${ref.service}/user/${ref.creatorId}'
+      '/post/${ref.postId}',
+      cancelToken: cancelToken,
+    );
+    final Object? data = response.data;
+    final Map<String, dynamic>? row = switch (data) {
+      Map() when data['post'] is Map =>
+        (data['post'] as Map).cast<String, dynamic>(),
+      Map() => data.cast<String, dynamic>(),
+      _ => null,
+    };
+    if (row == null) {
+      throw UnsupportedError(
+        'Pawchive answered the post without its data. '
+        'Try again in a moment.',
+      );
+    }
+    await _pawchiveEnrichCreators([row], cancelToken: cancelToken);
+    final built = pawchivePostFromJson(
+      row,
+      creatorName: _pawchiveCreatorNames['${ref.service}/${ref.creatorId}'],
+    );
+    pawchiveRegisterRef(ref);
+    for (int i = 0; i < built.children.length; i++) {
+      pawchiveRegisterRef(ref, attachment: i + 1);
+    }
+    final Post post = entry.attachment == 0
+        ? built.post
+        : (entry.attachment - 1 < built.children.length
+              ? built.children[entry.attachment - 1]
+              : built.post);
+    if (postIsProhibited(
+      host: identity.host,
+      post: post,
+      headers: identity.headers,
+    )) {
+      throw UnsupportedError(prohibitedContentMessage);
+    }
+    return post;
+  }
+
+  /// §689 Pawchive account favorites: read with the
+  /// website session (`/api/v1/account/favorites`).
+  /// Guest gets the honest sign-in answer, never a
+  /// silent empty page.
+  Future<List<Post>> _pawchiveFavorites({
+    int? page,
+    int? limit,
+    CancelToken? cancelToken,
+  }) async {
+    final String? cookie = identity.headers?[HttpHeaders.cookieHeader]?.trim();
+    if (cookie == null || cookie.isEmpty) {
+      throw UnsupportedError(
+        'Pawchive favorites need sign-in. Sign in on '
+        'pawchive.pw inside the app (Edit account) and '
+        'save the session with the checkmark, or browse '
+        'as guest.',
+      );
+    }
+    final Response response = await _pawchiveGet(
+      '/api/v1/account/favorites',
+      queryParameters: {'type': 'post'},
+      cancelToken: cancelToken,
+    );
+    final List<Map<String, dynamic>> rows = pawchivePostRows(response.data);
+    await _pawchiveEnrichCreators(rows, cancelToken: cancelToken);
+    final List<Post> posts = _pawchivePosts(
+      rows,
+      const PawchiveQuery(),
+    ).map((post) => post.copyWith(isFavorited: true)).toList();
+    final int perPage = (limit ?? 50).clamp(1, 50);
+    return posts.skip(((page ?? 1) - 1) * perPage).take(perPage).toList();
+  }
+
   /// §679 IWIFTP Gallery: plain words search the whole
   /// archive through its ~search API (image/video files
   /// only); `folder:<path>` lists one folder; an empty
@@ -6849,10 +7524,52 @@ class PostClient {
     final String tags = query?['tags'] ?? '';
     final String? channel = picartoChannelFromTags(tags);
     final String words = picartoSearchWords(tags);
+    final int pageNumber = page ?? 1;
     try {
+      // §696 artwork routes from Okami HARs 2026-12-18.
+      final String path;
+      final Map<String, dynamic> params;
       if (channel != null) {
-        if ((page ?? 1) > 1) return const [];
-        final Response response = await dio.get(
+        path = '/api/channel-gallery';
+        params = {
+          'first': 38,
+          'page': pageNumber,
+          'filter_params[channel_name]': channel,
+          'order_by[field]': 'created_at',
+          'order_by[order]': 'DESC',
+        };
+      } else if (words.isNotEmpty) {
+        path = '/api/search';
+        params = {
+          'first': 50,
+          'page': pageNumber,
+          'q': words,
+          'type': 'searchArtworks',
+          'tag_search': false,
+        };
+      } else {
+        path = '/api/explore-gallery';
+        params = {
+          'first': 38,
+          'page': pageNumber,
+          'order_by[field]': 'published_at',
+          'order_by[order]': 'DESC',
+        };
+      }
+      final Response response = await dio.get(
+        'https://ptvintern.picarto.tv$path',
+        queryParameters: params,
+        options: Options(
+          responseType: ResponseType.json,
+          headers: {'Accept': 'application/json'},
+        ),
+        cancelToken: cancelToken,
+      );
+      final List<Post> posts = picartoPostsFromArtwork(response.data);
+      if (posts.isNotEmpty || pageNumber > 1) return posts;
+      // Honest fallback: channel videos when artwork is empty.
+      if (channel != null) {
+        final Response videos = await dio.get(
           'https://api.picarto.tv/api/v1/channel/name/'
           '${Uri.encodeComponent(channel)}/videos',
           options: Options(
@@ -6861,20 +7578,9 @@ class PostClient {
           ),
           cancelToken: cancelToken,
         );
-        return picartoPostsFromChannelVideos(response.data, channel);
+        return picartoPostsFromChannelVideos(videos.data, channel);
       }
-      if (words.isNotEmpty) {
-        final Response response = await dio.get(
-          'https://api.picarto.tv/api/v1/search/videos',
-          queryParameters: {'q': words, 'page': page ?? 1},
-          options: Options(
-            responseType: ResponseType.json,
-            headers: {'Accept': 'application/json'},
-          ),
-          cancelToken: cancelToken,
-        );
-        return picartoPostsFromVideoSearch(response.data);
-      }
+      return posts;
     } on DioException catch (e) {
       throw UnsupportedError(
         'Picarto did not answer'
@@ -6882,7 +7588,6 @@ class PostClient {
         '. $picartoGalleryHelp',
       );
     }
-    throw UnsupportedError(picartoGalleryHelp);
   }
 
   /// §669 Hanime Gallery: public browse/images page,
@@ -7988,7 +8693,7 @@ class PostClient {
   }
 
   // ----------------------------------------------------------------
-  // Rule34 (r34-react, §210)
+  // Rule34 (Kurosearch only, §210/§687 favourites/select)
   // ----------------------------------------------------------------
 
   Future<List<Post>> _rule34Posts(
@@ -8025,35 +8730,68 @@ class PostClient {
     return posts.first;
   }
 
-  /// Tag search like r34-react: tags pass to the API
-  /// (`user:`, `fav:<id>`, `id:`, `parent:`, `-tag`,
-  /// `sort:score`); `type:`/`rating:`/`order:` chips filter
-  /// locally. Prohibited content is filtered before paint.
+  /// Tag search like Kurosearch (§687 select/filters):
+  /// sort select Date/Score/Updated/Random, score filter,
+  /// rating select, date select and +/−/~ tag modifiers
+  /// translate in [rule34SearchSelect]; type/rating/date
+  /// also filter locally as backstop. `fav:<id>` still
+  /// reads that user's favourites through the API.
+  /// Prohibited content is filtered before paint.
   Future<List<Post>> _searchRule34({
     int? page,
     int? limit,
     QueryMap? query,
     CancelToken? cancelToken,
   }) async {
-    final String tags = query?['tags'] ?? '';
-    String? contentType;
-    String? rating;
-    final List<String> apiTags = [];
-    for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
-      if (raw.isEmpty) continue;
-      final String lower = raw.toLowerCase();
-      if (lower.startsWith('type:')) {
-        contentType = lower.substring(5);
-      } else if (lower.startsWith('rating:')) {
-        rating = lower.substring(7);
-      } else if (lower == 'order:score' || lower == 'order:favs') {
-        apiTags.add('sort:score');
-      } else if (lower.startsWith('order:')) {
-        continue;
-      } else {
-        apiTags.add(raw);
-      }
+    // §688 supertags expand before anything else;
+    // unknown ones fail honestly, never search as tags.
+    final ({String tags, List<String> unknown}) expanded =
+        expandRule34Supertags(
+          query?['tags'] ?? '',
+          await KurosearchSupertags.instance.all(),
+        );
+    if (expanded.unknown.isNotEmpty) {
+      throw UnsupportedError(
+        'Unknown Kurosearch supertag: '
+        '${expanded.unknown.map((name) => 'super:$name').join(', ')}. '
+        'Create it in Edit account for Rule34 (Kurosearch).',
+      );
     }
+    final String tags = expanded.tags;
+    // §687 Favourites page (fav:<own user_id>) is the local
+    // Kurosearch favourites list; fav:<other id> still reads
+    // that user's list through the API.
+    final List<String> tokens = tags
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((token) => token.isNotEmpty)
+        .toList();
+    if (identity.username != null &&
+        tokens.contains('fav:${identity.username}') &&
+        tokens.every(
+          (token) =>
+              token == 'fav:${identity.username}' ||
+              token.startsWith('order:') ||
+              token.startsWith('type:'),
+        )) {
+      return favorites(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    final Rule34SearchSelect select = rule34SearchSelect(tags);
+    final String? contentType = select.contentType;
+    final String? rating = select.rating;
+    final List<String> apiTags = select.apiTags;
+    final DateTime? dateFrom = switch (select.date) {
+      'day' => DateTime.now().subtract(const Duration(days: 1)),
+      'week' => DateTime.now().subtract(const Duration(days: 7)),
+      'month' => DateTime.now().subtract(const Duration(days: 30)),
+      'year' => DateTime.now().subtract(const Duration(days: 365)),
+      _ => null,
+    };
     bool visible(Post post) {
       if (postIsProhibited(
         host: identity.host,
@@ -8061,6 +8799,9 @@ class PostClient {
         headers: identity.headers,
       ))
         return false;
+      if (dateFrom != null && post.createdAt.isBefore(dateFrom)) {
+        return false;
+      }
       if (rating != null &&
           post.rating.name != rating &&
           !(rating == 'explicit' && post.rating == Rating.e) &&
@@ -8097,8 +8838,17 @@ class PostClient {
         cancelToken: cancelToken,
       );
       if (posts.isEmpty) break;
+      final Set<int> favouriteIds = (await KurosearchFavourites.instance.ids(
+        identity.username,
+      )).toSet();
       collected.addAll(
-        posts.where((post) => visible(post) && seen.add(post.id)),
+        posts
+            .where((post) => visible(post) && seen.add(post.id))
+            .map(
+              (post) => favouriteIds.contains(post.id)
+                  ? post.copyWith(isFavorited: true)
+                  : post,
+            ),
       );
       if (collected.length >= perPage) break;
       rawPage++;

@@ -109,6 +109,17 @@ class App extends StatelessWidget {
                                 .toSet(),
                             builder: (initialRoute) => MaterialApp(
                               initialRoute: initialRoute,
+                              // §684: a restored section keeps
+                              // Home beneath it, so Android
+                              // back returns instead of
+                              // closing the app.
+                              onGenerateInitialRoutes: (route) =>
+                                  initialRoutesWithHome(
+                                    route,
+                                    context
+                                        .read<RouterDrawerController>()
+                                        .routes,
+                                  ),
                               title: displayAppName.value,
                               theme: themeData,
                               scrollBehavior: AndroidStretchScrollBehaviour(),

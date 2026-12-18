@@ -1434,39 +1434,36 @@ class CustomHostWebSessionSection extends StatelessWidget {
   }
 }
 
-/// Rule34 website session capture (§502): opens only
-/// r34-react Preferences, never rule34.xxx. The check stays
-/// opaque until Preferences itself shows the complete
-/// user_id + api_key pair entered/saved there, and only the
-/// manual tap saves that pair. No website cookies are saved.
+/// Rule34 capture (§686/§687): opens Kurosearch Account
+/// only. Check lights on the complete API pair; only the
+/// manual tap saves.
 CookieCapturePage rule34WebSessionCapturePage(
   BuildContext context,
   Identity identity,
 ) {
   return CookieCapturePage(
-    title: Text(context.tr('Sign in on Rule34 (r34-react)')),
+    title: Text(context.tr('Sign in on Rule34 (Kurosearch)')),
     initialUrl: rule34LoginUrl,
     captureAllCookies: true,
     useDefaultUserAgent: true,
     sessionCookieNames: {},
     targetIdentity: identity,
     navigationShortcuts: [
-      (label: context.tr('Preferences'), url: rule34ReactPreferencesUrl),
+      (label: context.tr('Account'), url: rule34KurosearchAccountUrl),
+      (label: context.tr('Favourites'), url: rule34KurosearchFavouritesUrl),
     ],
     instructions: Text(
       context.tr(
-        'Sign in on r34-react Preferences only. Enter or save your own user_id and api_key there: when Preferences shows the complete pair, the check button lights up and tapping it saves them. Google sign-in only syncs r34-react preferences and may not provide the pair. If Preferences stays grey or does not show both values, enter user_id + api_key manually below and tap the lit check. Nothing is saved automatically.',
+        'Save your user_id + api_key on Kurosearch Account, or enter the pair manually below. Favourites stay local in the app, like Kurosearch favourites. Tap the lit check to save. Nothing is saved automatically.',
       ),
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
 }
 
-/// Website session for a Rule34 identity, shown on its Edit
-/// account page (§502). Connected means the api_key + user_id
-/// are stored (from r34-react Preferences above or pasted
-/// manually in the form); disconnecting clears the stored
-/// key and any legacy website cookies.
+/// Credentials for a Rule34 identity (§686/§687).
+/// Connected means the reading pair is stored;
+/// disconnecting clears it. Favourites are local.
 class Rule34WebSessionSection extends StatelessWidget {
   const Rule34WebSessionSection({super.key, required this.identity});
 
@@ -1485,9 +1482,10 @@ class Rule34WebSessionSection extends StatelessWidget {
     return _StoredIdentityBuilder(
       identity: identity,
       builder: (context, shown, refresh) {
-        final bool connected =
+        final bool hasPair =
             shown.username != null &&
             (shown.headers?[rule34ApiKeyHeader]?.isNotEmpty ?? false);
+        final bool connected = hasPair;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1499,7 +1497,7 @@ class Rule34WebSessionSection extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               context.tr(
-                'Sign in on r34-react Preferences only, enter or save your user_id and api_key there, then tap the lit check when Preferences shows the complete pair. Google only syncs r34-react preferences and may not provide the pair; if Preferences stays grey, enter the pair manually on the sign-in page or paste it above.',
+                'Kurosearch only: save your user_id + api_key from Kurosearch Account or paste the pair above. Favourites stay local in the app, like Kurosearch favourites.',
               ),
               style: Theme.of(context).textTheme.bodySmall,
             ),
@@ -1517,8 +1515,8 @@ class Rule34WebSessionSection extends StatelessWidget {
                 Flexible(
                   child: Text(
                     connected
-                        ? 'Rule34 credentials saved (user_id '
-                              '${shown.username})'
+                        ? 'Rule34 saved: reading pair '
+                              '(user_id ${shown.username})'
                         : 'No Rule34 credentials saved yet',
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
@@ -1540,7 +1538,7 @@ class Rule34WebSessionSection extends StatelessWidget {
               child: Text(
                 connected
                     ? 'Reconnect website session'
-                    : 'Sign in on r34-react Preferences',
+                    : 'Sign in on Kurosearch',
               ),
             ),
             if (connected) ...[

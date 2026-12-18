@@ -29,6 +29,7 @@ const Set<String> faviconHosts = {
   'newgrounds.com',
   'pawpalz.us',
   'mangadex.org',
+  'toonkotsu.com',
   'hanime.tv',
   'yiff.life',
   'weasyl.com',
@@ -268,6 +269,36 @@ bool isPawpalzHost(String input) {
       name.endsWith('.pawpalz.us') ||
       name == 'pawpalzsocial.com' ||
       name.endsWith('.pawpalzsocial.com');
+}
+
+/// §689 Pawchive host (Kemono-based creator archive:
+/// guest API reads, optional website session for
+/// favorites, no API key; NSFW-classified).
+bool isPawchiveHost(String input) {
+  String name = input.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first.split('?').first.split('#').first;
+  }
+  if (name.startsWith('www.')) name = name.substring(4);
+  return name == 'pawchive.pw' || name.endsWith('.pawchive.pw');
+}
+
+/// §694 ToonKotsu host (manga reader, Gallery
+/// alternative to MangaDex: guest reads, optional
+/// website session, no API key).
+bool isToonkotsuHost(String input) {
+  String name = input.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first.split('?').first.split('#').first;
+  }
+  if (name.startsWith('www.')) name = name.substring(4);
+  return name == 'toonkotsu.com' || name.endsWith('.toonkotsu.com');
 }
 
 /// §669 Hanime host (NSFW Gallery images + Streaming).

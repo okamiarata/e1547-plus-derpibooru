@@ -30,7 +30,7 @@ class TicketClient {
     }
     if (isRule34Host(dio.options.baseUrl)) {
       throw UnsupportedError(
-        'Reports are not available on Rule34 (r34-react).',
+        'Reports are not available on Rule34 (Kurosearch).',
       );
     }
     if (isReadOnlyCustomHostGalleryHost(dio.options.baseUrl)) {

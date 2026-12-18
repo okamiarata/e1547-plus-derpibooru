@@ -249,6 +249,11 @@ bool prohibitedSignals({
   // §678 Yerf VCL: a booru mirror carrying explicit
   // ratings and minor-signal tags, same hard block.
   final bool yerfVcl = isYerfVclHost(host);
+  // §689: Pawchive adult archive, same hard block.
+  final bool pawchive = isPawchiveHost(host);
+  // §694: ToonKotsu manga archive, same hard block as
+  // MangaDex.
+  final bool toonkotsu = isToonkotsuHost(host);
   // §677: adult streaming hosts (HentaiLa/Hanime/Hentai
   // Haven) carry the same hard block.
   final String bare = host.toLowerCase();
@@ -266,6 +271,8 @@ bool prohibitedSignals({
       !komga &&
       !mangaDex &&
       !yerfVcl &&
+      !pawchive &&
+      !toonkotsu &&
       !adultStreaming) {
     return false;
   }

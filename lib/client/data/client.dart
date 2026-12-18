@@ -100,7 +100,14 @@ class Client with Disposable {
     soFurrySession: soFurrySession,
   );
 
-  late final TagClient tags = TagClient(dio: dio);
+  late final TagClient tags = TagClient(
+    dio: dio,
+    // §688: own Rule34 credentials only for that identity.
+    rule34UserId: isRule34Host(identity.host) ? identity.username : null,
+    rule34ApiKey: isRule34Host(identity.host)
+        ? (identity.headers?[rule34ApiKeyHeader])
+        : null,
+  );
   late final WikiClient wikis = WikiClient(dio: dio);
 
   late final CommentClient comments = CommentClient(

@@ -287,7 +287,7 @@ Future<FeedItem> resolveFeedItemForReader(
 /// that merely links a post keeps its own body: only virtual
 /// Gallery feeds, tag-subscription origins and content-less
 /// publication cards count as stubs. Rule34 never resolves
-/// here (only r34-react, in its own source).
+/// here (only Kurosearch, in its own source).
 bool galleryFeedItemNeedsPostResolution(FeedItem item) {
   final CharacterPublicationLink? parsed = parseCharacterPublicationLink(
     item.link,
@@ -2210,6 +2210,36 @@ class _FeedsPageState extends State<FeedsPage> {
                   return _FeedLoad(feed: feed, error: '$error');
                 }
               }
+              // §695: Newgrounds social/user feed — read
+              // in-app from newgrounds.com/social with the
+              // saved website session of the Newgrounds
+              // account, like SoFurry/FurAffinity. No
+              // session = honest sign-in error, never the
+              // public RSS dressed as the user feed.
+              if (isNewgroundsSocialFeedUrl(feed.url)) {
+                try {
+                  final List<Identity> identities = await context
+                      .read<IdentityClient>()
+                      .all();
+                  Identity? identity;
+                  for (final Identity e in identities) {
+                    if (!isNewgroundsHost(e.host)) continue;
+                    if (identity == null ||
+                        (e.username != null &&
+                            hasNewgroundsSession(e.headers)) ||
+                        (identity.username == null && e.username != null)) {
+                      identity = e;
+                    }
+                  }
+                  final List<FeedItem> items = await fetchNewgroundsSocialFeed(
+                    headers: identity?.headers,
+                    nsfw: feed.nsfw,
+                  );
+                  return _FeedLoad(feed: feed, items: items);
+                } on Object catch (error) {
+                  return _FeedLoad(feed: feed, error: '$error');
+                }
+              }
               if (feed.url == tailspaceFeedUrl) {
                 final IdentityClient identityClient = context
                     .read<IdentityClient>();
@@ -3606,6 +3636,8 @@ class _FeedsPageState extends State<FeedsPage> {
         ? 'sofurry:${soFurryFeedVariantForUrl(load.feed.url)!.id}'
         : fListGroupsFeedPageUrl(load.feed.url) != null
         ? 'flist-groups'
+        : isNewgroundsSocialFeedUrl(load.feed.url)
+        ? 'recommended:$newgroundsSocialFeedUrl'
         : null;
     return Card(
       child: Padding(
@@ -3704,6 +3736,8 @@ class _FeedsPageState extends State<FeedsPage> {
         ? 'https://furaffinity.net'
         : fListGroupsFeedPageUrl(load.feed.url) != null
         ? 'https://www.f-list.net'
+        : isNewgroundsSocialFeedUrl(load.feed.url)
+        ? 'https://www.newgrounds.com'
         : null;
     if (host != null) {
       Navigator.of(context).push(
@@ -5885,6 +5919,18 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   /// preset category (the feed is fetched first, like the
   /// manual form, so a dead recommendation shows its error).
   Future<void> _addRecommended(FeedRecommendation recommendation) async {
+    // §695: the Newgrounds social feed is a virtual
+    // subscription (session-personalized page, nothing to
+    // fetch as RSS first) — subscribe it like SoFurry.
+    if (isNewgroundsSocialFeedUrl(recommendation.url)) {
+      await _subscribeVirtual(
+        recommendation.url,
+        _category,
+        nsfw: _nsfw || recommendation.nsfw,
+        title: recommendation.name,
+      );
+      return;
+    }
     await _subscribe(
       recommendation.url,
       _category,

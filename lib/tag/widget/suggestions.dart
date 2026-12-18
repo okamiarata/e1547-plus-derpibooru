@@ -1,4 +1,5 @@
 import 'package:e1547/client/client.dart';
+import 'package:e1547/shared/shared.dart';
 // ignore: feature_layering
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/tag/tag.dart';
@@ -42,6 +43,36 @@ Future<List<TagSuggestion>> suggestTerm(
         count: tag.count,
       ),
   ];
+  // §688 Kurosearch supertags: `super:<name>` (count =
+  // member tags, per help), suggested by name too.
+  if (isRule34Host(client.identity.host)) {
+    final Map<String, List<String>> supertags = await KurosearchSupertags
+        .instance
+        .all();
+    List<TagSuggestion> superMatches(String typedName) => [
+      for (final MapEntry<String, List<String>> entry in supertags.entries)
+        if (entry.key.startsWith(typedName.toLowerCase()))
+          TagSuggestion(
+            name: '${typed.prefix}super:${entry.key}',
+            category: TagCategory.meta.id,
+            count: entry.value.length,
+          ),
+    ];
+    final String rest = term.substring(typed.prefix.length);
+    if (rest.toLowerCase().startsWith('super:')) {
+      return superMatches(rest.substring(6));
+    }
+    if (typed.metatag == null && value.length >= suggestionMinLength) {
+      return [
+        ...superMatches(value),
+        for (final String match in staticMetatagMatches('type', value))
+          named(match),
+        ...await found(),
+        for (final String match in metatagNameMatches(value).take(3))
+          named(match, complete: false),
+      ];
+    }
+  }
   switch (typed.metatag) {
     case null:
       if (value.length < suggestionMinLength) return const [];

@@ -5,6 +5,7 @@ import 'package:e1547/identity/identity.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart' as urls;
 
 class AccountForm extends StatefulWidget {
   const AccountForm({
@@ -161,7 +162,7 @@ class _AccountFormState extends State<AccountForm> {
           return true;
         }
         // Rule34 (§211, §254): fields are optional — leaving
-        // them empty adds the source and opens the r34-react
+        // them empty adds the source and opens the Kurosearch
         // Preferences sign-in right after.
         if (isRule34Host(hostController.text)) return true;
         if (isFurAffinityHost(hostController.text) ||
@@ -572,6 +573,9 @@ class _AccountFormState extends State<AccountForm> {
                 if (isYerfVclHost(hostController.text)) {
                   return const _YerfVclAddInfoCard();
                 }
+                if (isPawchiveHost(hostController.text)) {
+                  return const _PawchiveAddInfoCard();
+                }
                 if (isBlueskyHost(hostController.text)) {
                   return const _BlueskyAddInfoCard();
                 }
@@ -610,6 +614,9 @@ class _AccountFormState extends State<AccountForm> {
                 }
                 if (isMangaDexHost(hostController.text)) {
                   return const _MangaDexAddInfoCard();
+                }
+                if (isToonkotsuHost(hostController.text)) {
+                  return const _ToonkotsuAddInfoCard();
                 }
                 if (isBoothHost(hostController.text)) {
                   return const _BoothAddInfoCard();
@@ -829,7 +836,7 @@ class _AccountFormState extends State<AccountForm> {
                                       'No password is entered here.'
                                 : isRule34Host(hostController.text)
                                 ? 'Leave empty to sign in on '
-                                      'r34-react Preferences right '
+                                      'Kurosearch Account right '
                                       'after adding; your user_id '
                                       'is saved from there.'
                                 : isInkbunnyHost(hostController.text)
@@ -1234,6 +1241,34 @@ class _YerfVclAddInfoCard extends StatelessWidget {
             'favourites list. Favoriting, voting and '
             'uploading stay on the site; the key never '
             'leaves this device except to vcl.yerf.org.',
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// §689 Pawchive: guest archive reads; optional manual
+/// website session for account favorites, no API key.
+class _PawchiveAddInfoCard extends StatelessWidget {
+  const _PawchiveAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: ListTile(
+        leading: const Icon(Icons.language),
+        title: Text(context.tr('Guest, or sign in for favorites')),
+        subtitle: Text(
+          context.tr(
+            'Pawchive is a public creator archive '
+            '(Patreon, Fanbox, SubscribeStar): browse and '
+            'search as guest, or sign in on the site '
+            'inside the app and save the session with the '
+            'checkmark for your favorites. No password or '
+            'API key is entered in the app. Pawchive is '
+            'NSFW: hidden while NSFW is off.',
           ),
         ),
       ),
@@ -1664,6 +1699,26 @@ class _MangaDexAddInfoCard extends StatelessWidget {
   }
 }
 
+class _ToonkotsuAddInfoCard extends StatelessWidget {
+  const _ToonkotsuAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: ListTile(
+        leading: const Icon(Icons.menu_book),
+        title: const Text('ToonKotsu'),
+        subtitle: Text(
+          context.tr(
+            'Guest manga gallery, alternative to MangaDex: manga are pools, chapters open in the reader. Optional website session; no API key is entered in the app.',
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _BoothAddInfoCard extends StatelessWidget {
   const _BoothAddInfoCard();
 
@@ -1833,13 +1888,154 @@ class _Rule34AddInfoCard extends StatelessWidget {
       margin: const EdgeInsets.only(top: 12),
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: Text(
-          context.tr(
-            'Rule34 (r34-react) is read-only tag search with no guest mode: the official API needs your own credentials and r34-react guest browsing runs through its own backend, which FluffyHoofs will not borrow. Sign in on r34-react Preferences right after adding, enter or save your user_id and api_key there, and tap the lit check when Preferences shows the complete pair. Or paste the whole credential line into the API key field instead. Use exactly one key per account. The key stays on this device and is sent only to the official API.',
-          ),
-          style: Theme.of(context).textTheme.bodySmall,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              context.tr(
+                'Rule34 (Kurosearch) is read-only tag search with no guest mode: the official API needs your own credentials and Kurosearch guest browsing runs through its own backend, which FluffyHoofs will not borrow. Sign in on Kurosearch Account right after adding, enter or save your user_id and api_key there, and tap the lit check when the Account page shows the complete pair. Or paste the whole credential line into the API key field instead. Use exactly one key per account. The key stays on this device and is sent only to the official API.',
+              ),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              context.tr(
+                'Kurosearch search: +tag includes, -tag excludes, ~tag optional (two or more, at least one matches). Sort by Date, Score or Updated and filter by score in advanced search. Supertags group tags locally: search super:<name>, or -super:<name> to exclude them all.',
+              ),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton.icon(
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (context) => const _KurosearchSupertagsDialog(),
+                  ),
+                  icon: const Icon(Icons.label_outline),
+                  label: Text(context.tr('Supertags')),
+                ),
+                TextButton.icon(
+                  onPressed: () => urls.launchUrl(
+                    Uri.parse(rule34KurosearchHelpUrl),
+                    mode: urls.LaunchMode.externalApplication,
+                  ),
+                  icon: const Icon(Icons.help_outline),
+                  label: Text(context.tr('Kurosearch help')),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
+    );
+  }
+}
+
+/// §688 local Kurosearch supertags editor (help: groups
+/// of tags saved between visits, e.g. all your exclude
+/// tags in one supertag).
+class _KurosearchSupertagsDialog extends StatefulWidget {
+  const _KurosearchSupertagsDialog();
+
+  @override
+  State<_KurosearchSupertagsDialog> createState() =>
+      _KurosearchSupertagsDialogState();
+}
+
+class _KurosearchSupertagsDialogState
+    extends State<_KurosearchSupertagsDialog> {
+  final TextEditingController nameController = TextEditingController();
+  final TextEditingController tagsController = TextEditingController();
+  Map<String, List<String>> supertags = {};
+
+  @override
+  void initState() {
+    super.initState();
+    KurosearchSupertags.instance.all().then((value) {
+      if (mounted) setState(() => supertags = value);
+    });
+  }
+
+  @override
+  void dispose() {
+    nameController.dispose();
+    tagsController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    await KurosearchSupertags.instance.save(
+      nameController.text,
+      tagsController.text.split(RegExp(r'[\s,]+')),
+    );
+    nameController.clear();
+    tagsController.clear();
+    final Map<String, List<String>> value = await KurosearchSupertags.instance
+        .all();
+    if (mounted) setState(() => supertags = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<String> names = supertags.keys.toList()..sort();
+    return AlertDialog(
+      title: Text(context.tr('Supertags')),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                context.tr(
+                  'A supertag groups tags under one name, saved on this device. Search super:<name> to use it, -super:<name> to exclude every tag in it.',
+                ),
+              ),
+              for (final String name in names)
+                ListTile(
+                  dense: true,
+                  title: Text('super:$name (${supertags[name]!.length})'),
+                  subtitle: Text(supertags[name]!.join(' ')),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () async {
+                      await KurosearchSupertags.instance.remove(name);
+                      final Map<String, List<String>> value =
+                          await KurosearchSupertags.instance.all();
+                      if (mounted) setState(() => supertags = value);
+                    },
+                  ),
+                  onTap: () => setState(() {
+                    nameController.text = name;
+                    tagsController.text = supertags[name]!.join(' ');
+                  }),
+                ),
+              TextField(
+                controller: nameController,
+                decoration: InputDecoration(
+                  labelText: context.tr('Supertag name'),
+                ),
+              ),
+              TextField(
+                controller: tagsController,
+                decoration: InputDecoration(
+                  labelText: context.tr('Tags, separated by spaces'),
+                  helperText: '+tag -tag ~tag',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(context.tr('Close')),
+        ),
+        FilledButton(onPressed: _save, child: Text(context.tr('Save'))),
+      ],
     );
   }
 }

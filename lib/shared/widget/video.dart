@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_sub/flutter_sub.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:rxdart/rxdart.dart';
+import 'package:url_launcher/url_launcher.dart' as urls;
+import 'package:webview_flutter/webview_flutter.dart';
 
 export 'package:media_kit_video/media_kit_video.dart';
 
@@ -698,5 +700,78 @@ class _LeasedVideoState extends State<LeasedVideo> {
         ),
       );
     }
+  }
+}
+
+/// §685: embedded viewer for an embed/episode page
+/// (Hanime/HentaiLa/Hentai Haven/Anikoto episode,
+/// Twitch/Kick/YouTube/Vimeo/Picarto embed): the page
+/// itself loads in the app's WebView so its own player
+/// plays — never the native bar/detail player, which
+/// cannot play HTML (Okami tablet Hanime episode:
+/// "Video did not play"). Desktop has no webview_flutter
+/// widget, so there it is an honest open-externally card.
+class EmbeddedPagePlayer extends StatefulWidget {
+  const EmbeddedPagePlayer({super.key, required this.url});
+
+  final String url;
+
+  @override
+  State<EmbeddedPagePlayer> createState() => _EmbeddedPagePlayerState();
+}
+
+class _EmbeddedPagePlayerState extends State<EmbeddedPagePlayer> {
+  WebViewController? _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    if (philomenaDesktopWebView) return;
+    _controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(Colors.black)
+      ..loadRequest(Uri.parse(embeddedPlayerUrlFor(widget.url)));
+  }
+
+  @override
+  void didUpdateWidget(EmbeddedPagePlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _controller?.loadRequest(Uri.parse(embeddedPlayerUrlFor(widget.url)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final WebViewController? controller = _controller;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AspectRatio(
+          aspectRatio: 16 / 9,
+          child: controller == null
+              ? const ColoredBox(
+                  color: Colors.black,
+                  child: Center(
+                    child: Icon(
+                      Icons.ondemand_video_outlined,
+                      color: Colors.white54,
+                      size: 48,
+                    ),
+                  ),
+                )
+              : WebViewWidget(controller: controller),
+        ),
+        const SizedBox(height: 8),
+        TextButton.icon(
+          icon: const Icon(Icons.open_in_new),
+          label: Text(context.tr('Open externally')),
+          onPressed: () => urls.launchUrl(
+            Uri.parse(canonicalExternalVideoUrl(widget.url)),
+            mode: urls.LaunchMode.externalApplication,
+          ),
+        ),
+      ],
+    );
   }
 }

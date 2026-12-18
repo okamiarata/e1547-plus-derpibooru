@@ -1280,6 +1280,7 @@ Future<void> openIdentitySignIn(BuildContext context, Identity identity) {
       isWildDreamHost(identity.host) ||
       isItakuHost(identity.host) ||
       isHanimeHost(identity.host) ||
+      isPawchiveHost(identity.host) ||
       isSheezyHost(identity.host) ||
       isTumblrHost(identity.host) ||
       isNewgroundsHost(identity.host) ||

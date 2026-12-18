@@ -211,6 +211,17 @@ class _WorkspaceTabsLayoutState extends State<WorkspaceTabsLayout> {
                 child: Navigator(
                   key: _keyFor(id),
                   initialRoute: spec.route,
+                  // §684: a tab opening on its saved section
+                  // keeps Home beneath it, so back returns
+                  // instead of trapping on a single route.
+                  onGenerateInitialRoutes: (_, route) => initialRoutesWithHome(
+                    route,
+                    controller.routes,
+                    unknownBuilder: (_) => Scaffold(
+                      appBar: AppBar(title: Text(spec.mode.label)),
+                      body: const Center(child: Text('Unknown section')),
+                    ),
+                  ),
                   observers: [
                     _observerFor(id),
                     RouteLoggerObserver(),

@@ -28,7 +28,9 @@ void main() {
   test('§436 PonyvilleFM stations are radio presets', () {
     final Map<String, String> presets = {
       for (final StreamingPreset preset in streamingPresets)
-        if (preset.defaultUrl.isNotEmpty) preset.name: preset.defaultUrl,
+        if (preset.category == MultimediaSourceCategory.radio &&
+            preset.defaultUrl.isNotEmpty)
+          preset.name: preset.defaultUrl,
     };
     expect(presets, {
       'PonyvilleFM One': 'https://dj.bronyradio.com/streamhq.mp3',
@@ -39,9 +41,14 @@ void main() {
           'https://radio.furryrefuge.com/listen/furry_refuge/radio.mp3',
       'KEXP 90.3': 'https://kexp.streamguys1.com/kexp160.aac',
       'Nightride FM': 'https://stream.nightride.fm/nightride.mp3',
+      // §693 LISTEN.moe J-Pop/K-Pop (MP3 fallback).
+      'LISTEN.moe J-Pop': 'https://listen.moe/fallback',
+      'LISTEN.moe K-Pop': 'https://listen.moe/kpop/fallback',
     });
     for (final StreamingPreset preset in streamingPresets.where(
-      (preset) => preset.defaultUrl.isNotEmpty,
+      (preset) =>
+          preset.category == MultimediaSourceCategory.radio &&
+          preset.defaultUrl.isNotEmpty,
     )) {
       expect(preset.kind, StreamingSourceKind.radio);
       expect(preset.category, MultimediaSourceCategory.radio);

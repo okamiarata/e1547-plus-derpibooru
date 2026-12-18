@@ -243,6 +243,8 @@ class E621LinkParser extends BranchLinkParser {
     const PhilomenaLinkParser(),
     const YerfLinkParser(),
     const YerfVclLinkParser(),
+    const PawchiveLinkParser(),
+    const ToonkotsuLinkParser(),
     const BoothLinkParser(),
     const ItchLinkParser(),
   ];
@@ -1199,6 +1201,87 @@ class YerfVclLinkParser extends LinkParser {
       );
     }
     return null;
+  }
+}
+
+/// §689 Pawchive links: a post URL resolves to the
+/// Gallery post (registering its reference for the
+/// detail refetch), a creator URL to the creator
+/// search, the posts page search to Gallery search.
+class PawchiveLinkParser extends LinkParser {
+  const PawchiveLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final Uri? uri = Uri.tryParse(link.trim());
+    if (uri == null || !isPawchiveHost(uri.host)) return null;
+    final PawchiveRef? ref = pawchiveRefFromUrl(link);
+    if (ref != null) {
+      pawchiveRegisterRef(ref);
+      return Link(
+        type: LinkType.post,
+        id: ref.appId(),
+        host: 'https://pawchive.pw',
+      );
+    }
+    final List<String> seg = uri.pathSegments;
+    if (seg.length >= 3 && seg[1] == 'user') {
+      return Link(
+        type: LinkType.post,
+        query: {'tags': 'creator:${seg[0]}:${seg[2]}'},
+        host: 'https://pawchive.pw',
+      );
+    }
+    final String? q = uri.queryParameters['q'];
+    if (q != null && q.isNotEmpty) {
+      return Link(
+        type: LinkType.post,
+        query: {'tags': q},
+        host: 'https://pawchive.pw',
+      );
+    }
+    return null;
+  }
+}
+
+/// §694 ToonKotsu links: a manga URL opens the manga
+/// post (its pool holds the chapters), a read URL the
+/// chapter post.
+class ToonkotsuLinkParser extends LinkParser {
+  const ToonkotsuLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final ToonkotsuLink? parsed = parseToonkotsuLink(link);
+    if (parsed == null) return null;
+    if (parsed.kind == 'manga') {
+      registerToonkotsuRef(
+        toonkotsuMangaPostId(parsed.code),
+        ToonkotsuRef(kind: 'manga', code: parsed.code),
+      );
+      return Link(
+        type: LinkType.post,
+        id: toonkotsuMangaPostId(parsed.code),
+        host: toonkotsuBaseUrl,
+      );
+    }
+    final String key = parsed.readSlug ?? parsed.code;
+    registerToonkotsuRef(
+      toonkotsuChapterPostId(key),
+      ToonkotsuRef(
+        kind: 'chapter',
+        code: parsed.code,
+        readSlug: parsed.readSlug,
+        chapterLabel: parsed.chapterNumber == null
+            ? null
+            : 'Chapter ${parsed.chapterNumber}',
+      ),
+    );
+    return Link(
+      type: LinkType.post,
+      id: toonkotsuChapterPostId(key),
+      host: toonkotsuBaseUrl,
+    );
   }
 }
 

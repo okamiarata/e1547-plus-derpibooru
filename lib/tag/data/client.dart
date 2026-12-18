@@ -4,9 +4,16 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 
 class TagClient {
-  TagClient({required this.dio});
+  TagClient({required this.dio, this.rule34UserId, this.rule34ApiKey});
 
   final Dio dio;
+
+  /// §688 Rule34 (Kurosearch) own credentials, only set
+  /// for a Rule34 identity: tag suggestions read the
+  /// official dapi tag index with them (help: a tag has
+  /// name, type and count). Never sent anywhere else.
+  final String? rule34UserId;
+  final String? rule34ApiKey;
 
   // Technically missing get()
   Future<List<Tag>> page({
@@ -55,6 +62,12 @@ class TagClient {
         'file name words or folder:<path> instead.',
       );
     }
+    if (isPawchiveHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag lists are not available on Pawchive: search '
+        'by words or creator:<service>:<id> instead.',
+      );
+    }
     if (isYerfVclHost(dio.options.baseUrl)) {
       // §678: /api/v1/tags?q=<prefix> (guest, verified live).
       final String prefix = (query?['search[name_matches]'] ?? '')
@@ -98,9 +111,15 @@ class TagClient {
       );
     }
     if (isRule34Host(dio.options.baseUrl)) {
-      throw UnsupportedError(
-        'Tag lists are not available on Rule34 (r34-react): search by '
-        'tag instead.',
+      // §688: tag list from the official dapi tag index,
+      // ordered by count, prefix from the name query.
+      final String prefix = (query?['search[name_matches]'] ?? '')
+          .replaceAll('*', '')
+          .trim();
+      return _rule34Tags(
+        prefix: prefix,
+        limit: limit ?? 50,
+        cancelToken: cancelToken,
       );
     }
     if (isWildDreamHost(dio.options.baseUrl)) {
@@ -185,7 +204,7 @@ class TagClient {
     }
     if (isRule34Host(dio.options.baseUrl)) {
       throw UnsupportedError(
-        'Tag previews are not available on Rule34 (r34-react).',
+        'Tag previews are not available on Rule34 (Kurosearch).',
       );
     }
     if (isWildDreamHost(dio.options.baseUrl)) {
@@ -257,6 +276,9 @@ class TagClient {
     if (isIwiftpHost(dio.options.baseUrl)) {
       return [];
     }
+    if (isPawchiveHost(dio.options.baseUrl)) {
+      return [];
+    }
     if (isYerfVclHost(dio.options.baseUrl)) {
       if (search.length < 3 || search.contains(':')) return [];
       return _yerfVclTags(
@@ -266,9 +288,17 @@ class TagClient {
       ).catchError((Object _) => <Tag>[]);
     }
     if (isRule34Host(dio.options.baseUrl)) {
-      // No credentials reach TagClient, and the API needs
-      // them: no suggestions rather than a failing call.
-      return [];
+      // §688 Kurosearch suggestions: name + type + count
+      // from the official dapi tag index with the user's
+      // own credentials; modifier prefix (+/-/~/super:)
+      // is handled by the suggestion layer.
+      final String value = search.replaceFirst(RegExp(r'^[+\-~]'), '');
+      if (value.length < 3 || value.contains(':')) return [];
+      return _rule34Tags(
+        prefix: value,
+        limit: 10,
+        cancelToken: cancelToken,
+      ).then((tags) => tags.take(3).toList()).catchError((Object _) => <Tag>[]);
     }
     if (isPixivHost(dio.options.baseUrl) ||
         isRedditHost(dio.options.baseUrl) ||
@@ -309,6 +339,61 @@ class TagClient {
         }.toQuery(),
       );
     }
+  }
+
+  /// §688 Rule34 tags by name prefix from the official
+  /// dapi (`s=tag&q=index&name_pattern=<prefix>%&
+  /// orderby=count`) with the user's own credentials.
+  /// Type mapping (help types): 0 general, 1 artist,
+  /// 3 copyright, 4 character, 5 metadata.
+  Future<List<Tag>> _rule34Tags({
+    required String prefix,
+    required int limit,
+    CancelToken? cancelToken,
+  }) async {
+    final String? userId = rule34UserId?.trim();
+    final String? apiKey = rule34ApiKey?.trim();
+    if (userId == null || userId.isEmpty || apiKey == null || apiKey.isEmpty) {
+      return [];
+    }
+    final Response response = await dio.get(
+      '$rule34ApiBaseUrl/index.php',
+      queryParameters: {
+        'page': 'dapi',
+        's': 'tag',
+        'q': 'index',
+        'json': 1,
+        'limit': limit.clamp(1, 1000),
+        'orderby': 'count',
+        if (prefix.isNotEmpty) 'name_pattern': '$prefix%',
+        'api_key': apiKey,
+        'user_id': userId,
+      },
+      cancelToken: cancelToken,
+    );
+    final Object? data = response.data;
+    final List<dynamic> rows = data is List
+        ? data
+        : data is Map && data['tag'] is List
+        ? data['tag'] as List
+        : const [];
+    int categoryOf(Object? type) => switch (int.tryParse('$type') ?? 0) {
+      1 => TagCategory.artist.id,
+      3 => TagCategory.copyright.id,
+      4 => TagCategory.character.id,
+      5 => TagCategory.meta.id,
+      _ => TagCategory.general.id,
+    };
+    return [
+      for (final Object? row in rows)
+        if (row is Map && '${row['name'] ?? ''}'.isNotEmpty)
+          Tag(
+            id: int.tryParse('${row['id'] ?? 0}') ?? 0,
+            name: '${row['name']}',
+            count: int.tryParse('${row['count'] ?? 0}') ?? 0,
+            category: categoryOf(row['type']),
+          ),
+    ];
   }
 
   /// §678 Yerf VCL tags by name prefix, with the site's
@@ -448,7 +533,7 @@ class TagClient {
     }
     if (isRule34Host(dio.options.baseUrl)) {
       throw UnsupportedError(
-        'Tag aliases are not available on Rule34 (r34-react).',
+        'Tag aliases are not available on Rule34 (Kurosearch).',
       );
     }
     if (isFursuitDbHost(dio.options.baseUrl)) {

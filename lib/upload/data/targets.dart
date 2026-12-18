@@ -21,9 +21,13 @@ bool isUploadTargetListed(Identity identity) =>
     // §661: MangaDex is a read-only guest source.
     !isMangaDexHost(identity.host) &&
     // §673 auth matrix: read-only sources never imply
-    // publishing — Hanime (no API), Rule34 r34-react,
+    // publishing — Hanime (no API), Rule34 Kurosearch,
     // BOOTH/itch.io shops stay out of Submit entirely.
     !isHanimeHost(identity.host) &&
+    // §689: Pawchive archive only reads in the app.
+    !isPawchiveHost(identity.host) &&
+    // §694: ToonKotsu only reads in the app.
+    !isToonkotsuHost(identity.host) &&
     // §678: Yerf VCL's API only reads; uploading happens
     // on the site, so it never implies publishing here.
     !isYerfVclHost(identity.host) &&

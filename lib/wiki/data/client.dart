@@ -30,7 +30,7 @@ class WikiClient {
       throw UnsupportedError('Inkbunny has no wiki in the app.');
     }
     if (isRule34Host(dio.options.baseUrl)) {
-      throw UnsupportedError('Rule34 (r34-react) has no wiki in the app.');
+      throw UnsupportedError('Rule34 (Kurosearch) has no wiki in the app.');
     }
     if (isReadOnlyCustomHostGalleryHost(dio.options.baseUrl)) {
       throw UnsupportedError(

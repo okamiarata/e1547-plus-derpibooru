@@ -2,6 +2,7 @@ import 'package:e1547/shared/data/reddit.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/feed_client.dart';
 import 'package:e1547/studio/data/furaffinity_feed.dart';
+import 'package:e1547/studio/data/newgrounds_feed.dart';
 import 'package:e1547/studio/data/picarto_feed.dart';
 import 'package:e1547/studio/data/ponyvillefm_feed.dart';
 import 'package:e1547/studio/data/telegram_feed.dart';
@@ -216,6 +217,23 @@ const List<FeedRecommendation> recommendedFeeds = [
   // https://www.newgrounds.io/help/components/ (App,
   // CloudSave, Event, Gateway, Loader, Medal, ScoreBoard
   // only) and https://www.newgrounds.io/help/objects/.
+  // §695 (Okami 2026-12-18): the user/social feed
+  // (newgrounds.com/social) in Feeds, like SoFurry/
+  // FurAffinity — virtual subscription read in-app with
+  // the saved Newgrounds website session, personalized
+  // by follows. First in the Newgrounds group; the five
+  // public RSS feeds below stay guest.
+  FeedRecommendation(
+    name: newgroundsSocialFeedTitle,
+    url: newgroundsSocialFeedUrl,
+    category: FeedCategory.general,
+    description:
+        'Submissions from the creators you follow on '
+        'Newgrounds (your social feed).',
+    note:
+        'Website session required — sign in on your '
+        'Newgrounds account first. No RSS, no API key.',
+  ),
   FeedRecommendation(
     name: 'Newgrounds Weekly Top 10',
     url: 'https://www.newgrounds.com/feeds/weeklytop10.rss',
@@ -534,7 +552,9 @@ bool isItchFeedRecommendation(FeedRecommendation recommendation) =>
     Uri.tryParse(recommendation.url)?.host == 'itch.io';
 
 bool isNewgroundsFeedRecommendation(FeedRecommendation recommendation) =>
-    Uri.tryParse(recommendation.url)?.host.endsWith('newgrounds.com') ?? false;
+    isNewgroundsSocialFeedUrl(recommendation.url) ||
+    (Uri.tryParse(recommendation.url)?.host.endsWith('newgrounds.com') ??
+        false);
 
 bool isGroupedFeedRecommendation(FeedRecommendation recommendation) =>
     isItchFeedRecommendation(recommendation) ||

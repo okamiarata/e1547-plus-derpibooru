@@ -8,6 +8,7 @@ import 'package:e1547/studio/data/chrome_images.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/feed_parser.dart';
 import 'package:e1547/studio/data/feed_recommendations.dart';
+import 'package:e1547/studio/data/newgrounds_feed.dart';
 import 'package:e1547/studio/data/offline_feed.dart';
 import 'package:e1547/studio/data/picarto_feed.dart';
 import 'package:e1547/studio/data/ponyvillefm_feed.dart';
@@ -139,6 +140,15 @@ class FeedClient {
     // page lends a signed-in account token when one exists.
     if (isPicartoFeedUrl(url)) {
       return fetchPicartoFeed(dio: _dio, nsfw: nsfw);
+    }
+    // §695: the Newgrounds social feed is session-personalized;
+    // the Feeds page reads it with the saved website session.
+    // A bare fetch here has no session to lend — say so.
+    if (isNewgroundsSocialFeedUrl(url)) {
+      throw const FeedParseException(
+        'Sign in on Newgrounds first: the social feed reads '
+        'with your saved Newgrounds website session.',
+      );
     }
     final String? telegramChannel = telegramChannelFromFeedUrl(url);
     if (telegramChannel != null) {

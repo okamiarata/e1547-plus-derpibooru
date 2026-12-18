@@ -51,6 +51,9 @@ enum StreamingSourceKind {
   hentaila,
   hanime,
   hentaiHaven,
+  // §690: AnimeFenix is gone (Okami: no longer active) —
+  // no preset in any list. The kind stays only so a
+  // saved account row still loads instead of breaking.
   animefenix,
   ampache,
   subsonic,
@@ -58,7 +61,13 @@ enum StreamingSourceKind {
   iwara,
   kick,
   anivexa,
+  // §691: AnimeAV1 presets/defaults removed (Okami:
+  // Anikoto instead); kind stays for saved accounts.
   animeav1,
+  anikoto,
+  animeonsen,
+  // §692: AniPM (anipm.pk), Okami's last anime option.
+  anipm,
   hentaiser,
   murrtube,
   lustpress,
@@ -141,6 +150,16 @@ class StreamingPreset {
   /// §436: ready-made station presets (PonyvilleFM)
   /// prefill their official stream URL in Add source.
   final String defaultUrl;
+
+  /// §690: icon URL for preset tiles / Add account.
+  /// A defaultUrl that is not a URL (a prefilled search
+  /// term like 'latest') has no host; feeding it
+  /// to the favicon crashed the tile with RangeError on
+  /// Okami's tablet (installed build) and squeezed the
+  /// Add account title vertical. Empty means the
+  /// hexagon placeholder — never a fabricated host.
+  String get faviconUrl =>
+      (Uri.tryParse(defaultUrl)?.host.isNotEmpty ?? false) ? defaultUrl : '';
 
   /// §674: presets where adding one creator channel /
   /// playlist (URL or username) is a real path, beside
@@ -388,6 +407,32 @@ const List<StreamingPreset> streamingPresets = [
     note: 'Synthwave stream; verify playback on your phone.',
     defaultUrl: 'https://stream.nightride.fm/nightride.mp3',
   ),
+  // §693 (Okami 2026-12-18): LISTEN.moe anime/J-pop and
+  // K-pop radio. Guest: streams + now-playing WebSocket
+  // are public (docs: LISTEN-moe/documentation); the
+  // account API token is only for account features, so
+  // no API key field. MP3 fallback stream (official,
+  // ICY titles); rich song/cover from the gateway WS.
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'LISTEN.moe J-Pop',
+    group: 'Radio',
+    note:
+        'Anime and J-pop radio; live song and album cover '
+        'from the LISTEN.moe gateway. No account needed.',
+    defaultUrl: 'https://listen.moe/fallback',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.radio,
+    category: MultimediaSourceCategory.radio,
+    name: 'LISTEN.moe K-Pop',
+    group: 'Radio',
+    note:
+        'K-pop radio; live song and album cover '
+        'from the LISTEN.moe gateway. No account needed.',
+    defaultUrl: 'https://listen.moe/kpop/fallback',
+  ),
   StreamingPreset(
     kind: StreamingSourceKind.youtube,
     category: MultimediaSourceCategory.music,
@@ -573,22 +618,34 @@ const List<StreamingPreset> streamingPresets = [
         'Your own Anivexa instance URL plus an AniList ID in Username; episodes by provider, no bundled instance.',
   ),
   StreamingPreset(
-    kind: StreamingSourceKind.animeav1,
+    kind: StreamingSourceKind.anikoto,
     category: MultimediaSourceCategory.video,
-    name: 'AnimeAV1',
+    name: 'Anikoto',
     group: 'External',
     note:
-        'Spanish anime search/latest episodes via the unofficial AnimeAV1 API; enter search terms or latest.',
-    defaultUrl: 'latest',
+        'Anime with subtitles in many languages and English dub where available; guest home/search, episodes open embedded.',
+    defaultUrl: 'https://anikototv.bz/home',
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
-    kind: StreamingSourceKind.animefenix,
+    kind: StreamingSourceKind.animeonsen,
     category: MultimediaSourceCategory.video,
-    name: 'AnimeFenix',
+    name: 'AnimeOnsen',
     group: 'External',
-    note: 'Official page/embed only; no scraped stream is promised.',
+    note:
+        'Backup anime source if Anikoto fails; guest page/embed with subtitles where the site offers them.',
+    defaultUrl: 'https://www.animeonsen.xyz',
     authOptions: ['none', 'web'],
-    defaultUrl: 'https://animefenix2.tv',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.anipm,
+    category: MultimediaSourceCategory.video,
+    name: 'AniPM',
+    group: 'External',
+    note:
+        'Last-resort anime source (ani.pm); guest home/search, sub/dub where available, episodes open embedded.',
+    defaultUrl: 'https://anipm.pk',
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.hentaiser,
@@ -685,22 +742,34 @@ const List<StreamingPreset> streamingPresets = [
         'Your own Anivexa instance URL plus an AniList ID in Username; episodes by provider, no bundled instance.',
   ),
   StreamingPreset(
-    kind: StreamingSourceKind.animeav1,
+    kind: StreamingSourceKind.anikoto,
     category: MultimediaSourceCategory.streaming,
-    name: 'AnimeAV1',
+    name: 'Anikoto',
     group: 'Anime',
     note:
-        'Spanish anime streaming search/latest episodes; enter search terms or latest.',
-    defaultUrl: 'latest',
+        'Anime streaming, subtitles in many languages and English dub where available; search sub:<terms> or dub:<terms>.',
+    defaultUrl: 'https://anikototv.bz/home',
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
-    kind: StreamingSourceKind.animefenix,
+    kind: StreamingSourceKind.animeonsen,
     category: MultimediaSourceCategory.streaming,
-    name: 'AnimeFenix',
+    name: 'AnimeOnsen',
     group: 'Anime',
-    note: 'Official page/embed only; no scraped stream is promised.',
+    note:
+        'Backup anime streaming if Anikoto fails; guest page/embed, episodes open embedded.',
+    defaultUrl: 'https://www.animeonsen.xyz',
     authOptions: ['none', 'web'],
-    defaultUrl: 'https://animefenix2.tv',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.anipm,
+    category: MultimediaSourceCategory.streaming,
+    name: 'AniPM',
+    group: 'Anime',
+    note:
+        'Last-resort anime streaming (ani.pm); guest page/embed, episodes open embedded with sub/dub choice.',
+    defaultUrl: 'https://anipm.pk',
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.hentaiHaven,
@@ -730,8 +799,17 @@ const List<StreamingPreset> streamingPresets = [
   ),
 ];
 
+/// §690: total lookup. A kind with no preset left
+/// (AnimeFenix removed, Komga Gallery-only) falls back
+/// to the Custom preset instead of throwing, so a saved
+/// account of that kind still opens, edits and exports.
 StreamingPreset streamingPreset(StreamingSourceKind kind) =>
-    streamingPresets.firstWhere((preset) => preset.kind == kind);
+    streamingPresets.firstWhere(
+      (preset) => preset.kind == kind,
+      orElse: () => streamingPresets.firstWhere(
+        (preset) => preset.kind == StreamingSourceKind.custom,
+      ),
+    );
 
 class StreamingSource {
   const StreamingSource({
@@ -758,9 +836,16 @@ class StreamingSource {
     secret: row['secret'] as String? ?? '',
     authKind: row['auth_kind'] as String? ?? 'none',
     nsfw: (row['nsfw'] as int? ?? 0) != 0,
-    categoryOverride: MultimediaSourceCategory.values
-        .where((c) => c.name == row['category'])
-        .firstOrNull,
+    // §690: a saved AnimeFenix row from before the
+    // category column keeps its Video home (its first
+    // preset was Video) instead of drifting sections.
+    categoryOverride:
+        MultimediaSourceCategory.values
+            .where((c) => c.name == row['category'])
+            .firstOrNull ??
+        (row['kind'] == 'animefenix' || row['kind'] == 'animeav1'
+            ? MultimediaSourceCategory.video
+            : null),
   );
 
   final int? id;
@@ -1453,10 +1538,18 @@ Future<List<StreamingEntry>> browseStreamingSource(
     case StreamingSourceKind.anivexa:
       return _browseAnivexa(source, dio: dio);
     case StreamingSourceKind.animeav1:
+      // §691: saved AnimeAV1 accounts keep browsing.
       return _browseAnimeAv1(source, dio: dio, path: path);
+    case StreamingSourceKind.anikoto:
+      return _browseAnikoto(source, dio: dio, path: path);
+    case StreamingSourceKind.animeonsen:
+      return _browseAnimeOnsen(source, dio: dio, path: path);
+    case StreamingSourceKind.anipm:
+      return _browseAniPm(source, dio: dio, path: path);
     case StreamingSourceKind.lustpress:
       return _browseLustpress(source, dio: dio);
     case StreamingSourceKind.hentaila:
+      return _browseHentaiLa(source, dio: dio);
     case StreamingSourceKind.hanime:
     case StreamingSourceKind.hentaiHaven:
       return _browseAdultEpisodes(source, dio: dio);
@@ -1509,7 +1602,11 @@ List<StreamingEntry> parseAdultEpisodeCards(
     StreamingSourceKind.hentaiHaven => RegExp(
       r'href="((?:https?://[^"/]+)?/(?:watch|episode|video)/[^"#?]+)"',
     ),
-    _ => RegExp(r'href="((?:https?://[^"/]+)?/ver/[^"#?]+)"'),
+    // §688 HAR: HentaiLa episode is /media/<slug>/<ep>
+    // (legacy /ver/<slug> kept).
+    _ => RegExp(
+      r'href="((?:https?://[^"/]+)?/(?:media/[^"#?]+/\d+|ver/[^"#?]+))"',
+    ),
   };
   final Map<String, StreamingEntry> byUrl = {};
   for (final RegExpMatch match in linkPattern.allMatches(html)) {
@@ -1585,6 +1682,99 @@ List<StreamingEntry> parseAdultEpisodeCards(
   return byUrl.values.toList();
 }
 
+/// §688 HentaiLa catalogue (HARs alphabetical/filter/
+/// catalogue/search/home): SvelteKit devalue data at
+/// /catalogo/__data.json?search=|genre=|letter=|page=.
+/// Results items {id,slug,title,category,synopsis};
+/// cover cdn.hentaila.com/covers/<id>.jpg; episode page
+/// /media/<slug>/1. Genre/title hard-block applies.
+List<StreamingEntry> parseHentaiLaCatalogoData(
+  String jsonText,
+  StreamingSource source,
+) {
+  Object? decoded;
+  try {
+    decoded = jsonDecode(jsonText);
+  } on Object {
+    return const [];
+  }
+  if (decoded is! Map) return const [];
+  final List<StreamingEntry> entries = [];
+  final Set<String> seen = {};
+  for (final Object? node in (decoded['nodes'] as List? ?? const [])) {
+    if (node is! Map) continue;
+    final List<dynamic> data = node['data'] as List? ?? const [];
+    Object? resolve(Object? value) =>
+        value is int && value >= 0 && value < data.length ? data[value] : value;
+    for (final Object? row in data) {
+      if (row is! Map ||
+          !row.containsKey('slug') ||
+          !row.containsKey('title')) {
+        continue;
+      }
+      final String slug = '${resolve(row['slug']) ?? ''}'.trim();
+      final String title = '${resolve(row['title']) ?? ''}'.trim();
+      if (slug.isEmpty || title.isEmpty || !seen.add(slug)) continue;
+      final String synopsis = '${resolve(row['synopsis']) ?? ''}';
+      if (prohibitedSignals(
+        host: 'hentaila.com',
+        tags: [title, slug],
+        description: '$title $synopsis',
+        rating: Rating.e,
+      )) {
+        continue;
+      }
+      final Object? id = resolve(row['id']);
+      entries.add(
+        StreamingEntry(
+          title: title,
+          url: 'https://hentaila.com/media/$slug/1',
+          author: 'HentaiLa',
+          thumbnailUrl: id is int
+              ? 'https://cdn.hentaila.com/covers/$id.jpg'
+              : '',
+          nsfw: true,
+        ),
+      );
+      if (entries.length >= 60) return entries;
+    }
+  }
+  return entries;
+}
+
+Future<List<StreamingEntry>> _browseHentaiLa(
+  StreamingSource source, {
+  Dio? dio,
+  Map<String, String> query = const {},
+}) async {
+  final Uri? base = Uri.tryParse(source.baseUrl.trim());
+  final Map<String, String> params = {
+    ...?base?.queryParameters,
+    ...query,
+    'x-sveltekit-invalidated': '001',
+  };
+  final Response<String> response = await (dio ?? Dio()).get<String>(
+    'https://hentaila.com/catalogo/__data.json',
+    queryParameters: params,
+    options: Options(
+      responseType: ResponseType.plain,
+      headers: const {'User-Agent': 'Mozilla/5.0'},
+    ),
+  );
+  final List<StreamingEntry> entries = parseHentaiLaCatalogoData(
+    response.data ?? '',
+    source,
+  );
+  if (entries.isEmpty) {
+    throw StateError(
+      'HentaiLa answered without catalogue results. '
+      'Sign in with a website session or check the URL '
+      'in Edit account.',
+    );
+  }
+  return entries;
+}
+
 Future<List<StreamingEntry>> _browseAdultEpisodes(
   StreamingSource source, {
   Dio? dio,
@@ -1644,7 +1834,7 @@ bool streamingEntryMatchesQuery(StreamingEntry entry, String query) {
 
 /// §671: search inside one Multimedia source account.
 /// Kinds with a real search route ask their corpus
-/// (YouTube API key, podcast search, AnimeAV1, Lustpress,
+/// (YouTube API key, podcast search, Anikoto, Lustpress,
 /// Jellyfin SearchTerm, Subsonic/Navidrome search3);
 /// the rest filter their browsed listing (live lists,
 /// current folder, feed episodes) by title — never a
@@ -1658,6 +1848,10 @@ Future<List<StreamingEntry>> searchStreamingSource(
   final String q = query.trim();
   if (q.isEmpty) return browseStreamingSource(source, path: path, dio: dio);
   switch (source.kind) {
+    case StreamingSourceKind.anikoto:
+      return _browseAnikoto(source, dio: dio, query: q);
+    case StreamingSourceKind.anipm:
+      return _browseAniPm(source, dio: dio, query: q);
     case StreamingSourceKind.youtube:
     case StreamingSourceKind.podcastSearch:
     case StreamingSourceKind.gpodder:
@@ -1677,6 +1871,41 @@ Future<List<StreamingEntry>> searchStreamingSource(
                 .where((entry) => streamingEntryMatchesQuery(entry, q))
                 .toList()
           : entries;
+    case StreamingSourceKind.hentaila:
+      // §688 HAR: /catalogo?search=, genre:<slug> filter,
+      // letter:<X> alphabetical.
+      return _browseHentaiLa(
+        source,
+        dio: dio,
+        query: q.startsWith('genre:')
+            ? {'genre': q.substring(6)}
+            : q.startsWith('letter:')
+            ? {'letter': q.substring(7).toUpperCase()}
+            : {'search': q},
+      );
+    case StreamingSourceKind.hanime:
+      // §688 HAR: /search?q= and /browse/tags/<tag>;
+      // blocked tags stay the app's local blacklist.
+      return browseStreamingSource(
+        source.copyWith(
+          // §688 HARs: /browse/random, /browse/trending
+          // (?timespan=&page=), /browse/seasons?year=,
+          // /browse/tags/<tag>, /playlists/<id> as URL.
+          baseUrl: switch (q) {
+            'random' => 'https://hanime.tv/browse/random',
+            'trending' => 'https://hanime.tv/browse/trending',
+            'browse' => 'https://hanime.tv/browse',
+            _ when q.startsWith('trending:') =>
+              'https://hanime.tv/browse/trending?timespan=${Uri.encodeQueryComponent(q.substring(9))}',
+            _ when q.startsWith('seasons:') =>
+              'https://hanime.tv/browse/seasons?year=${Uri.encodeQueryComponent(q.substring(8))}',
+            _ when q.startsWith('tag:') =>
+              'https://hanime.tv/browse/tags/${Uri.encodeComponent(q.substring(4))}',
+            _ => 'https://hanime.tv/search?q=${Uri.encodeQueryComponent(q)}',
+          },
+        ),
+        dio: dio,
+      );
     case StreamingSourceKind.lustpress:
       final String instance = source.baseUrl.split('#').first;
       return browseStreamingSource(
@@ -2554,7 +2783,9 @@ StreamingSignInKind streamingSignInKind(StreamingSource source) {
     StreamingSourceKind.dailymotion ||
     StreamingSourceKind.odysee ||
     StreamingSourceKind.animeav1 ||
-    StreamingSourceKind.animefenix => StreamingSignInKind.guestOptional,
+    StreamingSourceKind.anikoto ||
+    StreamingSourceKind.animeonsen ||
+    StreamingSourceKind.anipm => StreamingSignInKind.guestOptional,
     _ =>
       streamingPreset(source.kind).authOptions.contains('none')
           ? StreamingSignInKind.guestOptional
@@ -3543,6 +3774,445 @@ Future<List<StreamingEntry>> _browseAnimeAv1(
           queryParameters: {'query': query},
         );
   return parseAnimeAv1Results(response.data, source);
+}
+
+/// §691 Anikoto (Okami 2026-12-18 09:14 CST, instead of
+/// AnimeAV1): subtitles in many languages and English
+/// dub where the title has one. Verified guest live:
+/// https://anikototv.bz/home loads without an account
+/// and episode pages are /watch/<slug>/ep-<n> (search
+/// results 2026-12-18). Cards parse from the public
+/// home/search/watch HTML; an episode opens embedded
+/// in the viewer (§685) so the site's own player keeps
+/// its subtitle/dub choice — no HLS scraping, no fake
+/// subtitle tracks, no API key (none exists to ask).
+List<StreamingEntry> parseAnikotoCards(String html, StreamingSource source) {
+  final Uri base = Uri.parse('https://anikototv.bz');
+  final Map<String, StreamingEntry> byUrl = {};
+  for (final RegExpMatch match in RegExp(
+    r'href="((?:https?://[^"/]+)?/watch/[^"#?]+)"',
+  ).allMatches(html)) {
+    final String href = (match.group(1) ?? '').replaceAll('&amp;', '&');
+    if (href.isEmpty) continue;
+    final Uri uri = base.resolve(href);
+    if (!uri.host.endsWith('anikototv.bz')) continue;
+    final List<String> segments = uri.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    if (segments.length < 2 || segments[0] != 'watch') continue;
+    final String url = uri.replace(query: null, fragment: null).toString();
+    if (byUrl.containsKey(url)) continue;
+    final bool isEpisode =
+        segments.length >= 3 && segments[2].startsWith('ep-');
+    // Forward window first: this card's own title/poster,
+    // never a neighbour's (adult parser §677 lesson).
+    final int end = match.end + 800 > html.length
+        ? html.length
+        : match.end + 800;
+    final String window = html.substring(match.start, end);
+    final int backStart = match.start - 800 < 0 ? 0 : match.start - 800;
+    final String back = html.substring(backStart, match.start);
+    String attr(String name) {
+      final RegExp pattern = RegExp(
+        '$name\\s*=\\s*"([^"]+)"',
+        caseSensitive: false,
+      );
+      return pattern.firstMatch(window)?.group(1)?.trim() ??
+          pattern.allMatches(back).lastOrNull?.group(1)?.trim() ??
+          '';
+    }
+
+    String title = attr('title');
+    if (title.isEmpty) title = attr('alt');
+    if (title.isEmpty) {
+      // Slug minus its trailing site id, title-cased by
+      // the card itself when the page names it.
+      final List<String> words = segments[1].split('-');
+      if (words.length > 1 && words.last.length <= 6) words.removeLast();
+      title = words.join(' ').trim();
+    }
+    title = title
+        .replaceAll('&amp;', '&')
+        .replaceAll('&#39;', "'")
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (title.isEmpty) continue;
+    if (isEpisode && !title.toLowerCase().contains('episode')) {
+      title = '$title — Episode ${segments[2].substring(3)}';
+    }
+    // SUB/DUB badges the card itself shows; never assumed.
+    final String upper = window.toUpperCase();
+    final bool hasSub = RegExp(r'\bSUB\b').hasMatch(upper);
+    final bool hasDub = RegExp(r'\bDUB\b').hasMatch(upper);
+    String poster = attr('src');
+    if (!poster.startsWith('http')) poster = attr('data-src');
+    if (!poster.startsWith('http') ||
+        poster.contains('logo') ||
+        poster.contains('icon')) {
+      poster = '';
+    }
+    byUrl[url] = StreamingEntry(
+      title: title,
+      url: url,
+      // Anime page opens its episode list; episode cards
+      // play embedded with sub/dub choice in the player.
+      isFolder: !isEpisode,
+      author: 'Anikoto',
+      category: [if (hasSub) 'SUB', if (hasDub) 'DUB'].join(' / '),
+      thumbnailUrl: poster,
+      nsfw: source.nsfw,
+    );
+    if (byUrl.length >= 80) break;
+  }
+  return byUrl.values.toList();
+}
+
+Future<List<StreamingEntry>> _browseAnikoto(
+  StreamingSource source, {
+  Dio? dio,
+  String? path,
+  String? query,
+}) async {
+  final Dio client = dio ?? Dio();
+  Future<List<StreamingEntry>> fetch(String url) async {
+    final Response<String> response = await client.get<String>(
+      url,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: const {'User-Agent': 'Mozilla/5.0'},
+      ),
+    );
+    return parseAnikotoCards(response.data ?? '', source);
+  }
+
+  // Anime folder: its episode list from the watch page.
+  if (path != null && path.contains('/watch/')) {
+    final List<StreamingEntry> episodes = (await fetch(
+      path,
+    )).where((entry) => !entry.isFolder).toList();
+    if (episodes.isEmpty) {
+      throw StateError('Anikoto answered without episodes for this anime.');
+    }
+    return episodes;
+  }
+  String terms = (query ?? '').trim();
+  String? language;
+  for (final String prefix in const ['sub:', 'dub:']) {
+    if (terms.toLowerCase().startsWith(prefix)) {
+      language = prefix.substring(0, 3).toUpperCase();
+      terms = terms.substring(prefix.length).trim();
+    }
+  }
+  final String stored = source.baseUrl.trim();
+  final String url = terms.isNotEmpty
+      ? 'https://anikototv.bz/search?keyword='
+            '${Uri.encodeQueryComponent(terms)}'
+      : stored.startsWith('http')
+      ? stored
+      : 'https://anikototv.bz/home';
+  List<StreamingEntry> entries = await fetch(url);
+  if (entries.isEmpty && terms.isNotEmpty) {
+    // Honest second route some Anikoto mirrors use.
+    entries = await fetch(
+      'https://anikototv.bz/filter?keyword='
+      '${Uri.encodeQueryComponent(terms)}',
+    );
+  }
+  if (language != null) {
+    // Keep cards the page badges with that language;
+    // unbadged cards stay rather than vanishing on a
+    // badge the listing simply did not render.
+    entries = entries
+        .where(
+          (entry) =>
+              entry.category.isEmpty || entry.category.contains(language!),
+        )
+        .toList();
+  }
+  if (entries.isEmpty) {
+    throw StateError(
+      'Anikoto answered without anime cards. Check the '
+      'URL in Edit account or sign in with a website '
+      'session.',
+    );
+  }
+  return entries;
+}
+
+/// §691 AnimeOnsen backup (Okami 2026-12-18 09:15 CST:
+/// if Anikoto fails). Guest home verified live
+/// (animeonsen.xyz loads, All Anime, no account needed
+/// to stream; optional Discord login on the site).
+/// Cards parse detail/watch links from the public page;
+/// episodes open embedded (§685). Search filters the
+/// browsed catalogue by title — no invented API route.
+List<StreamingEntry> parseAnimeOnsenCards(String html, StreamingSource source) {
+  final Uri base = Uri.parse('https://www.animeonsen.xyz');
+  final Map<String, StreamingEntry> byUrl = {};
+  for (final RegExpMatch match in RegExp(
+    r'href="((?:https?://[^"/]+)?/(?:details|watch|anime)/[^"#?]+)"',
+  ).allMatches(html)) {
+    final Uri uri = base.resolve(
+      (match.group(1) ?? '').replaceAll('&amp;', '&'),
+    );
+    if (!uri.host.endsWith('animeonsen.xyz')) continue;
+    final String url = uri.replace(query: null, fragment: null).toString();
+    if (byUrl.containsKey(url)) continue;
+    final List<String> segments = uri.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    final bool isEpisode = segments.first == 'watch' && segments.length >= 3;
+    // Forward window first: this card's own title/poster,
+    // never a neighbour's (adult parser §677 lesson).
+    final int end = match.end + 800 > html.length
+        ? html.length
+        : match.end + 800;
+    final String window = html.substring(match.start, end);
+    final int backStart = match.start - 800 < 0 ? 0 : match.start - 800;
+    final String back = html.substring(backStart, match.start);
+    String attr(String name) {
+      final RegExp pattern = RegExp(
+        '$name\\s*=\\s*"([^"]+)"',
+        caseSensitive: false,
+      );
+      return pattern.firstMatch(window)?.group(1)?.trim() ??
+          pattern.allMatches(back).lastOrNull?.group(1)?.trim() ??
+          '';
+    }
+
+    String title = attr('title');
+    if (title.isEmpty) title = attr('alt');
+    if (title.isEmpty) title = segments.last.replaceAll('-', ' ');
+    title = title
+        .replaceAll('&amp;', '&')
+        .replaceAll('&#39;', "'")
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (title.isEmpty) continue;
+    String poster = attr('src');
+    if (!poster.startsWith('http')) poster = attr('data-src');
+    if (!poster.startsWith('http') ||
+        poster.contains('logo') ||
+        poster.contains('icon')) {
+      poster = '';
+    }
+    byUrl[url] = StreamingEntry(
+      title: title,
+      url: url,
+      isFolder: !isEpisode,
+      author: 'AnimeOnsen',
+      thumbnailUrl: poster,
+      nsfw: source.nsfw,
+    );
+    if (byUrl.length >= 80) break;
+  }
+  return byUrl.values.toList();
+}
+
+Future<List<StreamingEntry>> _browseAnimeOnsen(
+  StreamingSource source, {
+  Dio? dio,
+  String? path,
+}) async {
+  final String stored = source.baseUrl.trim();
+  final String url = path != null && path.startsWith('http')
+      ? path
+      : stored.startsWith('http')
+      ? stored
+      : 'https://www.animeonsen.xyz';
+  final Response<String> response = await (dio ?? Dio()).get<String>(
+    url,
+    options: Options(
+      responseType: ResponseType.plain,
+      headers: const {'User-Agent': 'Mozilla/5.0'},
+    ),
+  );
+  final List<StreamingEntry> entries = parseAnimeOnsenCards(
+    response.data ?? '',
+    source,
+  );
+  if (entries.isEmpty) {
+    // SPA catalogue with no server-rendered cards: one
+    // honest page entry that opens embedded, never a
+    // fake empty catalogue.
+    return [
+      StreamingEntry(
+        title: 'AnimeOnsen — All Anime',
+        url: url,
+        author: 'AnimeOnsen',
+        nsfw: source.nsfw,
+      ),
+    ];
+  }
+  return entries;
+}
+
+/// §692 AniPM (Okami 2026-12-18 09:53 CST: last anime
+/// option, https://anipm.pk). Verified guest live
+/// 2026-12-18: home lists popular anime, an anime page
+/// is /anime/<slug> with its episode list, an episode is
+/// /anime/<slug>/episode-<n>, sub/dub counts on the page;
+/// the site says it is fully usable without an account
+/// (optional sign-in for lists). Cards parse from the
+/// public HTML; an episode opens embedded in the viewer
+/// (§685) so the site's own player keeps its sub/dub
+/// choice — no HLS scraping, no API key (none exists).
+List<StreamingEntry> parseAniPmCards(String html, StreamingSource source) {
+  final Uri base = Uri.parse('https://anipm.pk');
+  final Map<String, StreamingEntry> byUrl = {};
+  for (final RegExpMatch match in RegExp(
+    r'href="((?:https?://[^"/]+)?/anime/[^"#?]+)"',
+  ).allMatches(html)) {
+    final Uri uri = base.resolve(
+      (match.group(1) ?? '').replaceAll('&amp;', '&'),
+    );
+    if (!uri.host.endsWith('anipm.pk')) continue;
+    final List<String> segments = uri.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    if (segments.length < 2 || segments[0] != 'anime') continue;
+    final bool isEpisode =
+        segments.length >= 3 && segments[2].startsWith('episode-');
+    if (segments.length > 2 && !isEpisode) continue;
+    final String url = uri.replace(query: null, fragment: null).toString();
+    if (byUrl.containsKey(url)) continue;
+    // This card's own anchor content only: a forward
+    // window past </a> steals the next card's title.
+    final int close = html.indexOf('</a>', match.end);
+    final int end = close == -1
+        ? (match.end + 800 > html.length ? html.length : match.end + 800)
+        : close + 4;
+    final String window = html.substring(match.start, end);
+    final int backStart = match.start - 800 < 0 ? 0 : match.start - 800;
+    final String back = html.substring(backStart, match.start);
+    String attr(String name, {bool backFallback = false}) {
+      final RegExp pattern = RegExp(
+        '$name\\s*=\\s*"([^"]+)"',
+        caseSensitive: false,
+      );
+      return pattern.firstMatch(window)?.group(1)?.trim() ??
+          (backFallback
+              ? pattern.allMatches(back).lastOrNull?.group(1)?.trim() ?? ''
+              : '');
+    }
+
+    String title = attr('title');
+    if (title.isEmpty) title = attr('alt');
+    if (title.isEmpty) {
+      // Slug minus its trailing site ids
+      // (one-piece-1642-njqldb), title-cased by the card
+      // itself when the page names it.
+      final List<String> words = segments[1].split('-');
+      while (words.length > 1 &&
+          (RegExp(r'^\d+$').hasMatch(words.last) ||
+              (words.length > 2 &&
+                  RegExp(r'^\d+$').hasMatch(words[words.length - 2])))) {
+        words.removeLast();
+      }
+      title = words.join(' ').trim();
+    }
+    title = title
+        .replaceAll('&amp;', '&')
+        .replaceAll('&#39;', "'")
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (title.isEmpty) continue;
+    if (isEpisode && !title.toLowerCase().contains('episode')) {
+      title = '$title — Episode ${segments[2].substring(8)}';
+    }
+    // SUB/DUB badges the card itself shows; never assumed.
+    final String upper = window.toUpperCase();
+    final bool hasSub = RegExp(r'\bSUB\b').hasMatch(upper);
+    final bool hasDub = RegExp(r'\bDUB\b').hasMatch(upper);
+    String poster = attr('src', backFallback: true);
+    if (!poster.startsWith('http')) {
+      poster = attr('data-src', backFallback: true);
+    }
+    if (!poster.startsWith('http') ||
+        poster.contains('logo') ||
+        poster.contains('icon')) {
+      poster = '';
+    }
+    byUrl[url] = StreamingEntry(
+      title: title,
+      url: url,
+      // Anime page opens its episode list; episode cards
+      // play embedded with sub/dub choice in the player.
+      isFolder: !isEpisode,
+      author: 'AniPM',
+      category: [if (hasSub) 'SUB', if (hasDub) 'DUB'].join(' / '),
+      thumbnailUrl: poster,
+      nsfw: source.nsfw,
+    );
+    if (byUrl.length >= 80) break;
+  }
+  return byUrl.values.toList();
+}
+
+Future<List<StreamingEntry>> _browseAniPm(
+  StreamingSource source, {
+  Dio? dio,
+  String? path,
+  String? query,
+}) async {
+  final Dio client = dio ?? Dio();
+  Future<List<StreamingEntry>> fetch(String url) async {
+    final Response<String> response = await client.get<String>(
+      url,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: const {'User-Agent': 'Mozilla/5.0'},
+      ),
+    );
+    return parseAniPmCards(response.data ?? '', source);
+  }
+
+  // Anime folder: its episode list from the anime page.
+  if (path != null && path.contains('anipm.pk/anime/')) {
+    final List<StreamingEntry> episodes = (await fetch(
+      path,
+    )).where((entry) => !entry.isFolder).toList();
+    if (episodes.isEmpty) {
+      throw StateError('AniPM answered without episodes for this anime.');
+    }
+    return episodes;
+  }
+  final String terms = (query ?? '').trim();
+  if (terms.isNotEmpty) {
+    // Search route is not HAR-proven yet: try the site's
+    // search page, then filter the browsed home cards by
+    // title — never a fake global search. If neither
+    // answers, say so honestly (tablet/HAR decides).
+    List<StreamingEntry> entries = await fetch(
+      'https://anipm.pk/search?q=${Uri.encodeQueryComponent(terms)}',
+    );
+    entries = entries
+        .where((entry) => streamingEntryMatchesQuery(entry, terms))
+        .toList();
+    if (entries.isEmpty) {
+      entries = (await fetch(
+        'https://anipm.pk',
+      )).where((entry) => streamingEntryMatchesQuery(entry, terms)).toList();
+    }
+    if (entries.isEmpty) {
+      throw StateError(
+        'AniPM answered without anime cards for "$terms". '
+        'Check the URL in Edit account or sign in with a '
+        'website session.',
+      );
+    }
+    return entries;
+  }
+  final String stored = source.baseUrl.trim();
+  final String url = stored.startsWith('http') ? stored : 'https://anipm.pk';
+  final List<StreamingEntry> entries = await fetch(url);
+  if (entries.isEmpty) {
+    throw StateError(
+      'AniPM answered without anime cards. Check the URL '
+      'in Edit account or sign in with a website session.',
+    );
+  }
+  return entries;
 }
 
 /// §664 Lustpress self-hosted R18: Username chooses the

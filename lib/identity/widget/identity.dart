@@ -119,7 +119,7 @@ class IdentityPage extends StatelessWidget {
         if (isRule34Host(target.host) &&
             !(target.headers?[rule34ApiKeyHeader]?.isNotEmpty ?? false)) {
           // §211/§254: no manual key pasted — offer the
-          // r34-react Preferences sign-in right away.
+          // Kurosearch Account sign-in right away.
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (context) => philomenaDesktopWebView

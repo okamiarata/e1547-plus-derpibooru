@@ -28,11 +28,13 @@ String hanimeImagesUrl({String tags = '', int page = 1}) {
   ];
   final Map<String, String> params = {
     if (channels.isNotEmpty) 'channels': channels.join(','),
-    if (page > 1) 'page': '$page',
   };
+  // §688 HAR hanime-gallery: pagination is the path
+  // /browse/images/<page>?before=<cursor id>; channels
+  // stack comma-separated (gallery-categories HAR).
   return Uri.https(
     'hanime.tv',
-    '/browse/images',
+    page > 1 ? '/browse/images/$page' : '/browse/images',
     params.isEmpty ? null : params,
   ).toString();
 }

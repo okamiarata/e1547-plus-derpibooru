@@ -415,7 +415,7 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
         }
       } else if (isRule34Host(host)) {
         // Own api_key + user_id (§210/§502): pasted whole, or
-        // saved by the r34-react Preferences sign-in. Empty
+        // saved by the Kurosearch Account sign-in. Empty
         // fields keep whatever the
         // capture already stored — saving the form must not
         // erase the session/key the manual check just saved.

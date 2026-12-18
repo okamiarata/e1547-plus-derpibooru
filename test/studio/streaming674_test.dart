@@ -45,7 +45,8 @@ void main() {
       'YouTube',
       'Komga',
       'Jellyfin',
-      'AnimeAV1',
+      'Anikoto',
+      'AnimeOnsen',
       'Hanime',
     ]) {
       expect(streaming, contains(name), reason: name);
@@ -75,11 +76,8 @@ void main() {
     expect(streamingPresets.where((preset) => preset.allowsCreator).length, 4);
   });
 
-  test('§674 Rule34 display and dedupe keep r34-react only', () {
-    expect(
-      linkToDisplay('https://rule34.xxx'),
-      'kurozenzen.github.io/r34-react',
-    );
+  test('§674 Rule34 display and dedupe keep Kurosearch only', () {
+    expect(linkToDisplay('https://rule34.xxx'), 'kurosearch.com');
     expect(linkToDisplay('https://e621.net'), 'e621.net');
     Identity identity(String host) => Identity(
       id: host.hashCode,
@@ -95,7 +93,7 @@ void main() {
     expect(deduped.length, 2);
     expect(
       deduped.map((identity) => linkToDisplay(identity.host)),
-      containsAll(['kurozenzen.github.io/r34-react', 'e621.net']),
+      containsAll(['kurosearch.com', 'e621.net']),
     );
     // A lone frontend identity is kept (only Rule34 entry).
     expect(
@@ -175,7 +173,9 @@ void main() {
     expect(byName['YouTube'], isTrue);
     expect(byName['Jellyfin'], isTrue);
     expect(byName['Hanime'], isTrue);
-    expect(byName['AnimeAV1'], isTrue);
+    expect(byName['Anikoto'], isTrue);
+    expect(byName['AnimeOnsen'], isTrue);
+    expect(byName.containsKey('AnimeAV1'), isFalse);
     expect(byName['Picarto'], isFalse);
     expect(byName['Twitch'], isFalse);
     expect(byName['Kick'], isFalse);

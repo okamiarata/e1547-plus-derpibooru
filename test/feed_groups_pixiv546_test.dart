@@ -35,7 +35,8 @@ void main() {
     // No other recommendation/resolver is grouped as itch.
     expect(
       recommendedFeeds.where(isGroupedFeedRecommendation).length,
-      fixed.length + 5,
+      // §695: +6 Newgrounds (social + five RSS).
+      fixed.length + 6,
     );
   });
 
@@ -44,6 +45,8 @@ void main() {
         .where(isNewgroundsFeedRecommendation)
         .toList();
     expect(fixed.map((r) => r.name), [
+      // §695: the social/user feed first, then the RSS five.
+      'Newgrounds Social',
       'Newgrounds Weekly Top 10',
       'Newgrounds Site News',
       'Newgrounds Daily Top 5',

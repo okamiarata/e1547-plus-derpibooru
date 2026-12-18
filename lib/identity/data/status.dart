@@ -196,6 +196,11 @@ IdentityStatus identityStatus(Identity identity) {
         ? IdentityStatus.ok
         : IdentityStatus.warning;
   }
+  if (isPawchiveHost(identity.host)) {
+    // §689: guest reads are complete; the optional
+    // website session only adds account favorites.
+    return IdentityStatus.ok;
+  }
   if (isYerfHost(identity.host) ||
       isAnthroArtHost(identity.host) ||
       isFursuitDbHost(identity.host) ||

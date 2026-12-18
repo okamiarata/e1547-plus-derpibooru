@@ -62,6 +62,9 @@ class PoolClient {
   /// Danbooru route's 404.
   bool get _isYerfVcl => isYerfVclHost(identity.host);
 
+  /// §689 Pawchive: creators are browsed by search, no pools.
+  bool get _isPawchive => isPawchiveHost(identity.host);
+
   /// §679 IWIFTP folders are browsed with folder:<path>
   /// search, not pools.
   bool get _isIwiftp => isIwiftpHost(identity.host);
@@ -85,6 +88,9 @@ class PoolClient {
   bool get _isKomga => isKomgaIdentity(identity.headers);
 
   bool get _isMangaDex => isMangaDexHost(identity.host);
+
+  /// §694 ToonKotsu: manga are pools, chapters pool posts.
+  bool get _isToonkotsu => isToonkotsuHost(identity.host);
 
   String get _komgaBase =>
       normalizeKomgaServerUrl(identity.host) ?? identity.host;
@@ -147,6 +153,18 @@ class PoolClient {
         'search by tag or artist instead.',
       );
     }
+    if (_isPawchive) {
+      throw UnsupportedError(
+        'Pools are not available on Pawchive; search by '
+        'words or creator:<service>:<id> instead.',
+      );
+    }
+    if (_isPawchive) {
+      throw UnsupportedError(
+        'Pools are not available on Pawchive; search by '
+        'words or creator:<service>:<id> instead.',
+      );
+    }
     if (_isIwiftp) {
       throw UnsupportedError(
         'IWIFTP folders are not pools: search '
@@ -171,7 +189,7 @@ class PoolClient {
     }
     if (_isRule34) {
       throw UnsupportedError(
-        'Pools are not available on Rule34 (r34-react) in the app: '
+        'Pools are not available on Rule34 (Kurosearch) in the app: '
         'search by tags or parent:<id> instead.',
       );
     }
@@ -189,6 +207,9 @@ class PoolClient {
     }
     if (_isMangaDex) {
       return _getMangaDexPool(id: id, cancelToken: cancelToken);
+    }
+    if (_isToonkotsu) {
+      return _getToonkotsuPool(id: id, cancelToken: cancelToken);
     }
     if (_isFursuitDb) {
       throw UnsupportedError('Pools are not available on db.fursuit.me.');
@@ -293,7 +314,7 @@ class PoolClient {
     }
     if (_isRule34) {
       throw UnsupportedError(
-        'Pools are not available on Rule34 (r34-react) in the app: '
+        'Pools are not available on Rule34 (Kurosearch) in the app: '
         'search by tags or parent:<id> instead.',
       );
     }
@@ -311,6 +332,14 @@ class PoolClient {
     }
     if (_isKomga) {
       return _pageKomgaPools(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isToonkotsu) {
+      return _pageToonkotsuPools(
         page: page,
         limit: limit,
         query: query,
@@ -497,7 +526,7 @@ class PoolClient {
     required List<int> ids,
     CancelToken? cancelToken,
   }) async {
-    if (_isKomga || _isMangaDex) {
+    if (_isKomga || _isMangaDex || _isToonkotsu) {
       final List<Pool> pools = [];
       for (final int id in ids) {
         try {
@@ -1109,6 +1138,125 @@ class PoolClient {
     } on MangaDexException catch (e) {
       throw UnsupportedError(e.message);
     }
+  }
+
+  /// §694 ToonKotsu read headers (non-browser agent;
+  /// optional website session only to toonkotsu.com).
+  Map<String, String> get _toonkotsuHeaders {
+    final String? cookie = identity.headers?['cookie']?.trim();
+    return {
+      'User-Agent': toonkotsuUserAgent,
+      'Accept': 'application/json',
+      if (cookie != null && cookie.isNotEmpty) 'cookie': cookie,
+    };
+  }
+
+  Future<Response> _toonkotsuGet(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      return await dio.get(
+        '$toonkotsuBaseUrl$path',
+        queryParameters: queryParameters,
+        options: Options(headers: _toonkotsuHeaders),
+        cancelToken: cancelToken,
+      );
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) rethrow;
+      throw UnsupportedError(toonkotsuErrorMessage(error.response?.statusCode));
+    }
+  }
+
+  bool _toonkotsuVisible(Post post) =>
+      !postIsProhibited(
+        host: identity.host,
+        post: post,
+        headers: identity.headers,
+      ) &&
+      !(nsfwHiddenSwitch.value && post.rating == Rating.e);
+
+  /// §694 ToonKotsu pool: one manga, chapters in
+  /// reading order, scanlation group credited.
+  Future<Pool> _getToonkotsuPool({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    final ToonkotsuRef? ref = toonkotsuRefForId(id);
+    if (ref == null) {
+      throw UnsupportedError(
+        'That ToonKotsu pool is not loaded yet. Open it '
+        'from a Gallery search or the Pools page first.',
+      );
+    }
+    final Response response = await _toonkotsuGet(
+      '/cdn/v1/series/${Uri.encodeComponent(ref.code)}',
+      cancelToken: cancelToken,
+    );
+    final parts = toonkotsuSeriesParts(response.data);
+    final Post? manga = toonkotsuPostFromSeries({
+      ...parts.series,
+      if (parts.series['code'] == null && parts.series['hid'] == null)
+        'code': ref.code,
+    });
+    if (manga == null || !_toonkotsuVisible(manga)) {
+      throw UnsupportedError(prohibitedContentMessage);
+    }
+    registerToonkotsuKnownPost(manga);
+    final List<Post> chapters = toonkotsuChapterPosts(
+      parts.chapters,
+      manga: manga,
+      code: ref.code,
+    ).where(_toonkotsuVisible).toList();
+    final DateTime now = DateTime.now();
+    return Pool(
+      id: id,
+      name: ref.title ?? manga.description.split('\n').first,
+      createdAt: manga.createdAt,
+      updatedAt: manga.updatedAt ?? now,
+      description: [
+        'Chapters via ToonKotsu; scanlation groups are credited on each chapter.',
+        toonkotsuMangaUrl(ref.code),
+      ].join('\n'),
+      postIds: [for (final Post chapter in chapters) chapter.id],
+      postCount: chapters.length,
+      active: true,
+    );
+  }
+
+  /// Pools page on ToonKotsu: manga as pools, name search.
+  Future<List<Pool>> _pageToonkotsuPools({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final PoolParams params = PoolParams.fromQuery(query);
+    final Response response = await _toonkotsuGet(
+      '/cdn/v1/search',
+      queryParameters: {
+        'q': (params.name ?? '').trim(),
+        'limit': (limit ?? 30).clamp(1, 60),
+        'page': page ?? 1,
+      },
+      cancelToken: cancelToken,
+    );
+    return [
+      for (final Map<String, dynamic> row in toonkotsuSearchRows(response.data))
+        if (toonkotsuPostFromSeries(row) case final Post post)
+          if (_toonkotsuVisible(post) && (post.pools?.isNotEmpty ?? false))
+            Pool(
+              id: post.pools!.first,
+              name: post.description.split('\n').first,
+              createdAt: post.createdAt,
+              updatedAt: post.updatedAt ?? post.createdAt,
+              description: post.description,
+              postIds: [post.id],
+              postCount: 0,
+              active: true,
+            ),
+    ];
   }
 
   Future<Pool> _getPhilomena({

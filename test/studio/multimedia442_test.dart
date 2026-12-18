@@ -58,22 +58,22 @@ void main() {
     expect(playlist.entries.single.artist, 'Artist');
   });
 
-  test('§442 presets by section; §662 AnimeFenix official page preset', () {
+  test('§442 presets by section; §690 AnimeFenix preset removed', () {
     bool has(String name, MultimediaSourceCategory category) =>
         streamingPresets.any((p) => p.name == name && p.category == category);
-    expect(
-      has('YouTube Music / channel', MultimediaSourceCategory.music),
-      isTrue,
-    );
+    expect(has('YouTube Music', MultimediaSourceCategory.music), isTrue);
     expect(has('TikTok', MultimediaSourceCategory.video), isTrue);
-    expect(has('Ampache', MultimediaSourceCategory.streaming), isTrue);
-    expect(has('Subsonic', MultimediaSourceCategory.streaming), isTrue);
-    expect(has('Navidrome', MultimediaSourceCategory.streaming), isTrue);
+    expect(has('Ampache', MultimediaSourceCategory.music), isTrue);
+    expect(has('Subsonic', MultimediaSourceCategory.music), isTrue);
+    expect(has('Navidrome', MultimediaSourceCategory.music), isTrue);
     expect(
       has('Podcast Index search', MultimediaSourceCategory.podcast),
       isTrue,
     );
-    expect(has('AnimeFenix', MultimediaSourceCategory.video), isTrue);
+    expect(has('AnimeFenix', MultimediaSourceCategory.video), isFalse);
+    expect(has('AnimeAV1', MultimediaSourceCategory.video), isFalse);
+    expect(has('Anikoto', MultimediaSourceCategory.video), isTrue);
+    expect(has('AnimeOnsen', MultimediaSourceCategory.video), isTrue);
   });
 
   test('§442 podcast search results normalize to RSS shows', () {

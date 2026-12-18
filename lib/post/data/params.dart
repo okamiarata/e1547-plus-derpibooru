@@ -10,6 +10,7 @@ part 'params.freezed.dart';
 enum PostOrder {
   newest('new'),
   score('score'),
+  updated('updated'),
   favcount('favcount'),
   rank('rank'),
   random('random');
@@ -111,6 +112,7 @@ abstract class PostParams with _$PostParams {
         nameMapper: (value) => switch (value) {
           PostOrder.newest => 'New',
           PostOrder.score => 'Score',
+          PostOrder.updated => 'Updated',
           PostOrder.favcount => 'Favorites',
           PostOrder.rank => 'Rank',
           PostOrder.random => 'Random',

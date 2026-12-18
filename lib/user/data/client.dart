@@ -70,6 +70,9 @@ class UserClient {
   /// §678 Yerf VCL: artists are artist tags, no user ids.
   bool get _isYerfVcl => isYerfVclHost(identity.host);
 
+  /// §689 Pawchive creators are service/id pairs.
+  bool get _isPawchive => isPawchiveHost(identity.host);
+
   /// Whether this client talks to Bluesky: profiles by handle/DID
   /// and actor search through the AT Protocol AppView.
   bool get _isBluesky => isBlueskyHost(identity.host);
@@ -1520,6 +1523,12 @@ class UserClient {
         'id. Use the artist name instead.',
       );
     }
+    if (_isPawchive) {
+      throw UnsupportedError(
+        'Pawchive creators cannot be looked up by numeric '
+        'id alone. Use creator:<service>:<id> instead.',
+      );
+    }
     if (_isTwitter) {
       // FxTwitter has no user-by-id endpoint: there is no integer
       // id to look up. Use [getByName] instead.
@@ -1684,6 +1693,44 @@ class UserClient {
       return User(
         id: 0,
         name: username,
+        avatarId: null,
+        about: null,
+        stats: null,
+      );
+    }
+    if (_isPawchive) {
+      // §689: the creator is a service/id pair
+      // (`patreon:71057711`); the profile endpoint
+      // carries the real name, nothing is invented.
+      final RegExpMatch? match = RegExp(
+        r'^(?:creator:|artist:|user:)?([a-z]+):(.+)$',
+      ).firstMatch(name.trim().toLowerCase());
+      if (match == null) {
+        throw UnsupportedError(
+          'Could not load creator $name on Pawchive: use '
+          'creator:<service>:<id> (for example '
+          'creator:patreon:71057711).',
+        );
+      }
+      final String service = match.group(1)!;
+      final String creatorId = name.trim().substring(
+        name.trim().lastIndexOf(':') + 1,
+      );
+      final Response response = await dio.get(
+        '$pawchiveBaseUrl/api/v1/$service/user/$creatorId/profile',
+        options: Options(headers: const {'User-Agent': pawchiveUserAgent}),
+        cancelToken: cancelToken,
+      );
+      final String? creatorName = pawchiveCreatorName(response.data);
+      if (creatorName == null) {
+        throw UnsupportedError(
+          'Could not load creator $name on Pawchive: no '
+          'such creator in the archive.',
+        );
+      }
+      return User(
+        id: int.tryParse(creatorId) ?? 0,
+        name: creatorName,
         avatarId: null,
         about: null,
         stats: null,

@@ -292,7 +292,9 @@ class PostImageTile extends StatelessWidget {
             // sharing one cover stay tellable apart even
             // before the first-page preview resolves.
             if (showActions && !clean)
-              if (mangaDexChapterBadgeFromPost(post) case final String badge)
+              if ((mangaDexChapterBadgeFromPost(post) ??
+                      toonkotsuChapterBadgeFromPost(post))
+                  case final String badge)
                 Positioned(
                   left: 8,
                   bottom: actionsStrip ? 58 : 8,
