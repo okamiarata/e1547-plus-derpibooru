@@ -11,6 +11,7 @@ class IdentityPage extends StatelessWidget {
     this.initialHost,
     this.activateOnCreate = true,
     this.signInOnly = false,
+    this.initialKomga = false,
   });
 
   final Identity? identity;
@@ -20,6 +21,7 @@ class IdentityPage extends StatelessWidget {
   /// §364 direct Sign in from Accounts: title and form
   /// start in Sign in mode, no Edit detour.
   final bool signInOnly;
+  final bool initialKomga;
 
   /// After the form is submitted, go back — except when a new
   /// account with a username was just created for a source
@@ -127,8 +129,12 @@ class IdentityPage extends StatelessWidget {
           );
           return;
         }
-        if (isCustomHostWebsiteSessionHost(target.host) ||
-            isFListHost(target.host)) {
+        if (sourceWebsiteSessionOnly(target.host) &&
+            !isFurAffinityHost(target.host) &&
+            !isPixivHost(target.host) &&
+            !isBoothHost(target.host) &&
+            !isFanboxHost(target.host) &&
+            !isRedditHost(target.host)) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (context) => philomenaDesktopWebView
@@ -195,6 +201,7 @@ class IdentityPage extends StatelessWidget {
                     onSubmitted: (created) => _onSubmitted(context, created),
                     activateOnCreate: activateOnCreate,
                     signInOnly: signInOnly,
+                    initialKomga: initialKomga,
                   ),
                 ),
                 if (editedIdentity != null &&
@@ -226,8 +233,12 @@ class IdentityPage extends StatelessWidget {
                     child: RedditWebSessionSection(identity: editedIdentity),
                   ),
                 if (editedIdentity != null &&
-                    (isCustomHostWebsiteSessionHost(editedIdentity.host) ||
-                        isFListHost(editedIdentity.host)))
+                    sourceWebsiteSessionOnly(editedIdentity.host) &&
+                    !isFurAffinityHost(editedIdentity.host) &&
+                    !isPixivHost(editedIdentity.host) &&
+                    !isBoothHost(editedIdentity.host) &&
+                    !isFanboxHost(editedIdentity.host) &&
+                    !isRedditHost(editedIdentity.host))
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: CustomHostWebSessionSection(

@@ -292,12 +292,22 @@ void registerInkbunnyMediaSid(
 }
 
 /// Whether [url] is Inkbunny media that needs a sid.
+/// §672: Search All tiles stayed hexagon (Okami
+/// 2026-12-17) — custom thumbnails under /thumbnails/
+/// (and /files/ screens) are session-gated like
+/// /private_files/, but only private_files got the sid,
+/// the sid-generation cache key and the force-refresh
+/// retry, so thumb tiles hung/failed forever while titles
+/// loaded. Every Inkbunny media path rides the same sid
+/// machinery; adding sid to a public file is harmless.
 bool isInkbunnyPrivateMediaUrl(String url) {
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null) return false;
   final String host = uri.host.toLowerCase();
   return (host == 'inkbunny.net' || host == 'www.inkbunny.net') &&
-      uri.path.contains('/private_files/');
+      (uri.path.contains('/private_files/') ||
+          uri.path.contains('/thumbnails/') ||
+          uri.path.contains('/files/'));
 }
 
 /// Whether [url] needs a sid and none is registered yet
@@ -353,7 +363,7 @@ String resolveMediaUrl(String url) {
   if (uri == null) return url;
   final String host = uri.host.toLowerCase();
   if (host != 'inkbunny.net' && host != 'www.inkbunny.net') return url;
-  if (!uri.path.contains('/private_files/')) return url;
+  if (!isInkbunnyPrivateMediaUrl(url)) return url;
   if (uri.queryParameters.containsKey('sid')) return url;
   return uri
       .replace(queryParameters: {...uri.queryParameters, 'sid': sid})

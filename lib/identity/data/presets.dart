@@ -291,6 +291,13 @@ const List<SourcePreset> sourcePresets = [
   // page, optional website session; no invented API —
   // a wall answers honestly and waits for a HAR.
   SourcePreset(name: 'Hanime', host: 'https://hanime.tv'),
+  // §674 Picarto artwork Gallery: guest reads the public
+  // artwork/recent page, optional website session; the
+  // official API already covers live channels in
+  // Streaming/Feeds. Artwork/detail wiring waits for a
+  // HAR — a wall answers honestly, nothing invented.
+  // Shop/commissions sit in Commissions Shop catalog.
+  SourcePreset(name: 'Picarto', host: 'https://picarto.tv'),
 ];
 
 /// §660 guest matrix (Okami rule): a source whose sign-in
@@ -313,6 +320,49 @@ bool sourceGuestAllowed(String host) =>
     !isRule34Host(host) &&
     !isPixivR18Host(host) &&
     !isPawpalzHost(host);
+
+/// §673 verified auth matrix (Okami: Hanime also asked for
+/// an API, but Hanime has no API). A mode is offered only
+/// when that source really supports it — never because a
+/// sibling source does. Guest/web = public reads plus an
+/// optional manual website session (checkmark, never
+/// auto-saved); API/OAuth/app-password only where verified
+/// (boorus/Philomena, Inkbunny, Weasyl, itch.io, Rule34
+/// r34-react credentials, Bluesky app password, SoFurry
+/// PAT/OAuth, DeviantArt OAuth, Komga own server).
+/// Hanime, PawPalz, Sheezy, Tumblr and Newgrounds have no
+/// reader API key to ask for: Hanime/Sheezy/Tumblr/
+/// Newgrounds are guest + optional web session, PawPalz is
+/// web-session only (no guest, §672).
+bool sourceWebsiteSessionOnly(String host) =>
+    isFurAffinityHost(host) ||
+    isPixivHost(host) ||
+    isBoothHost(host) ||
+    isFanboxHost(host) ||
+    isRedditHost(host) ||
+    isFListHost(host) ||
+    isWildDreamHost(host) ||
+    isItakuHost(host) ||
+    isPawpalzHost(host) ||
+    isHanimeHost(host) ||
+    isSheezyHost(host) ||
+    isTumblrHost(host) ||
+    isNewgroundsHost(host) ||
+    _bareHost(host) == 'picarto.tv' ||
+    isCustomHostWebsiteSessionHost(host);
+
+/// Whether Add/Manage may show an API-key field for [host].
+/// False for every website-session-only source above, for
+/// OAuth-only DeviantArt and for guest-only sources.
+bool sourceOffersApiKeyField(String host) =>
+    !sourceWebsiteSessionOnly(host) &&
+    !isDeviantArtHost(host) &&
+    !isYerfHost(host) &&
+    !isAnthroArtHost(host) &&
+    !isFursuitDbHost(host) &&
+    !isFurPicHost(host) &&
+    !isMangaDexHost(host) &&
+    !isTwitterHost(host);
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`
 /// when the host is not one of the known sites.
@@ -491,6 +541,7 @@ bool isNsfwClassifiedSourceHost(String host) =>
     isPixivR18Host(host) ||
     _bareHost(host) == 'f-list.net' ||
     _bareHost(host) == 'rule34.xxx' ||
+    isRule34ReactFrontendHost(host) ||
     _bareHost(host) == 'pawpalz.us' ||
     _bareHost(host) == 'hanime.tv' ||
     // Almost everything is adult except Non-H (§212/§213):
@@ -514,6 +565,32 @@ bool sourceAiChecked(String host) =>
 /// by default or by the user's hand. Accounts/subscriptions
 /// are kept, only hidden.
 bool sourceHiddenWhenNsfwOff(String host) => sourceNsfwChecked(host);
+
+/// §674: one Rule34 row in every source list. A saved
+/// r34-react-frontend identity next to the preset/API
+/// identity is the same source twice (Okami's sheet
+/// showed both, one labelled with the rejected
+/// variant); keep the credentialed preset identity —
+/// displayed as r34-react via linkToDisplay — and drop
+/// the duplicate frontend row. A lone frontend identity
+/// stays, so nobody loses their only Rule34 entry.
+bool isRule34ReactFrontendHost(String host) {
+  final Uri? uri = Uri.tryParse(host.trim());
+  return uri != null &&
+      uri.host.toLowerCase() == 'kurozenzen.github.io' &&
+      uri.path.startsWith('/r34-react');
+}
+
+List<Identity> dedupeRule34Identities(List<Identity> identities) {
+  final bool hasPreset = identities.any(
+    (identity) => isRule34Host(identity.host),
+  );
+  if (!hasPreset) return identities;
+  return [
+    for (final Identity identity in identities)
+      if (!isRule34ReactFrontendHost(identity.host)) identity,
+  ];
+}
 
 /// Identities grouped category → host → accounts, categories in
 /// [SourceCategory] order, hosts and accounts alphabetical.

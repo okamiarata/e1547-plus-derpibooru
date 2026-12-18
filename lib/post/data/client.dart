@@ -1,4 +1,4 @@
-import 'dart:async' show Completer, Timer, unawaited;
+import 'dart:async' show Completer, TimeoutException, Timer, unawaited;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -2735,6 +2735,28 @@ class PostClient {
           continue;
         }
       }
+      return found;
+    }
+    if (_isMangaDex) {
+      // §672: pool postIds are synthetic chapter ids; serve
+      // the chapters the pool just listed from the known
+      // registry, fetch only unknown ids (detail resolves
+      // fresh page URLs there).
+      final List<Post> found = [];
+      for (final int id in ids) {
+        final Post? known = mangaDexKnownPost(id);
+        if (known != null) {
+          found.add(known);
+          continue;
+        }
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (e) {
+          if (isNetworkError(e)) rethrow;
+          continue;
+        }
+      }
+      found.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
       return found;
     }
     if (_isReddit) {
@@ -8489,20 +8511,29 @@ class PostClient {
   /// page only (image quota). Grid/pool reads use thumbs.
   Future<Post> _getEhentai(int id, {CancelToken? cancelToken}) async {
     final ({int gid, int page})? child = ehentaiDecodePagePostId(id);
-    final EhentaiGallery gallery = await _ehentaiGallery(
-      child?.gid ?? id,
-      cancelToken: cancelToken,
-    );
+    // §672: bounded detail load — metadata/tags/author/pool
+    // plus the §671 full page, or an honest Retry error;
+    // never an eternal metadata skeleton.
+    final EhentaiGallery gallery;
     final Post post;
     try {
+      gallery = await _ehentaiGallery(
+        child?.gid ?? id,
+        cancelToken: cancelToken,
+      ).timeout(const Duration(seconds: 25));
       post = await ehentaiPageFullPost(
         dio,
         gallery,
         child?.page ?? 1,
         cancelToken: cancelToken,
-      );
+      ).timeout(const Duration(seconds: 25));
     } on EhentaiException catch (e) {
       throw UnsupportedError(e.message);
+    } on TimeoutException {
+      throw UnsupportedError(
+        'That ${ehentaiDisplayName(identity.host)} page took '
+        'too long to load. Try again.',
+      );
     }
     final Post shown = post.copyWith(
       isFavorited: _ehentaiFavoriteGids.contains(gallery.gid),
@@ -9412,6 +9443,38 @@ class PostClient {
           cancelToken: cancelToken,
         );
         posts = tailspaceHomePageFromHtml(html).posts;
+        if (posts.isEmpty) {
+          // §672: index parse came back empty (layout/session
+          // variant) and Home was black with no error while
+          // Pools loaded (Okami 2026-12-17). Fall back to
+          // browse posts+comics page 1, same merge as later
+          // Home pages; Pools untouched.
+          const TailspaceSearchQuery browse = TailspaceSearchQuery(
+            kind: TailspaceQueryKind.browse,
+          );
+          final String postsHtml = await tailspaceHtmlGet(
+            dio,
+            tailspaceBrowseUrl(
+              '$tailspaceBaseUrl/browse-posts',
+              query: browse,
+              page: 1,
+            ),
+            cancelToken: cancelToken,
+          );
+          final String comicsHtml = await tailspaceHtmlGet(
+            dio,
+            tailspaceBrowseUrl(
+              '$tailspaceBaseUrl/browse',
+              query: browse,
+              page: 1,
+            ),
+            cancelToken: cancelToken,
+          );
+          posts = [
+            ...tailspacePostsPageFromHtml(postsHtml).posts,
+            ...tailspaceListPageFromHtml(comicsHtml).posts,
+          ];
+        }
       } else {
         posts = const [];
         // Scan forward a bounded number of browse pages when

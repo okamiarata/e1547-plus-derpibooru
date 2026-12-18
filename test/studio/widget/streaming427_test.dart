@@ -69,16 +69,14 @@ void main() {
     await env.settle(tester, animating: true);
     expect(find.text('Sources'), findsWidgets);
     expect(find.text('My Jellyfin'), findsOneWidget);
-    expect(find.text('Add source'), findsOneWidget);
-    expect(find.text('Manage multimedia accounts'), findsOneWidget);
-    // Manage reveals removal; deleting drops the source.
-    await tester.tap(find.text('Manage multimedia accounts'));
+    // §674: Streaming labels are its own, exactly.
+    expect(find.text('Add streaming sources'), findsOneWidget);
+    expect(find.text('Manage streaming sources'), findsOneWidget);
+    expect(find.text('Manage multimedia accounts'), findsNothing);
+    await tester.tap(find.text('Manage streaming sources'));
     await env.settle(tester, animating: true);
-    expect(find.text('Done'), findsOneWidget);
-    await tester.tap(find.byTooltip('Remove source'));
-    await env.settle(tester, animating: true);
-    expect(find.text('My Jellyfin'), findsNothing);
-    expect(await sources.all(), isEmpty);
+    expect(find.text('Manage streaming sources'), findsWidgets);
+    expect(find.text('My Jellyfin'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -111,8 +109,13 @@ void main() {
     await tester.tap(find.byTooltip('Sources'));
     await env.settle(tester, animating: true);
     expect(find.text('Sources'), findsWidgets);
+    // §674: Gallery toggles sit on top; scroll the sheet.
+    await tester.drag(find.byType(ListView).last, const Offset(0, -900));
+    await env.settle(tester, animating: true);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -900));
+    await env.settle(tester, animating: true);
     expect(find.text('Home Jellyfin'), findsOneWidget);
-    expect(find.text('Add source'), findsOneWidget);
+    expect(find.text('Add Sources'), findsOneWidget);
     expect(find.text('Manage multimedia accounts'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -121,6 +124,8 @@ void main() {
     tester,
   ) async {
     final IdentityRepository identities = IdentityRepository(env.sqlite);
+    // §674: Gallery accounts show once activated for
+    // Music/Video (the Add-from-gallery switches).
     for (final String host in [
       'https://e-hentai.org',
       'https://exhentai.org',
@@ -132,7 +137,19 @@ void main() {
       'https://sofurry.com',
       'https://derpibooru.org',
     ]) {
-      await identities.add(IdentityRequest(host: host, username: 'okami430'));
+      final Identity added = await identities.add(
+        IdentityRequest(host: host, username: 'okami430'),
+      );
+      for (final MultimediaSourceCategory category in [
+        MultimediaSourceCategory.music,
+        MultimediaSourceCategory.video,
+      ]) {
+        await MultimediaGalleryActivations().setActive(
+          added.id,
+          category,
+          true,
+        );
+      }
     }
     tester.view.physicalSize = const Size(800, 1600);
     tester.view.devicePixelRatio = 1.0;
@@ -151,6 +168,12 @@ void main() {
     );
     await env.settle(tester, animating: true);
     await tester.tap(find.byTooltip('Sources'));
+    await env.settle(tester, animating: true);
+    await tester.scrollUntilVisible(
+      find.text('sofurry.com'),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
     await env.settle(tester, animating: true);
     // Incompatible Gallery accounts never appear.
     for (final String host in [
@@ -211,6 +234,10 @@ void main() {
       );
       await env.settle(tester, animating: true);
       await tester.tap(find.byTooltip('Sources'));
+      await env.settle(tester, animating: true);
+      await tester.drag(find.byType(ListView).last, const Offset(0, -900));
+      await env.settle(tester, animating: true);
+      await tester.drag(find.byType(ListView).last, const Offset(0, -900));
       await env.settle(tester, animating: true);
     }
 

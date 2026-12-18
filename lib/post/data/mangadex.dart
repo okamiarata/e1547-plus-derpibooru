@@ -14,6 +14,24 @@ import 'package:dio/dio.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 
+/// §672: chapters/manga already parsed this run, by
+/// synthetic id. Pool pages resolve their postIds through
+/// byIds; without a known-post registry (and no MangaDex
+/// byIds branch) a 270-post pool opened as "No posts"
+/// (Mimi English, Okami 2026-12-17) although the pool
+/// itself had just listed every chapter.
+final Map<int, Post> _mangaDexKnownPosts = {};
+
+Post? mangaDexKnownPost(int syntheticId) => _mangaDexKnownPosts[syntheticId];
+
+void registerMangaDexKnownPost(Post post) {
+  if (_mangaDexKnownPosts.length > 4000 &&
+      !_mangaDexKnownPosts.containsKey(post.id)) {
+    _mangaDexKnownPosts.remove(_mangaDexKnownPosts.keys.first);
+  }
+  _mangaDexKnownPosts[post.id] = post;
+}
+
 Map<String, dynamic> _map(Object? value) {
   if (value is Map<String, dynamic>) return value;
   if (value is Map) {
@@ -680,7 +698,10 @@ Future<List<Post>> mangaDexChapters(
         manga: manga,
         preferredLanguage: preferredLanguage,
       );
-      if (post != null) chapters.add(post);
+      if (post != null) {
+        registerMangaDexKnownPost(post);
+        chapters.add(post);
+      }
     }
     final int total = _map(data)['total'] is num
         ? (_map(data)['total'] as num).round()

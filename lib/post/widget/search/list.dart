@@ -490,13 +490,13 @@ class _SliverPostListState extends State<SliverPostList> {
           ? GalleryContentType.all
           : context.watch<GalleryContentTypeController?>()?.value ??
                 GalleryContentType.all;
-      final PagingState<int, Post> paging = filter == GalleryContentType.all
+      final PagingState<int, Post> paging = serverFiltered
           ? state.paging
           : PagingState(
               pages: state.paging.pages
                   ?.map(
                     (page) => page
-                        .where((post) => post.matchesContentType(filter))
+                        .where((post) => postVisibleInGallery(post, filter))
                         .toList(),
                   )
                   .toList(),
@@ -529,6 +529,32 @@ class _SliverPostListState extends State<SliverPostList> {
             if (mounted) query.getNextPage();
           });
         }
+      }
+      // §672: a filtered/empty Home must never be silent
+      // black (Tailspace + shop/game sources, Okami
+      // 2026-12-17): terminal empty shows No posts + Retry;
+      // while more raw pages exist auto-fetch above keeps
+      // paging instead of declaring the end.
+      if (visibleCount == 0 &&
+          !paging.isLoading &&
+          !paging.hasNextPage &&
+          paging.error == null) {
+        return SliverFillRemaining(
+          hasScrollBody: false,
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(context.tr('No posts')),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: () => query.invalidate(),
+                  child: Text(context.tr('Retry')),
+                ),
+              ],
+            ),
+          ),
+        );
       }
       return switch (widget.displayType ??
           context.watch<PostDisplayController?>()?.value ??
@@ -617,7 +643,7 @@ class PostGridSliver extends StatelessWidget {
               fetchNextPage: fetchNextPage,
               builderDelegate: buildBuilderDelegate(
                 (context, item, index) => AspectRatio(
-                  aspectRatio: 1 / (item.height / item.width),
+                  aspectRatio: item.gridAspectRatio,
                   child: itemBuilder(context, item, index),
                 ),
               ),

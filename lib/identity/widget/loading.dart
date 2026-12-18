@@ -152,10 +152,17 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
         } else {
           username = username.trim().replaceFirst('@', '');
         }
-      } else if (isCustomHostWebsiteSessionHost(host) ||
-          isFListHost(host) ||
-          isItakuHost(host) ||
-          isWildDreamHost(host)) {
+      } else if (sourceWebsiteSessionOnly(host) &&
+          !isPixivHost(host) &&
+          !isBoothHost(host) &&
+          !isFanboxHost(host) &&
+          !isRedditHost(host) &&
+          !isFurAffinityHost(host)) {
+        // §673 Hanime/Sheezy/Tumblr/Newgrounds/PawPalz and
+        // kin: guest + optional manual website session.
+        // No API exists to store a key for, so stale
+        // auth/API-key headers are dropped; Guest clears
+        // the session cookies (logout).
         // Optional website session: keep stored cookies while
         // signed in, drop stale auth/API-key headers, and let
         // Guest act as logout by clearing the session cookies.

@@ -200,6 +200,18 @@ extension PostTyping on PostSummary {
   /// 2026-12-09: Infinity/NaN toInt in ImageSizeInfo).
   double get safeAspectRatio => width > 0 && height > 0 ? width / height : 1;
 
+  /// §672: masonry tile aspect. Unknown dimensions (Pixiv
+  /// novels and other cover-only partials carry 0x0) must
+  /// never reach AspectRatio as height/width = NaN: one NaN
+  /// tile poisoned the whole masonry layout on Pixiv Home
+  /// All (single half-width column, black right side, scroll
+  /// ending on a cut tile with no pagination trigger,
+  /// Okami 2026-12-17). Fallback is the standard tile ratio;
+  /// extreme real ratios clamp so one tall/wide work cannot
+  /// unbalance the columns either.
+  double get gridAspectRatio =>
+      width > 0 && height > 0 ? safeAspectRatio.clamp(0.45, 2.2) : 1 / 1.2;
+
   PostType get type {
     switch (ext) {
       case 'mp4':
@@ -281,6 +293,15 @@ extension PostContentType on PostSummary {
   bool matchesContentType(GalleryContentType filter) =>
       filter == GalleryContentType.all || contentType == filter;
 }
+
+/// §672: Gallery chip visibility. All mixes image/reading/
+/// music/web but never Video (video lives in its own chip;
+/// §653 category rule, reaffirmed on Pixiv Home All where
+/// ugoira leaked in). Other chips stay exact.
+bool postVisibleInGallery(PostSummary post, GalleryContentType filter) =>
+    filter == GalleryContentType.all
+    ? post.contentType != GalleryContentType.video
+    : post.matchesContentType(filter);
 
 extension PostVideoPlaying on Post {
   VideoPlayer? getVideo(BuildContext context) {

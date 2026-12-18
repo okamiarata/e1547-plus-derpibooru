@@ -102,6 +102,13 @@ extension PostQuerying on PostClient {
                   !isDeviantArtPartialPost(existing)
               ? existing
               : incoming
+        // §672: EH/EX pool thumbs must never overwrite the
+        // full page detail already cached.
+        : isEhentaiFamilyHost(identity.host)
+        ? (existing, incoming) =>
+              isEhentaiPartialPost(incoming) && !isEhentaiPartialPost(existing)
+              ? existing
+              : incoming
         : null,
   );
 
@@ -132,6 +139,12 @@ extension PostQuerying on PostClient {
       isFurPicHost(identity.host) ||
       isCustomHostGalleryHost(identity.host) ||
       isDeviantArtHost(identity.host) ||
+      // §672: EH/EX detail was missing here, so useGet served
+      // the cached pool thumb as a successful query and the
+      // metadata skeleton never ended (sharp page, skeleton
+      // tags/author, Okami 2026-12-17). Direct get() fetches
+      // gallery metadata + full page or surfaces Retry.
+      isEhentaiFamilyHost(identity.host) ||
       isYerfHost(identity.host) ||
       isRedditHost(identity.host);
 

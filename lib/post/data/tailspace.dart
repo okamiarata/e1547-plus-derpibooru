@@ -1133,8 +1133,12 @@ List<Post> tailspaceComicPostsFromDetailHtml(
           hasActiveChildren: null,
           children: const [],
         ),
-        width: pageSizes[pageHashes[i]]?.width ?? 0,
-        height: pageSizes[pageHashes[i]]?.height ?? 0,
+        width: (pageSizes[pageHashes[i]]?.width ?? 0) > 0
+            ? pageSizes[pageHashes[i]]!.width
+            : 800,
+        height: (pageSizes[pageHashes[i]]?.height ?? 0) > 0
+            ? pageSizes[pageHashes[i]]!.height
+            : 1000,
       ),
   ];
   for (final Post post in posts) {
@@ -1610,8 +1614,12 @@ Post tailspacePostDetailFromHtml(
     favCount: likes != 0 ? likes : (listPost?.favCount ?? 0),
     isFavorited: favorited || (listPost?.isFavorited ?? false),
     commentCount: comments != 0 ? comments : (listPost?.commentCount ?? 0),
-    width: mediaWidth ?? (listPost?.width ?? 0),
-    height: mediaHeight ?? (listPost?.height ?? 0),
+    width: (mediaWidth ?? listPost?.width ?? 0) > 0
+        ? (mediaWidth ?? listPost!.width)
+        : 800,
+    height: (mediaHeight ?? listPost?.height ?? 0) > 0
+        ? (mediaHeight ?? listPost!.height)
+        : 1000,
     rating: explicit ? Rating.e : Rating.q,
     description: [
       title,

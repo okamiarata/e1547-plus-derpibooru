@@ -399,6 +399,50 @@ class Settings extends NotifiedSettings {
   bool isIdentityPinned(int id) =>
       pinnedIdentities.value.contains(id.toString());
 
+  /// §674: Multimedia source ids pinned as shortcuts on
+  /// Multimedia Home and their section (At a glance
+  /// cards). Same pattern as pinnedIdentities.
+  late final ValueNotifier<List<String>> pinnedMultimediaSources =
+      createSetting<List<String>>(
+        key: 'pinnedMultimediaSources',
+        initialValue: const [],
+      );
+
+  // Encoded 'id|category|name' so the Multimedia menu
+  // can show the shortcut without a database read.
+  bool isMultimediaSourcePinned(int? id) =>
+      id != null &&
+      pinnedMultimediaSources.value.any(
+        (pin) => pin.split('|').first == id.toString(),
+      );
+
+  void toggleMultimediaSourcePinned(
+    int id, {
+    String name = '',
+    String category = '',
+  }) {
+    final List<String> pins = List.of(pinnedMultimediaSources.value);
+    final int existing = pins.indexWhere(
+      (pin) => pin.split('|').first == id.toString(),
+    );
+    if (existing >= 0) {
+      pins.removeAt(existing);
+    } else {
+      pins.add('$id|$category|${name.replaceAll('|', ' ')}');
+    }
+    pinnedMultimediaSources.value = pins;
+  }
+
+  /// §674: Streaming entries liked in-app (sanitized
+  /// origin URL). Origin sync only where a verified
+  /// route exists (YouTube OAuth rate); otherwise this
+  /// local heart never pretends to be a source like.
+  late final ValueNotifier<List<String>> likedStreamingEntries =
+      createSetting<List<String>>(
+        key: 'likedStreamingEntries',
+        initialValue: const [],
+      );
+
   void toggleIdentityPinned(int id) {
     final List<String> pins = List.of(pinnedIdentities.value);
     final String key = id.toString();

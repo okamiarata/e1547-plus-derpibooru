@@ -65,7 +65,7 @@ void main() {
 
     expect(find.text('Manage multimedia accounts'), findsOneWidget);
     expect(find.text('My Radio'), findsOneWidget);
-    expect(find.text('Add source'), findsOneWidget);
+    expect(find.text('Add multimedia account'), findsOneWidget);
     expect(find.text('Manage Gallery Accounts'), findsOneWidget);
 
     // Edit via the ⋮ menu, like Gallery accounts.
@@ -73,7 +73,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
-    expect(find.text('Edit source'), findsOneWidget);
+    expect(find.text('Edit multimedia account'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'My Radio'),
       'Renamed Radio',
@@ -88,7 +88,7 @@ void main() {
     // Remove via the ⋮ menu.
     await tester.tap(find.byIcon(Icons.more_vert).first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Remove source'));
+    await tester.tap(find.text('Remove account'));
     for (int i = 0; i < 5; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 300)),

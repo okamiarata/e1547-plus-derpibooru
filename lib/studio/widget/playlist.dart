@@ -3350,6 +3350,8 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
                     ),
                 ],
               ),
+              // §674: pinned sources shortcut cards.
+              const PinnedMultimediaSources(),
               if (!anyLocal)
                 PlaylistEmptyState(
                   icon: Icons.library_music_outlined,
@@ -5328,6 +5330,19 @@ class _PlaylistPageState extends State<PlaylistPage> {
                   ],
                 ),
               ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: PinnedMultimediaSources(
+              category: switch (_section) {
+                PlaylistSection.audio => MultimediaSourceCategory.music,
+                PlaylistSection.video => MultimediaSourceCategory.video,
+                PlaylistSection.radio => MultimediaSourceCategory.radio,
+                PlaylistSection.podcast => MultimediaSourceCategory.podcast,
+                PlaylistSection.streaming => MultimediaSourceCategory.streaming,
+                _ => null,
+              },
             ),
           ),
           Expanded(

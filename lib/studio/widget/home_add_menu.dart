@@ -87,14 +87,14 @@ class HomeCountCard extends StatelessWidget {
     super.key,
     required this.icon,
     required this.label,
-    required this.count,
+    this.count,
     this.subtitle,
     required this.onTap,
   });
 
   final IconData icon;
   final String label;
-  final int count;
+  final int? count;
   final String? subtitle;
   final VoidCallback onTap;
 
@@ -119,14 +119,15 @@ class HomeCountCard extends StatelessWidget {
                 size: 20,
                 color: Theme.of(context).colorScheme.primary,
               ),
-              const SizedBox(height: 4),
-              Text(
-                count.toString(),
-                style: Theme.of(context).textTheme.titleLarge,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-              ),
+              if (count != null) const SizedBox(height: 4),
+              if (count != null)
+                Text(
+                  count.toString(),
+                  style: Theme.of(context).textTheme.titleLarge,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                ),
               // §447: long one-word labels (Subscriptions)
               // scale down to fit the tile instead of
               // clipping/ellipsizing against its border.

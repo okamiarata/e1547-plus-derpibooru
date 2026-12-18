@@ -19,7 +19,14 @@ bool isUploadTargetListed(Identity identity) =>
     !isAnthroArtHost(identity.host) &&
     !isPixivR18Host(identity.host) &&
     // §661: MangaDex is a read-only guest source.
-    !isMangaDexHost(identity.host);
+    !isMangaDexHost(identity.host) &&
+    // §673 auth matrix: read-only sources never imply
+    // publishing — Hanime (no API), Rule34 r34-react,
+    // BOOTH/itch.io shops stay out of Submit entirely.
+    !isHanimeHost(identity.host) &&
+    !isRule34Host(identity.host) &&
+    !isBoothHost(identity.host) &&
+    !isItchHost(identity.host);
 
 /// The identities Submit may list as targets, in their original
 /// order and with Yerf / anthro.art / Pixiv R-18 removed

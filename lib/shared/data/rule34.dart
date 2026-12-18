@@ -174,6 +174,21 @@ bool isRule34CapturePageUrl(Uri uri) {
       uri.path.startsWith('/r34-react');
 }
 
+/// §672: Firebase's transient Google auth handler
+/// (`*.firebaseapp.com/__/auth/handler`) is not an
+/// interactive sign-in page: when it sits grey after
+/// Google instead of returning to Preferences (Okami
+/// 2026-12-17), the capture reloads Preferences and then
+/// shows the honest manual banner — never a dead grey
+/// WebView. accounts.google.com itself stays untouched
+/// while the user signs in.
+bool isRule34AuthHandlerUrl(Uri uri) {
+  final String host = uri.host.toLowerCase();
+  return uri.scheme == 'https' &&
+      (host.endsWith('.firebaseapp.com') || host.endsWith('.web.app')) &&
+      uri.path.contains('/__/auth/');
+}
+
 /// Manual-save proof for the Rule34 website session (§502):
 /// the check lights only when the loaded r34-react
 /// Preferences page itself shows the complete API

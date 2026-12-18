@@ -79,6 +79,34 @@ enum MultimediaSourceCategory {
 
   final String label;
   final String sourceLabel;
+
+  /// §674: each section manages/adds only its own
+  /// sources, named exactly (Okami: Streaming shows
+  /// Manage streaming sources / Add streaming sources,
+  /// never Music/Video/Radio/Podcast sources).
+  String get manageLabel => switch (this) {
+    MultimediaSourceCategory.music => 'Manage music sources',
+    MultimediaSourceCategory.radio => 'Manage radio sources',
+    MultimediaSourceCategory.podcast => 'Manage podcast sources',
+    MultimediaSourceCategory.video => 'Manage video sources',
+    MultimediaSourceCategory.streaming => 'Manage streaming sources',
+  };
+
+  String get addLabel => switch (this) {
+    MultimediaSourceCategory.music => 'Add music sources',
+    MultimediaSourceCategory.radio => 'Add radio sources',
+    MultimediaSourceCategory.podcast => 'Add podcast sources',
+    MultimediaSourceCategory.video => 'Add video sources',
+    MultimediaSourceCategory.streaming => 'Add streaming sources',
+  };
+
+  String get addOneLabel => switch (this) {
+    MultimediaSourceCategory.music => 'Add music source',
+    MultimediaSourceCategory.radio => 'Add radio source',
+    MultimediaSourceCategory.podcast => 'Add podcast source',
+    MultimediaSourceCategory.video => 'Add video source',
+    MultimediaSourceCategory.streaming => 'Add streaming source',
+  };
 }
 
 class StreamingPreset {
@@ -104,6 +132,40 @@ class StreamingPreset {
   /// §436: ready-made station presets (PonyvilleFM)
   /// prefill their official stream URL in Add source.
   final String defaultUrl;
+
+  /// §674: presets where adding one creator channel /
+  /// playlist (URL or username) is a real path, beside
+  /// Sign in and Guest. Streaming channel sources only.
+  /// §674 directional matrix: from Video, Streaming
+  /// sources that hold video (YouTube/Vimeo/Jellyfin/
+  /// hentai/anime/servers) may be chosen/added; live-only
+  /// Picarto/Twitch/Kick stay 100% Streaming. From
+  /// Streaming, no other section's sources open.
+  bool get videoCompatibleStreaming =>
+      category == MultimediaSourceCategory.streaming &&
+      kind != StreamingSourceKind.picarto &&
+      kind != StreamingSourceKind.twitch &&
+      kind != StreamingSourceKind.kick &&
+      kind != StreamingSourceKind.ampache &&
+      kind != StreamingSourceKind.subsonic &&
+      kind != StreamingSourceKind.navidrome;
+
+  /// §674: Music's only Streaming-compatible source is
+  /// YouTube (as YouTube Music, music.youtube.com).
+  bool get musicCompatibleStreaming =>
+      category == MultimediaSourceCategory.streaming &&
+      kind == StreamingSourceKind.youtube;
+
+  /// §674: Podcasts may add YouTube channel/playlist
+  /// podcasts (audio/video episodes, never lives).
+  bool get podcastCompatibleStreaming => musicCompatibleStreaming;
+
+  bool get allowsCreator =>
+      category == MultimediaSourceCategory.streaming &&
+      (kind == StreamingSourceKind.picarto ||
+          kind == StreamingSourceKind.twitch ||
+          kind == StreamingSourceKind.kick ||
+          kind == StreamingSourceKind.youtube);
 }
 
 const List<StreamingPreset> streamingPresets = [
@@ -137,7 +199,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'My servers',
     name: 'FTP',
     note: 'Browse and play media from an FTP server you control.',
-    authOptions: ['web'],
+    authOptions: ['pat'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.picarto,
@@ -164,7 +226,7 @@ const List<StreamingPreset> streamingPresets = [
     name: 'Bilibili',
     group: 'External',
     note: 'Official Bilibili player embed for BV links.',
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.twitch,
@@ -182,7 +244,7 @@ const List<StreamingPreset> streamingPresets = [
     name: 'Vimeo',
     group: 'External',
     note: 'Official Vimeo player embed.',
-    authOptions: ['oauth'],
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.soundcloud,
@@ -190,7 +252,7 @@ const List<StreamingPreset> streamingPresets = [
     name: 'SoundCloud',
     group: 'External',
     note: 'Official track/set page and embed links.',
-    authOptions: ['oauth'],
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.bandcamp,
@@ -198,7 +260,7 @@ const List<StreamingPreset> streamingPresets = [
     name: 'Bandcamp',
     group: 'External',
     note: 'Official album/track page; purchases stay Bandcamp\'s.',
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.podcastRss,
@@ -217,7 +279,7 @@ const List<StreamingPreset> streamingPresets = [
     note:
         'Official Spotify show/episode page. Episodes open '
         'in Spotify; no in-app playback is faked.',
-    authOptions: ['oauth'],
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.radio,
@@ -295,9 +357,12 @@ const List<StreamingPreset> streamingPresets = [
   StreamingPreset(
     kind: StreamingSourceKind.youtube,
     category: MultimediaSourceCategory.music,
-    name: 'YouTube Music / channel',
+    name: 'YouTube Music',
     group: 'External',
-    note: 'Channel, playlist or song URL; official feed/embed only.',
+    note:
+        'music.youtube.com channel/playlist/song URL; official YouTube feed/embed under the hood, search with your own API key. No YouTube Music API is faked.',
+    authOptions: ['none', 'api-key', 'oauth'],
+    defaultUrl: 'https://music.youtube.com',
   ),
   StreamingPreset(
     kind: StreamingSourceKind.tiktok,
@@ -335,7 +400,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'Adult / NSFW',
     note: 'Official page/embed only; age/account rules stay with the service.',
     nsfw: true,
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.hentaila,
@@ -344,16 +409,16 @@ const List<StreamingPreset> streamingPresets = [
     group: 'Adult / NSFW',
     note: 'Page/embed only; no login or paywall bypass.',
     nsfw: true,
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.hanime,
     category: MultimediaSourceCategory.video,
     name: 'Hanime',
     group: 'Adult / NSFW',
-    note: 'Page/embed only; account rules stay with the service.',
+    note: 'Guest page/embed; optional web session. Hanime has no API key.',
     nsfw: true,
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.hentaiHaven,
@@ -362,7 +427,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'Adult / NSFW',
     note: 'Page/embed only; no login or paywall bypass.',
     nsfw: true,
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.hentaila,
@@ -371,16 +436,17 @@ const List<StreamingPreset> streamingPresets = [
     group: 'Adult / NSFW',
     note: 'Streaming page/embed; sign-in stays with the service.',
     nsfw: true,
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.hanime,
     category: MultimediaSourceCategory.streaming,
     name: 'Hanime',
     group: 'Adult / NSFW',
-    note: 'Streaming page/embed; sign-in stays with the service.',
+    note:
+        'Guest streaming page/embed; optional web session. Hanime has no API key.',
     nsfw: true,
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.ampache,
@@ -438,7 +504,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'Adult / NSFW',
     note: 'Adult anime video. Hidden while NSFW is off; account rules apply.',
     nsfw: true,
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.kick,
@@ -473,7 +539,7 @@ const List<StreamingPreset> streamingPresets = [
     name: 'AnimeFenix',
     group: 'External',
     note: 'Official page/embed only; no scraped stream is promised.',
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
     defaultUrl: 'https://animefenix2.tv',
   ),
   StreamingPreset(
@@ -484,7 +550,7 @@ const List<StreamingPreset> streamingPresets = [
     note:
         'Page/embed only until a HAR proves its API; hidden while NSFW is off.',
     nsfw: true,
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
     defaultUrl: 'https://app.hentaiser.app',
   ),
   StreamingPreset(
@@ -495,7 +561,7 @@ const List<StreamingPreset> streamingPresets = [
     note:
         'Adult furry video page/embed; age/account rules stay with the service.',
     nsfw: true,
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
     defaultUrl: 'https://murrtube.net',
   ),
   StreamingPreset(
@@ -514,7 +580,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'Adult / NSFW',
     note: 'Page/embed reference from Velour; no download scraping.',
     nsfw: true,
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
     defaultUrl: 'https://jable.tv',
   ),
   StreamingPreset(
@@ -524,7 +590,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'Adult / NSFW',
     note: 'Page/embed reference from Velour; no download scraping.',
     nsfw: true,
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
     defaultUrl: 'https://missav.ws',
   ),
   StreamingPreset(
@@ -534,7 +600,7 @@ const List<StreamingPreset> streamingPresets = [
     group: 'Adult / NSFW',
     note: 'Page/embed reference from Velour; no download scraping.',
     nsfw: true,
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
     defaultUrl: 'https://supjav.com',
   ),
   StreamingPreset(
@@ -545,7 +611,64 @@ const List<StreamingPreset> streamingPresets = [
     note:
         'Page/embed reference from Velour; verify the current official domain.',
     nsfw: true,
-    authOptions: ['web'],
+    authOptions: ['none', 'web'],
+  ),
+  // §674: Streaming Add list is the Gallery preset list
+  // design with only Streaming presets — YouTube/Komga/
+  // anime stream here too, NSFW anime behind the gate.
+  StreamingPreset(
+    kind: StreamingSourceKind.youtube,
+    category: MultimediaSourceCategory.streaming,
+    name: 'YouTube',
+    group: 'External',
+    note:
+        'Live and videos via RSS/embed without a key; optional own YouTube Data API key for search.',
+    authOptions: ['none', 'api-key', 'oauth'],
+    defaultUrl: 'https://www.youtube.com',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.custom,
+    category: MultimediaSourceCategory.streaming,
+    name: 'Komga',
+    group: 'My servers',
+    note:
+        'Your Komga server URL plus its API key. Reading stays in Gallery; Streaming opens the server.',
+    authOptions: ['api-key'],
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.anivexa,
+    category: MultimediaSourceCategory.streaming,
+    name: 'Anivexa (self-hosted)',
+    group: 'Anime',
+    note:
+        'Your own Anivexa instance URL plus an AniList ID in Username; episodes by provider, no bundled instance.',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.animeav1,
+    category: MultimediaSourceCategory.streaming,
+    name: 'AnimeAV1',
+    group: 'Anime',
+    note:
+        'Spanish anime streaming search/latest episodes; enter search terms or latest.',
+    defaultUrl: 'latest',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.animefenix,
+    category: MultimediaSourceCategory.streaming,
+    name: 'AnimeFenix',
+    group: 'Anime',
+    note: 'Official page/embed only; no scraped stream is promised.',
+    authOptions: ['none', 'web'],
+    defaultUrl: 'https://animefenix2.tv',
+  ),
+  StreamingPreset(
+    kind: StreamingSourceKind.hentaiHaven,
+    category: MultimediaSourceCategory.streaming,
+    name: 'Hentai Haven',
+    group: 'Adult / NSFW',
+    note: 'Streaming page/embed only; no login or paywall bypass.',
+    nsfw: true,
+    authOptions: ['none', 'web'],
   ),
   StreamingPreset(
     kind: StreamingSourceKind.custom,
@@ -614,6 +737,13 @@ class StreamingSource {
   MultimediaSourceCategory get category =>
       categoryOverride ?? streamingPreset(kind).category;
 
+  /// §674: see [StreamingPreset.videoCompatibleStreaming].
+  bool get videoCompatibleStreaming =>
+      category == MultimediaSourceCategory.streaming &&
+      streamingPresets.any(
+        (preset) => preset.kind == kind && preset.videoCompatibleStreaming,
+      );
+
   /// §665: a signed-in copy after the manual sign-in
   /// dialog saves a token/key locally. The secret never
   /// leaves this device.
@@ -662,6 +792,8 @@ class StreamingEntry {
     this.nsfw = false,
     this.secretUrl = false,
     this.playlistSourceKind = PlaylistSourceKind.streaming,
+    this.isLive = false,
+    this.category = '',
   });
 
   final String title;
@@ -679,6 +811,15 @@ class StreamingEntry {
   /// §429: podcast episodes file under Podcasts, not
   /// Streaming, when played/saved from a podcast source.
   final PlaylistSourceKind playlistSourceKind;
+
+  /// §674: a live stream (Picarto/Twitch/Kick/YouTube
+  /// live) is watched in Streaming only — no Send to
+  /// Videos/Personal copy while it is live. A finished
+  /// VOD from the same origin is a normal video entry.
+  final bool isLive;
+
+  /// Stream category (Twitch game_name, Kick category…).
+  final String category;
 
   /// §495: the body for Share/Export. The entry itself
   /// carries no description or tags, so the document states
@@ -1892,7 +2033,7 @@ PlaylistItem? streamingPersonalItem(
   required StreamingSource source,
   bool watchLater = false,
 }) {
-  if (entry.isFolder || entry.secretUrl) return null;
+  if (entry.isFolder || entry.secretUrl || entry.isLive) return null;
   return PlaylistItem(
     title: entry.title,
     mediaKind: entry.mediaKind,
@@ -1913,6 +2054,59 @@ PlaylistItem? streamingPersonalItem(
     ],
   );
 }
+
+/// §674: explicit “Send to Videos” / “Send to Music”
+/// from a Streaming result (YouTube video → Videos,
+/// audio → Music). Nothing enters Personal/Videos/Music
+/// automatically; only this action copies it, keeping
+/// origin, thumbnail and the sanitized original link.
+/// The copy is a link item so the Videos/Music section
+/// filters show it there, tagged with its origin.
+PlaylistItem? streamingSectionItem(
+  StreamingEntry entry, {
+  required StreamingSource source,
+  required PlaylistMediaKind target,
+}) {
+  if (entry.isFolder || entry.secretUrl || entry.isLive) return null;
+  if (entry.mediaKind != target) return null;
+  return PlaylistItem(
+    title: entry.title,
+    mediaKind: target,
+    sourceKind: PlaylistSourceKind.link,
+    artist: source.name,
+    sourceHost: Uri.tryParse(source.baseUrl)?.host ?? '',
+    url: streamingSanitizedUrl(streamingResolvedUrl(entry.url)),
+    thumbnailUrl: entry.thumbnailUrl,
+    nsfw: entry.nsfw,
+    tags: [
+      target == PlaylistMediaKind.video ? 'videos' : 'music',
+      'streaming',
+      if (source.name.trim().isNotEmpty) source.name.trim(),
+    ],
+  );
+}
+
+/// §674: Follow route matrix. Real Follow only where
+/// a verified write route exists (YouTube subscriptions
+/// with OAuth); Picarto/Twitch/Kick have no verified
+/// follow-write route here, so they get local Subscribe
+/// only — never a fake Follow. No session: Subscribe.
+/// §674: creators in these Streaming categories may be
+/// sent to Podcast; their lives stay in Streaming and
+/// VOD/episodes land in Podcast.
+bool streamingCreatorPodcastCategory(String category) => const {
+  'just chatting',
+  'asmr',
+  'podcast',
+}.contains(category.trim().toLowerCase());
+
+bool streamingCanFollowCreator(StreamingSource source) =>
+    source.kind == StreamingSourceKind.youtube &&
+    source.authKind == 'oauth' &&
+    source.secret.isNotEmpty;
+
+bool streamingCanLikeAtOrigin(StreamingSource source) =>
+    streamingCanFollowCreator(source);
 
 String twitchOAuthAuthorizeUrl({String state = ''}) =>
     Uri.https('id.twitch.tv', '/oauth2/authorize', {
@@ -2023,6 +2217,7 @@ List<StreamingEntry> parsePicartoOnline(Object? data, StreamingSource source) {
             'preview',
             'avatar',
           ]),
+          isLive: true,
           nsfw:
               source.nsfw ||
               _truthy(row['adult']) ||
@@ -2085,6 +2280,8 @@ List<StreamingEntry> parseTwitchStreams(Object? data, StreamingSource source) {
             'thumbnail_url',
           ]).replaceAll('{width}', '640').replaceAll('{height}', '360'),
           nsfw: source.nsfw || _truthy(row['is_mature']),
+          isLive: true,
+          category: _pick(row, const ['game_name', 'category']),
         ),
   ];
 }
@@ -2153,6 +2350,7 @@ List<StreamingEntry> parseKickLivestreams(
             'profile_picture',
           ]),
           nsfw: source.nsfw || _truthy(row['is_mature']),
+          isLive: true,
         ),
   ];
 }
@@ -2392,6 +2590,9 @@ List<StreamingEntry> parseYouTubeApiSearch(
             : PlaylistMediaKind.video,
         thumbnailUrl: thumbnail,
         nsfw: source.nsfw,
+        isLive:
+            '${snippet['liveBroadcastContent'] ?? ''}' == 'live' ||
+            '${snippet['liveBroadcastContent'] ?? ''}' == 'upcoming',
       ),
     );
   }

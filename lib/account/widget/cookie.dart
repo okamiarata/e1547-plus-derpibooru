@@ -511,7 +511,8 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     final Uri? current = Uri.tryParse(url ?? '');
     if (current != null &&
         current.host.isNotEmpty &&
-        !isRule34CapturePageUrl(current)) {
+        !isRule34CapturePageUrl(current) &&
+        !isRule34AuthHandlerUrl(current)) {
       _rule34BlankPolls = 0;
       return;
     }
@@ -521,6 +522,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         url.contains('kurozenzen.github.io/r34-react');
     final bool blank =
         returnedToPreferences ||
+        (current != null && isRule34AuthHandlerUrl(current)) ||
         html == null ||
         rule34CaptureNeedsFallback(pageHtml: html, pageUrl: url);
     // A page still loading normally gets its time; only a

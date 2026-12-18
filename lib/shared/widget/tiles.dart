@@ -6,6 +6,13 @@ import 'package:flutter/material.dart';
 
 enum GridQuilt { square, vertical }
 
+/// §672: Gallery grid density. At least two columns on a
+/// phone-width content area whatever tile size is stored,
+/// so the grid never collapses to one half-width column
+/// with a black right side (Pixiv, Okami 2026-12-17).
+int tileCrossAxisCount(double maxWidth, int tileSize) =>
+    max(maxWidth >= 300 ? 2 : 1, maxWidth / tileSize).round();
+
 class TileLayoutData extends InheritedWidget {
   const TileLayoutData({
     super.key,
@@ -62,10 +69,10 @@ class TileLayout extends StatelessWidget {
           builder: (context, constraints) {
             tileSize = this.tileSize ?? tileSize;
             stagger = this.stagger ?? stagger;
-            int crossAxisCount = max(
-              1,
-              constraints.maxWidth / tileSize,
-            ).round();
+            int crossAxisCount = tileCrossAxisCount(
+              constraints.maxWidth,
+              tileSize,
+            );
             int mainAxisCount = max(
               1,
               constraints.maxHeight / tileSize,

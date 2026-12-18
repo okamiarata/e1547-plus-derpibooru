@@ -1528,6 +1528,7 @@ bool _nonRecursive<T extends Widget>(BuildContext context) =>
 List<RouterDrawerDestination> rootDestinationsWithCustomCategories({
   required List<CustomCategoryDefinition> feedCategories,
   required List<CustomCategoryDefinition> creatorCategories,
+  List<String> pinnedMultimediaSources = const [],
 }) {
   final List<RouterDrawerDestination> destinations = [];
   for (final RouterDrawerDestination destination in rootDestintations) {
@@ -1543,6 +1544,37 @@ List<RouterDrawerDestination> rootDestinationsWithCustomCategories({
                 PublishedWorksPage(kind: PublishedWorkKind.custom(category)),
             group: _drawerCreatorWorksGroup,
             visible: _visibleInCreator,
+          ),
+        );
+      }
+    }
+    // §674: pinned (tied) Multimedia sources sit in the
+    // Multimedia menu right after Streaming; tap opens
+    // that account. Unpinning removes the shortcut.
+    if (destination.path == '/multimedia/streaming') {
+      for (final String pin in pinnedMultimediaSources) {
+        final List<String> parts = pin.split('|');
+        final int? id = int.tryParse(parts.first);
+        if (id == null) continue;
+        final String category = parts.length > 1 ? parts[1] : '';
+        final String name = parts.length > 2 && parts[2].isNotEmpty
+            ? parts[2]
+            : 'Pinned source';
+        destinations.add(
+          NamedRouterDrawerDestination(
+            path: '/multimedia/pinned/$id',
+            name: name,
+            icon: Icon(switch (category) {
+              'music' => Icons.music_note,
+              'radio' => Icons.radio,
+              'podcast' => Icons.podcasts_outlined,
+              'video' => Icons.play_circle_outline,
+              _ => Icons.live_tv,
+            }),
+            builder: (context) => PinnedMultimediaSourcePage(sourceId: id),
+            unique: true,
+            group: _drawerMultimediaGroup,
+            visible: _visibleInMultimedia,
           ),
         );
       }

@@ -209,7 +209,7 @@ class IdentitiesPage extends StatelessWidget {
                         title: Text(context.tr('Failed to load identities')),
                       )
                     else
-                      form(context, identities),
+                      form(context, dedupeRule34Identities(identities)),
                   ],
                 ),
               ),

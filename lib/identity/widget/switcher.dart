@@ -578,6 +578,23 @@ Future<void> showAddSourceSheet(BuildContext context) {
                 },
               ),
           ],
+        // §674: Komga Gallery preset — own server URL +
+        // API key, series/books reader, no guest/Submit.
+        const Divider(),
+        const SourceMenuSection('My servers'),
+        SourceMenuTile(
+          leading: const Icon(Icons.menu_book_outlined, size: 32),
+          title: 'Komga',
+          subtitle: 'Your own server · URL + API key',
+          onTap: () {
+            Navigator.of(sheetContext).pop();
+            (navigator ?? Navigator.of(sheetContext)).push(
+              MaterialPageRoute(
+                builder: (context) => const IdentityPage(initialKomga: true),
+              ),
+            );
+          },
+        ),
         if (settings.customHostsEnabled.value) ...[
           const Divider(),
           // §252 (Okami 2026-12-13): recommended links of
@@ -641,6 +658,62 @@ Future<void> showIdentitySwitcherSheet(BuildContext context) {
   );
 }
 
+/// §674: the exact Gallery sources-menu design, shared
+/// — not copied — by Gallery and every Multimedia
+/// section (Streaming included, Okami 2026-12-17):
+/// Sources title, NSFW/custom-hosts/AI switches, the
+/// section's own rows, then Add and Manage tiles in
+/// Gallery's exact shape. Only the rows and the
+/// Add/Manage labels change per section.
+class GallerySourcesSheet extends StatelessWidget {
+  const GallerySourcesSheet({
+    super.key,
+    required this.body,
+    required this.addLabel,
+    required this.onAdd,
+    required this.manageLabel,
+    required this.onManage,
+    this.addTrailing,
+    this.afterAdd = const [],
+    this.extraActions = const [],
+  });
+
+  final List<Widget> body;
+  final String addLabel;
+  final VoidCallback onAdd;
+  final String manageLabel;
+  final VoidCallback onManage;
+  final Widget? addTrailing;
+  final List<Widget> afterAdd;
+  final List<Widget> extraActions;
+
+  @override
+  Widget build(BuildContext context) {
+    return SourceMenuSheet(
+      title: context.tr('Sources'),
+      children: [
+        const GlobalContentSwitches(),
+        const Divider(),
+        ...body,
+        const Divider(),
+        SourceMenuTile(
+          leading: const Icon(Icons.add),
+          title: context.tr(addLabel),
+          trailing: addTrailing,
+          onTap: onAdd,
+        ),
+        ...afterAdd,
+        SourceMenuTile(
+          leading: const Icon(Icons.manage_accounts),
+          title: context.tr(manageLabel),
+          onTap: onManage,
+        ),
+        ...extraActions,
+      ],
+    );
+  }
+}
+
 /// The source switcher sheet: the saved identities with their status
 /// dots, pinned sources first, and entries to add a source or manage
 /// the accounts.
@@ -668,12 +741,11 @@ class IdentitySwitcherSheet extends StatelessWidget {
           builder: (context, _, _) => SubStream(
             create: () => context.watch<IdentityClient>().all().stream,
             builder: (context, snapshot) {
-              final List<Identity>? identities = snapshot.data;
-              return SourceMenuSheet(
-                title: context.tr('Sources'),
-                children: [
-                  const GlobalContentSwitches(),
-                  const Divider(),
+              final List<Identity>? identities = snapshot.data == null
+                  ? null
+                  : dedupeRule34Identities(snapshot.data!);
+              return GallerySourcesSheet(
+                body: [
                   if (identities == null)
                     const Center(child: HexagonalLoadingIndicator())
                   else if (snapshot.hasError)
@@ -683,38 +755,31 @@ class IdentitySwitcherSheet extends StatelessWidget {
                     )
                   else
                     ..._groupedTiles(context, settings, pins, identities),
-                  const Divider(),
-                  SourceMenuTile(
-                    leading: const Icon(Icons.add),
-                    title: context.tr('Add source'),
-                    onTap: () {
-                      // §570: never navigate through
-                      // parentContext here — opened from the
-                      // menu header it is already unmounted
-                      // (the menu rolled back to the rail
-                      // when this sheet opened), so Add
-                      // source closed the sheet and did
-                      // nothing. The sheet's Navigator stays
-                      // mounted.
-                      final NavigatorState navigator = Navigator.of(context);
-                      navigator.pop();
-                      showAddSourceSheet(navigator.context);
-                    },
-                  ),
-                  SourceMenuTile(
-                    leading: const Icon(Icons.manage_accounts),
-                    title: context.tr('Manage accounts'),
-                    onTap: () {
-                      final NavigatorState navigator = Navigator.of(context);
-                      navigator.pop();
-                      navigator.push(
-                        MaterialPageRoute(
-                          builder: (context) => const IdentitiesPage(),
-                        ),
-                      );
-                    },
-                  ),
                 ],
+                addLabel: 'Add source',
+                onAdd: () {
+                  // §570: never navigate through
+                  // parentContext here — opened from the
+                  // menu header it is already unmounted
+                  // (the menu rolled back to the rail
+                  // when this sheet opened), so Add
+                  // source closed the sheet and did
+                  // nothing. The sheet's Navigator stays
+                  // mounted.
+                  final NavigatorState navigator = Navigator.of(context);
+                  navigator.pop();
+                  showAddSourceSheet(navigator.context);
+                },
+                manageLabel: 'Manage accounts',
+                onManage: () {
+                  final NavigatorState navigator = Navigator.of(context);
+                  navigator.pop();
+                  navigator.push(
+                    MaterialPageRoute(
+                      builder: (context) => const IdentitiesPage(),
+                    ),
+                  );
+                },
               );
             },
           ),
@@ -1214,6 +1279,11 @@ Future<void> openIdentitySignIn(BuildContext context, Identity identity) {
       isRule34Host(identity.host) ||
       isWildDreamHost(identity.host) ||
       isItakuHost(identity.host) ||
+      isHanimeHost(identity.host) ||
+      isSheezyHost(identity.host) ||
+      isTumblrHost(identity.host) ||
+      isNewgroundsHost(identity.host) ||
+      isPawpalzHost(identity.host) ||
       isWeasylHost(identity.host) ||
       isInkbunnyHost(identity.host);
   final bool named = identity.username?.trim().isNotEmpty ?? false;

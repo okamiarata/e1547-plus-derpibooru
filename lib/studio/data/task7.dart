@@ -213,8 +213,8 @@ const List<CommissionPlatform> commissionPlatforms = [
   ),
   CommissionPlatform(
     id: 'itaku',
-    name: 'Itaku',
-    url: 'https://itaku.ee',
+    name: 'Itaku Commissions',
+    url: 'https://itaku.ee/commissions',
     note:
         'Already a Gallery source; commissions/shop tracking '
         'is manual/link only. Messages, bids and payments stay '

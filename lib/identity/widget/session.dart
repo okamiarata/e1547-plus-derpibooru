@@ -815,8 +815,12 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
     if (isTailspaceHost(identity.host)) {
       return TailspaceDesktopSessionCapturePage(identity: identity);
     }
-    if (isCustomHostWebsiteSessionHost(identity.host) ||
-        isFListHost(identity.host)) {
+    if (sourceWebsiteSessionOnly(identity.host) &&
+        !isFurAffinityHost(identity.host) &&
+        !isPixivHost(identity.host) &&
+        !isBoothHost(identity.host) &&
+        !isFanboxHost(identity.host) &&
+        !isRedditHost(identity.host)) {
       return CustomHostDesktopSessionCapturePage(identity: identity);
     }
     if (isRule34Host(identity.host)) {
@@ -842,7 +846,13 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
   if (isTailspaceHost(identity.host)) {
     return tailspaceWebSessionCapturePage(context, identity);
   }
-  if (isCustomHostWebsiteSessionHost(identity.host)) {
+  if (sourceWebsiteSessionOnly(identity.host) &&
+      !isFurAffinityHost(identity.host) &&
+      !isPixivHost(identity.host) &&
+      !isBoothHost(identity.host) &&
+      !isFanboxHost(identity.host) &&
+      !isRedditHost(identity.host) &&
+      !isFListHost(identity.host)) {
     return customHostWebSessionCapturePage(context, identity);
   }
   if (isFListHost(identity.host)) {

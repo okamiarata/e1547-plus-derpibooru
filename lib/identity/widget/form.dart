@@ -15,6 +15,7 @@ class AccountForm extends StatefulWidget {
     this.onSubmitted,
     this.activateOnCreate = true,
     this.signInOnly = false,
+    this.initialKomga = false,
   });
 
   final Identity? identity;
@@ -29,6 +30,9 @@ class AccountForm extends StatefulWidget {
   /// source just because it was added for fanfics.
   final bool activateOnCreate;
   final bool signInOnly;
+
+  /// §674: opened from the Komga Gallery preset.
+  final bool initialKomga;
 
   @override
   State<AccountForm> createState() => _AccountFormState();
@@ -82,7 +86,7 @@ class _AccountFormState extends State<AccountForm> {
     subredditController.text,
   );
 
-  late bool? withAuth = widget.signInOnly
+  late bool? withAuth = widget.signInOnly || widget.initialKomga
       ? true
       : isEditing
       ? widget.identity!.username != null
@@ -111,7 +115,8 @@ class _AccountFormState extends State<AccountForm> {
 
   /// Komga self-hosted template (§289): arbitrary server
   /// URL + own API key, no guest, no password.
-  late bool _komgaMode = isKomgaIdentity(widget.identity?.headers);
+  late bool _komgaMode =
+      widget.initialKomga || isKomgaIdentity(widget.identity?.headers);
 
   /// Bumped when a preset is picked, so the host field (which keeps
   /// its own text controller) is rebuilt from the new host instead
@@ -158,7 +163,9 @@ class _AccountFormState extends State<AccountForm> {
             isFListHost(hostController.text) ||
             isWildDreamHost(hostController.text) ||
             isItakuHost(hostController.text) ||
-            isCustomHostWebsiteSessionHost(hostController.text)) {
+            // §672 PawPalz / §673 Hanime: no API sign-in —
+            // username + manual website session only.
+            sourceWebsiteSessionOnly(hostController.text)) {
           return usernameController.text.trim().isNotEmpty;
         }
         final JsonGallerySpec? jsonSpec = _jsonSpec;
@@ -234,6 +241,7 @@ class _AccountFormState extends State<AccountForm> {
   void _onHostChanged() {
     if (!isEditing &&
         (isFurAffinityHost(hostController.text) ||
+            isPawpalzHost(hostController.text) ||
             isRule34Host(hostController.text)) &&
         withAuth != true) {
       setState(() => withAuth = true);
@@ -313,6 +321,9 @@ class _AccountFormState extends State<AccountForm> {
         isTailspaceHost(hostController.text);
     final bool wildDream = isWildDreamHost(hostController.text);
     final bool itaku = isItakuHost(hostController.text);
+    final bool websiteSessionOnly = sourceWebsiteSessionOnly(
+      hostController.text,
+    );
     if (_komgaMode && normalizeKomgaServerUrl(hostController.text) == null) {
       setState(() => error = komgaServerUrlError(hostController.text));
       return;
@@ -345,7 +356,8 @@ class _AccountFormState extends State<AccountForm> {
                 !reddit &&
                 !customHost &&
                 !wildDream &&
-                !itaku
+                !itaku &&
+                !websiteSessionOnly
             ? apikeyController.text
             : null,
         extraHeaders:
@@ -523,6 +535,12 @@ class _AccountFormState extends State<AccountForm> {
                 if (isFurAffinityHost(hostController.text)) {
                   return const _FurAffinityAddInfoCard();
                 }
+                if (isPawpalzHost(hostController.text)) {
+                  return const _PawPalzAddInfoCard();
+                }
+                if (isHanimeHost(hostController.text)) {
+                  return const _HanimeAddInfoCard();
+                }
                 if (isBlueskyHost(hostController.text)) {
                   return const _BlueskyAddInfoCard();
                 }
@@ -650,7 +668,7 @@ class _AccountFormState extends State<AccountForm> {
                       error = null;
                     }),
                   )
-                : _AuthModeSelector(
+                : AuthModeSelector(
                     withAuth: withAuth,
                     // FurAffinity is login-only: no guest mode.
                     showGuest:
@@ -765,9 +783,7 @@ class _AccountFormState extends State<AccountForm> {
                                       'Sign-in: ${_jsonSpec!.authModeLabel}. '
                                       'Secrets stay on this device and '
                                       'are never exported with the spec.'
-                                : isCustomHostWebsiteSessionHost(
-                                    hostController.text,
-                                  )
+                                : sourceWebsiteSessionOnly(hostController.text)
                                 ? 'Your username/handle on that site. '
                                       'The website session is connected '
                                       'after adding; no password or '
@@ -805,19 +821,10 @@ class _AccountFormState extends State<AccountForm> {
                           // FurAffinity has no API key: the website
                           // session is the login, connected right
                           // after adding. Pixiv and Reddit neither.
-                          if (isFurAffinityHost(hostController.text) ||
-                              isPixivHost(hostController.text) ||
-                              isBoothHost(hostController.text) ||
-                              isFanboxHost(hostController.text) ||
-                              isDeviantArtHost(hostController.text) ||
-                              isRedditHost(hostController.text) ||
+                          if (!sourceOffersApiKeyField(hostController.text) ||
                               (isCustomHostGalleryHost(hostController.text) &&
                                   !(_jsonSpec?.authApiKey ?? false) &&
                                   !(_jsonSpec?.authPat ?? false)) ||
-                              isTailspaceHost(hostController.text) ||
-                              isFListHost(hostController.text) ||
-                              isWildDreamHost(hostController.text) ||
-                              isItakuHost(hostController.text) ||
                               (isSoFurryHost(hostController.text) &&
                                   soFurryMode != _SoFurryAuthMode.pat)) {
                             return const SizedBox.shrink();
@@ -1068,6 +1075,64 @@ class _PhilomenaAddInfoCard extends StatelessWidget {
 /// it nothing loads at all. The sign-in itself already happens on
 /// submit; this only makes the step visible while adding, instead
 /// of discovering it later while editing the account.
+/// §672 PawPalz: 18+ social with no API sign-in (Okami
+/// 2026-12-17); manual website session, no guest, HAR
+/// wires the feed.
+class _PawPalzAddInfoCard extends StatelessWidget {
+  const _PawPalzAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.info_outline, size: 20),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                context.tr(
+                  'PawPalz has no API key: right after adding, sign in on the website and tap the check to connect your session. It is 18+, so there is no guest mode.',
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// §673 Hanime: no Hanime API exists (Okami) — guest
+/// public browse/images + optional manual website
+/// session, NSFW gate, never an API key field.
+class _HanimeAddInfoCard extends StatelessWidget {
+  const _HanimeAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: ListTile(
+        leading: const Icon(Icons.language),
+        title: Text(context.tr('Hanime has no API key')),
+        subtitle: Text(
+          context.tr(
+            'Browse as guest, or sign in with your username '
+            'and connect the website session right after '
+            'adding (tap the check there). No password or '
+            'API key is entered in the app. Hanime is NSFW: '
+            'hidden while NSFW is off.',
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _FurAffinityAddInfoCard extends StatelessWidget {
   const _FurAffinityAddInfoCard();
 
@@ -1319,7 +1384,7 @@ class _SoFurryAuthModeSelector extends StatelessWidget {
               fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
             ),
           ).merge(themeStyle),
-          child: Text(label),
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
       );
     }
@@ -1341,12 +1406,18 @@ class _SoFurryAuthModeSelector extends StatelessWidget {
   }
 }
 
-class _AuthModeSelector extends StatelessWidget {
-  const _AuthModeSelector({
+/// §674: Gallery Guest/Sign in selector, shared with
+/// Multimedia Add account so both sign-in menus are the
+/// same widget, not a look-alike copy.
+class AuthModeSelector extends StatelessWidget {
+  const AuthModeSelector({
     required this.withAuth,
     required this.onChanged,
     this.showGuest = true,
     this.showSignIn = true,
+    this.extraSegmentLabel,
+    this.extraSelected = false,
+    this.onExtraTap,
   });
 
   final bool? withAuth;
@@ -1359,6 +1430,12 @@ class _AuthModeSelector extends StatelessWidget {
   /// Whether the Sign in segment is shown. Twitter is guest-only,
   /// so its form hides it.
   final bool showSignIn;
+
+  /// §674: optional third segment (Multimedia
+  /// 'Add a creator'); Gallery never passes it.
+  final String? extraSegmentLabel;
+  final bool extraSelected;
+  final VoidCallback? onExtraTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1401,9 +1478,23 @@ class _AuthModeSelector extends StatelessWidget {
       child: Row(
         children: [
           if (showSignIn)
-            segment('Sign in', withAuth == true, () => onChanged(true)),
+            segment(
+              'Sign in',
+              withAuth == true && !extraSelected,
+              () => onChanged(true),
+            ),
           if (showGuest)
-            segment('Guest', withAuth == false, () => onChanged(false)),
+            segment(
+              'Guest',
+              withAuth == false && !extraSelected,
+              () => onChanged(false),
+            ),
+          if (extraSegmentLabel != null)
+            segment(
+              extraSegmentLabel!,
+              extraSelected,
+              () => onExtraTap?.call(),
+            ),
         ],
       ),
     );

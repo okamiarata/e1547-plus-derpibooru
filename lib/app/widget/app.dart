@@ -48,6 +48,7 @@ class App extends StatelessWidget {
             listenable: Listenable.merge([
               settings.customFeedCategories,
               settings.customCreatorCategories,
+              settings.pinnedMultimediaSources,
             ]),
             builder: (context, _) {
               final List<RouterDrawerDestination> destinations =
@@ -58,6 +59,8 @@ class App extends StatelessWidget {
                     creatorCategories: decodeCustomCategories(
                       settings.customCreatorCategories.value,
                     ),
+                    pinnedMultimediaSources:
+                        settings.pinnedMultimediaSources.value,
                   );
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (context.mounted) {
