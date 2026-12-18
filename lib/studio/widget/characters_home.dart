@@ -388,30 +388,17 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
       body: LimitedWidthLayout.builder(
         builder: (context) => ValueListenableBuilder<int>(
           valueListenable: CharacterRepository.version,
-          builder: (context, _, _) => FutureBuilder<_CharactersHomeData>(
+          // §669: silent refresh — a like bumps the
+          // repository version and reloads counts, but the
+          // Home stays painted in place (no hexagon, no
+          // lost scroll, At a glance never disappears).
+          builder: (context, _, _) => KeepLastDataFutureBuilder<_CharactersHomeData>(
             future: _dataFuture,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: HexagonalLoadingIndicator());
-              }
-              if (snapshot.hasError) {
-                return IconMessage(
-                  icon: Icon(Icons.warning_amber),
-                  title: Text(context.tr('Failed to load characters')),
-                );
-              }
-              final _CharactersHomeData data =
-                  snapshot.data ??
-                  const _CharactersHomeData(
-                    characters: [],
-                    stories: [],
-                    loreEntries: [],
-                    comics: [],
-                    missions: [],
-                    favourites: 0,
-                    watchLater: 0,
-                    readed: 0,
-                  );
+            errorBuilder: (context, error) => IconMessage(
+              icon: Icon(Icons.warning_amber),
+              title: Text(context.tr('Failed to load characters')),
+            ),
+            builder: (context, data) {
               final List<StudioCharacter> characters = data.characters;
               if (characters.isEmpty &&
                   data.stories.isEmpty &&
@@ -476,6 +463,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
               final List<StudioTask> missions = [...data.missions]
                 ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
               return ListView(
+                key: const PageStorageKey('fiction-home'),
                 padding: LimitedWidthLayout.of(
                   context,
                 ).padding.add(defaultActionListPadding),

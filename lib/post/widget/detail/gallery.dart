@@ -43,6 +43,10 @@ bool postNeedsDetailFetch(Client? client, Post post) {
       (isCustomHostGalleryHost(host) && isCustomHostPartialPost(post)) ||
       (isWildDreamHost(host) && isWildDreamPartialPost(post)) ||
       (isSoFurryHost(host) && isSoFurryPartialPost(post)) ||
+      // §671: EH/EX list/pool posts are thumbs only;
+      // detail must fetch the full page, not paint the
+      // blurry thumb / broken sprite as the page.
+      (isEhentaiFamilyHost(host) && isEhentaiPartialPost(post)) ||
       // DeviantArt list items carry no tags: the detail fetch
       // (oEmbed/metadata) fills them, so never render the seeded
       // list post.

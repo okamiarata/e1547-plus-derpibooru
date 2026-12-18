@@ -29,6 +29,7 @@ const Set<String> faviconHosts = {
   'newgrounds.com',
   'pawpalz.us',
   'mangadex.org',
+  'hanime.tv',
   'yiff.life',
   'weasyl.com',
   'webtoons.com',
@@ -244,4 +245,17 @@ bool isPawpalzHost(String input) {
       name.endsWith('.pawpalz.us') ||
       name == 'pawpalzsocial.com' ||
       name.endsWith('.pawpalzsocial.com');
+}
+
+/// §669 Hanime host (NSFW Gallery images + Streaming).
+bool isHanimeHost(String input) {
+  String name = input.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first.split('?').first.split('#').first;
+  }
+  if (name.startsWith('www.')) name = name.substring(4);
+  return name == 'hanime.tv' || name.endsWith('.hanime.tv');
 }

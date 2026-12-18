@@ -107,7 +107,7 @@ abstract final class FileDownloader {
     try {
       if (Platform.isIOS) {
         throw UnsupportedError(
-          'Generic file downloading is not supported on iOS',
+          'Generic file downloading is not supported on this platform',
         );
       } else if (Platform.isAndroid) {
         String target = await _throwOnNull(

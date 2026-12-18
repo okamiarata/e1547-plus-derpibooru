@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
@@ -95,6 +97,27 @@ class _LoadingShellState extends State<LoadingShell> {
           fit: StackFit.passthrough,
           children: [
             widget.child,
+            // §671: a source-switch error stays visible as
+            // a banner over the kept section, never hidden
+            // behind loading=false nor a black splash.
+            if (!state.loading && state.error != null)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  child: Material(
+                    color: Theme.of(context).colorScheme.errorContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(
+                        state.error.toString(),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (state.loading)
               Positioned.fill(
                 child: Scaffold(
@@ -178,28 +201,40 @@ class _LoadingLayerState<T> extends State<LoadingLayer<T>> {
 
   void onSnapshotChanged(AsyncSnapshot<T> snapshot) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       LoadingShellController state = LoadingShell.of(context);
 
-      if (snapshot != lastSnapshot) {
+      // §671: even an unchanged snapshot must clear a
+      // splash another layer's dispose raised; dedupe
+      // used to leave pezuña+hexágono forever on switch.
+      if (snapshot != lastSnapshot || state.value.loading) {
         lastSnapshot = snapshot;
         if (snapshot.connectionState == ConnectionState.done) {
           if (snapshot.hasError) {
-            state.value = LoadingShellState.error(
+            // §665: a failed source switch keeps the
+            // previous child visible with the error in
+            // the shell state — never a black splash
+            // with only logo/hexagon and no way out.
+            state.value = LoadingShellState(
+              loading: false,
               error:
                   widget.errorToString?.call(snapshot.error!) ??
                   snapshot.error.toString(),
             );
-            if (snapshot.stackTrace != null) {
-              Error.throwWithStackTrace(snapshot.error!, snapshot.stackTrace!);
-            } else {
-              // ignore: only_throw_errors
-              throw snapshot.error!;
-            }
           } else {
-            state.value = LoadingShellState(message: state.value.message);
+            state.value = LoadingShellState(
+              loading: false,
+              message: state.value.message,
+            );
           }
-        } else {
+        } else if (!_completedOnce) {
           state.value = const LoadingShellState();
+        } else {
+          // §665: reloading traits for a switched source
+          // (Derpibooru→e621) must not cover the app
+          // with the splash while it waits; the section
+          // stays visible and loads in place.
+          state.value = state.value.copyWith(loading: false);
         }
       }
     });
@@ -218,17 +253,39 @@ class _LoadingLayerState<T> extends State<LoadingLayer<T>> {
   void dispose() {
     final capturedState = state;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!capturedState.isDisposed) {
-        capturedState.value = const LoadingShellState();
+      // §671: disposing one layer (source/tab switch)
+      // must never raise the splash over the app; the
+      // surviving layer owns loading state.
+      if (!capturedState.isDisposed && capturedState.value.loading) {
+        capturedState.value = capturedState.value.copyWith(loading: false);
       }
     });
     super.dispose();
   }
 
+  Future<T>? _timedSource;
+  Future<T>? _timedFuture;
+
+  /// §665: a hung identity/traits activation ends in an
+  /// honest timeout error instead of splash forever.
+  Future<T> _withTimeout(Future<T> source) {
+    if (!identical(_timedSource, source)) {
+      _timedSource = source;
+      _timedFuture = source.timeout(
+        const Duration(seconds: 25),
+        onTimeout: () => throw TimeoutException(
+          'Source did not answer in time. Check the '
+          'connection and try again.',
+        ),
+      );
+    }
+    return _timedFuture!;
+  }
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder(
-      future: widget.future,
+      future: _withTimeout(widget.future),
       builder: (context, snapshot) {
         onSnapshotChanged(snapshot);
         if (snapshot.connectionState == ConnectionState.done &&
@@ -242,6 +299,20 @@ class _LoadingLayerState<T> extends State<LoadingLayer<T>> {
           // through the loading shell): keep the previous
           // child — and its Navigator stack — mounted.
           return widget.builder(context, _lastValue as T);
+        }
+        if (snapshot.hasError) {
+          return Scaffold(
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  widget.errorToString?.call(snapshot.error!) ??
+                      '${snapshot.error}',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          );
         }
         return Container(color: Theme.of(context).colorScheme.surface);
       },

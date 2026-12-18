@@ -258,31 +258,14 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       body: LimitedWidthLayout.builder(
         builder: (context) => ValueListenableBuilder<int>(
           valueListenable: StudioRepository.version,
-          builder: (context, _, _) => FutureBuilder<_CreatorHomeData>(
+          // §669: silent refresh, same as Fiction Home.
+          builder: (context, _, _) => KeepLastDataFutureBuilder<_CreatorHomeData>(
             future: _dataFuture,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: HexagonalLoadingIndicator());
-              }
-              if (snapshot.hasError) {
-                return IconMessage(
-                  icon: Icon(Icons.warning_amber),
-                  title: Text(context.tr('Failed to load the studio')),
-                );
-              }
-              final _CreatorHomeData data =
-                  snapshot.data ??
-                  const _CreatorHomeData(
-                    activity: [],
-                    works: [],
-                    references: [],
-                    notes: [],
-                    materials: [],
-                    manual: [],
-                    artistRequests: [],
-                    comics: [],
-                    folders: [],
-                  );
+            errorBuilder: (context, error) => IconMessage(
+              icon: Icon(Icons.warning_amber),
+              title: Text(context.tr('Failed to load the studio')),
+            ),
+            builder: (context, data) {
               final int openRequests = data.works
                   .where(
                     (work) =>
@@ -371,6 +354,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                 valueListenable: context.read<Settings>().hideNsfwPublished,
                 builder: (context, hideNsfw, _) {
                   return ListView(
+                    key: const PageStorageKey('creator-home'),
                     padding: LimitedWidthLayout.of(
                       context,
                     ).padding.add(defaultActionListPadding),

@@ -63,7 +63,7 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('Manage sources'), findsOneWidget);
+    expect(find.text('Manage multimedia accounts'), findsOneWidget);
     expect(find.text('My Radio'), findsOneWidget);
     expect(find.text('Add source'), findsOneWidget);
     expect(find.text('Manage Gallery Accounts'), findsOneWidget);

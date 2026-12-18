@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -796,6 +797,80 @@ class StudioDownload {
   /// the automatic sync does not resurrect it; downloading /
   /// importing the same item again clears it.
   bool get isDeleted => metadata['deleted'] == true;
+
+  StudioDownload copyWith({String? filePath}) => StudioDownload(
+    id: id,
+    category: category,
+    title: title,
+    source: source,
+    url: url,
+    filePath: filePath ?? this.filePath,
+    metadata: metadata,
+    nsfw: nsfw,
+    createdAt: createdAt,
+  );
+
+  /// §668: SAF downloads record file_path as the bare file
+  /// name plus metadata file_dir = the content:// folder.
+  /// That pair must resolve to the child document URI;
+  /// treating the bare name as a path/URL made Downloads
+  /// paint a remote thumbnail (error triangle, blink,
+  /// small centered thumb) instead of the complete local
+  /// file already on the phone.
+  bool get expectsSafFile =>
+      (metadata['file_dir']?.toString().startsWith('content://') ?? false) &&
+      !filePath.startsWith('content://');
+}
+
+final Map<String, Future<String?>> _downloadSafResolveCache = {};
+
+/// Resolves a Downloads row to its real local file: an
+/// existing path, a content:// document URI, or the SAF
+/// child of file_dir + file_name. Null when no local file
+/// can be proven (remote fallback is then honest).
+Future<String?> resolveDownloadLocalFile(StudioDownload d) {
+  final String path = d.filePath.trim();
+  if (path.startsWith('content://')) return Future.value(path);
+  if (path.isNotEmpty && File(path).existsSync()) {
+    return Future.value(path);
+  }
+  final String dir = d.metadata['file_dir']?.toString().trim() ?? '';
+  if (!dir.startsWith('content://')) return Future.value(null);
+  String name = d.metadata['file_name']?.toString().trim() ?? '';
+  if (name.isEmpty && path.isNotEmpty && !path.contains('://')) {
+    name = path.split('/').last;
+  }
+  if (name.isEmpty) name = d.title.trim();
+  if (name.isEmpty) return Future.value(null);
+  final String key = '$dir\n$name';
+  final Future<String?>? cached = _downloadSafResolveCache[key];
+  if (cached != null) return cached;
+  final Future<String?> future = () async {
+    try {
+      final SafDocumentFile? child = await SafUtil().child(dir, [name]);
+      if (child != null && !child.isDir) return child.uri;
+    } on Object {
+      // Permission revoked / file moved: honest null.
+    }
+    return null;
+  }();
+  _downloadSafResolveCache[key] = future;
+  unawaited(
+    future.then((value) {
+      if (value == null && _downloadSafResolveCache[key] == future) {
+        _downloadSafResolveCache.remove(key);
+      }
+    }),
+  );
+  return future;
+}
+
+/// [d] with its resolved local file, when one exists.
+Future<StudioDownload> downloadWithResolvedLocalFile(StudioDownload d) async {
+  final String? resolved = await resolveDownloadLocalFile(d);
+  return resolved == null || resolved == d.filePath
+      ? d
+      : d.copyWith(filePath: resolved);
 }
 
 extension Task5Repository on StudioRepository {

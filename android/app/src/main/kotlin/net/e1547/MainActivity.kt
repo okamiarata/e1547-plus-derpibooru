@@ -73,12 +73,22 @@ class MainActivity : FlutterFragmentActivity() {
                     val args = call.arguments as? Map<*, *>
                     val saved = args != null &&
                         WallpaperNative.saveLiveConfig(this, args)
+                    val videoSupported = if (
+                        args?.get("kind") == "video"
+                    ) {
+                        WallpaperNative.videoSupported(
+                            args["filePath"] as? String ?: "",
+                        )
+                    } else {
+                        true
+                    }
                     if (!saved) {
                         result.success(
                             mapOf(
                                 "success" to false,
                                 "active" to false,
                                 "pickerOpened" to false,
+                                "videoSupported" to videoSupported,
                             ),
                         )
                     } else if (WallpaperNative.isLiveActive(this)) {
@@ -87,6 +97,7 @@ class MainActivity : FlutterFragmentActivity() {
                                 "success" to true,
                                 "active" to true,
                                 "pickerOpened" to false,
+                                "videoSupported" to videoSupported,
                             ),
                         )
                     } else {
@@ -107,6 +118,7 @@ class MainActivity : FlutterFragmentActivity() {
                                 "success" to false,
                                 "active" to false,
                                 "pickerOpened" to opened,
+                                "videoSupported" to videoSupported,
                             ),
                         )
                     }

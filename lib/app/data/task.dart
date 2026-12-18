@@ -106,30 +106,37 @@ Future<FlutterLocalNotificationsPlugin> initializeNotifications({
   return notifications;
 }
 
-Timer? _wallpaperDesktopTimer;
+Timer? _wallpaperForegroundTimer;
 
-/// §653 Wallpapers rotation: Android periodic background
-/// work at the chosen interval (WorkManager minimum is
-/// 15 minutes). Desktop has no equivalent guarantee in the
-/// app, so rotation advances on a timer while FluffyHoofs
-/// runs (still backgrounds; animated desktop wallpapers
-/// need a per-desktop helper). iOS cannot set wallpapers.
+/// §653/§666 Wallpapers rotation. Foreground timer
+/// (Android + desktop) respects the exact interval from
+/// 30 seconds. Android WorkManager background periodic
+/// work is system-limited to at least 15 minutes, so it
+/// is only a background fallback and never promised as
+/// 30s. Desktop rotates while FluffyHoofs runs. iOS
+/// cannot set wallpapers.
 Future<void> registerWallpaperRotationTask() async {
   final WallpapersState state = await WallpapersStore.instance.load(
     force: true,
   );
-  _wallpaperDesktopTimer?.cancel();
-  _wallpaperDesktopTimer = null;
+  _wallpaperForegroundTimer?.cancel();
+  _wallpaperForegroundTimer = null;
   final bool ready =
       state.autoplay && state.itemsIn(state.activeFolder).length >= 2;
-  if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
-    if (!ready) return;
-    _wallpaperDesktopTimer = Timer.periodic(
-      Duration(minutes: state.intervalMinutes),
+  final bool foregroundPlatform =
+      Platform.isAndroid ||
+      Platform.isLinux ||
+      Platform.isWindows ||
+      Platform.isMacOS;
+  if (ready && foregroundPlatform) {
+    _wallpaperForegroundTimer = Timer.periodic(
+      Duration(seconds: state.intervalSeconds),
       (_) async {
         try {
           await WallpapersStore.instance.load(force: true);
-          if (WallpapersStore.instance.state.autoplay) {
+          final WallpapersState current = WallpapersStore.instance.state;
+          if (current.autoplay &&
+              wallpaperRotationDue(current, DateTime.now())) {
             await WallpapersStore.instance.applyNext();
           }
         } on Object {
@@ -137,18 +144,20 @@ Future<void> registerWallpaperRotationTask() async {
         }
       },
     );
-    return;
   }
   if (!Platform.isAndroid) return;
   await initializeBackgroundTasks();
   if (!ready) {
     return Workmanager().cancelByUniqueName(WallpapersStore.rotationTaskKey);
   }
+  final Duration background = wallpaperBackgroundInterval(
+    state.intervalSeconds,
+  );
   await Workmanager().registerPeriodicTask(
     WallpapersStore.rotationTaskKey,
     WallpapersStore.rotationTaskKey,
-    initialDelay: Duration(minutes: state.intervalMinutes),
-    frequency: Duration(minutes: state.intervalMinutes.clamp(15, 10080)),
+    initialDelay: background,
+    frequency: background,
     existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
   );
 }

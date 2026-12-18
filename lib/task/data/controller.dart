@@ -7,6 +7,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/task5.dart';
 import 'package:e1547/task/task.dart';
 import 'package:flutter/foundation.dart';
 import 'package:drift/drift.dart' show Variable;
@@ -371,6 +372,19 @@ class TasksController extends ChangeNotifier {
           )
           .get();
       final bool saf = location?.startsWith('content://') ?? false;
+      // §668: record the SAF child document URI itself,
+      // not only folder+bare name, so Downloads paints
+      // the complete local file from the first frame.
+      final String? safChild = saf
+          ? await resolveDownloadLocalFile(
+              StudioDownload(
+                category: DownloadCategory.posts,
+                title: fileName,
+                filePath: fileName,
+                metadata: {'file_dir': location, 'file_name': fileName},
+              ),
+            )
+          : null;
       final Map<String, Object?> extra = {
         'status': 'downloaded',
         'post_id': task.postId,
@@ -391,7 +405,7 @@ class TasksController extends ChangeNotifier {
             fileName,
             '',
             url,
-            saf ? fileName : (location ?? fileName),
+            (safChild ?? (saf ? fileName : (location ?? fileName))),
             jsonEncode(extra),
             0,
             now,
@@ -411,7 +425,7 @@ class TasksController extends ChangeNotifier {
         'UPDATE studio_downloads_table SET file_path=?,metadata=?,'
         'created_at=? WHERE id=?',
         [
-          saf ? fileName : (location ?? fileName),
+          (safChild ?? (saf ? fileName : (location ?? fileName))),
           jsonEncode(metadata),
           now,
           rows.single.data['id'],

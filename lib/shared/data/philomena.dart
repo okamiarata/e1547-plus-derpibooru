@@ -483,10 +483,55 @@ String? refreshPhilomenaSessionCookies(
 /// has none (e.g. an Anubis challenge page or the login page of an
 /// expired session).
 String? parsePhilomenaCsrfToken(String html) {
-  final RegExpMatch? match = RegExp(
-    r'<meta\s+name="csrf-token"\s+content="([^"]+)"',
-  ).firstMatch(html);
-  return match?.group(1);
+  // §665: attribute order/quotes vary by Philomena
+  // version and outerHTML serialization; the old exact
+  // name-then-content regex missed signed-in Derpibooru
+  // pages and kept the check opaque.
+  for (final RegExpMatch tag in RegExp(
+    r'<meta\b[^>]*>',
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final String text = tag.group(0)!;
+    if (!RegExp(
+      r'''name\s*=\s*["']csrf-token["']''',
+      caseSensitive: false,
+    ).hasMatch(text)) {
+      continue;
+    }
+    final RegExpMatch? content = RegExp(
+      r'''content\s*=\s*["']([^"']+)["']''',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (content != null) return content.group(1);
+  }
+  return null;
+}
+
+/// §665: visible signed-in proof on a Philomena page
+/// (avatar/notifications/messages/profile/logout links).
+/// The capture probe falls back to innerText + hrefs on
+/// heavy pages, where the CSRF meta is absent — the
+/// signed-in header is the proof there. A guest page
+/// shows Log in/Register instead and never matches.
+bool philomenaPageShowsSignedIn(String html) {
+  final String lower = html.toLowerCase();
+  if (lower.contains('/sessions/new') &&
+      (lower.contains('log in') || lower.contains('register'))) {
+    // Still allow when account links are present too:
+    // the header of a signed-in page has no log-in link.
+    if (!lower.contains('/notifications') &&
+        !lower.contains('/conversations') &&
+        !lower.contains('/profiles/')) {
+      return false;
+    }
+  }
+  return lower.contains('/notifications') ||
+      lower.contains('/conversations') ||
+      lower.contains('href="/profiles/') ||
+      lower.contains("/profiles/") && lower.contains('avatar') ||
+      lower.contains('/sessions/destroy') ||
+      lower.contains('log out') ||
+      lower.contains('logout');
 }
 
 /// Whether a Philomena capture is complete enough to enable the
@@ -509,7 +554,8 @@ bool philomenaCaptureSessionReady({
   if (path.startsWith('/sessions/new') || path.startsWith('/sessions/')) {
     return false;
   }
-  return parsePhilomenaCsrfToken(pageHtml) != null;
+  return parsePhilomenaCsrfToken(pageHtml) != null ||
+      philomenaPageShowsSignedIn(pageHtml);
 }
 
 /// One user's interaction state with one image, parsed from Philomena's

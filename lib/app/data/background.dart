@@ -37,11 +37,7 @@ void executeBackgroundTasks() => Workmanager().executeTask((
       case WallpapersStore.rotationTaskKey:
         await WallpapersStore.instance.load(force: true);
         final WallpapersState wallpapers = WallpapersStore.instance.state;
-        final DateTime? last = wallpapers.lastAppliedAt;
-        final bool due =
-            last == null ||
-            DateTime.now().difference(last).inMinutes >=
-                wallpapers.intervalMinutes - 1;
+        final bool due = wallpaperRotationDue(wallpapers, DateTime.now());
         if (wallpapers.autoplay && due) {
           await WallpapersStore.instance.applyNext();
         }

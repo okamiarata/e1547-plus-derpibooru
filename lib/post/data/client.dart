@@ -246,6 +246,9 @@ class PostClient {
   /// §661 MangaDex: General preset, public guest API.
   bool get _isMangaDex => isMangaDexHost(identity.host);
 
+  /// §669 Hanime Gallery images (browse/images page).
+  bool get _isHanime => isHanimeHost(identity.host);
+
   final Map<int, Post> _boothPosts = {};
   final Map<String, Set<int>> _boothSeenIds = {};
   final Map<int, Post> _itchPosts = {};
@@ -2212,6 +2215,7 @@ class PostClient {
         _isTumblr ||
         _isNewgrounds ||
         _isMangaDex ||
+        _isHanime ||
         _isSoFurry) {
       // Text-only tweets/posts have no file (the tile shows the
       // unavailable icon and the detail page shows the text), so
@@ -2259,6 +2263,9 @@ class PostClient {
         query: query,
         cancelToken: cancelToken,
       );
+    }
+    if (_isHanime) {
+      return _searchHanime(page: page, query: query, cancelToken: cancelToken);
     }
     if (_isTumblr) {
       return _searchTumblr(page: page, query: query, cancelToken: cancelToken);
@@ -6558,6 +6565,42 @@ class PostClient {
     } on MangaDexException catch (e) {
       throw UnsupportedError(e.message);
     }
+  }
+
+  /// §669 Hanime Gallery: public browse/images page,
+  /// channels from the search tags. No image cards in the
+  /// answer (JS/sign-in wall or layout change) is an
+  /// honest error, never invented results; a HAR wires
+  /// the real route then. The website session, when the
+  /// account has one, rides only to hanime.tv.
+  Future<List<Post>> _searchHanime({
+    int? page,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    final Response response = await dio.get(
+      hanimeImagesUrl(tags: tags, page: page ?? 1),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {'Accept': 'text/html'},
+      ),
+      cancelToken: cancelToken,
+    );
+    final List<Post> posts = hanimePostsFromImagesPage(
+      response.data.toString(),
+      tags: tags,
+      host: identity.host,
+    );
+    if (posts.isEmpty) {
+      throw UnsupportedError(
+        'Hanime answered browse/images without image cards '
+        '(sign-in/JS wall or layout change). Sign in with '
+        'the website session or capture a HAR so the real '
+        'route can be wired; nothing was invented.',
+      );
+    }
+    return posts;
   }
 
   /// §660 Tumblr guest: public blog RSS. No blog chosen is

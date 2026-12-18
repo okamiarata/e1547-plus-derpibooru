@@ -37,6 +37,7 @@ bool postImageIsSafContent(String? value) =>
     value?.startsWith('content://') ?? false;
 
 final Map<String, Future<Uint8List>> _safImageBytesCache = {};
+final Map<String, Uint8List> _safImageBytesResolved = {};
 
 Future<Uint8List> postSafImageBytes(String uri) {
   final Future<Uint8List>? cached = _safImageBytesCache[uri];
@@ -44,7 +45,27 @@ Future<Uint8List> postSafImageBytes(String uri) {
   if (_safImageBytesCache.length >= 8) {
     _safImageBytesCache.remove(_safImageBytesCache.keys.first);
   }
-  final Future<Uint8List> future = SafStream().readFileBytes(uri);
+  // §668: a transient SAF read failure must not paint
+  // the error triangle over a file that exists: retry
+  // the read before surfacing an error.
+  final Future<Uint8List> future = () async {
+    Object? last;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        final Uint8List bytes = await SafStream().readFileBytes(uri);
+        _safImageBytesResolved[uri] = bytes;
+        return bytes;
+      } on Object catch (error) {
+        last = error;
+        if (attempt < 2) {
+          await Future<void>.delayed(
+            Duration(milliseconds: 250 * (attempt + 1)),
+          );
+        }
+      }
+    }
+    throw last ?? StateError('SAF read failed');
+  }();
   _safImageBytesCache[uri] = future;
   future.then(
     (_) {},
@@ -72,6 +93,7 @@ class _SafContentImage extends StatelessWidget {
   Widget build(BuildContext context) {
     return FutureBuilder<Uint8List>(
       future: postSafImageBytes(uri),
+      initialData: _safImageBytesResolved[uri],
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           load?.report(uri, ImageFailed(snapshot.error!));
@@ -86,6 +108,13 @@ class _SafContentImage extends StatelessWidget {
         return Image.memory(
           bytes,
           fit: fit,
+          width: double.infinity,
+          height: double.infinity,
+          gaplessPlayback: true,
+          frameBuilder: (context, child, frame, wasSync) =>
+              frame == null && !wasSync
+              ? const Center(child: HexagonalLoadingIndicator(size: 30))
+              : child,
           errorBuilder: (context, error, stackTrace) =>
               defaultErrorBuilder(context, uri, error),
         );
@@ -602,9 +631,19 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     }
     final File? localFile = postImageLocalFile(url);
     if (localFile != null) {
+      // §668: complete local file, full box from the
+      // first paint; placeholder only while decoding,
+      // never a transient error/thumbnail blink.
       return Image.file(
         localFile,
         fit: widget.fit,
+        width: double.infinity,
+        height: double.infinity,
+        gaplessPlayback: true,
+        frameBuilder: (context, child, frame, wasSync) =>
+            frame == null && !wasSync
+            ? const Center(child: HexagonalLoadingIndicator(size: 30))
+            : child,
         errorBuilder: (context, error, stackTrace) =>
             defaultErrorBuilder(context, url, error),
       );

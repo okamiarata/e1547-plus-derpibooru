@@ -721,6 +721,48 @@ class _PostComicTileState extends State<PostComicTile>
 
   double? _intrinsicAspect;
   ImageStream? _stream;
+  // §671 EH/EX pool reader: thumb posts resolve to the
+  // full page when the tile is actually shown (quota
+  // only for visible pages), instead of painting the
+  // blurry thumb / broken sprite as the page.
+  Post? _resolvedPost;
+  int? _resolvingId;
+  Object? _resolveError;
+
+  Post get _post => _resolvedPost ?? widget.post;
+
+  void _maybeResolveEhentai() {
+    final Post post = widget.post;
+    if (!isEhentaiPartialPost(post) ||
+        _resolvedPost?.id == post.id ||
+        _resolvingId == post.id) {
+      return;
+    }
+    final Client? client = context.read<Client?>();
+    if (client == null || !isEhentaiFamilyHost(client.identity.host)) {
+      return;
+    }
+    _resolvingId = post.id;
+    client.posts
+        .get(id: post.id)
+        .then((full) {
+          if (!mounted || widget.post.id != post.id) return;
+          setState(() {
+            _resolvedPost = full;
+            _resolveError = null;
+            _intrinsicAspect = null;
+          });
+          _resolve();
+        })
+        .catchError((Object error) {
+          if (!mounted || widget.post.id != post.id) return;
+          setState(() => _resolveError = error);
+        })
+        .whenComplete(() {
+          if (_resolvingId == post.id) _resolvingId = null;
+        });
+  }
+
   late final ImageStreamListener _listener = ImageStreamListener((image, _) {
     final double aspect = image.image.width / image.image.height;
     image.dispose();
@@ -738,11 +780,12 @@ class _PostComicTileState extends State<PostComicTile>
   // the @600 detail thumb at the page's real aspect, but
   // probing the cropped list thumb sized the box to the
   // crop and the image never adapted to the width.
-  String? get _probeUrl => postImageDisplayUrl(widget.post, widget.size);
+  String? get _probeUrl => postImageDisplayUrl(_post, widget.size);
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _maybeResolveEhentai();
     _resolve();
   }
 
@@ -755,6 +798,11 @@ class _PostComicTileState extends State<PostComicTile>
         oldWidget.post.preview != widget.post.preview ||
         oldWidget.size != widget.size) {
       _intrinsicAspect = null;
+      if (oldWidget.post.id != widget.post.id) {
+        _resolvedPost = null;
+        _resolveError = null;
+      }
+      _maybeResolveEhentai();
       _resolve();
     }
   }
@@ -788,10 +836,10 @@ class _PostComicTileState extends State<PostComicTile>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final Post post = widget.post;
+    final Post post = _post;
     final double aspect =
         _intrinsicAspect ?? (post.height > 0 ? post.safeAspectRatio : 1);
-    return AspectRatio(
+    final Widget tile = AspectRatio(
       aspectRatio: aspect,
       child: PostImageTile(
         post: post,
@@ -804,6 +852,27 @@ class _PostComicTileState extends State<PostComicTile>
         showProgress: false,
         onTap: widget.onTap ?? () => defaultPushPostDetail(context, post),
       ),
+    );
+    if (_resolveError == null) return tile;
+    // §671 honest retry over the thumb, never a silent
+    // black broken-image page.
+    return Stack(
+      children: [
+        tile,
+        Positioned(
+          left: 12,
+          right: 12,
+          bottom: 12,
+          child: FilledButton.icon(
+            onPressed: () {
+              setState(() => _resolveError = null);
+              _maybeResolveEhentai();
+            },
+            icon: const Icon(Icons.refresh),
+            label: Text(context.tr('Retry page')),
+          ),
+        ),
+      ],
     );
   }
 }

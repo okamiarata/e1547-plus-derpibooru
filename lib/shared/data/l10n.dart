@@ -23,6 +23,30 @@ extension TrContext on BuildContext {
 
 /// Spanish translations keyed by the exact English UI string.
 const Map<String, String> spanishUiStrings = <String, String>{
+  'Search this source': 'Buscar en esta fuente',
+  'Retry page': 'Reintentar página',
+  'Sort by': 'Ordenar por',
+  'Title': 'Título',
+  'Search tags or terms': 'Buscar tags o términos',
+  'Search title or channel': 'Buscar título o canal',
+  'Search your Multimedia': 'Buscar en tu Multimedia',
+  'No results for this search.': 'Sin resultados para esta búsqueda.',
+  'Manage multimedia accounts': 'Administrar cuentas multimedia',
+  'Guest, sign-in and sessions, like Gallery accounts':
+      'Invitado, inicio de sesión y sesiones, como las cuentas de Gallery',
+  'Add multimedia account': 'Agregar cuenta multimedia',
+  'Edit multimedia account': 'Editar cuenta multimedia',
+  'Remove account': 'Quitar cuenta',
+  'Signed in': 'Sesión iniciada',
+  'Guest': 'Invitado',
+  'Server sign-in needed': 'Falta iniciar sesión en el servidor',
+  'Sign in required': 'Requiere iniciar sesión',
+  'Open sign-in page': 'Abrir página de inicio de sesión',
+  'Save sign-in': 'Guardar sesión',
+  'Send to personal folder': 'Mandar a carpeta personal',
+  'Sent to personal folder': 'Mandado a carpeta personal',
+  'Added by hand, file, link or sent from a source':
+      'Agregado a mano, archivo, enlace o mandado desde una fuente',
   'Active folder': 'Carpeta activa',
   'Pool language': 'Idioma del pool',
   'Guest manga gallery: no account or sign-in. Manga are pools; choose the chapter language in the pool (preferred from the app language). Scanlation groups are credited on each chapter.':
@@ -34,8 +58,8 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Add wallpaper': 'Agregar fondo',
   'Add wallpaper URL': 'Agregar URL de fondo',
   'Added to Wallpapers': 'Agregado a Fondos',
-  'Advance the active folder automatically. Android uses background work; desktop advances while FluffyHoofs can run.':
-      'Avanza la carpeta activa automáticamente. Android usa trabajo en segundo plano; en escritorio avanza mientras FluffyHoofs está abierto.',
+  'Advance the active folder automatically. Short intervals run while FluffyHoofs is open; Android background work is limited by the system to at least 15 minutes.':
+      'Avanza la carpeta activa automáticamente. Los intervalos cortos funcionan mientras FluffyHoofs está abierto; Android limita el trabajo en segundo plano a 15 minutos como mínimo.',
   'All wallpapers': 'Todos los fondos',
   'Apply again': 'Aplicar otra vez',
   'Apply as live wallpaper': 'Aplicar como fondo animado',
@@ -52,13 +76,15 @@ const Map<String, String> spanishUiStrings = <String, String>{
   'Folder name': 'Nombre de la carpeta',
   'Images, GIF and video downloads': 'Descargas de imágenes, GIF y video',
   'In order': 'En orden',
-  'Limits: Android stills can target home, lock or both. Live GIF/video asks Android to confirm and the picker chooses home/lock; it is muted, loops and pauses when not visible to save battery. Desktop sets a still background (blur/dim baked in; fit is the desktop setting) and rotates while FluffyHoofs runs; animated desktop wallpapers need a per-desktop helper. iOS does not let apps set wallpapers.':
-      'Límites: en Android una imagen puede ir a inicio, bloqueo o ambas. El GIF/video animado pide confirmación de Android y el selector elige inicio/bloqueo; va sin sonido, en bucle y se pausa cuando no se ve para ahorrar batería. En escritorio se aplica una imagen fija (desenfoque/oscurecido incluidos; el ajuste lo manda el escritorio) y rota mientras FluffyHoofs está abierto; un fondo animado de escritorio necesita un ayudante propio de cada escritorio. iOS no deja que las apps cambien el fondo.',
+  'Limits: Android stills can target home, lock or both. Live GIF/video asks Android to confirm and the picker chooses home/lock; it is muted, loops and pauses when not visible to save battery. Desktop sets a still background (blur/dim baked in; fit is the desktop setting) and rotates while FluffyHoofs runs; animated desktop wallpapers need a per-desktop helper.':
+      'Límites: en Android una imagen puede ir a inicio, bloqueo o ambas. El GIF/video animado pide confirmación de Android y el selector elige inicio/bloqueo; va sin sonido, en bucle y se pausa cuando no se ve para ahorrar batería. En escritorio se aplica una imagen fija (desenfoque/oscurecido incluidos; el ajuste lo manda el escritorio) y rota mientras FluffyHoofs está abierto; un fondo animado de escritorio necesita un ayudante propio de cada escritorio.',
   'Lock': 'Bloqueo',
   'Make active folder': 'Usar como carpeta activa',
   'Move earlier': 'Mover antes',
   'Move later': 'Mover después',
   'Muzei provider (optional)': 'Proveedor Muzei (opcional)',
+  'Muzei is the recommended wallpaper manager to use with FluffyHoofs.':
+      'Muzei es el administrador de fondos recomendado para usar con FluffyHoofs.',
   'No active folder': 'Sin carpeta activa',
   'No current wallpaper yet': 'Todavía no hay fondo actual',
   'No image, GIF or video downloads yet.':

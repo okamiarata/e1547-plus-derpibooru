@@ -9,6 +9,17 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart' as urls;
+
+/// §667 Muzei recommended wallpaper manager links (Android).
+const List<(String, String)> muzeiLinks = [
+  ('GitHub', 'https://github.com/muzei/muzei'),
+  (
+    'Google Play',
+    'https://play.google.com/store/apps/details?id=net.nurik.roman.muzei',
+  ),
+  ('F-Droid', 'https://f-droid.org/packages/net.nurik.roman.muzei/'),
+];
 
 /// §653 Wallpapers: current/history, folders, add from
 /// posts/Downloads/manual, active-folder rotation and
@@ -923,7 +934,7 @@ class _WallpaperSettings extends StatelessWidget {
                 title: Text(context.tr('Autoplay rotation')),
                 subtitle: Text(
                   context.tr(
-                    'Advance the active folder automatically. Android uses background work; desktop advances while FluffyHoofs can run.',
+                    'Advance the active folder automatically. Short intervals run while FluffyHoofs is open; Android background work is limited by the system to at least 15 minutes.',
                   ),
                 ),
                 value: state.autoplay,
@@ -935,30 +946,35 @@ class _WallpaperSettings extends StatelessWidget {
                 runSpacing: 12,
                 children: [
                   DropdownButton<int>(
-                    value: state.intervalMinutes,
+                    value:
+                        wallpaperRotationIntervalSeconds.contains(
+                          state.intervalSeconds,
+                        )
+                        ? state.intervalSeconds
+                        : null,
+                    hint: Text(
+                      wallpaperIntervalLabel(
+                        state.intervalSeconds,
+                        spanish: context.isSpanish,
+                      ),
+                    ),
                     items: [
-                      for (final int minutes in const [
-                        15,
-                        30,
-                        60,
-                        180,
-                        360,
-                        720,
-                        1440,
-                      ])
+                      for (final int seconds
+                          in wallpaperRotationIntervalSeconds)
                         DropdownMenuItem(
-                          value: minutes,
+                          value: seconds,
                           child: Text(
-                            minutes < 60
-                                ? '$minutes min'
-                                : '${minutes ~/ 60} h',
+                            wallpaperIntervalLabel(
+                              seconds,
+                              spanish: context.isSpanish,
+                            ),
                           ),
                         ),
                     ],
                     onChanged: (value) {
                       if (value != null) {
                         onChanged(
-                          (state) => state.copyWith(intervalMinutes: value),
+                          (state) => state.copyWith(intervalSeconds: value),
                         );
                       }
                     },
@@ -1054,10 +1070,52 @@ class _WallpaperSettings extends StatelessWidget {
                 onChanged: (value) =>
                     onChanged((state) => state.copyWith(muzeiEnabled: value)),
               ),
+              if (Platform.isAndroid) ...[
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    context.tr(
+                      'Muzei is the recommended wallpaper manager to use with FluffyHoofs.',
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final (String label, String url) in muzeiLinks)
+                        OutlinedButton.icon(
+                          onPressed: () => urls.launchUrl(
+                            Uri.parse(url),
+                            mode: urls.LaunchMode.externalApplication,
+                          ),
+                          icon: Icon(switch (label) {
+                            'GitHub' => Icons.code,
+                            'Google Play' => Icons.play_arrow,
+                            _ => Icons.android,
+                          }, size: 16),
+                          label: Text(label),
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
               const Divider(),
               Text(
                 context.tr(
-                  'Limits: Android stills can target home, lock or both. Live GIF/video asks Android to confirm and the picker chooses home/lock; it is muted, loops and pauses when not visible to save battery. Desktop sets a still background (blur/dim baked in; fit is the desktop setting) and rotates while FluffyHoofs runs; animated desktop wallpapers need a per-desktop helper. iOS does not let apps set wallpapers.',
+                  'Limits: Android stills can target home, lock or both. Live GIF/video asks Android to confirm and the picker chooses home/lock; it is muted, loops and pauses when not visible to save battery. Desktop sets a still background (blur/dim baked in; fit is the desktop setting) and rotates while FluffyHoofs runs; animated desktop wallpapers need a per-desktop helper.',
                 ),
               ),
             ],

@@ -41,6 +41,7 @@ export 'tailspace.dart';
 export 'thread_comment.dart';
 export 'newgrounds.dart';
 export 'tumblr.dart';
+export 'hanime.dart';
 export 'twitter.dart';
 export 'wilddream.dart';
 export 'yerf.dart';

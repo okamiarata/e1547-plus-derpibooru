@@ -347,12 +347,21 @@ Map<int, ({String? thumb, String pageUrl})> ehentaiGalleryPageLinks(
     // is requested with large thumbnails (inline_set=ts_l)
     // so each page carries its own <img>. A lazy data-src
     // wins over a placeholder src.
-    String? thumb = img?.attributes['data-src'] ?? img?.attributes['src'];
+    // §671: lazy variants across EH/EX layouts.
+    String? thumb =
+        img?.attributes['data-src'] ??
+        img?.attributes['data-original'] ??
+        img?.attributes['data-lazy-src'] ??
+        img?.attributes['srcset']?.split(',').first.trim().split(' ').first ??
+        img?.attributes['src'];
     if (thumb != null &&
         (thumb.contains('blank.gif') || thumb.contains('/g/blank'))) {
       thumb = null;
     }
     if (thumb != null && thumb.startsWith('//')) thumb = 'https:$thumb';
+    if (thumb != null && thumb.startsWith('/')) {
+      thumb = '${ehentaiBaseUrl(host)}$thumb';
+    }
     // §554: large thumbnails (inline_set=ts_l) need the
     // account perk; without it the gallery answers normal
     // sprite thumbs — one sheet for the whole HTML page,
@@ -382,12 +391,19 @@ Map<int, ({String? thumb, String pageUrl})> ehentaiGalleryPageLinks(
 /// no-repeat`. Returns the sheet URL with the crop rect
 /// in the fragment, or null when the shape is absent.
 String? _ehentaiSpriteThumb(Element anchor) {
-  Element? node = anchor.parent;
-  for (int depth = 0; depth < 3 && node != null; depth++) {
+  Element? node = anchor;
+  for (int depth = 0; depth < 4 && node != null; depth++) {
     final String style = node.attributes['style'] ?? '';
-    final RegExpMatch? bg = RegExp(
-      r'background:[^;]*url\(([^)]+)\)\s+(-?\d+)px\s+(-?\d+)px',
-    ).firstMatch(style);
+    // §671: shorthand, background-image + position, and
+    // the style may sit on the anchor/img wrapper itself.
+    final RegExpMatch? bg =
+        RegExp(
+          r'background:[^;]*url\(([^)]+)\)\s+(-?\d+)px\s+(-?\d+)px',
+        ).firstMatch(style) ??
+        RegExp(
+          r'background-image:\s*url\(([^)]+)\).*?background-position:\s*(-?\d+)px\s+(-?\d+)px',
+          dotAll: true,
+        ).firstMatch(style);
     if (bg != null) {
       String sheet = bg
           .group(1)!
@@ -395,6 +411,7 @@ String? _ehentaiSpriteThumb(Element anchor) {
           .replaceAll('"', '')
           .replaceAll("'", '');
       if (sheet.startsWith('//')) sheet = 'https:$sheet';
+      if (sheet.startsWith('/')) sheet = 'https://ehgt.org$sheet';
       final int x = -(int.tryParse(bg.group(2)!) ?? 0);
       final int y = -(int.tryParse(bg.group(3)!) ?? 0);
       final int w =

@@ -14,7 +14,7 @@ import '../../_support/harness.dart';
 /// §427: Streaming sources are not chips inside the
 /// section; the sources button at the top opens the
 /// bottom sheet (like Feeds/Gallery) with the sources,
-/// Add source and Manage sources.
+/// Add source and Manage multimedia accounts.
 void main() {
   late TestEnvironment env;
   late AppStorage storage;
@@ -70,9 +70,9 @@ void main() {
     expect(find.text('Sources'), findsWidgets);
     expect(find.text('My Jellyfin'), findsOneWidget);
     expect(find.text('Add source'), findsOneWidget);
-    expect(find.text('Manage sources'), findsOneWidget);
+    expect(find.text('Manage multimedia accounts'), findsOneWidget);
     // Manage reveals removal; deleting drops the source.
-    await tester.tap(find.text('Manage sources'));
+    await tester.tap(find.text('Manage multimedia accounts'));
     await env.settle(tester, animating: true);
     expect(find.text('Done'), findsOneWidget);
     await tester.tap(find.byTooltip('Remove source'));
@@ -113,7 +113,7 @@ void main() {
     expect(find.text('Sources'), findsWidgets);
     expect(find.text('Home Jellyfin'), findsOneWidget);
     expect(find.text('Add source'), findsOneWidget);
-    expect(find.text('Manage sources'), findsOneWidget);
+    expect(find.text('Manage multimedia accounts'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

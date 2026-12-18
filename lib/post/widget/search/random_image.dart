@@ -177,6 +177,16 @@ class _RandomImageBodyState extends State<RandomImageBody> {
     int? downloadId;
     try {
       final bool saf = location?.startsWith('content://') ?? false;
+      final String? safChild = saf
+          ? await resolveDownloadLocalFile(
+              StudioDownload(
+                category: DownloadCategory.posts,
+                title: fileName,
+                filePath: fileName,
+                metadata: {'file_dir': location, 'file_name': fileName},
+              ),
+            )
+          : null;
       downloadId =
           await StudioRepository(
             database: context.read<AppStorage>().sqlite,
@@ -186,7 +196,7 @@ class _RandomImageBodyState extends State<RandomImageBody> {
               title: fileName,
               source: 'api.furry.ist',
               url: image.url,
-              filePath: saf ? fileName : (location ?? fileName),
+              filePath: safChild ?? (saf ? fileName : (location ?? fileName)),
               metadata: {
                 'status': 'downloaded',
                 'file_name': fileName,

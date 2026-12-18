@@ -2100,6 +2100,37 @@ class _FeedsPageState extends State<FeedsPage> {
               if (isFurAffinityFeedUrl(feed.url)) {
                 return _loadFurAffinityFeed(feed);
               }
+              // §669: Picarto live feed — guest, or as the
+              // signed-in Picarto account from Manage
+              // multimedia accounts (credential shared,
+              // Feeds/Multimedia state never mixed).
+              if (isPicartoFeedUrl(feed.url)) {
+                try {
+                  String? token;
+                  try {
+                    final List<StreamingSource> accounts =
+                        await StreamingSourcesRepository(
+                          database: context.read<AppStorage>().sqlite,
+                        ).all();
+                    for (final StreamingSource account in accounts) {
+                      if (account.kind == StreamingSourceKind.picarto &&
+                          account.isSignedIn) {
+                        token = account.secret;
+                        break;
+                      }
+                    }
+                  } on Object {
+                    token = null;
+                  }
+                  final FeedParseResult result = await fetchPicartoFeed(
+                    token: token,
+                    nsfw: feed.nsfw,
+                  );
+                  return _FeedLoad(feed: feed, items: result.items);
+                } on Object catch (error) {
+                  return _FeedLoad(feed: feed, error: '$error');
+                }
+              }
               if (isDeviantArtWatchFeedUrl(feed.url)) {
                 // Followed entries (journals/status updates) through
                 // the official API with the saved Gallery session —
@@ -3906,6 +3937,12 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
   @override
   String get markKey => widget.item.link;
 
+  /// §670: a tap that resolves before navigating (FurAffinity,
+  /// FANBOX, any post link) shows this on the card at once and
+  /// ignores repeat taps — never a silent card that looks dead
+  /// while the source answers (Okami 2026-12-17, FA cards).
+  bool _opening = false;
+
   /// Opens the item: a gallery post link (a tag-post item, a
   /// FurAffinity feed item, or any feed item linking a post)
   /// resolves to the in-app gallery detail instead of the
@@ -3958,6 +3995,16 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
   }
 
   Future<void> _openReader() async {
+    if (_opening) return;
+    setState(() => _opening = true);
+    try {
+      await _openReaderInner();
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  Future<void> _openReaderInner() async {
     final FeedItem item = widget.item;
     // §541: PDF/YouTube/video feed items open in the
     // embedded viewer, not the reader WebView.
@@ -4027,34 +4074,23 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
     }
     final int? furAffinityId = furAffinitySubmissionIdFromLink(openLink);
     if (furAffinityId != null && widget.resolveLink == null) {
-      FurAffinityFeedSource? source;
-      try {
-        source = await furAffinityFeedSource(context);
-      } on Object catch (_) {
-        source = null;
-      }
-      if (source != null) {
-        try {
-          final Post post = await source.posts.get(id: furAffinityId);
-          if (!mounted) return;
-          final Client? override = await _clientOverrideForHost(
-            'furaffinity.net',
-          );
-          if (!mounted) return;
-          pushResolvedPostDetail(context, post, clientOverride: override);
-        } on Object catch (error) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  'That FurAffinity post could not be loaded: $error',
-                ),
-              ),
-            );
-          }
-        } finally {
-          source.dispose();
-        }
+      // §670: open the Gallery detail NOW through the exact
+      // signed-in FurAffinity account (cookies a+b/cf_clearance
+      // ride its client; /view/<id>/, never /posts/<id>). The
+      // old path awaited the full submission fetch behind the
+      // card with no indicator, so a slow/challenged FA read
+      // looked like the card did not open at all (Okami
+      // 2026-12-17, honovy/rumok Article cards). The loading
+      // page fetches the full post, shows skeleton from the
+      // seeded partial, and surfaces failure with Retry —
+      // like/unlike and bookmark there act on FA itself.
+      final Client? exact = await exactSourceClient(context, 'furaffinity.net');
+      if (!mounted) return;
+      if (exact != null && hasFurAffinitySession(exact.identity.headers)) {
+        exact.posts.partialPostCache.savePage([
+          furAffinityFeedPartialPost(item, furAffinityId),
+        ]);
+        pushPostLoadingPage(context, furAffinityId, clientOverride: exact);
         return;
       }
       // No signed-in FurAffinity identity: fall through to the
@@ -4336,6 +4372,21 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
                 ),
               ),
             ),
+            // §670: opening feedback on the card itself, above
+            // cover and strip, while the source resolves.
+            if (_opening)
+              const Positioned.fill(
+                child: IgnorePointer(
+                  child: ColoredBox(
+                    color: Colors.black38,
+                    child: Center(
+                      child: HexagonalLoadingIndicator(
+                        key: Key('feed-card-opening'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),

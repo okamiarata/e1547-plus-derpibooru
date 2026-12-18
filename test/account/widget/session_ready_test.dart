@@ -414,6 +414,35 @@ void main() {
       );
     });
 
+    test('§665 signed-in header without csrf meta lights it', () {
+      // Heavy Derpibooru home: probe falls back to
+      // innerText + hrefs (no meta), avatar/notifications
+      // present, check stayed opaque on the phone.
+      expect(
+        philomenaCaptureSessionReady(
+          cookies: const {'_philomena_key': 'abc'},
+          pageHtml:
+              'Everything Notifications /notifications '
+              'Messages /conversations /profiles/okamiarata avatar',
+          pageUrl: 'https://derpibooru.org/',
+        ),
+        isTrue,
+      );
+      expect(
+        parsePhilomenaCsrfToken("<meta content='tok2' name='csrf-token'>"),
+        'tok2',
+      );
+      // Guest header never lights it.
+      expect(
+        philomenaCaptureSessionReady(
+          cookies: const {'_philomena_key': 'guest'},
+          pageHtml: 'Log in Register /sessions/new',
+          pageUrl: 'https://derpibooru.org/',
+        ),
+        isFalse,
+      );
+    });
+
     test('sign-in form and challenge page stay dark', () {
       expect(
         philomenaCaptureSessionReady(

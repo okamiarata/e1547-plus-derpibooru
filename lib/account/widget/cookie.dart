@@ -819,7 +819,18 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       // the page. The pair itself is the proof.
       ready =
           ready &&
-          (_pageFinished || (isRule34Host(host) && _rule34Credentials != null));
+          (_pageFinished ||
+              (isRule34Host(host) && _rule34Credentials != null) ||
+              // §665: Derpibooru signed-in home can keep
+              // loading subresources long after the header
+              // proves the session; onPageFinished never
+              // fired and the check stayed opaque. The
+              // signed-in proof itself is complete-page
+              // evidence, guest cookies on the login form
+              // still prove nothing.
+              (isPhilomenaHost(host) &&
+                  html != null &&
+                  philomenaPageShowsSignedIn(html)));
       if (mounted && ready != _sessionReady) {
         setState(() => _sessionReady = ready);
       }

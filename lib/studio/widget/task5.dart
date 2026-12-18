@@ -3163,11 +3163,23 @@ Post? downloadGalleryPost(StudioDownload d) {
     'avif',
   };
   if (!mediaExts.contains(ext)) return null;
-  final String file = d.filePath.isNotEmpty
+  // §668: a bare SAF file name is not a path or URL.
+  // Only a proven local/SAF file or a real direct URL
+  // may be the post file; openDownloadGalleryPost
+  // resolves file_dir+file_name before building.
+  final String? localMedia = _downloadLocalMediaFile(d, ext);
+  final String localAny =
+      d.filePath.startsWith('content://') ||
+          (d.filePath.isNotEmpty && File(d.filePath).existsSync())
       ? d.filePath
-      : directUrl.isNotEmpty
-      ? directUrl
-      : d.url;
+      : '';
+  final String file =
+      localMedia ??
+      (localAny.isNotEmpty
+          ? localAny
+          : directUrl.isNotEmpty
+          ? directUrl
+          : d.url);
   if (file.isEmpty) return null;
   final Map<String, List<String>> tags = {};
   void addTags(String group, Object? value) {
@@ -3260,8 +3272,8 @@ Post? downloadGalleryPost(StudioDownload d) {
     // never the remote thumbnail (broken triangle, then
     // small/low-res) while the full file sits on disk.
     // Audio keeps its recorded cover chain (§524).
-    sample: _downloadLocalMediaFile(d, ext) ?? downloadCover(d),
-    preview: _downloadLocalMediaFile(d, ext) ?? downloadCover(d),
+    sample: localMedia ?? downloadCover(d),
+    preview: localMedia ?? downloadCover(d),
     width: metaInt('width', 400),
     height: metaInt('height', 400),
     ext: ext,
@@ -3380,9 +3392,9 @@ Future<Post> _downloadPostWithRealImageSize(Post post, StudioDownload d) async {
     'avif',
   };
   if (!imageExts.contains(post.ext.toLowerCase())) return post;
-  final bool missing = post.width <= 0 || post.height <= 0;
-  final bool fallback = post.width == 400 && post.height == 400;
-  if (!missing && !fallback) return post;
+  // §668: recorded dimensions can be the thumbnail's;
+  // the complete local file's real size wins so the
+  // detail box is full width from the first paint.
   try {
     final Uint8List bytes;
     if (d.filePath.startsWith('content://')) {
@@ -3419,8 +3431,13 @@ Future<Post> _downloadPostWithRealImageSize(Post post, StudioDownload d) async {
 /// detail, never actions on the wrong source.
 Future<void> openDownloadGalleryPost(
   BuildContext context,
-  StudioDownload d,
+  StudioDownload raw,
 ) async {
+  // §668: resolve SAF file_dir+file_name to the child
+  // document URI before building the post, so every
+  // tier paints the complete local file offline.
+  final StudioDownload d = await downloadWithResolvedLocalFile(raw);
+  if (!context.mounted) return;
   Post? post = downloadGalleryPost(d);
   if (post == null) return;
   post = await _downloadPostWithRealImageSize(post, d);
@@ -3573,7 +3590,8 @@ class DownloadDetailPage extends StatelessWidget {
   }
 
   Future<void> _openMedia(BuildContext context) async {
-    final StudioDownload d = download;
+    final StudioDownload d = await downloadWithResolvedLocalFile(download);
+    if (!context.mounted) return;
     // §507: Gallery viewer first, with metadata — never
     // the bare fullscreen media viewer. Music/Video rows
     // open like Multimedia items; downloaded posts open
@@ -3590,7 +3608,12 @@ class DownloadDetailPage extends StatelessWidget {
         return;
       }
     }
-    final File? file = _localFile;
+    final File? file =
+        d.filePath.isNotEmpty &&
+            !d.filePath.startsWith('content://') &&
+            File(d.filePath).existsSync()
+        ? File(d.filePath)
+        : null;
     final String ext = (d.metadata['ext'] as String? ?? '').toLowerCase();
     if (file != null) {
       if (isPdfPath(file.path)) {
@@ -3635,11 +3658,11 @@ class DownloadDetailPage extends StatelessWidget {
     const Set<String> videoExts = {'mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi'};
     if (audioExts.contains(ext) || videoExts.contains(ext)) {
       final String direct = d.metadata['direct_url'] as String? ?? '';
-      final String playable = direct.isNotEmpty
+      final String playable = d.filePath.startsWith('content://')
+          ? d.filePath
+          : direct.isNotEmpty
           ? direct
-          : (d.filePath.startsWith('content://')
-                ? d.filePath
-                : (d.url.isNotEmpty ? d.url : d.imageUrl));
+          : (d.url.isNotEmpty ? d.url : d.imageUrl);
       if (playable.isNotEmpty) {
         final bool video = videoExts.contains(ext);
         await openMediaViewer(
@@ -3694,6 +3717,8 @@ class DownloadDetailPage extends StatelessWidget {
         children: [
           if (d.imageUrl.isNotEmpty ||
               file != null ||
+              d.expectsSafFile ||
+              d.filePath.startsWith('content://') ||
               d.category == DownloadCategory.comics ||
               d.category == DownloadCategory.musicVideo)
             Card(
@@ -3704,21 +3729,7 @@ class DownloadDetailPage extends StatelessWidget {
                   aspectRatio: 4 / 3,
                   child: file != null && isPdfPath(file.path)
                       ? const Icon(Icons.picture_as_pdf, size: 72)
-                      : d.imageUrl.isNotEmpty
-                      ? CachedNetworkImage(
-                          imageUrl: d.imageUrl,
-                          fit: BoxFit.contain,
-                          errorWidget: (_, _, _) =>
-                              const Icon(Icons.broken_image_outlined, size: 56),
-                        )
-                      : Icon(switch (d.category) {
-                          DownloadCategory.comics => Icons.auto_stories,
-                          DownloadCategory.musicVideo =>
-                            d.metadata['media_kind'] == 'video'
-                                ? Icons.play_circle_outline
-                                : Icons.library_music,
-                          _ => Icons.download_done,
-                        }, size: 56),
+                      : DownloadThumbnail(download: d, fit: BoxFit.contain),
                 ),
               ),
             ),
@@ -3836,83 +3847,153 @@ class DownloadDetailPage extends StatelessWidget {
 /// cover/frame of downloaded audio/video), so they show
 /// offline; the recorded remote image is only a fallback.
 class DownloadThumbnail extends StatelessWidget {
-  const DownloadThumbnail({super.key, required this.download});
+  const DownloadThumbnail({
+    super.key,
+    required this.download,
+    this.fit = BoxFit.cover,
+  });
 
   final StudioDownload download;
+  final BoxFit fit;
 
   @override
   Widget build(BuildContext context) {
     final StudioDownload d = download;
-    final String path = d.filePath;
-    final File? local =
-        path.isNotEmpty &&
-            !path.startsWith('content://') &&
-            File(path).existsSync()
-        ? File(path)
-        : null;
-    final String ext = (d.metadata['ext'] as String? ?? path.split('.').last)
-        .toLowerCase();
-    const Set<String> imageExts = {'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'};
-    const Set<String> mediaExts = {
-      'mp3',
-      'ogg',
-      'oga',
-      'opus',
-      'wav',
-      'flac',
-      'm4a',
-      'aac',
-      'mp4',
-      'webm',
-      'mov',
-      'm4v',
-      'mkv',
-      'avi',
-    };
-    Widget fallback() => d.imageUrl.isEmpty
-        ? Icon(switch (d.category) {
-            DownloadCategory.comics => Icons.auto_stories,
-            DownloadCategory.musicVideo =>
-              d.metadata['media_kind'] == 'video'
-                  ? Icons.play_circle_outline
-                  : Icons.library_music,
-            _ => Icons.download,
-          }, size: 48)
-        : CachedNetworkImage(
-            imageUrl: d.imageUrl,
-            fit: BoxFit.cover,
-            errorWidget: (_, _, _) =>
-                const Icon(Icons.broken_image_outlined, size: 48),
-          );
-    if (local != null && imageExts.contains(ext)) {
-      return Image.file(
-        local,
-        fit: BoxFit.cover,
-        cacheWidth: 480,
-        errorBuilder: (_, _, _) => fallback(),
-      );
-    }
-    if (local != null && mediaExts.contains(ext)) {
-      return FutureBuilder<String?>(
-        future: saveEmbeddedMediaCover(
-          local.path,
-          video:
-              d.metadata['media_kind'] == 'video' ||
-              const {'mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi'}.contains(ext),
-        ),
-        builder: (context, snapshot) {
-          final String? cover = snapshot.data;
-          if (cover == null || cover.isEmpty) return fallback();
+    // §668: resolve the SAF child document first; while
+    // resolving, a stable placeholder — never the remote
+    // thumbnail blinking error -> small thumb.
+    return FutureBuilder<String?>(
+      future: resolveDownloadLocalFile(d),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done &&
+            d.expectsSafFile) {
+          return const Center(child: HexagonalLoadingIndicator());
+        }
+        final String? resolved = snapshot.data;
+        final String ext =
+            (d.metadata['ext'] as String? ??
+                    (resolved ?? d.filePath).split('.').last)
+                .toLowerCase();
+        const Set<String> imageExts = {
+          'jpg',
+          'jpeg',
+          'png',
+          'gif',
+          'webp',
+          'bmp',
+          'avif',
+        };
+        const Set<String> mediaExts = {
+          'mp3',
+          'ogg',
+          'oga',
+          'opus',
+          'wav',
+          'flac',
+          'm4a',
+          'aac',
+          'mp4',
+          'webm',
+          'mov',
+          'm4v',
+          'mkv',
+          'avi',
+        };
+        Widget fallback() => d.imageUrl.isEmpty
+            ? Icon(switch (d.category) {
+                DownloadCategory.comics => Icons.auto_stories,
+                DownloadCategory.musicVideo =>
+                  d.metadata['media_kind'] == 'video'
+                      ? Icons.play_circle_outline
+                      : Icons.library_music,
+                _ => Icons.download,
+              }, size: 48)
+            : CachedNetworkImage(
+                imageUrl: d.imageUrl,
+                fit: fit,
+                width: double.infinity,
+                height: double.infinity,
+                placeholder: (_, _) =>
+                    const Center(child: HexagonalLoadingIndicator()),
+                errorWidget: (_, _, _) =>
+                    const Icon(Icons.broken_image_outlined, size: 48),
+              );
+        Widget placeholder() =>
+            const Center(child: HexagonalLoadingIndicator());
+        if (resolved != null && imageExts.contains(ext)) {
+          if (resolved.startsWith('content://')) {
+            return FutureBuilder<Uint8List>(
+              future: postSafImageBytes(resolved),
+              builder: (context, bytesSnap) {
+                if (bytesSnap.hasError) return fallback();
+                final Uint8List? bytes = bytesSnap.data;
+                if (bytes == null) return placeholder();
+                return Image.memory(
+                  bytes,
+                  fit: fit,
+                  width: double.infinity,
+                  height: double.infinity,
+                  gaplessPlayback: true,
+                  cacheWidth: fit == BoxFit.cover ? 480 : null,
+                  frameBuilder: (_, child, frame, wasSync) =>
+                      frame == null && !wasSync ? placeholder() : child,
+                  errorBuilder: (_, _, _) => fallback(),
+                );
+              },
+            );
+          }
           return Image.file(
-            File(cover),
-            fit: BoxFit.cover,
-            cacheWidth: 480,
+            File(resolved),
+            fit: fit,
+            width: double.infinity,
+            height: double.infinity,
+            gaplessPlayback: true,
+            cacheWidth: fit == BoxFit.cover ? 480 : null,
+            frameBuilder: (_, child, frame, wasSync) =>
+                frame == null && !wasSync ? placeholder() : child,
             errorBuilder: (_, _, _) => fallback(),
           );
-        },
-      );
-    }
-    return fallback();
+        }
+        if (resolved != null &&
+            !resolved.startsWith('content://') &&
+            mediaExts.contains(ext)) {
+          return FutureBuilder<String?>(
+            future: saveEmbeddedMediaCover(
+              resolved,
+              video:
+                  d.metadata['media_kind'] == 'video' ||
+                  const {
+                    'mp4',
+                    'webm',
+                    'mov',
+                    'm4v',
+                    'mkv',
+                    'avi',
+                  }.contains(ext),
+            ),
+            builder: (context, coverSnap) {
+              if (coverSnap.connectionState != ConnectionState.done) {
+                return placeholder();
+              }
+              final String? cover = coverSnap.data;
+              if (cover == null || cover.isEmpty) return fallback();
+              return Image.file(
+                File(cover),
+                fit: fit,
+                width: double.infinity,
+                height: double.infinity,
+                gaplessPlayback: true,
+                cacheWidth: 480,
+                frameBuilder: (_, child, frame, wasSync) =>
+                    frame == null && !wasSync ? placeholder() : child,
+                errorBuilder: (_, _, _) => fallback(),
+              );
+            },
+          );
+        }
+        return fallback();
+      },
+    );
   }
 }
 
@@ -4135,7 +4216,10 @@ class _DownloadsPageState extends State<DownloadsPage> {
         }
         // The Playlist item is gone: rebuild it from the
         // metadata recorded with the download row.
-        item ??= downloadedMediaPlaylistItem(d);
+        item ??= downloadedMediaPlaylistItem(
+          await downloadWithResolvedLocalFile(d),
+        );
+        if (!mounted) return;
         if (item != null) {
           await openPlaylistItem(context, item);
           return;

@@ -752,13 +752,26 @@ class PostVideoWidget extends StatelessWidget {
     if (player == null) return placeholder();
 
     return SubStream<bool>(
-      create: () => player.initialized,
+      // §670: same shared player as the bar — rebuild on
+      // playing/position too, so a failure banner can never
+      // stick while the bar advances.
+      create: () => CombineLatestStream.list<bool>([
+        player.initialized,
+        player.stream.playing.startWith(player.state.playing),
+        player.stream.position
+            .map((position) => position > Duration.zero)
+            .startWith(player.state.position > Duration.zero),
+      ]).map((values) => values.first),
       keys: [player],
       builder: (context, snapshot) {
         bool initialized = snapshot.data ?? player.isInitialized;
-        if (player.failed &&
-            !player.state.playing &&
-            player.state.position <= Duration.zero) {
+        if (videoFailedBannerVisible(
+          failed: player.failed,
+          playing: player.state.playing,
+          position: player.state.position,
+          duration: player.state.duration,
+          rendered: player.rendered,
+        )) {
           // §631: honest error + retry, never silent black.
           return Stack(
             alignment: Alignment.center,

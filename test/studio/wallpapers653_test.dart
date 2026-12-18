@@ -52,7 +52,7 @@ void main() {
     currentItemId: current,
     activeFolderId: 'fav',
     autoplay: true,
-    intervalMinutes: 30,
+    intervalSeconds: 1800,
     order: order,
     target: WallpaperTarget.lock,
     fit: WallpaperFit.contain,
@@ -70,7 +70,7 @@ void main() {
     expect(restored.current?.id, 'a');
     expect(restored.history, hasLength(2));
     expect(restored.autoplay, isTrue);
-    expect(restored.intervalMinutes, 30);
+    expect(restored.intervalSeconds, 1800);
     expect(restored.target, WallpaperTarget.lock);
     expect(restored.fit, WallpaperFit.contain);
     expect(restored.blur, 0.4);

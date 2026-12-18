@@ -352,3 +352,82 @@ class FutureLoadingPage<T> extends StatelessWidget {
     );
   }
 }
+
+/// §669: silent-refresh future builder for Homes/sections
+/// whose data reloads on every repository version bump
+/// (a like, a mark, a count). The first load shows the
+/// hexagon; later reloads keep painting the last data in
+/// place — no hexagon, no unmounted list, no lost scroll,
+/// no sections appearing/disappearing under the finger.
+/// A reload error with data on screen keeps the data; the
+/// error surface only shows when nothing ever loaded.
+class KeepLastDataFutureBuilder<T> extends StatefulWidget {
+  const KeepLastDataFutureBuilder({
+    super.key,
+    required this.future,
+    required this.builder,
+    this.errorBuilder,
+  });
+
+  final Future<T> future;
+  final Widget Function(BuildContext context, T data) builder;
+  final Widget Function(BuildContext context, Object error)? errorBuilder;
+
+  @override
+  State<KeepLastDataFutureBuilder<T>> createState() =>
+      _KeepLastDataFutureBuilderState<T>();
+}
+
+class _KeepLastDataFutureBuilderState<T>
+    extends State<KeepLastDataFutureBuilder<T>> {
+  T? _data;
+  bool _hasData = false;
+  Object? _error;
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _subscribe(widget.future);
+  }
+
+  @override
+  void didUpdateWidget(KeepLastDataFutureBuilder<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.future != widget.future) _subscribe(widget.future);
+  }
+
+  void _subscribe(Future<T> future) {
+    final int generation = ++_generation;
+    future.then(
+      (T data) {
+        if (!mounted || generation != _generation) return;
+        setState(() {
+          _data = data;
+          _hasData = true;
+          _error = null;
+        });
+      },
+      onError: (Object error) {
+        if (!mounted || generation != _generation) return;
+        // Keep last data on screen; only surface the error
+        // when nothing has loaded yet.
+        if (!_hasData) setState(() => _error = error);
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_hasData) return widget.builder(context, _data as T);
+    final Object? error = _error;
+    if (error != null) {
+      return widget.errorBuilder?.call(context, error) ??
+          IconMessage(
+            icon: const Icon(Icons.warning_amber),
+            title: Text(context.tr('Failed to load')),
+          );
+    }
+    return const Center(child: HexagonalLoadingIndicator());
+  }
+}

@@ -162,6 +162,49 @@ FeedItem furAffinityPostToFeedItem(Post post, {String? feedUrl}) {
   );
 }
 
+/// §670: the partial post a FurAffinity feed card seeds into
+/// the detail skeleton, so tapping the card opens the Gallery
+/// detail (loading page) at once — title/author/thumb visible —
+/// while `/view/<id>/` loads through the signed-in identity,
+/// instead of awaiting the full fetch behind a silent card
+/// (Okami 2026-12-17: FA submissions in Feeds did not open).
+/// Epoch date + no file + size 0 is the partial marker the
+/// loading page keys on; the full submission replaces it.
+PartialPost furAffinityFeedPartialPost(FeedItem item, int id) {
+  final String summary = item.summary?.trim() ?? '';
+  final String? author =
+      item.authorName ??
+      (summary.toLowerCase().startsWith('by ')
+          ? summary.substring(3).trim()
+          : null);
+  final String imagePath = Uri.tryParse(item.imageUrl ?? '')?.path ?? '';
+  final String ext = imagePath.contains('.')
+      ? imagePath.split('.').last.toLowerCase()
+      : 'jpg';
+  return PartialPost(
+    id: id,
+    file: null,
+    sample: item.imageUrl,
+    preview: item.imageUrl,
+    width: 0,
+    height: 0,
+    ext: ext.isEmpty ? 'jpg' : ext,
+    size: 0,
+    tags: item.tags,
+    uploaderId: 0,
+    uploaderName: author == null || author.isEmpty ? null : author,
+    createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+    score: 0,
+    vote: null,
+    isDeleted: false,
+    rating: item.nsfw ? Rating.e : Rating.s,
+    favCount: 0,
+    isFavorited: false,
+    commentCount: 0,
+    pools: const [],
+  );
+}
+
 /// §329 a recent watched-artist journal as a feed Card: title,
 /// exact journal link, author row with avatar, date and NSFW
 /// mark from the row rating. Opening follows the feed reader

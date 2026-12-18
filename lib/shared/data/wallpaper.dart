@@ -68,7 +68,7 @@ List<List<String>> linuxWallpaperCommands(String path) => [
 String wallpaperUnsupportedMessage(TargetPlatform platform) =>
     switch (platform) {
       TargetPlatform.iOS =>
-        'iOS does not let apps set the wallpaper. Export or '
+        'This platform does not let apps set the wallpaper. Export or '
             'share the image, then set it from Photos.',
       _ =>
         'Setting the background is not supported on this '
@@ -326,6 +326,31 @@ Future<bool> _applyDesktopWallpaper(String path) async {
 /// user to confirm the live wallpaper; home vs lock is the
 /// system picker's choice there, not something the app can
 /// force. Desktop/iOS have no equivalent in-app service.
+/// §668 honest live-wallpaper outcome text: an unsupported
+/// video codec shows its poster frame, never silent black.
+String liveWallpaperMessage({
+  required bool active,
+  required bool pickerOpened,
+  bool videoSupported = true,
+}) {
+  if (active && !videoSupported) {
+    return 'This video codec is not supported on this '
+        'device, so its poster frame is shown instead of '
+        'a black wallpaper.';
+  }
+  if (active) {
+    return 'Live wallpaper updated. It stays muted, loops '
+        'and pauses when not visible.';
+  }
+  if (pickerOpened) {
+    return 'Confirm FluffyHoofs in the Android wallpaper '
+        'picker (home/lock is chosen there), then apply '
+        'again to mark it current. It stays muted and '
+        'pauses when not visible.';
+  }
+  return 'Android could not open the live wallpaper picker.';
+}
+
 Future<WallpaperResult> setLiveWallpaper({
   required String filePath,
   required String kind,
@@ -361,15 +386,11 @@ Future<WallpaperResult> setLiveWallpaper({
     final bool pickerOpened = result['pickerOpened'] == true;
     return WallpaperResult(
       success: active,
-      message: active
-          ? 'Live wallpaper updated. It stays muted, loops '
-                'and pauses when not visible.'
-          : pickerOpened
-          ? 'Confirm FluffyHoofs in the Android wallpaper '
-                'picker (home/lock is chosen there), then '
-                'apply again to mark it current. It stays '
-                'muted and pauses when not visible.'
-          : 'Android could not open the live wallpaper picker.',
+      message: liveWallpaperMessage(
+        active: active,
+        pickerOpened: pickerOpened,
+        videoSupported: result['videoSupported'] != false,
+      ),
     );
   } on Object catch (error) {
     return WallpaperResult(

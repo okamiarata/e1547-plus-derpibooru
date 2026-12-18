@@ -9,6 +9,7 @@ import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/feed_parser.dart';
 import 'package:e1547/studio/data/feed_recommendations.dart';
 import 'package:e1547/studio/data/offline_feed.dart';
+import 'package:e1547/studio/data/picarto_feed.dart';
 import 'package:e1547/studio/data/ponyvillefm_feed.dart';
 import 'package:e1547/studio/data/telegram_feed.dart';
 import 'package:html/dom.dart' as dom;
@@ -134,6 +135,11 @@ class FeedClient {
     // Stored OpenRSS Archive.org subscriptions read the native
     // IA RSS instead (the OpenRSS route errors on device).
     url = nativeInternetArchiveFeedUrl(url);
+    // §669: Picarto live channels, guest here; the Feeds
+    // page lends a signed-in account token when one exists.
+    if (isPicartoFeedUrl(url)) {
+      return fetchPicartoFeed(dio: _dio, nsfw: nsfw);
+    }
     final String? telegramChannel = telegramChannelFromFeedUrl(url);
     if (telegramChannel != null) {
       return _fetchTelegram(url, telegramChannel, nsfw: nsfw);

@@ -10,6 +10,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.media.MediaCodecList
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
 import com.google.android.apps.muzei.api.provider.Artwork
@@ -67,6 +70,37 @@ object WallpaperNative {
             blur = prefs.getFloat(KEY_BLUR, 0f).coerceIn(0f, 1f),
             dim = prefs.getFloat(KEY_DIM, 0f).coerceIn(0f, 0.85f),
         )
+    }
+
+    /** §668: can this device decode the video track?
+     * Some e621 webm/mp4 codec variants have no decoder;
+     * the service then shows the poster frame and Dart
+     * says so instead of a silent black wallpaper.
+     * Probe failure never blocks applying. */
+    fun videoSupported(filePath: String): Boolean {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(filePath)
+            var supported = false
+            var sawVideo = false
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                if (!mime.startsWith("video/")) continue
+                sawVideo = true
+                if (MediaCodecList(MediaCodecList.REGULAR_CODECS)
+                        .findDecoderForFormat(format) != null
+                ) {
+                    supported = true
+                    break
+                }
+            }
+            !sawVideo || supported
+        } catch (e: Exception) {
+            true
+        } finally {
+            extractor.release()
+        }
     }
 
     fun liveComponent(context: Context): ComponentName =

@@ -12,6 +12,8 @@ import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
+import android.media.AudioAttributes
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.opengl.EGL14
 import android.opengl.EGLConfig
@@ -34,7 +36,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
-/** §653 FluffyHoofs live wallpaper: still/GIF drawn on the
+/** §653/§668 FluffyHoofs live wallpaper: still/GIF drawn on the
  * wallpaper canvas, video through MediaPlayer + an OpenGL
  * external texture so crop/contain, blur and dim apply.
  * Always muted and looping; playback/drawing pause when
@@ -57,7 +59,12 @@ class FluffyHoofsWallpaperService : WallpaperService() {
         private var movieStartedAt = 0L
 
         private var mediaPlayer: MediaPlayer? = null
+        private var playerSurface: Surface? = null
         private var videoPrepared = false
+        private var videoFailed = false
+        private var videoFrameAvailable = false
+        private var directVideo = false
+        private var videoSwapFailures = 0
         private var videoWidth = 0
         private var videoHeight = 0
         private val gl = GlVideoRenderer()
@@ -84,6 +91,11 @@ class FluffyHoofsWallpaperService : WallpaperService() {
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
             surfaceReady = true
+            // §668: onSurfaceChanged may arrive after the
+            // player is created; seed real dimensions now so
+            // EGL never starts on a 0x0 surface (black video).
+            surfaceWidth = holder.surfaceFrame.width()
+            surfaceHeight = holder.surfaceFrame.height()
             reloadConfig(force = true)
             startMedia()
             drawFrame()
@@ -99,7 +111,12 @@ class FluffyHoofsWallpaperService : WallpaperService() {
             surfaceWidth = width
             surfaceHeight = height
             gl.resize(width, height)
-            drawFrame()
+            if (config?.kind == "video" && !videoFailed) {
+                if (visible) startMedia()
+                if (videoFrameAvailable) drawVideo()
+            } else {
+                drawFrame()
+            }
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
@@ -138,7 +155,15 @@ class FluffyHoofsWallpaperService : WallpaperService() {
                 this@FluffyHoofsWallpaperService,
             )
             if (!force && next == config) return
-            if (next == config && (bitmap != null || mediaPlayer != null)) {
+            if (next == config && !videoFailed &&
+                (bitmap != null || animatedDrawable != null ||
+                    movie != null || mediaPlayer != null)
+            ) {
+                // Reapply/rotate in place: healthy media keeps
+                // playing; a failed video falls through and
+                // retries instead of staying black.
+                if (visible) startMedia()
+                if (videoFrameAvailable) drawVideo()
                 return
             }
             config = next
@@ -148,6 +173,10 @@ class FluffyHoofsWallpaperService : WallpaperService() {
             animatedDrawable = null
             movie = null
             bitmap = null
+            videoFailed = false
+            videoFrameAvailable = false
+            directVideo = false
+            videoSwapFailures = 0
             if (next == null) {
                 drawFrame()
                 return
@@ -210,49 +239,140 @@ class FluffyHoofsWallpaperService : WallpaperService() {
         private fun loadVideo(next: WallpaperNative.LiveConfig) {
             if (!surfaceReady) return
             try {
-                gl.create(surfaceHolder.surface, surfaceWidth, surfaceHeight)
+                // §668: never lockCanvas() over the EGL surface
+                // (that posted a black frame and could starve
+                // the GL swap). GL owns the surface while video
+                // is healthy; Canvas only returns for the
+                // poster fallback after a real failure.
+                val glReady = surfaceWidth > 0 && surfaceHeight > 0 &&
+                    gl.create(surfaceHolder.surface, surfaceWidth, surfaceHeight)
+                directVideo = !glReady
                 val player = MediaPlayer()
                 mediaPlayer = player
                 videoPrepared = false
-                player.setDataSource(next.filePath)
+                FileInputStream(next.filePath).use { input ->
+                    player.setDataSource(input.fd)
+                }
                 player.isLooping = true
                 player.setVolume(0f, 0f)
-                gl.surfaceTexture?.let { texture ->
-                    texture.setOnFrameAvailableListener {
-                        handler.post {
-                            if (visible && videoPrepared) {
-                                gl.draw(
-                                    videoWidth,
-                                    videoHeight,
-                                    next.fit,
-                                    next.blur,
-                                    next.dim,
-                                )
-                            }
-                        }
+                player.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build(),
+                )
+                player.setVideoScalingMode(
+                    if (next.fit == "contain") {
+                        MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                    } else {
+                        MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+                    },
+                )
+                if (directVideo) {
+                    // GL unavailable: MediaPlayer renders
+                    // straight to the wallpaper surface with
+                    // crop/contain scaling instead of black.
+                    player.setSurface(surfaceHolder.surface)
+                } else {
+                    val texture = gl.surfaceTexture
+                    if (texture == null) {
+                        directVideo = true
+                        player.setSurface(surfaceHolder.surface)
+                    } else {
+                        texture.setOnFrameAvailableListener(
+                            {
+                                handler.post {
+                                    videoFrameAvailable = true
+                                    if (visible) drawVideo()
+                                }
+                            },
+                            handler,
+                        )
+                        val surface = Surface(texture)
+                        playerSurface = surface
+                        player.setSurface(surface)
                     }
-                    player.setSurface(Surface(texture))
+                }
+                player.setOnVideoSizeChangedListener { _, width, height ->
+                    if (width > 0 && height > 0) {
+                        videoWidth = width
+                        videoHeight = height
+                        gl.setVideoSize(width, height)
+                        if (visible && videoFrameAvailable) drawVideo()
+                    }
                 }
                 player.setOnPreparedListener { prepared ->
                     videoPrepared = true
                     videoWidth = prepared.videoWidth
                     videoHeight = prepared.videoHeight
+                    if (videoWidth > 0 && videoHeight > 0) {
+                        gl.setVideoSize(videoWidth, videoHeight)
+                    }
                     if (visible) {
                         try {
                             prepared.start()
                         } catch (e: Exception) {
-                            // Surface may have gone away.
+                            showVideoPoster(next)
                         }
                     }
                 }
+                player.setOnInfoListener { _, what, _ ->
+                    if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                        videoFrameAvailable = true
+                        if (visible) drawVideo()
+                    }
+                    true
+                }
                 player.setOnErrorListener { _, _, _ ->
-                    videoPrepared = false
+                    // Unsupported codec/container (some e621
+                    // webm/mp4 variants): poster, not black.
+                    showVideoPoster(next)
                     true
                 }
                 player.prepareAsync()
             } catch (e: Exception) {
-                releaseVideo()
-                bitmap = null
+                showVideoPoster(next)
+            }
+        }
+
+        private fun showVideoPoster(next: WallpaperNative.LiveConfig) {
+            releaseVideo()
+            videoFailed = true
+            videoFrameAvailable = false
+            bitmap = try {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(next.filePath)
+                    retriever.getFrameAtTime(
+                        0L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    ) ?: retriever.frameAtTime
+                } finally {
+                    retriever.release()
+                }
+            } catch (e: Exception) {
+                null
+            }
+            if (visible) drawFrame()
+        }
+
+        private fun drawVideo() {
+            val current = config ?: return
+            if (current.kind != "video" || videoFailed || directVideo) return
+            if (!visible || !surfaceReady) return
+            if (gl.draw(
+                    videoWidth,
+                    videoHeight,
+                    current.fit,
+                    current.blur,
+                    current.dim,
+                )
+            ) {
+                videoSwapFailures = 0
+            } else if (++videoSwapFailures >= 3) {
+                // Repeated EGL swap failure: poster instead
+                // of a silent black wallpaper.
+                showVideoPoster(current)
             }
         }
 
@@ -266,12 +386,13 @@ class FluffyHoofsWallpaperService : WallpaperService() {
                 handler.removeCallbacks(movieFrame)
                 handler.post(movieFrame)
             }
-            if (videoPrepared) {
+            if (videoPrepared && !videoFailed) {
                 try {
                     mediaPlayer?.start()
                 } catch (e: Exception) {
                     // Prepared/surface race; next visibility retries.
                 }
+                if (videoFrameAvailable) drawVideo()
             }
         }
 
@@ -296,7 +417,10 @@ class FluffyHoofsWallpaperService : WallpaperService() {
             }
             mediaPlayer?.release()
             mediaPlayer = null
+            playerSurface?.release()
+            playerSurface = null
             videoPrepared = false
+            directVideo = false
             gl.release()
         }
 
@@ -324,7 +448,10 @@ class FluffyHoofsWallpaperService : WallpaperService() {
             if (!surfaceReady || surfaceWidth <= 0 || surfaceHeight <= 0) {
                 return
             }
-            if (config?.kind == "video" && videoPrepared) return
+            // §668: healthy video owns the surface through
+            // EGL/MediaPlayer; Canvas black frames must not
+            // cover it. Poster fallback (videoFailed) draws.
+            if (config?.kind == "video" && !videoFailed) return
             val holder = surfaceHolder
             var canvas: Canvas? = null
             try {
@@ -471,13 +598,24 @@ class FluffyHoofsWallpaperService : WallpaperService() {
         private var height = 0
         private val transformMatrix = FloatArray(16)
 
-        fun create(surface: Surface, width: Int, height: Int) {
+        fun setVideoSize(width: Int, height: Int) {
+            if (width > 0 && height > 0) {
+                surfaceTexture?.setDefaultBufferSize(width, height)
+            }
+        }
+
+        fun create(surface: Surface, width: Int, height: Int): Boolean {
             release()
+            if (width <= 0 || height <= 0) return false
             this.width = width
             this.height = height
             display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            if (display == EGL14.EGL_NO_DISPLAY) return false
             val version = IntArray(2)
-            EGL14.eglInitialize(display, version, 0, version, 1)
+            if (!EGL14.eglInitialize(display, version, 0, version, 1)) {
+                release()
+                return false
+            }
             val configAttributes = intArrayOf(
                 EGL14.EGL_RED_SIZE, 8,
                 EGL14.EGL_GREEN_SIZE, 8,
@@ -499,7 +637,11 @@ class FluffyHoofsWallpaperService : WallpaperService() {
                 configCount,
                 0,
             )
-            val eglConfig = configs[0] ?: return
+            val eglConfig = configs[0]
+            if (configCount[0] <= 0 || eglConfig == null) {
+                release()
+                return false
+            }
             context = EGL14.eglCreateContext(
                 display,
                 eglConfig,
@@ -514,8 +656,17 @@ class FluffyHoofsWallpaperService : WallpaperService() {
                 intArrayOf(EGL14.EGL_NONE),
                 0,
             )
-            makeCurrent()
+            if (context == EGL14.EGL_NO_CONTEXT ||
+                eglSurface == EGL14.EGL_NO_SURFACE || !makeCurrent()
+            ) {
+                release()
+                return false
+            }
             program = buildProgram()
+            if (program == 0) {
+                release()
+                return false
+            }
             val textures = IntArray(1)
             GLES20.glGenTextures(1, textures, 0)
             textureId = textures[0]
@@ -541,6 +692,7 @@ class FluffyHoofsWallpaperService : WallpaperService() {
                 GLES20.GL_CLAMP_TO_EDGE,
             )
             surfaceTexture = SurfaceTexture(textureId)
+            return true
         }
 
         fun resize(width: Int, height: Int) {
@@ -554,11 +706,15 @@ class FluffyHoofsWallpaperService : WallpaperService() {
             fit: String,
             blur: Float,
             dim: Float,
-        ) {
-            val texture = surfaceTexture ?: return
-            if (program == 0 || width <= 0 || height <= 0) return
-            if (!makeCurrent()) return
-            texture.updateTexImage()
+        ): Boolean {
+            val texture = surfaceTexture ?: return false
+            if (program == 0 || width <= 0 || height <= 0) return false
+            if (!makeCurrent()) return false
+            try {
+                texture.updateTexImage()
+            } catch (e: Exception) {
+                return false
+            }
             texture.getTransformMatrix(transformMatrix)
             GLES20.glViewport(0, 0, width, height)
             GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -642,12 +798,19 @@ class FluffyHoofsWallpaperService : WallpaperService() {
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GLES20.glDisableVertexAttribArray(positionHandle)
             GLES20.glDisableVertexAttribArray(texCoordHandle)
-            EGL14.eglSwapBuffers(display, eglSurface)
+            return EGL14.eglSwapBuffers(display, eglSurface)
         }
 
         fun release() {
+            surfaceTexture?.setOnFrameAvailableListener(null)
             surfaceTexture?.release()
             surfaceTexture = null
+            if (program != 0 && makeCurrent()) {
+                GLES20.glDeleteProgram(program)
+            }
+            if (textureId != 0 && makeCurrent()) {
+                GLES20.glDeleteTextures(1, intArrayOf(textureId), 0)
+            }
             if (display != EGL14.EGL_NO_DISPLAY) {
                 EGL14.eglMakeCurrent(
                     display,
@@ -731,17 +894,34 @@ class FluffyHoofsWallpaperService : WallpaperService() {
                 }
                 """.trimIndent(),
             )
+            if (vertexShader == 0 || fragmentShader == 0) return 0
             val created = GLES20.glCreateProgram()
+            if (created == 0) return 0
             GLES20.glAttachShader(created, vertexShader)
             GLES20.glAttachShader(created, fragmentShader)
             GLES20.glLinkProgram(created)
+            val linked = IntArray(1)
+            GLES20.glGetProgramiv(created, GLES20.GL_LINK_STATUS, linked, 0)
+            GLES20.glDeleteShader(vertexShader)
+            GLES20.glDeleteShader(fragmentShader)
+            if (linked[0] == 0) {
+                GLES20.glDeleteProgram(created)
+                return 0
+            }
             return created
         }
 
         private fun compileShader(type: Int, source: String): Int {
             val shader = GLES20.glCreateShader(type)
+            if (shader == 0) return 0
             GLES20.glShaderSource(shader, source)
             GLES20.glCompileShader(shader)
+            val compiled = IntArray(1)
+            GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, compiled, 0)
+            if (compiled[0] == 0) {
+                GLES20.glDeleteShader(shader)
+                return 0
+            }
             return shader
         }
     }

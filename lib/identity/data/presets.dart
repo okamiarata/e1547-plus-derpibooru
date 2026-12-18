@@ -144,6 +144,11 @@ class SourcePreset {
   /// guest API; manga pools with selectable chapter
   /// language, scanlator credit, read-only.
   bool get isMangaDex => isMangaDexHost(host);
+
+  /// Hanime (§669): NSFW source — Gallery images
+  /// (browse/images, channels as tags) plus Streaming
+  /// video. Hidden silently while NSFW is off.
+  bool get isHanime => isHanimeHost(host);
 }
 
 /// The sites offered in the picker, in picker order.
@@ -279,6 +284,13 @@ const List<SourcePreset> sourcePresets = [
   // reader children; pool language selectable, preferred
   // from the app locale (en/es). Read-only, no account.
   SourcePreset(name: 'MangaDex', host: 'https://mangadex.org'),
+  // Hanime (§669, Okami): NSFW preset behind the NSFW
+  // gate. Gallery reads the public browse/images page
+  // (channels = search tags, e.g. furry); Streaming/Video
+  // already exist in Multimedia. Guest reads the public
+  // page, optional website session; no invented API —
+  // a wall answers honestly and waits for a HAR.
+  SourcePreset(name: 'Hanime', host: 'https://hanime.tv'),
 ];
 
 /// §660 guest matrix (Okami rule): a source whose sign-in
@@ -455,6 +467,7 @@ const Map<String, SourceCategory> _sourceCategoriesByHost = {
   'tumblr.com': SourceCategory.general,
   'newgrounds.com': SourceCategory.general,
   'mangadex.org': SourceCategory.general,
+  'hanime.tv': SourceCategory.general,
 };
 
 String _bareHost(String host) {
@@ -479,6 +492,7 @@ bool isNsfwClassifiedSourceHost(String host) =>
     _bareHost(host) == 'f-list.net' ||
     _bareHost(host) == 'rule34.xxx' ||
     _bareHost(host) == 'pawpalz.us' ||
+    _bareHost(host) == 'hanime.tv' ||
     // Almost everything is adult except Non-H (§212/§213):
     // NSFW by default, hidden while NSFW is off.
     isEhentaiFamilyHost(host);

@@ -23,6 +23,7 @@ export 'feed_client.dart';
 export 'feed_mark.dart';
 export 'feed_parser.dart';
 export 'deviantart_feed.dart';
+export 'picarto_feed.dart';
 export 'feed_recommendations.dart';
 export 'fluffle.dart';
 export 'dice.dart';

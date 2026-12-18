@@ -6,6 +6,7 @@ import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
+import 'package:e1547/tag/tag.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
@@ -168,12 +169,19 @@ Future<void> showMultimediaSourcesSheet(
     case _PickPersonal(:final category):
       // §628: Personal on Home is already Home's source.
       if (category == null) return;
+      // §665: Personal is the base folder of every
+      // section, Streaming included — source results
+      // only land there when sent explicitly.
       await open(
         PlaylistPage(
-          title: category == MultimediaSourceCategory.music ? 'Music' : 'Video',
-          initialSection: category == MultimediaSourceCategory.music
-              ? PlaylistSection.audio
-              : PlaylistSection.video,
+          title: category.label,
+          initialSection: switch (category) {
+            MultimediaSourceCategory.music => PlaylistSection.audio,
+            MultimediaSourceCategory.video => PlaylistSection.video,
+            MultimediaSourceCategory.radio => PlaylistSection.radio,
+            MultimediaSourceCategory.podcast => PlaylistSection.podcast,
+            MultimediaSourceCategory.streaming => PlaylistSection.streaming,
+          },
         ),
       );
   }
@@ -371,20 +379,19 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
                               'Add one below.',
                   ),
                 ),
-              if (widget.category == null ||
-                  widget.category == MultimediaSourceCategory.music ||
-                  widget.category == MultimediaSourceCategory.video)
-                SourceMenuTile(
-                  // §628: Home's source is Personal.
-                  selected: widget.category == null,
-                  leading: const Icon(Icons.folder_outlined, size: 32),
-                  title: 'Personal',
-                  subtitle: context.tr(
-                    'Added by hand, file, link or imported from Gallery',
-                  ),
-                  onTap: () =>
-                      Navigator.of(context).pop(_PickPersonal(widget.category)),
+              // §665: Personal shows in every section,
+              // Streaming too, exactly like Music/Video.
+              SourceMenuTile(
+                // §628: Home's source is Personal.
+                selected: widget.category == null,
+                leading: const Icon(Icons.folder_outlined, size: 32),
+                title: 'Personal',
+                subtitle: context.tr(
+                  'Added by hand, file, link or sent from a source',
                 ),
+                onTap: () =>
+                    Navigator.of(context).pop(_PickPersonal(widget.category)),
+              ),
               // §429: source categories with the same
               // headings as Gallery sources; every row
               // carries its type label underneath in the
@@ -686,8 +693,10 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
             // toggle inside the sheet.
             SourceMenuTile(
               leading: const Icon(Icons.tune_outlined, size: 32),
-              title: context.tr('Manage sources'),
-              subtitle: context.tr('Edit, remove and activate sources'),
+              title: context.tr('Manage multimedia accounts'),
+              subtitle: context.tr(
+                'Guest, sign-in and sessions, like Gallery accounts',
+              ),
               onTap: () {
                 final NavigatorState navigator = Navigator.of(context);
                 navigator.pop();
@@ -769,7 +778,7 @@ class _MultimediaSourcesAdminPageState
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: Text(context.tr('Edit source')),
+          title: Text(context.tr('Edit multimedia account')),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -840,7 +849,7 @@ class _MultimediaSourcesAdminPageState
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(context.tr('Manage sources'))),
+      appBar: AppBar(title: Text(context.tr('Manage multimedia accounts'))),
       drawer: routerDrawerFor(context),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () async {
@@ -850,7 +859,7 @@ class _MultimediaSourcesAdminPageState
           }
         },
         icon: const Icon(Icons.add),
-        label: Text(context.tr('Add source')),
+        label: Text(context.tr('Add multimedia account')),
       ),
       body: FutureBuilder<(List<StreamingSource>, List<Identity>, Set<String>)>(
         future: _future,
@@ -895,7 +904,8 @@ class _MultimediaSourcesAdminPageState
                             overflow: TextOverflow.ellipsis,
                           ),
                           Text(
-                            category.sourceLabel,
+                            '${category.sourceLabel} • '
+                            '${context.tr(streamingSessionLabel(source))}',
                             style: Theme.of(context).textTheme.labelSmall
                                 ?.copyWith(
                                   color: Theme.of(context).colorScheme.primary,
@@ -904,11 +914,30 @@ class _MultimediaSourcesAdminPageState
                           ),
                         ],
                       ),
-                      onTap: () => _edit(source),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              StreamingSourceBrowsePage(source: source),
+                        ),
+                      ),
                       trailing: PopupMenuButton<VoidCallback>(
                         icon: const Icon(Icons.more_vert),
                         onSelected: (value) => value(),
                         itemBuilder: (context) => [
+                          PopupMenuItem(
+                            value: () async {
+                              final StreamingSource? signed =
+                                  await showStreamingSignInDialog(
+                                    context,
+                                    source,
+                                  );
+                              if (signed != null && mounted) _reload();
+                            },
+                            child: ListTile(
+                              leading: Icon(Icons.login_outlined),
+                              title: Text(context.tr('Sign in')),
+                            ),
+                          ),
                           PopupMenuItem(
                             value: () => _edit(source),
                             child: ListTile(
@@ -925,7 +954,7 @@ class _MultimediaSourcesAdminPageState
                             },
                             child: ListTile(
                               leading: Icon(Icons.delete_outline),
-                              title: Text(context.tr('Remove source')),
+                              title: Text(context.tr('Remove account')),
                             ),
                           ),
                         ],
@@ -1279,6 +1308,206 @@ Future<bool> showAddStreamingSourceDialog(
   return true;
 }
 
+/// §665: session state of one multimedia account, like
+/// Gallery's account status — signed in, guest, or
+/// sign-in required. Never shows the secret itself.
+String streamingSessionLabel(StreamingSource source) {
+  if (source.isSignedIn) return 'Signed in';
+  return switch (streamingSignInKind(source)) {
+    StreamingSignInKind.guestOptional => 'Guest',
+    StreamingSignInKind.ownServer => 'Server sign-in needed',
+    StreamingSignInKind.accountRequired => 'Sign in required',
+  };
+}
+
+/// §665: Manage multimedia account sign-in, mirroring
+/// Gallery's account sign-in inside Multimedia: open the
+/// service's own authorize/login page, then confirm
+/// manually with the checkmark/Save — never auto-saved,
+/// never auto-closed. Tokens/keys stay on this device.
+Future<StreamingSource?> showStreamingSignInDialog(
+  BuildContext context,
+  StreamingSource source,
+) async {
+  final TextEditingController user = TextEditingController(
+    text: source.username,
+  );
+  final TextEditingController secret = TextEditingController();
+  final String? authorizeUrl = switch (source.kind) {
+    StreamingSourceKind.twitch => twitchOAuthAuthorizeUrl(),
+    StreamingSourceKind.picarto => picartoOAuthAuthorizeUrl(
+      codeChallenge: 'fluffyhoofs',
+    ),
+    _ => null,
+  };
+  final String note = switch (source.kind) {
+    StreamingSourceKind.kick =>
+      'Kick OAuth callback is still pending, so the '
+          'authorize flow cannot finish yet. Paste a token '
+          'you already have, or keep browsing as guest.',
+    StreamingSourceKind.youtube =>
+      'Guest RSS/embed works without a key. Paste your '
+          'own YouTube Data API key for search; OAuth uses '
+          'the youtube.readonly scope.',
+    StreamingSourceKind.picarto =>
+      'Public channels load as guest. Sign in with the '
+          'Picarto OAuth client (PKCE) for your account.',
+    StreamingSourceKind.twitch =>
+      'Sign in with Twitch OAuth. Username is your '
+          'Twitch user ID, needed for Follows.',
+    _ =>
+      source.isOwnServer
+          ? 'Your own server/instance: username plus API '
+                'key, token or app password, stored only '
+                'on this device.'
+          : 'Paste the token or API key for this account. '
+                'It is stored only on this device.',
+  };
+  final bool? ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text('${context.tr('Sign in')} • ${source.name}'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(context.tr(note)),
+            if (authorizeUrl != null) ...[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () => launch(authorizeUrl),
+                icon: const Icon(Icons.open_in_new),
+                label: Text(context.tr('Open sign-in page')),
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: user,
+              decoration: InputDecoration(
+                labelText: source.kind == StreamingSourceKind.twitch
+                    ? 'Twitch user ID'
+                    : 'Username (optional)',
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: secret,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'API key / token / app password',
+                helperText: 'Stored only on this device; never exported.',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(context.tr('Cancel')),
+        ),
+        FilledButton.icon(
+          onPressed: () => Navigator.of(context).pop(true),
+          icon: const Icon(Icons.check),
+          label: Text(context.tr('Save sign-in')),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || secret.text.trim().isEmpty || !context.mounted) {
+    return null;
+  }
+  final StreamingSource signed = source.copyWith(
+    username: user.text.trim(),
+    secret: secret.text.trim(),
+    authKind: switch (source.kind) {
+      StreamingSourceKind.picarto ||
+      StreamingSourceKind.twitch ||
+      StreamingSourceKind.kick => 'oauth',
+      StreamingSourceKind.youtube => 'api-key',
+      _ => source.authKind == 'none' ? 'pat' : source.authKind,
+    },
+  );
+  await StreamingSourcesRepository(
+    database: context.read<AppStorage>().sqlite,
+  ).updateSecret(signed);
+  return signed;
+}
+
+/// §671: Multimedia source search query — the section
+/// type filter plus the user's tags/terms, asked of the
+/// same source account (Bluesky Video searching "furry"
+/// stays Bluesky Video, never Gallery or another panel).
+String multimediaSearchTags(String typeQuery, String query) =>
+    [typeQuery.trim(), query.trim()].where((part) => part.isNotEmpty).join(' ');
+
+/// §671: the search field opened by the magnifier next
+/// to the sources button in Music/Video/Streaming.
+/// Same shape everywhere; clear returns to New.
+class MultimediaSearchBar extends StatelessWidget {
+  const MultimediaSearchBar({
+    super.key,
+    required this.controller,
+    required this.hint,
+    required this.onSubmitted,
+    required this.onClear,
+  });
+
+  final TextEditingController controller;
+  final String hint;
+  final ValueChanged<String> onSubmitted;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+      child: TextField(
+        controller: controller,
+        autofocus: true,
+        textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
+          hintText: context.tr(hint),
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: IconButton(
+            icon: const Icon(Icons.close),
+            tooltip: context.tr('Clear search'),
+            onPressed: onClear,
+          ),
+          border: const OutlineInputBorder(),
+          isDense: true,
+        ),
+        onSubmitted: onSubmitted,
+      ),
+    );
+  }
+}
+
+/// §671: magnifier beside the sources selector; filled
+/// while a search is active in this section/source.
+class MultimediaSearchButton extends StatelessWidget {
+  const MultimediaSearchButton({
+    super.key,
+    required this.active,
+    required this.onPressed,
+  });
+
+  final bool active;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: Icon(active ? Icons.search : Icons.search_outlined),
+      tooltip: context.tr('Search this source'),
+      onPressed: onPressed,
+    );
+  }
+}
+
 class StreamingSourceBrowsePage extends StatefulWidget {
   const StreamingSourceBrowsePage({super.key, required this.source, this.path});
 
@@ -1291,14 +1520,105 @@ class StreamingSourceBrowsePage extends StatefulWidget {
 }
 
 class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
-  late Future<List<StreamingEntry>> _future = browseStreamingSource(
-    widget.source,
-    path: widget.path,
-  );
+  // §665: the opened multimedia account, like a Gallery
+  // account page inside Multimedia. Signing in swaps
+  // this copy only; Gallery state never moves.
+  late StreamingSource _source = widget.source;
+  StreamingBrowseMode _mode = StreamingBrowseMode.newStreams;
+  // §671: search state belongs to this page (mode +
+  // source + panel); another tab/panel keeps its own.
+  bool _searchOpen = false;
+  String _searchQuery = '';
+  final TextEditingController _searchController = TextEditingController();
+  // §671 Gallery parity: sort order for this page only.
+  bool _sortByTitle = false;
+  late Future<List<StreamingEntry>> _future = _load();
+
+  Future<List<StreamingEntry>> _load() {
+    if (_mode == StreamingBrowseMode.bookmarks ||
+        _mode == StreamingBrowseMode.watchLater) {
+      return _personalEntries(
+        watchLater: _mode == StreamingBrowseMode.watchLater,
+      );
+    }
+    if (_searchQuery.trim().isNotEmpty &&
+        _mode == StreamingBrowseMode.newStreams) {
+      return searchStreamingSource(_source, _searchQuery, path: widget.path);
+    }
+    return browseStreamingSource(
+      _source,
+      path: _mode == StreamingBrowseMode.follows ? 'follows' : widget.path,
+    );
+  }
+
+  /// §665: Bookmarks/Watch Later are the personal copies
+  /// sent from this account — local, honest, and empty
+  /// until something is sent to the personal folder.
+  Future<List<StreamingEntry>> _personalEntries({
+    required bool watchLater,
+  }) async {
+    final List<PlaylistItem> items = await PlaylistRepository(
+      database: context.read<AppStorage>().sqlite,
+    ).allItems();
+    final String host = Uri.tryParse(_source.baseUrl)?.host ?? '';
+    return [
+      for (final PlaylistItem item in items)
+        if (item.isStreaming &&
+            item.watchLater == watchLater &&
+            (host.isEmpty || item.sourceHost == host) &&
+            playlistItemMatches(item, _searchQuery))
+          StreamingEntry(
+            title: item.title,
+            url: item.url,
+            mediaKind: item.mediaKind,
+            thumbnailUrl: item.thumbnailUrl,
+            nsfw: item.nsfw,
+          ),
+    ];
+  }
 
   void _retry() {
     setState(() {
-      _future = browseStreamingSource(widget.source, path: widget.path);
+      _future = _load();
+    });
+  }
+
+  void _setMode(StreamingBrowseMode mode) {
+    setState(() {
+      _mode = mode;
+      _future = _load();
+    });
+  }
+
+  // §671: submit searches this account in New; clear
+  // empties the query and returns to New results.
+  void _submitSearch(String value) {
+    setState(() {
+      _searchQuery = value.trim();
+      _mode = StreamingBrowseMode.newStreams;
+      _future = _load();
+    });
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    setState(() {
+      _searchQuery = '';
+      _searchOpen = false;
+      _mode = StreamingBrowseMode.newStreams;
+      _future = _load();
+    });
+  }
+
+  Future<void> _signIn() async {
+    final StreamingSource? signed = await showStreamingSignInDialog(
+      context,
+      _source,
+    );
+    if (signed == null || !mounted) return;
+    setState(() {
+      _source = signed;
+      _future = _load();
     });
   }
 
@@ -1316,6 +1636,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   @override
   void dispose() {
     nsfwHiddenSwitch.removeListener(_nsfwChanged);
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -1324,7 +1645,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) =>
-              StreamingSourceBrowsePage(source: widget.source, path: entry.url),
+              StreamingSourceBrowsePage(source: _source, path: entry.url),
         ),
       );
       return;
@@ -1333,8 +1654,8 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       title: entry.title,
       mediaKind: entry.mediaKind,
       sourceKind: entry.playlistSourceKind,
-      artist: widget.source.name,
-      sourceHost: Uri.tryParse(widget.source.baseUrl)?.host ?? '',
+      artist: _source.name,
+      sourceHost: Uri.tryParse(_source.baseUrl)?.host ?? '',
       url: entry.url,
       thumbnailUrl: entry.secretUrl ? '' : entry.thumbnailUrl,
       nsfw: entry.nsfw,
@@ -1366,32 +1687,24 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       );
       return;
     }
+    // §665: explicit send to the personal folder only;
+    // browsing a source never mixes results into it.
+    final PlaylistItem? item = streamingPersonalItem(
+      entry,
+      source: _source,
+      watchLater: watchLater,
+    );
+    if (item == null) return;
     await PlaylistRepository(
       database: context.read<AppStorage>().sqlite,
-    ).addItem(
-      PlaylistItem(
-        title: entry.title,
-        mediaKind: entry.mediaKind,
-        sourceKind: entry.playlistSourceKind,
-        artist: widget.source.name,
-        url: streamingResolvedUrl(entry.url),
-        thumbnailUrl: entry.thumbnailUrl,
-        nsfw: entry.nsfw,
-        watchLater: watchLater,
-        tags: [
-          switch (entry.playlistSourceKind) {
-            PlaylistSourceKind.podcast => 'podcast',
-            PlaylistSourceKind.radio => 'radio',
-            _ => 'streaming',
-          },
-        ],
-      ),
-    );
+    ).addItem(item);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          watchLater ? 'Added to Watch Later' : 'Added to Playlist',
+          watchLater
+              ? context.tr('Added to Watch Later')
+              : context.tr('Sent to personal folder'),
         ),
       ),
     );
@@ -1402,172 +1715,311 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
     final bool hideNsfw = nsfwHiddenSwitch.value;
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.source.name),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_source.name),
+            Text(
+              context.tr(streamingSessionLabel(_source)),
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+          ],
+        ),
         actions: [
+          MultimediaSearchButton(
+            active: _searchQuery.trim().isNotEmpty,
+            onPressed: () => setState(() => _searchOpen = !_searchOpen),
+          ),
+          IconButton(
+            icon: const Icon(Icons.login_outlined),
+            tooltip: context.tr('Sign in'),
+            onPressed: _signIn,
+          ),
+          // §671 Gallery parity: refresh, grid quilt and
+          // sort, same controls as Gallery where they apply.
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: context.tr('Refresh'),
+            onPressed: _retry,
+          ),
+          const GalleryQuiltToggleButton(),
+          PopupMenuButton<bool>(
+            icon: const Icon(Icons.sort),
+            tooltip: context.tr('Sort by'),
+            initialValue: _sortByTitle,
+            onSelected: (value) => setState(() => _sortByTitle = value),
+            itemBuilder: (context) => [
+              PopupMenuItem(value: false, child: Text(context.tr('New'))),
+              PopupMenuItem(value: true, child: Text(context.tr('Title'))),
+            ],
+          ),
           // §622: change source from inside the opened
           // source, filtered to its section, visible
           // even when the load fails.
           MultimediaSourcesButton(
-            category: widget.source.category,
+            category: _source.category,
             replaceCurrent: true,
           ),
         ],
       ),
       drawer: routerDrawerFor(context),
-      body: FutureBuilder<List<StreamingEntry>>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: SessionErrorCard(
-                  title: 'Could not browse ${widget.source.name}',
-                  message:
-                      'Check the server, auth and connection.\n\n'
-                      '${friendlySourceError('${snapshot.error}')}',
-                  onRetry: _retry,
-                ),
+      body: Column(
+        children: [
+          // §665: New/Follows/Bookmarks/Watch Later row,
+          // same shape as Music/Video; modes the account
+          // does not honestly support are omitted.
+          if (_source.category == MultimediaSourceCategory.streaming)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+              child: Row(
+                children: [
+                  for (final StreamingBrowseMode mode in streamingModesFor(
+                    _source,
+                  )) ...[
+                    Expanded(
+                      child: CenteredChoiceChip(
+                        expand: true,
+                        icon: switch (mode) {
+                          StreamingBrowseMode.newStreams => Icons.fiber_new,
+                          StreamingBrowseMode.follows => Icons.people_outline,
+                          StreamingBrowseMode.bookmarks =>
+                            Icons.bookmark_border,
+                          StreamingBrowseMode.watchLater =>
+                            Icons.watch_later_outlined,
+                        },
+                        label: context.tr(switch (mode) {
+                          StreamingBrowseMode.newStreams => 'New',
+                          StreamingBrowseMode.follows => 'Follows',
+                          StreamingBrowseMode.bookmarks => 'Bookmarks',
+                          StreamingBrowseMode.watchLater => 'Watch Later',
+                        }),
+                        selected: _mode == mode,
+                        onSelected: (_) => _setMode(mode),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                ],
               ),
-            );
-          }
-          if (!snapshot.hasData) {
-            return const Center(child: HexagonalLoadingIndicator());
-          }
-          final List<StreamingEntry> entries = [
-            for (final StreamingEntry entry in snapshot.data!)
-              if (!hideNsfw || !entry.nsfw) entry,
-          ];
-          if (entries.isEmpty) {
-            return Center(child: Text(context.tr('Nothing here yet.')));
-          }
-          return GridView.builder(
-            padding: const EdgeInsets.all(12),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 190,
-              childAspectRatio: 0.78,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
             ),
-            itemCount: entries.length,
-            itemBuilder: (context, index) {
-              final StreamingEntry entry = entries[index];
-              return Card(
-                child: InkWell(
-                  onTap: () => _play(entry),
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              entry.isFolder
-                                  ? Icons.folder
-                                  : entry.playlistSourceKind ==
-                                        PlaylistSourceKind.podcast
-                                  ? Icons.podcasts_outlined
-                                  : entry.mediaKind == PlaylistMediaKind.audio
-                                  ? Icons.music_note
-                                  : Icons.live_tv,
-                            ),
-                            const Spacer(),
-                            if (!entry.isFolder)
-                              PopupMenuButton<String>(
-                                onSelected: (action) => switch (action) {
-                                  // §495: body/subtitle/tags from
-                                  // the source too; a secret URL
-                                  // and its thumbnail still never
-                                  // travel.
-                                  'share' => Share.chooseDocument(
-                                    context,
-                                    title: entry.title,
-                                    subtitle: widget.source.name,
-                                    body: entry.exportBody(
-                                      source: widget.source,
+          if (_searchOpen)
+            MultimediaSearchBar(
+              controller: _searchController,
+              hint: 'Search title or channel',
+              onSubmitted: _submitSearch,
+              onClear: _clearSearch,
+            ),
+          Expanded(
+            child: FutureBuilder<List<StreamingEntry>>(
+              future: _future,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: SessionErrorCard(
+                        title: 'Could not browse ${_source.name}',
+                        message:
+                            'Check the server, auth and connection.\n\n'
+                            '${friendlySourceError('${snapshot.error}')}',
+                        onRetry: _retry,
+                      ),
+                    ),
+                  );
+                }
+                if (!snapshot.hasData) {
+                  return const Center(child: HexagonalLoadingIndicator());
+                }
+                // §665: Streaming shows only videos/live/
+                // episodes by default, like Music/Video show
+                // only their kind. Personal modes already hold
+                // streaming copies.
+                final List<StreamingEntry> entries = [
+                  for (final StreamingEntry entry in snapshot.data!)
+                    if (_source.category !=
+                            MultimediaSourceCategory.streaming ||
+                        streamingEntryVisible(entry, hideNsfw: hideNsfw))
+                      if (!hideNsfw || !entry.nsfw) entry,
+                ];
+                if (_sortByTitle) {
+                  entries.sort(
+                    (a, b) =>
+                        a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+                  );
+                }
+                if (entries.isEmpty) {
+                  return Center(
+                    child: Text(
+                      context.tr(
+                        _searchQuery.trim().isEmpty
+                            ? 'Nothing here yet.'
+                            : 'No results for this search.',
+                      ),
+                    ),
+                  );
+                }
+                return GridView.builder(
+                  padding: const EdgeInsets.all(12),
+                  // §671: grid density/quilt follow the same
+                  // Settings as Gallery, not a fixed extent.
+                  gridDelegate: customGridDelegate(
+                    context,
+                    aspectRatio: 0.78,
+                    spacing: 10,
+                  ),
+                  itemCount: entries.length,
+                  itemBuilder: (context, index) {
+                    final StreamingEntry entry = entries[index];
+                    return Card(
+                      child: InkWell(
+                        onTap: () => _play(entry),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    entry.isFolder
+                                        ? Icons.folder
+                                        : entry.playlistSourceKind ==
+                                              PlaylistSourceKind.podcast
+                                        ? Icons.podcasts_outlined
+                                        : entry.mediaKind ==
+                                              PlaylistMediaKind.audio
+                                        ? Icons.music_note
+                                        : Icons.live_tv,
+                                  ),
+                                  const Spacer(),
+                                  if (!entry.isFolder)
+                                    PopupMenuButton<String>(
+                                      onSelected: (action) => switch (action) {
+                                        // §495: body/subtitle/tags from
+                                        // the source too; a secret URL
+                                        // and its thumbnail still never
+                                        // travel.
+                                        'share' => Share.chooseDocument(
+                                          context,
+                                          title: entry.title,
+                                          subtitle: _source.name,
+                                          body: entry.exportBody(
+                                            source: _source,
+                                          ),
+                                          tags: [entry.playlistSourceKind.name],
+                                          url: entry.secretUrl
+                                              ? null
+                                              : entry.url,
+                                          imageUrls:
+                                              entry.secretUrl ||
+                                                  entry.thumbnailUrl.isEmpty
+                                              ? const []
+                                              : [entry.thumbnailUrl],
+                                        ),
+                                        'export' => Share.chooseDocument(
+                                          context,
+                                          export: true,
+                                          title: entry.title,
+                                          subtitle: _source.name,
+                                          body: entry.exportBody(
+                                            source: _source,
+                                          ),
+                                          tags: [entry.playlistSourceKind.name],
+                                          url: entry.secretUrl
+                                              ? null
+                                              : entry.url,
+                                          imageUrls:
+                                              entry.secretUrl ||
+                                                  entry.thumbnailUrl.isEmpty
+                                              ? const []
+                                              : [entry.thumbnailUrl],
+                                        ),
+                                        'playlist' => _save(
+                                          entry,
+                                          watchLater: false,
+                                        ),
+                                        'watchLater' => _save(
+                                          entry,
+                                          watchLater: true,
+                                        ),
+                                        _ => _play(entry),
+                                      },
+                                      itemBuilder: (context) => [
+                                        PopupMenuItem(
+                                          value: 'play',
+                                          child: Text(context.tr('Play')),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'playlist',
+                                          child: Text(
+                                            context.tr(
+                                              'Send to personal folder',
+                                            ),
+                                          ),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'watchLater',
+                                          child: Text(
+                                            context.tr('Watch Later'),
+                                          ),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'share',
+                                          child: Text(context.tr('Share')),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'export',
+                                          child: Text(context.tr('Export')),
+                                        ),
+                                      ],
                                     ),
-                                    tags: [entry.playlistSourceKind.name],
-                                    url: entry.secretUrl ? null : entry.url,
-                                    imageUrls:
-                                        entry.secretUrl ||
-                                            entry.thumbnailUrl.isEmpty
-                                        ? const []
-                                        : [entry.thumbnailUrl],
-                                  ),
-                                  'export' => Share.chooseDocument(
-                                    context,
-                                    export: true,
-                                    title: entry.title,
-                                    subtitle: widget.source.name,
-                                    body: entry.exportBody(
-                                      source: widget.source,
-                                    ),
-                                    tags: [entry.playlistSourceKind.name],
-                                    url: entry.secretUrl ? null : entry.url,
-                                    imageUrls:
-                                        entry.secretUrl ||
-                                            entry.thumbnailUrl.isEmpty
-                                        ? const []
-                                        : [entry.thumbnailUrl],
-                                  ),
-                                  'playlist' => _save(entry, watchLater: false),
-                                  'watchLater' => _save(
-                                    entry,
-                                    watchLater: true,
-                                  ),
-                                  _ => _play(entry),
-                                },
-                                itemBuilder: (context) => [
-                                  PopupMenuItem(
-                                    value: 'play',
-                                    child: Text(context.tr('Play')),
-                                  ),
-                                  PopupMenuItem(
-                                    value: 'playlist',
-                                    child: Text(context.tr('Add to Playlist')),
-                                  ),
-                                  PopupMenuItem(
-                                    value: 'watchLater',
-                                    child: Text(context.tr('Watch Later')),
-                                  ),
-                                  PopupMenuItem(
-                                    value: 'share',
-                                    child: Text(context.tr('Share')),
-                                  ),
-                                  PopupMenuItem(
-                                    value: 'export',
-                                    child: Text(context.tr('Export')),
-                                  ),
                                 ],
                               ),
-                          ],
+                              const SizedBox(height: 12),
+                              if (entry.thumbnailUrl.isNotEmpty &&
+                                  !entry.secretUrl) ...[
+                                Expanded(
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Image.network(
+                                      entry.thumbnailUrl,
+                                      fit: BoxFit.cover,
+                                      width: double.infinity,
+                                      errorBuilder: (_, _, _) =>
+                                          const Icon(Icons.live_tv, size: 40),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                              ],
+                              Text(
+                                entry.title,
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const Spacer(),
+                              Text(
+                                entry.isFolder
+                                    ? 'Folder'
+                                    : entry.playlistSourceKind ==
+                                          PlaylistSourceKind.podcast
+                                    ? 'Podcast'
+                                    : entry.mediaKind == PlaylistMediaKind.audio
+                                    ? 'Music'
+                                    : 'Video / Streaming',
+                              ),
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: 12),
-                        Text(
-                          entry.title,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const Spacer(),
-                        Text(
-                          entry.isFolder
-                              ? 'Folder'
-                              : entry.playlistSourceKind ==
-                                    PlaylistSourceKind.podcast
-                              ? 'Podcast'
-                              : entry.mediaKind == PlaylistMediaKind.audio
-                              ? 'Music'
-                              : 'Video / Streaming',
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          );
-        },
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1762,6 +2214,16 @@ class MultimediaGallerySourcePage extends StatefulWidget {
 class _MultimediaGallerySourcePageState
     extends State<MultimediaGallerySourcePage> {
   MultimediaGalleryMode _mode = MultimediaGalleryMode.newPosts;
+  // §671: search state is this page's own (section +
+  // source account + panel/tab), kept per mode so
+  // Follows/Subscriptions/Favourites never inherit the
+  // New search and another panel never sees it.
+  bool _searchOpen = false;
+  final Map<MultimediaGalleryMode, String> _searchByMode = {};
+  final TextEditingController _searchController = TextEditingController();
+  int _loadGeneration = 0;
+
+  String get _searchQuery => _searchByMode[_mode] ?? '';
 
   // §465/§627: the account this page shows is the picked
   // source, immutable for the page's life. It used to
@@ -1772,6 +2234,11 @@ class _MultimediaGallerySourcePageState
   // (§622), which replaces the page.
   Identity get _identity => widget.identity;
   List<Post> _posts = const [];
+  // §671 Gallery parity: raw fetched posts kept so the
+  // blacklist/clean/NSFW drawer filters can re-apply
+  // without refetching or losing blocked posts.
+  List<Post> _rawPosts = const [];
+  PostFilter? _postFilter;
   Object? _error;
   bool _loading = true;
   bool _loadingMore = false;
@@ -1797,6 +2264,12 @@ class _MultimediaGallerySourcePageState
     // listener the already-loaded explicit grid stayed
     // (Okami: "Filtro NSFW Multimedia no funciona").
     nsfwHiddenSwitch.addListener(_nsfwChanged);
+    // §671: Gallery blacklist filter bound to THIS
+    // account's client, like Gallery's own page.
+    final Client? filterClient = _detailClient();
+    if (filterClient != null) {
+      _postFilter = PostFilter(filterClient)..addListener(_postFilterChanged);
+    }
     // §465: menu marks this account, not the Gallery one.
     _load(reset: true);
   }
@@ -1824,14 +2297,24 @@ class _MultimediaGallerySourcePageState
     if (!mounted) return;
     // Hide at once, before the reload lands.
     setState(() {
-      _posts = _filter(_posts);
+      _posts = _filter(_rawPosts);
     });
     unawaited(_load(reset: true));
+  }
+
+  void _postFilterChanged() {
+    if (!mounted) return;
+    setState(() {
+      _posts = _filter(_rawPosts);
+    });
   }
 
   @override
   void dispose() {
     nsfwHiddenSwitch.removeListener(_nsfwChanged);
+    _searchController.dispose();
+    _postFilter?.removeListener(_postFilterChanged);
+    _postFilter?.dispose();
     _source.dispose();
     super.dispose();
   }
@@ -1851,7 +2334,10 @@ class _MultimediaGallerySourcePageState
     if (_mode == MultimediaGalleryMode.hot) {
       visible.sort((a, b) => b.score.compareTo(a.score));
     }
-    return visible;
+    // §671: Gallery blacklist/NSFW/AI filter, tracked so
+    // the drawer blocked counts are real.
+    final PostFilter? filter = _postFilter;
+    return filter == null ? visible : filter.track(this, visible);
   }
 
   Future<List<Post>> _fetch(int page) async {
@@ -1860,15 +2346,20 @@ class _MultimediaGallerySourcePageState
         // §456/§457: ask the source for this section's
         // type server-side; unfiltered newest + local
         // filter showed Inkbunny/SoFurry Music empty.
+        // §671: the user's tags/terms join that type
+        // query against this same account's corpus.
         return _source.fetchIdentityTags(
           identity: _identity,
-          tags: multimediaGalleryTypeQuery(_identity.host, music: _music),
+          tags: multimediaSearchTags(
+            multimediaGalleryTypeQuery(_identity.host, music: _music),
+            _searchQuery,
+          ),
           page: page,
         );
       case MultimediaGalleryMode.hot:
-        final String typeQuery = multimediaGalleryTypeQuery(
-          _identity.host,
-          music: _music,
+        final String typeQuery = multimediaSearchTags(
+          multimediaGalleryTypeQuery(_identity.host, music: _music),
+          _searchQuery,
         );
         return _source.fetchIdentityTags(
           identity: _identity,
@@ -1913,18 +2404,29 @@ class _MultimediaGallerySourcePageState
             host: _identity.host,
             nsfwHidden: nsfwHiddenSwitch.value,
           ))
-            record.post,
+            if (_searchQuery.trim().isEmpty ||
+                record.post.description.toLowerCase().contains(
+                  _searchQuery.trim().toLowerCase(),
+                ) ||
+                (record.post.uploaderName ?? '').toLowerCase().contains(
+                  _searchQuery.trim().toLowerCase(),
+                ))
+              record.post,
         ];
     }
   }
 
   Future<void> _load({required bool reset}) async {
+    // §671: a slower earlier search/mode load must never
+    // paint over the current one.
+    final int generation = ++_loadGeneration;
     if (reset) {
       setState(() {
         _loading = true;
         _error = null;
         _page = 1;
         _posts = const [];
+        _rawPosts = const [];
       });
     } else {
       setState(() {
@@ -1935,23 +2437,26 @@ class _MultimediaGallerySourcePageState
     try {
       final int page = reset ? 1 : _page + 1;
       final List<Post> fetched = await _fetch(page);
-      if (!mounted) return;
-      final Set<int> seen = {for (final post in _posts) post.id};
+      if (!mounted || generation != _loadGeneration) return;
+      final Set<int> seen = {for (final post in _rawPosts) post.id};
       setState(() {
-        _posts = _filter([
-          if (!reset) ..._posts,
+        _rawPosts = [
+          if (!reset) ..._rawPosts,
           for (final post in fetched)
             if (seen.add(post.id)) post,
-        ]);
+        ];
+        _posts = _filter(_rawPosts);
         _page = page;
         _hasMore =
             _mode != MultimediaGalleryMode.bookmarks && fetched.isNotEmpty;
         _error = null;
       });
     } on Object catch (error) {
-      if (mounted) setState(() => _error = error);
+      if (mounted && generation == _loadGeneration) {
+        setState(() => _error = error);
+      }
     } finally {
-      if (mounted) {
+      if (mounted && generation == _loadGeneration) {
         setState(() {
           _loading = false;
           _loadingMore = false;
@@ -1962,7 +2467,30 @@ class _MultimediaGallerySourcePageState
 
   void _setMode(MultimediaGalleryMode mode) {
     if (_mode == mode) return;
-    setState(() => _mode = mode);
+    setState(() {
+      _mode = mode;
+      _searchController.text = _searchQuery;
+    });
+    _load(reset: true);
+  }
+
+  // §671: submit searches this source in New (tags/terms
+  // per source); clear empties it and returns to New.
+  void _submitSearch(String value) {
+    setState(() {
+      _mode = MultimediaGalleryMode.newPosts;
+      _searchByMode[MultimediaGalleryMode.newPosts] = value.trim();
+    });
+    _load(reset: true);
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    setState(() {
+      _searchByMode.clear();
+      _searchOpen = false;
+      _mode = MultimediaGalleryMode.newPosts;
+    });
     _load(reset: true);
   }
 
@@ -1974,6 +2502,21 @@ class _MultimediaGallerySourcePageState
           '${linkToDisplay(_identity.host)} • ${widget.category.label}',
         ),
         actions: [
+          // §671: search this source beside the selector.
+          MultimediaSearchButton(
+            active: _searchQuery.trim().isNotEmpty,
+            onPressed: () => setState(() => _searchOpen = !_searchOpen),
+          ),
+          // §671 Gallery parity: refresh, grid quilt and
+          // the filter drawer (blacklist/clean/tags),
+          // same controls as Gallery's post page.
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: context.tr('Refresh'),
+            onPressed: () => _load(reset: true),
+          ),
+          const GalleryQuiltToggleButton(),
+          const ContextDrawerButton(),
           // §622: change source from inside the opened
           // source (Okami: FurAffinity Music open, no way
           // to switch), same Sources sheet as
@@ -1987,6 +2530,30 @@ class _MultimediaGallerySourcePageState
         ],
       ),
       drawer: routerDrawerFor(context),
+      endDrawer: ContextDrawer(
+        title: Text(context.tr('Posts')),
+        children: [
+          if (_postFilter != null) DrawerDenySwitch(filter: _postFilter),
+          DrawerTagCounter(posts: _rawPosts, error: _error),
+        ],
+      ),
+      // §671: Gallery's own tags/filters/sort prompt FAB,
+      // scoped to this section type + account query.
+      floatingActionButton: SearchPromptFab(
+        tags: {
+          'tags': multimediaSearchTags(
+            multimediaGalleryTypeQuery(_identity.host, music: _music),
+            _searchQuery,
+          ),
+        },
+        onSubmit: (value) => _submitSearch('${value['tags'] ?? ''}'),
+        filters: [
+          PrimaryFilterConfig(
+            filter: TagSearchFilterTag(tag: 'tags', name: 'Tags'),
+            filters: [PostParams.tagsFilter],
+          ),
+        ],
+      ),
       body: Column(
         children: [
           MultimediaGalleryModeBar(
@@ -1994,6 +2561,13 @@ class _MultimediaGallerySourcePageState
             mode: _mode,
             onModeChanged: _setMode,
           ),
+          if (_searchOpen)
+            MultimediaSearchBar(
+              controller: _searchController,
+              hint: 'Search tags or terms',
+              onSubmitted: _submitSearch,
+              onClear: _clearSearch,
+            ),
           // §621: a later page failing (session/browser
           // check) keeps the loaded grid and still offers
           // Retry + Sign in for this exact account.
@@ -2059,7 +2633,9 @@ class _MultimediaGallerySourcePageState
                     child: Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
-                        'No ${_music ? 'music' : 'video'} here yet.',
+                        _searchQuery.trim().isEmpty
+                            ? 'No ${_music ? 'music' : 'video'} here yet.'
+                            : context.tr('No results for this search.'),
                         textAlign: TextAlign.center,
                       ),
                     ),

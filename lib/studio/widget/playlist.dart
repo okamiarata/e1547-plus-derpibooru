@@ -1621,11 +1621,22 @@ void expandPlaybackFullscreen(
   navigator ??=
       MenuNavigatorScope.maybeOf(context) ?? Navigator.maybeOf(context);
   if (navigator == null) return;
+  // §665: unroll upward from the bar to real
+  // fullscreen instead of a plain page push.
   navigator.push(
-    MaterialPageRoute<void>(
-      builder: (_) => PlaylistPlaybackScope(
+    PageRouteBuilder<void>(
+      transitionDuration: const Duration(milliseconds: 320),
+      reverseTransitionDuration: const Duration(milliseconds: 260),
+      pageBuilder: (_, _, _) => PlaylistPlaybackScope(
         playback: playback,
         child: _PlaybackFullscreenPage(item: item, playerKey: key),
+      ),
+      transitionsBuilder: (_, animation, _, child) => SlideTransition(
+        position: Tween<Offset>(begin: const Offset(0, 1), end: Offset.zero)
+            .animate(
+              CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+            ),
+        child: child,
       ),
     ),
   );
@@ -1755,22 +1766,17 @@ class _PlaybackFullscreenPageState extends State<_PlaybackFullscreenPage> {
             // interface auto-hides, the media takes the
             // whole screen. §648: the surface must not
             // absorb tap-pause / drag-minimize.
-            IgnorePointer(
-              child: ValueListenableBuilder<int>(
-                valueListenable: fullscreenMenuHiddenCount,
-                builder: (context, hidden, _) {
-                  final double barReserve = hidden > 0
-                      ? 0
-                      : (playbackBarHeight.value > 0
-                            ? playbackBarHeight.value
-                            : 160 + MediaQuery.paddingOf(context).bottom);
-                  return Padding(
-                    padding: EdgeInsets.only(bottom: barReserve),
-                    child: isVideo
-                        ? Center(child: _FullscreenVideo(player: player))
-                        : _FullscreenCover(item: item),
-                  );
-                },
+            // §665: media fills the whole screen; the
+            // playback bar overlays its bottom as the
+            // integrated controls. Reserving bar height
+            // and centering an aspect box left the bar
+            // below, video above and black in between
+            // (Okami phone 2026-12-17).
+            Positioned.fill(
+              child: IgnorePointer(
+                child: isVideo
+                    ? _FullscreenVideo(player: player)
+                    : _FullscreenCover(item: item),
               ),
             ),
             if (_flashPlaying != null)
@@ -1811,23 +1817,15 @@ class _FullscreenVideoState extends State<_FullscreenVideo> {
   Widget build(BuildContext context) => StreamBuilder(
     stream: widget.player.stream.videoParams,
     builder: (context, snapshot) {
-      final videoParams = snapshot.data ?? widget.player.state.videoParams;
-      final double aspect = videoDisplayAspectRatio(
-        fallback: 16 / 9,
-        width: widget.player.state.width,
-        height: widget.player.state.height,
-        displayWidth: videoParams.dw,
-        displayHeight: videoParams.dh,
-        aspect: videoParams.aspect,
-      );
-      // §653: largest fitting box at full width (contain,
-      // never cropped or deformed), not intrinsic size.
-      return VideoFitWidthBox(
-        aspectRatio: aspect,
+      // §665: fill the fullscreen area (cover, never
+      // deformed); aspect is kept for the stream params
+      // but no black band is left around the video.
+      return SizedBox.expand(
         child: LeasedVideo(
           key: const ValueKey('playback-fullscreen-video'),
           player: widget.player,
           controls: NoVideoControls,
+          fit: BoxFit.cover,
         ),
       );
     },
@@ -3059,6 +3057,13 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
 
   late Future<List<PlaylistItem>> _future = _repository.allItems();
 
+  // §671: Home is Personal, so its search is local —
+  // title/artist/tag over the personal folder only,
+  // never a Gallery account query.
+  bool _searchOpen = false;
+  String _searchQuery = '';
+  final TextEditingController _searchController = TextEditingController();
+
   @override
   void initState() {
     super.initState();
@@ -3071,6 +3076,7 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
   void dispose() {
     PlaylistRepository.version.removeListener(_refresh);
     nsfwHiddenSwitch.removeListener(_refresh);
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -3080,6 +3086,14 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
         _future = _repository.allItems();
       });
     }
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    setState(() {
+      _searchQuery = '';
+      _searchOpen = false;
+    });
   }
 
   void _openSection(PlaylistSection section) {
@@ -3170,7 +3184,13 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
           // §428: sources button at the top of Multimedia
           // Home too, same bottom sheet as the sections
           // (§427) — it was only inside the sections.
-          actions: [MultimediaSourcesButton(personal: true)],
+          actions: [
+            MultimediaSearchButton(
+              active: _searchQuery.trim().isNotEmpty,
+              onPressed: () => setState(() => _searchOpen = !_searchOpen),
+            ),
+            MultimediaSourcesButton(personal: true),
+          ],
         ),
       ),
       drawer: routerDrawerFor(context),
@@ -3180,14 +3200,18 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
         tooltip: context.tr('Add to Multimedia'),
         onPressed: () => showAddMultimediaMenu(context),
       ),
-      body: FutureBuilder<List<PlaylistItem>>(
+      // §669: silent refresh, same as Fiction/Creator Home.
+      body: KeepLastDataFutureBuilder<List<PlaylistItem>>(
         future: _future,
-        builder: (context, snapshot) {
-          if (!snapshot.hasData) {
-            return const Center(child: HexagonalLoadingIndicator());
-          }
+        builder: (context, allItems) {
+          final List<PlaylistItem> items = _searchQuery.trim().isEmpty
+              ? allItems
+              : [
+                  for (final PlaylistItem item in allItems)
+                    if (playlistItemMatches(item, _searchQuery)) item,
+                ];
           final Map<PlaylistSection, List<PlaylistItem>> sections =
-              multimediaHomeSections(snapshot.data!, hideNsfw: hideNsfw);
+              multimediaHomeSections(items, hideNsfw: hideNsfw);
           const List<PlaylistSection> order = [
             PlaylistSection.audio,
             PlaylistSection.video,
@@ -3264,8 +3288,25 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
 
           final bool anyLocal = sections.values.any((l) => l.isNotEmpty);
           return ListView(
+            key: const PageStorageKey('multimedia-home'),
             padding: const EdgeInsets.all(12),
             children: [
+              if (_searchOpen)
+                MultimediaSearchBar(
+                  controller: _searchController,
+                  hint: 'Search your Multimedia',
+                  onSubmitted: (value) =>
+                      setState(() => _searchQuery = value.trim()),
+                  onClear: _clearSearch,
+                ),
+              if (_searchQuery.trim().isNotEmpty && items.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    context.tr('No results for this search.'),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
               // §472/§505: no Currently Playing on
               // Multimedia Home or Playlist; bar only.
               // §416: quantities use the shared At a glance
@@ -3286,7 +3327,7 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
                     HomeCountCard(
                       icon: _sectionIcon(section),
                       label: section.label,
-                      count: snapshot.data!
+                      count: items
                           .where(
                             (item) =>
                                 (!hideNsfw || !item.nsfw) &&

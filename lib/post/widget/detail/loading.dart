@@ -40,6 +40,8 @@ class PostLoadingPage extends StatelessWidget {
                     isWildDreamPartialPost(data)) ||
                 (isSoFurryHost(client.identity.host) &&
                     isSoFurryPartialPost(data)) ||
+                (isEhentaiFamilyHost(client.identity.host) &&
+                    isEhentaiPartialPost(data)) ||
                 (isPixivHost(client.identity.host) &&
                     isPixivPartialPost(data)) ||
                 (isAnthroArtHost(client.identity.host) &&
@@ -136,6 +138,8 @@ class PostFullscreenLoadingPage extends StatelessWidget {
                     isWildDreamPartialPost(data)) ||
                 (isSoFurryHost(client.identity.host) &&
                     isSoFurryPartialPost(data)) ||
+                (isEhentaiFamilyHost(client.identity.host) &&
+                    isEhentaiPartialPost(data)) ||
                 (isPixivHost(client.identity.host) &&
                     isPixivPartialPost(data)) ||
                 (isAnthroArtHost(client.identity.host) &&

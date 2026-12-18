@@ -123,7 +123,10 @@ PlaylistItem? downloadedMediaPlaylistItem(StudioDownload download) {
     // (SoFurry) even though the download had succeeded.
     // §507: with no local file, the recorded direct media
     // URL plays, never the post page.
-    filePath: download.filePath.isNotEmpty
+    filePath:
+        download.filePath.startsWith('content://') ||
+            download.filePath.startsWith('/') ||
+            download.filePath.startsWith('http')
         ? download.filePath
         : directUrl.isNotEmpty
         ? directUrl
@@ -161,7 +164,10 @@ Future<int> syncDownloadedMediaToMultimedia({
         (item.url.isNotEmpty && other.url == item.url),
   );
   int added = 0;
-  for (final StudioDownload download in downloads) {
+  for (final StudioDownload raw in downloads) {
+    // §668: SAF music/video rows resolve file_dir+name
+    // to the child document URI, never the bare name.
+    final StudioDownload download = await downloadWithResolvedLocalFile(raw);
     final PlaylistItem? item = downloadedMediaPlaylistItem(download);
     if (item == null || alreadyThere(item)) continue;
     await playlist.addItem(item);

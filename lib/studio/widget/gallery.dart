@@ -358,90 +358,84 @@ class _CharactersPageState extends State<CharactersPage> {
                     Expanded(
                       child: ValueListenableBuilder<int>(
                         valueListenable: CharacterRepository.version,
-                        builder: (context, _, _) => FutureBuilder<List<StudioCharacter>>(
-                          future: _charactersFuture,
-                          builder: (context, snapshot) {
-                            if (snapshot.connectionState ==
-                                ConnectionState.waiting) {
-                              return const Center(
-                                child: HexagonalLoadingIndicator(),
-                              );
-                            }
-                            if (snapshot.hasError) {
-                              return IconMessage(
+                        // §669: silent refresh on like/version
+                        // bumps, grid stays in place.
+                        builder: (context, _, _) =>
+                            KeepLastDataFutureBuilder<List<StudioCharacter>>(
+                              future: _charactersFuture,
+                              errorBuilder: (context, error) => IconMessage(
                                 icon: Icon(Icons.warning_amber),
                                 title: Text(
                                   context.tr('Failed to load characters'),
                                 ),
-                              );
-                            }
-                            final List<StudioCharacter> characters = _filtered(
-                              snapshot.data ?? [],
-                            );
-                            if (characters.isEmpty) {
-                              return Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(32),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.pets, size: 48),
-                                      const SizedBox(height: 16),
-                                      Text(
-                                        (snapshot.data ?? []).isEmpty
-                                            ? 'No characters yet'
-                                            : 'No characters match',
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.titleLarge,
-                                        textAlign: TextAlign.center,
-                                      ),
-                                      const SizedBox(height: 8),
-                                      Text(
-                                        (snapshot.data ?? []).isEmpty
-                                            ? 'Add your OCs, fursonas, '
-                                                  'ponysonas, roleplay characters '
-                                                  'and mainstream characters — '
-                                                  'with their stories, lore and '
-                                                  'details.'
-                                            : 'Try a different search or filter.',
-                                        textAlign: TextAlign.center,
-                                      ),
-                                      if ((snapshot.data ?? []).isEmpty) ...[
-                                        const SizedBox(height: 16),
-                                        FilledButton.icon(
-                                          onPressed: _showAddMenu,
-                                          icon: const Icon(Icons.add),
-                                          label: Text(
-                                            context.tr('Add character'),
+                              ),
+                              builder: (context, allCharacters) {
+                                final List<StudioCharacter> characters =
+                                    _filtered(allCharacters);
+                                if (characters.isEmpty) {
+                                  return Center(
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(32),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.pets, size: 48),
+                                          const SizedBox(height: 16),
+                                          Text(
+                                            allCharacters.isEmpty
+                                                ? 'No characters yet'
+                                                : 'No characters match',
+                                            style: Theme.of(
+                                              context,
+                                            ).textTheme.titleLarge,
+                                            textAlign: TextAlign.center,
                                           ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              );
-                            }
-                            // A mosaic, not a list, like the Custom
-                            // Templates one: same 2-column grid and
-                            // card proportions.
-                            return GridView.builder(
-                              padding: LimitedWidthLayout.of(
-                                context,
-                              ).padding.add(defaultActionListPadding),
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: 2,
-                                    mainAxisSpacing: 8,
-                                    crossAxisSpacing: 8,
-                                    childAspectRatio: 1 / 1.2,
-                                  ),
-                              itemCount: characters.length,
-                              itemBuilder: (context, index) =>
-                                  _characterTile(characters[index]),
-                            );
-                          },
-                        ),
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            allCharacters.isEmpty
+                                                ? 'Add your OCs, fursonas, '
+                                                      'ponysonas, roleplay characters '
+                                                      'and mainstream characters — '
+                                                      'with their stories, lore and '
+                                                      'details.'
+                                                : 'Try a different search or filter.',
+                                            textAlign: TextAlign.center,
+                                          ),
+                                          if (allCharacters.isEmpty) ...[
+                                            const SizedBox(height: 16),
+                                            FilledButton.icon(
+                                              onPressed: _showAddMenu,
+                                              icon: const Icon(Icons.add),
+                                              label: Text(
+                                                context.tr('Add character'),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                }
+                                // A mosaic, not a list, like the Custom
+                                // Templates one: same 2-column grid and
+                                // card proportions.
+                                return GridView.builder(
+                                  padding: LimitedWidthLayout.of(
+                                    context,
+                                  ).padding.add(defaultActionListPadding),
+                                  gridDelegate:
+                                      const SliverGridDelegateWithFixedCrossAxisCount(
+                                        crossAxisCount: 2,
+                                        mainAxisSpacing: 8,
+                                        crossAxisSpacing: 8,
+                                        childAspectRatio: 1 / 1.2,
+                                      ),
+                                  itemCount: characters.length,
+                                  itemBuilder: (context, index) =>
+                                      _characterTile(characters[index]),
+                                );
+                              },
+                            ),
                       ),
                     ),
                   ],

@@ -2,6 +2,7 @@ import 'package:e1547/shared/data/reddit.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/feed_client.dart';
 import 'package:e1547/studio/data/furaffinity_feed.dart';
+import 'package:e1547/studio/data/picarto_feed.dart';
 import 'package:e1547/studio/data/ponyvillefm_feed.dart';
 import 'package:e1547/studio/data/telegram_feed.dart';
 
@@ -82,6 +83,19 @@ const FeedRecommendation furAffinityFeedRecommendation = FeedRecommendation(
 
 /// The recommended fixed feeds, in card order.
 const List<FeedRecommendation> recommendedFeeds = [
+  // §669: Picarto live streams in Feeds (official API,
+  // guest or signed-in Manage multimedia account).
+  FeedRecommendation(
+    name: 'Picarto',
+    topic: FeedTopic.furry,
+    url: picartoFeedUrl,
+    category: FeedCategory.videos,
+    description: 'Live Picarto streams, newest live channels first.',
+    note:
+        'No RSS — read in the app from the official Picarto API. '
+        'Guest works; sign in under Manage multimedia accounts '
+        'to read as your account. Following-only list pending.',
+  ),
   FeedRecommendation(
     name: 'Furry Refuge',
     topic: FeedTopic.furry,

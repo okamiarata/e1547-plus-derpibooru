@@ -247,6 +247,54 @@ class WallpaperHistoryEntry {
   }
 }
 
+/// §666 rotation intervals: 30s, 1/2/5/10/15/30 min,
+/// then the previous hourly options.
+const List<int> wallpaperRotationIntervalSeconds = [
+  30,
+  60,
+  120,
+  300,
+  600,
+  900,
+  1800,
+  3600,
+  10800,
+  21600,
+  43200,
+  86400,
+];
+
+int clampWallpaperIntervalSeconds(int seconds) => seconds.clamp(30, 604800);
+
+/// Migration: new seconds win; old minutes convert exactly.
+int wallpaperIntervalSecondsFromJson(Map<String, Object?> json) {
+  final num? seconds = json['intervalSeconds'] as num?;
+  if (seconds != null) {
+    return clampWallpaperIntervalSeconds(seconds.toInt());
+  }
+  final int minutes = (json['intervalMinutes'] as num?)?.toInt() ?? 60;
+  return clampWallpaperIntervalSeconds(minutes * 60);
+}
+
+String wallpaperIntervalLabel(int seconds, {required bool spanish}) {
+  if (seconds < 60) return spanish ? '$seconds s' : '$seconds sec';
+  if (seconds < 3600) return '${seconds ~/ 60} min';
+  return '${seconds ~/ 3600} h';
+}
+
+/// Android WorkManager periodic work cannot run below
+/// 15 minutes; foreground/desktop timers use the exact
+/// chosen interval.
+Duration wallpaperBackgroundInterval(int seconds) => Duration(
+  seconds: clampWallpaperIntervalSeconds(seconds).clamp(900, 604800),
+);
+
+bool wallpaperRotationDue(WallpapersState state, DateTime now) {
+  final DateTime? last = state.lastAppliedAt;
+  if (last == null) return true;
+  return now.difference(last).inSeconds >= state.intervalSeconds - 1;
+}
+
 class WallpapersState {
   const WallpapersState({
     this.items = const [],
@@ -255,7 +303,7 @@ class WallpapersState {
     this.currentItemId,
     this.activeFolderId,
     this.autoplay = false,
-    this.intervalMinutes = 60,
+    this.intervalSeconds = 3600,
     this.order = WallpaperOrder.sequential,
     this.target = WallpaperTarget.both,
     this.fit = WallpaperFit.cover,
@@ -272,7 +320,11 @@ class WallpapersState {
   final String? currentItemId;
   final String? activeFolderId;
   final bool autoplay;
-  final int intervalMinutes;
+  final int intervalSeconds;
+
+  /// §666 compatibility for older callers/tests. New code
+  /// uses [intervalSeconds] so 30s/1/2/5/10 min are real.
+  int get intervalMinutes => (intervalSeconds / 60).ceil();
   final WallpaperOrder order;
   final WallpaperTarget target;
   final WallpaperFit fit;
@@ -316,7 +368,7 @@ class WallpapersState {
     String? activeFolderId,
     bool clearActiveFolder = false,
     bool? autoplay,
-    int? intervalMinutes,
+    int? intervalSeconds,
     WallpaperOrder? order,
     WallpaperTarget? target,
     WallpaperFit? fit,
@@ -334,7 +386,7 @@ class WallpapersState {
         ? null
         : activeFolderId ?? this.activeFolderId,
     autoplay: autoplay ?? this.autoplay,
-    intervalMinutes: intervalMinutes ?? this.intervalMinutes,
+    intervalSeconds: intervalSeconds ?? this.intervalSeconds,
     order: order ?? this.order,
     target: target ?? this.target,
     fit: fit ?? this.fit,
@@ -354,6 +406,8 @@ class WallpapersState {
     'currentItemId': currentItemId,
     'activeFolderId': activeFolderId,
     'autoplay': autoplay,
+    'intervalSeconds': intervalSeconds,
+    // Downgrade compatibility; seconds above wins.
     'intervalMinutes': intervalMinutes,
     'order': order.name,
     'target': target.name,
@@ -380,10 +434,7 @@ class WallpapersState {
       currentItemId: json['currentItemId'] as String?,
       activeFolderId: json['activeFolderId'] as String?,
       autoplay: json['autoplay'] == true,
-      intervalMinutes: ((json['intervalMinutes'] as num?)?.toInt() ?? 60).clamp(
-        15,
-        10080,
-      ),
+      intervalSeconds: wallpaperIntervalSecondsFromJson(json),
       order: WallpaperOrder.values.firstWhere(
         (value) => value.name == json['order'],
         orElse: () => WallpaperOrder.sequential,

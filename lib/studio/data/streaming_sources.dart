@@ -614,6 +614,30 @@ class StreamingSource {
   MultimediaSourceCategory get category =>
       categoryOverride ?? streamingPreset(kind).category;
 
+  /// §665: a signed-in copy after the manual sign-in
+  /// dialog saves a token/key locally. The secret never
+  /// leaves this device.
+  StreamingSource copyWith({
+    String? baseUrl,
+    String? username,
+    String? secret,
+    String? authKind,
+  }) => StreamingSource(
+    id: id,
+    name: name,
+    kind: kind,
+    // §671: a search copy carries the query in baseUrl for
+    // the kinds whose browse route is term-driven.
+    baseUrl: baseUrl ?? this.baseUrl,
+    username: username ?? this.username,
+    secret: secret ?? this.secret,
+    authKind: authKind ?? this.authKind,
+    nsfw: nsfw,
+    categoryOverride: categoryOverride,
+  );
+
+  bool get isSignedIn => secret.trim().isNotEmpty;
+
   bool get isOwnServer => switch (kind) {
     StreamingSourceKind.jellyfin ||
     StreamingSourceKind.nextcloud ||
@@ -751,6 +775,27 @@ class StreamingSourcesRepository {
     'DELETE FROM multimedia_streaming_sources_table WHERE id = ?',
     [id],
   );
+
+  /// §665: save a manually confirmed sign-in (OAuth
+  /// token, API key or app password) on this device
+  /// only. Never called automatically: the user taps
+  /// Save in the sign-in dialog.
+  Future<void> updateSecret(StreamingSource source) async {
+    if (source.id == null) return;
+    await _ensureCategoryColumn();
+    await database.customStatement(
+      'UPDATE multimedia_streaming_sources_table SET '
+      'username = ?, secret = ?, auth_kind = ?, '
+      'updated_at = ? WHERE id = ?',
+      [
+        source.username,
+        source.secret,
+        source.authKind,
+        DateTime.now().toUtc().toIso8601String(),
+        source.id,
+      ],
+    );
+  }
 }
 
 const Set<String> _audioExt = {
@@ -886,7 +931,7 @@ Future<List<StreamingEntry>> browseStreamingSource(
     case StreamingSourceKind.picarto:
       return _browsePicarto(source, dio: dio);
     case StreamingSourceKind.twitch:
-      return _browseTwitch(source, dio: dio);
+      return _browseTwitch(source, dio: dio, follows: path == 'follows');
     case StreamingSourceKind.kick:
       return _browseKick(source, dio: dio);
     case StreamingSourceKind.anivexa:
@@ -917,6 +962,79 @@ Future<List<StreamingEntry>> browseStreamingSource(
           },
         ),
       ];
+  }
+}
+
+/// §671: every query token must appear in the entry
+/// title (channel — stream title rows carry both). URLs
+/// are never matched: they can carry credentials.
+bool streamingEntryMatchesQuery(StreamingEntry entry, String query) {
+  final List<String> tokens = query
+      .trim()
+      .toLowerCase()
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty)
+      .toList();
+  if (tokens.isEmpty) return true;
+  final String title = entry.title.toLowerCase();
+  return tokens.every(title.contains);
+}
+
+/// §671: search inside one Multimedia source account.
+/// Kinds with a real search route ask their corpus
+/// (YouTube API key, podcast search, AnimeAV1, Lustpress,
+/// Jellyfin SearchTerm, Subsonic/Navidrome search3);
+/// the rest filter their browsed listing (live lists,
+/// current folder, feed episodes) by title — never a
+/// fake global search and never another source/account.
+Future<List<StreamingEntry>> searchStreamingSource(
+  StreamingSource source,
+  String query, {
+  String? path,
+  Dio? dio,
+}) async {
+  final String q = query.trim();
+  if (q.isEmpty) return browseStreamingSource(source, path: path, dio: dio);
+  switch (source.kind) {
+    case StreamingSourceKind.youtube:
+    case StreamingSourceKind.podcastSearch:
+    case StreamingSourceKind.gpodder:
+    case StreamingSourceKind.podcastIndex:
+    case StreamingSourceKind.animeav1:
+      // Term-driven browse routes: the query replaces the
+      // stored terms for this search only.
+      final List<StreamingEntry> entries = await browseStreamingSource(
+        source.copyWith(baseUrl: q),
+        dio: dio,
+      );
+      // YouTube without an API key falls back to a single
+      // page entry; keep it only if it matches, so a
+      // keyless search never pretends results.
+      return source.kind == StreamingSourceKind.youtube && source.secret.isEmpty
+          ? entries
+                .where((entry) => streamingEntryMatchesQuery(entry, q))
+                .toList()
+          : entries;
+    case StreamingSourceKind.lustpress:
+      final String instance = source.baseUrl.split('#').first;
+      return browseStreamingSource(
+        source.copyWith(baseUrl: '$instance#$q'),
+        dio: dio,
+      );
+    case StreamingSourceKind.jellyfin:
+      return _browseJellyfin(source, dio: dio, query: q);
+    case StreamingSourceKind.subsonic:
+    case StreamingSourceKind.navidrome:
+      return _browseSubsonic(source, dio: dio, query: q);
+    default:
+      final List<StreamingEntry> entries = await browseStreamingSource(
+        source,
+        path: path,
+        dio: dio,
+      );
+      return entries
+          .where((entry) => streamingEntryMatchesQuery(entry, q))
+          .toList();
   }
 }
 
@@ -995,6 +1113,7 @@ List<StreamingEntry> parsePodcastRss(String xml, StreamingSource source) {
 Future<List<StreamingEntry>> _browseJellyfin(
   StreamingSource source, {
   Dio? dio,
+  String query = '',
 }) async {
   final String base = source.baseUrl.replaceAll(RegExp(r'/+$'), '');
   final Dio client = dio ?? Dio();
@@ -1005,6 +1124,8 @@ Future<List<StreamingEntry>> _browseJellyfin(
       'IncludeItemTypes': 'Audio,Video,Movie,Episode,MusicVideo',
       'Fields': 'MediaSources',
       'Limit': 200,
+      // §671: server-side search of the whole library.
+      if (query.trim().isNotEmpty) 'SearchTerm': query.trim(),
     },
     options: Options(
       headers: {
@@ -1533,6 +1654,7 @@ Future<List<StreamingEntry>> _browsePodcastSearch(
 Future<List<StreamingEntry>> _browseSubsonic(
   StreamingSource source, {
   Dio? dio,
+  String query = '',
 }) async {
   final String base = source.baseUrl.replaceAll(RegExp(r'/+$'), '');
   final Map<String, String> auth = {
@@ -1542,14 +1664,21 @@ Future<List<StreamingEntry>> _browseSubsonic(
     'c': 'FluffyHoofs',
     'f': 'json',
   };
+  // §671: search3 searches the whole server library;
+  // the default browse stays random songs.
+  final bool searching = query.trim().isNotEmpty;
   final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
-    '$base/rest/getRandomSongs.view',
-    queryParameters: {...auth, 'size': 100},
+    searching ? '$base/rest/search3.view' : '$base/rest/getRandomSongs.view',
+    queryParameters: searching
+        ? {...auth, 'query': query.trim(), 'songCount': 100}
+        : {...auth, 'size': 100},
   );
   Object? data = response.data;
   if (data is String) data = jsonDecode(data);
   final Object? root = data is Map ? data['subsonic-response'] : null;
-  final Object? songs = root is Map ? root['randomSongs'] : null;
+  final Object? songs = root is Map
+      ? (searching ? root['searchResult3'] : root['randomSongs'])
+      : null;
   final List<Object?> rows = songs is Map && songs['song'] is List
       ? (songs['song'] as List).cast<Object?>()
       : songs is Map && songs['song'] is Map
@@ -1641,6 +1770,149 @@ const String twitchOAuthClientId = 'ojjcpbkwzkk0x3jjl4832v21dhlq1o';
 const String twitchOAuthRedirect = 'https://localhost:3000/oauth/twitch';
 const String youTubeOAuthScope =
     'https://www.googleapis.com/auth/youtube.readonly';
+
+/// §665: Picarto authorize URL (public client, PKCE).
+/// The token is pasted/confirmed manually in the app and
+/// stored only on this device.
+String picartoOAuthAuthorizeUrl({
+  required String codeChallenge,
+  String state = '',
+}) => Uri.https('oauth.picarto.tv', '/authorize', {
+  'client_id': picartoOAuthClientId,
+  'redirect_uri': picartoOAuthRedirect,
+  'response_type': 'code',
+  'code_challenge': codeChallenge,
+  'code_challenge_method': 'S256',
+  if (state.isNotEmpty) 'state': state,
+}).toString();
+
+/// §665: how one Streaming source signs in, mirroring
+/// Music/Video: guest where the public side exists, a
+/// real sign-in where the service offers one, and no
+/// forced guest where an account is required.
+enum StreamingSignInKind {
+  /// Public results load without an account; sign-in is
+  /// optional (Picarto/Twitch/YouTube/Kick discovery).
+  guestOptional,
+
+  /// Own server/instance: URL plus credential/API key
+  /// inside the app (Jellyfin, Nextcloud, Navidrome,
+  /// Ampache/Subsonic, Anivexa, Lustpress).
+  ownServer,
+
+  /// No usable public side: an account/credential is
+  /// required, so no guest is offered.
+  accountRequired,
+}
+
+StreamingSignInKind streamingSignInKind(StreamingSource source) {
+  if (source.isOwnServer) return StreamingSignInKind.ownServer;
+  return switch (source.kind) {
+    StreamingSourceKind.picarto ||
+    StreamingSourceKind.twitch ||
+    StreamingSourceKind.kick ||
+    StreamingSourceKind.youtube ||
+    StreamingSourceKind.bilibili ||
+    StreamingSourceKind.vimeo ||
+    StreamingSourceKind.dailymotion ||
+    StreamingSourceKind.odysee ||
+    StreamingSourceKind.animeav1 ||
+    StreamingSourceKind.animefenix => StreamingSignInKind.guestOptional,
+    _ =>
+      streamingPreset(source.kind).authOptions.contains('none')
+          ? StreamingSignInKind.guestOptional
+          : StreamingSignInKind.accountRequired,
+  };
+}
+
+bool streamingGuestAllowed(StreamingSource source) =>
+    streamingSignInKind(source) == StreamingSignInKind.guestOptional;
+
+/// §665: modes a Streaming source honestly offers, like
+/// Music/Video. New/Home always; Follows only where a
+/// real followed-streams route exists (Twitch Helix with
+/// token + user ID); Bookmarks/Watch Later are the local
+/// personal copies sent from this source. Nothing is
+/// faked for sources without the route.
+enum StreamingBrowseMode { newStreams, follows, bookmarks, watchLater }
+
+List<StreamingBrowseMode> streamingModesFor(StreamingSource source) => [
+  StreamingBrowseMode.newStreams,
+  if (source.kind == StreamingSourceKind.twitch &&
+      source.isSignedIn &&
+      source.username.trim().isNotEmpty)
+    StreamingBrowseMode.follows,
+  StreamingBrowseMode.bookmarks,
+  StreamingBrowseMode.watchLater,
+];
+
+/// §665: by default a Streaming source shows only
+/// videos / live streams / episodes — never images,
+/// text or music that leaked into its results. Folders
+/// stay so own-server libraries can be walked.
+bool streamingEntryVisible(StreamingEntry entry, {required bool hideNsfw}) =>
+    (entry.isFolder ||
+        (entry.mediaKind == PlaylistMediaKind.video &&
+            entry.playlistSourceKind == PlaylistSourceKind.streaming)) &&
+    (!hideNsfw || !entry.nsfw);
+
+/// §665: strip credential-bearing query parameters
+/// before a link is kept in the personal folder or
+/// shared. The original page link stays.
+String streamingSanitizedUrl(String raw) {
+  final Uri? uri = Uri.tryParse(raw.trim());
+  if (uri == null || !uri.hasScheme) return raw.trim();
+  const Set<String> secretParams = {
+    'api_key',
+    'apikey',
+    'key',
+    'token',
+    'access_token',
+    'auth',
+    'password',
+    'secret',
+    'sig',
+    'signature',
+  };
+  final Map<String, String> query = {
+    for (final MapEntry<String, String> entry in uri.queryParameters.entries)
+      if (!secretParams.contains(entry.key.toLowerCase()))
+        entry.key: entry.value,
+  };
+  return uri.replace(userInfo: '', queryParameters: query).toString();
+}
+
+/// §665: the personal-folder copy of one Streaming
+/// result, created only by the explicit “Send to
+/// personal folder” action. Origin host, thumbnail and
+/// the sanitized original link travel with it; a
+/// credential URL never does (null instead).
+PlaylistItem? streamingPersonalItem(
+  StreamingEntry entry, {
+  required StreamingSource source,
+  bool watchLater = false,
+}) {
+  if (entry.isFolder || entry.secretUrl) return null;
+  return PlaylistItem(
+    title: entry.title,
+    mediaKind: entry.mediaKind,
+    sourceKind: entry.playlistSourceKind,
+    artist: source.name,
+    sourceHost: Uri.tryParse(source.baseUrl)?.host ?? '',
+    url: streamingSanitizedUrl(streamingResolvedUrl(entry.url)),
+    thumbnailUrl: entry.thumbnailUrl,
+    nsfw: entry.nsfw,
+    watchLater: watchLater,
+    tags: [
+      switch (entry.playlistSourceKind) {
+        PlaylistSourceKind.podcast => 'podcast',
+        PlaylistSourceKind.radio => 'radio',
+        _ => 'streaming',
+      },
+      if (source.name.trim().isNotEmpty) source.name.trim(),
+    ],
+  );
+}
 
 String twitchOAuthAuthorizeUrl({String state = ''}) =>
     Uri.https('id.twitch.tv', '/oauth2/authorize', {
@@ -1820,6 +2092,7 @@ List<StreamingEntry> parseTwitchStreams(Object? data, StreamingSource source) {
 Future<List<StreamingEntry>> _browseTwitch(
   StreamingSource source, {
   Dio? dio,
+  bool follows = false,
 }) async {
   if (source.secret.isEmpty) {
     return [
@@ -1832,9 +2105,17 @@ Future<List<StreamingEntry>> _browseTwitch(
       ),
     ];
   }
+  // §665: Follows is the real Helix followed-streams
+  // route (token + user ID in Username), never a local
+  // list dressed up as follows.
   final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
-    'https://api.twitch.tv/helix/streams',
-    queryParameters: {'first': 50},
+    follows
+        ? 'https://api.twitch.tv/helix/streams/followed'
+        : 'https://api.twitch.tv/helix/streams',
+    queryParameters: {
+      'first': 50,
+      if (follows) 'user_id': source.username.trim(),
+    },
     options: Options(
       headers: {
         'Authorization': 'Bearer ${source.secret}',

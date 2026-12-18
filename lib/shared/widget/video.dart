@@ -11,6 +11,22 @@ import 'package:rxdart/rxdart.dart';
 
 export 'package:media_kit_video/media_kit_video.dart';
 
+/// §670: the detail error banner shows only on a real
+/// failure — never while the same shared player is playing
+/// with advancing position/duration or a rendered frame
+/// (e621 #6936210: banner over a bar at 00:04/00:44).
+bool videoFailedBannerVisible({
+  required bool failed,
+  required bool playing,
+  required Duration position,
+  required Duration duration,
+  required bool rendered,
+}) =>
+    failed &&
+    !rendered &&
+    !(playing && duration > Duration.zero) &&
+    position <= Duration.zero;
+
 class VideoPlayer extends Player {
   VideoPlayer({
     super.platformPlayer,
@@ -27,7 +43,7 @@ class VideoPlayer extends Player {
         // player is actually playing (bar 00:09/00:44)
         // must not stick as detail 'Video did not play'.
         if (!(state.playing && state.duration > Duration.zero)) {
-          _failed = true;
+          _setFailed(true);
         }
         _update();
         if (!_loadErrors.isClosed) _loadErrors.add(event);
@@ -176,7 +192,7 @@ class VideoPlayer extends Player {
       // The station keeps dropping instantly: fail
       // honestly in the bar instead of reconnect-spamming.
       _wantPlaying = false;
-      _failed = true;
+      _setFailed(true);
       _update();
       if (!_loadErrors.isClosed) {
         _loadErrors.add('Live stream keeps disconnecting: $media');
@@ -240,6 +256,17 @@ class VideoPlayer extends Player {
 
   bool get isLeased => _leases > 0;
 
+  /// §670: flipping failure must notify listeners even when
+  /// [initialized] stays true (failed → playing): the detail
+  /// only rebuilt on initialized, so its error banner stuck
+  /// over the playing shared player. Re-emit the current
+  /// initialized value so every surface re-reads [failed].
+  void _setFailed(bool value) {
+    if (_failed == value) return;
+    _failed = value;
+    if (!_initialized.isClosed) _initialized.add(_initialized.value);
+  }
+
   void _update() {
     if (_initialized.isClosed) return;
     // §631: a video with duration/params but no rendered
@@ -251,7 +278,7 @@ class VideoPlayer extends Player {
     // let the detail mount the shared surface.
     if (_rendered ||
         (state.playing && _hasDuration && state.position > Duration.zero)) {
-      _failed = false;
+      _setFailed(false);
     }
     bool value =
         _failed ||
@@ -276,7 +303,7 @@ class VideoPlayer extends Player {
       // surface unmounted while the bar keeps playing;
       // advancing playback is not a failure.
       if (state.playing && state.position > Duration.zero) {
-        _failed = false;
+        _setFailed(false);
         _update();
         return;
       }
@@ -292,7 +319,7 @@ class VideoPlayer extends Player {
         _armFrameWatchdog();
         return;
       }
-      _failed = true;
+      _setFailed(true);
       _update();
       if (!_loadErrors.isClosed) {
         _loadErrors.add(
@@ -307,7 +334,7 @@ class VideoPlayer extends Player {
     _media = media;
     if (live) markLive();
     _setStreamTitle(null);
-    _failed = false;
+    _setFailed(false);
     _rendered = false;
     _hasParams = false;
     _hasDuration = false;
@@ -322,7 +349,7 @@ class VideoPlayer extends Player {
     if (web) {
       _loadWatchdog = Timer(loadTimeout, () {
         if (_media != media || _initialized.value) return;
-        _failed = true;
+        _setFailed(true);
         _update();
         if (!_loadErrors.isClosed) {
           _loadErrors.add('Timed out loading $media');
@@ -382,7 +409,7 @@ class VideoPlayer extends Player {
       }
     } on Object catch (error) {
       if (_media != media) return;
-      _failed = true;
+      _setFailed(true);
       _update();
       if (!_loadErrors.isClosed) _loadErrors.add('$error');
     }
@@ -397,7 +424,7 @@ class VideoPlayer extends Player {
     _live = false;
     _media = null;
     _setStreamTitle(null);
-    _failed = false;
+    _setFailed(false);
     _hasParams = false;
     _hasDuration = false;
     _update();
