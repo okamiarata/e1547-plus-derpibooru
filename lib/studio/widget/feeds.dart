@@ -2104,7 +2104,9 @@ class _FeedsPageState extends State<FeedsPage> {
               // signed-in Picarto account from Manage
               // multimedia accounts (credential shared,
               // Feeds/Multimedia state never mixed).
-              if (isPicartoFeedUrl(feed.url)) {
+              if (isPicartoFeedUrl(feed.url) ||
+                  isPicartoShopFeedUrl(feed.url) ||
+                  isPicartoCommissionsFeedUrl(feed.url)) {
                 try {
                   String? token;
                   try {
@@ -2122,10 +2124,13 @@ class _FeedsPageState extends State<FeedsPage> {
                   } on Object {
                     token = null;
                   }
-                  final FeedParseResult result = await fetchPicartoFeed(
-                    token: token,
-                    nsfw: feed.nsfw,
-                  );
+                  final FeedParseResult result = isPicartoFeedUrl(feed.url)
+                      ? await fetchPicartoFeed(token: token, nsfw: feed.nsfw)
+                      : await fetchPicartoCatalogFeed(
+                          feed.url,
+                          token: token,
+                          nsfw: feed.nsfw,
+                        );
                   return _FeedLoad(feed: feed, items: result.items);
                 } on Object catch (error) {
                   return _FeedLoad(feed: feed, error: '$error');
@@ -2216,7 +2221,7 @@ class _FeedsPageState extends State<FeedsPage> {
               // account, like SoFurry/FurAffinity. No
               // session = honest sign-in error, never the
               // public RSS dressed as the user feed.
-              if (isNewgroundsSocialFeedUrl(feed.url)) {
+              if (isNewgroundsUserFeedUrl(feed.url)) {
                 try {
                   final List<Identity> identities = await context
                       .read<IdentityClient>()
@@ -2234,6 +2239,7 @@ class _FeedsPageState extends State<FeedsPage> {
                   final List<FeedItem> items = await fetchNewgroundsSocialFeed(
                     headers: identity?.headers,
                     nsfw: feed.nsfw,
+                    favourites: isNewgroundsFavouritesFeedUrl(feed.url),
                   );
                   return _FeedLoad(feed: feed, items: items);
                 } on Object catch (error) {
@@ -3636,8 +3642,8 @@ class _FeedsPageState extends State<FeedsPage> {
         ? 'sofurry:${soFurryFeedVariantForUrl(load.feed.url)!.id}'
         : fListGroupsFeedPageUrl(load.feed.url) != null
         ? 'flist-groups'
-        : isNewgroundsSocialFeedUrl(load.feed.url)
-        ? 'recommended:$newgroundsSocialFeedUrl'
+        : isNewgroundsUserFeedUrl(load.feed.url)
+        ? 'recommended:${load.feed.url}'
         : null;
     return Card(
       child: Padding(
@@ -3736,7 +3742,7 @@ class _FeedsPageState extends State<FeedsPage> {
         ? 'https://furaffinity.net'
         : fListGroupsFeedPageUrl(load.feed.url) != null
         ? 'https://www.f-list.net'
-        : isNewgroundsSocialFeedUrl(load.feed.url)
+        : isNewgroundsUserFeedUrl(load.feed.url)
         ? 'https://www.newgrounds.com'
         : null;
     if (host != null) {

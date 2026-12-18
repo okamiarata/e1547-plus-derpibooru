@@ -2497,6 +2497,29 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       streamingSanitizedUrl(streamingResolvedUrl(entry.url));
 
   Future<void> _toggleLike(StreamingEntry entry) async {
+    final bool origin =
+        _source.kind == StreamingSourceKind.hentaiHaven && _source.isSignedIn;
+    if (origin) {
+      final bool now = !context
+          .read<Settings>()
+          .likedStreamingEntries
+          .value
+          .contains(_likeKey(entry));
+      try {
+        await hentaiHavenSetAction(
+          _source,
+          id: entry.originId,
+          term: false,
+          like: now,
+        );
+      } on Object catch (e) {
+        if (mounted)
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('$e')));
+        return;
+      }
+    }
     final Settings settings = context.read<Settings>();
     final String key = _likeKey(entry);
     final List<String> liked = List.of(settings.likedStreamingEntries.value);
@@ -2512,7 +2535,10 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       SnackBar(
         content: Text(
           context.tr(
-            streamingCanLikeAtOrigin(_source)
+            _source.kind == StreamingSourceKind.hentaiHaven &&
+                    _source.isSignedIn
+                ? 'Liked on Hentai Haven'
+                : streamingCanLikeAtOrigin(_source)
                 ? 'Liked on YouTube'
                 : 'Liked locally; sign in where the source supports likes to sync',
           ),
@@ -2522,6 +2548,25 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   }
 
   Future<void> _followOrSubscribe(StreamingEntry entry) async {
+    if ((_source.kind == StreamingSourceKind.twitch ||
+            _source.kind == StreamingSourceKind.kick ||
+            _source.kind == StreamingSourceKind.hentaiHaven) &&
+        _source.isSignedIn) {
+      try {
+        await streamingSetFollow(_source, entry, follow: true);
+      } on Object catch (e) {
+        if (mounted)
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('$e')));
+        return;
+      }
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(context.tr('Followed creator'))));
+      return;
+    }
     // Local Subscribe: keep the creator channel in the
     // personal Streaming copies, origin preserved.
     final PlaylistItem? item = streamingPersonalItem(

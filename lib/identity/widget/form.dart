@@ -261,8 +261,7 @@ class _AccountFormState extends State<AccountForm> {
             isYerfHost(hostController.text) ||
             isAnthroArtHost(hostController.text) ||
             isFursuitDbHost(hostController.text) ||
-            isFurPicHost(hostController.text) ||
-            isMangaDexHost(hostController.text)) &&
+            isFurPicHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
     }
@@ -719,8 +718,7 @@ class _AccountFormState extends State<AccountForm> {
                         !isYerfHost(hostController.text) &&
                         !isAnthroArtHost(hostController.text) &&
                         !isFursuitDbHost(hostController.text) &&
-                        !isFurPicHost(hostController.text) &&
-                        !isMangaDexHost(hostController.text),
+                        !isFurPicHost(hostController.text),
                     onChanged: (value) => setState(() {
                       withAuth = value;
                       error = null;
@@ -1691,7 +1689,7 @@ class _MangaDexAddInfoCard extends StatelessWidget {
         title: const Text('MangaDex'),
         subtitle: Text(
           context.tr(
-            'Guest manga gallery: no account or sign-in. Manga are pools; choose the chapter language in the pool (preferred from the app language). Scanlation groups are credited on each chapter.',
+            'Guest manga gallery; optional website session for follows. Manga are pools; choose the chapter language in the pool (preferred from the app language). Scanlation groups are credited on each chapter.',
           ),
         ),
       ),

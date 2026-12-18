@@ -198,14 +198,20 @@ Future<Object?> mangaDexApi(
   Map<String, Object?> query = const {},
   CancelToken? cancelToken,
   MangaDexRateLimiter? limiter,
+  String? cookie,
+  String method = 'GET',
 }) {
   return (limiter ?? mangaDexRateLimiter).run(() async {
     final Response<Object?> response = await dio.request<Object?>(
       '$mangaDexApiBase$path',
       queryParameters: query.isEmpty ? null : query,
       options: Options(
-        method: 'GET',
-        headers: const {'Accept': 'application/json'},
+        method: method,
+        headers: {
+          'Accept': 'application/json',
+          if (cookie != null && cookie.trim().isNotEmpty)
+            'Cookie': cookie.trim(),
+        },
         validateStatus: (_) => true,
         responseType: ResponseType.json,
       ),
@@ -217,6 +223,11 @@ Future<Object?> mangaDexApi(
       throw const MangaDexException(
         'MangaDex is rate-limiting requests. Wait a moment '
         'and try again.',
+      );
+    }
+    if (status == 401 || status == 403) {
+      throw const MangaDexException(
+        'MangaDex session expired: reconnect the website session in Edit account and try again.',
       );
     }
     if (status == 404) {

@@ -21,8 +21,7 @@ import 'package:like_button/like_button.dart';
 bool supportsPostFavorite(String host, {Map<String, String>? headers}) =>
     // §289: Komga has no like equivalent.
     !isKomgaIdentity(headers) &&
-    // §661: MangaDex guest reads are read-only.
-    !isMangaDexHost(host) &&
+    // §697: MangaDex heart = follow with website session.
     !isTwitterHost(host) &&
     !isYerfHost(host) &&
     // §678: Yerf VCL's API only reads; no heart to fail.

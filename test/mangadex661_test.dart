@@ -164,14 +164,14 @@ Dio _dio(_FakeMangaDex fake) =>
 
 void main() {
   group('§661 MangaDex', () {
-    test('preset is General, guest allowed, no like', () {
+    test('preset is General, guest allowed, heart follow §697', () {
       final SourcePreset preset = sourcePresets.firstWhere(
         (p) => p.name == 'MangaDex',
       );
       expect(preset.host, 'https://mangadex.org');
       expect(sourceCategoryForHost(preset.host), SourceCategory.general);
       expect(sourceGuestAllowed(preset.host), isTrue);
-      expect(supportsPostFavorite(preset.host), isFalse);
+      expect(supportsPostFavorite(preset.host), isTrue);
       expect(isMangaDexHost('https://www.mangadex.org/title/x'), isTrue);
     });
 

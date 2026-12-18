@@ -520,6 +520,7 @@ class MangaDexSearchQuery {
     this.postId,
     this.rating,
     this.order = 'latestUploadedChapter',
+    this.follows = false,
   });
 
   final String title;
@@ -535,6 +536,7 @@ class MangaDexSearchQuery {
   final int? postId;
   final String? rating;
   final String order;
+  final bool follows;
 }
 
 /// Translates the Gallery tag box to MangaDex search.
@@ -553,6 +555,7 @@ MangaDexSearchQuery mangaDexSearchQuery(String tags) {
   int? postId;
   String? rating;
   String order = 'latestUploadedChapter';
+  bool follows = false;
   for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
     if (raw.isEmpty) continue;
     final String lower = raw.toLowerCase();
@@ -569,6 +572,10 @@ MangaDexSearchQuery mangaDexSearchQuery(String tags) {
       poolRef = raw.substring(5);
     } else if (lower.startsWith('id:')) {
       postId = int.tryParse(raw.substring(3));
+    } else if (lower.startsWith('fav:') ||
+        lower.startsWith('follows:') ||
+        lower == 'follows') {
+      follows = true;
     } else if (lower.startsWith('rating:')) {
       rating = lower.substring(7);
     } else if (lower.startsWith('order:')) {
@@ -596,6 +603,7 @@ MangaDexSearchQuery mangaDexSearchQuery(String tags) {
     postId: postId,
     rating: rating,
     order: order,
+    follows: follows,
   );
 }
 
@@ -984,4 +992,60 @@ Future<Post> mangaDexSubmission(
         'That MangaDex item cannot be opened as a post.',
       );
   }
+}
+
+/// §697 HAR: signed-in follows feed/list. Cookie only to
+/// api.mangadex.org; guest gets honest sign-in error.
+Future<List<Post>> mangaDexFollowsPage(
+  Dio dio, {
+  required String? cookie,
+  required String preferredLanguage,
+  int page = 1,
+  int limit = 30,
+  CancelToken? cancelToken,
+}) async {
+  if (cookie == null || cookie.trim().isEmpty) {
+    throw const MangaDexException(
+      'MangaDex follows need sign-in: connect the website session in Edit account (save manually with the checkmark). Guest browsing keeps working.',
+    );
+  }
+  final Object? data = await mangaDexApi(
+    dio,
+    path: '/user/follows/manga',
+    cookie: cookie,
+    cancelToken: cancelToken,
+    query: {
+      'limit': limit.clamp(1, 100),
+      'offset': (page - 1) * limit.clamp(1, 100),
+      'includes[]': _includes,
+      'contentRating[]': _contentRatings(null),
+    },
+  );
+  return [
+    for (final Map<String, dynamic> manga in _maps(_map(data)['data']))
+      if (mangaDexPostFromManga(manga, preferredLanguage: preferredLanguage)
+          case final Post post)
+        post.copyWith(isFavorited: true),
+  ];
+}
+
+Future<void> mangaDexSetFollow(
+  Dio dio, {
+  required String mangaId,
+  required bool follow,
+  required String? cookie,
+  CancelToken? cancelToken,
+}) async {
+  if (cookie == null || cookie.trim().isEmpty) {
+    throw const MangaDexException(
+      'MangaDex follow needs sign-in: connect the website session in Edit account.',
+    );
+  }
+  await mangaDexApi(
+    dio,
+    path: '/manga/$mangaId/follow',
+    method: follow ? 'POST' : 'DELETE',
+    cookie: cookie,
+    cancelToken: cancelToken,
+  );
 }

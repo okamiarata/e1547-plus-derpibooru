@@ -162,7 +162,7 @@ void main() {
         .toList();
     expect(group.first.name, newgroundsSocialFeedTitle);
     expect(group.first.url, newgroundsSocialFeedUrl);
-    expect(group.length, 6);
+    expect(group.length, 7);
     expect(group.every(isGroupedFeedRecommendation), isTrue);
   });
 

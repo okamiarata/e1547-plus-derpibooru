@@ -235,6 +235,29 @@ const List<FeedRecommendation> recommendedFeeds = [
         'Newgrounds account first. No RSS, no API key.',
   ),
   FeedRecommendation(
+    name: newgroundsFavouritesFeedTitle,
+    url: newgroundsFavouritesFeedUrl,
+    category: FeedCategory.general,
+    description: 'Movies from your favourite Newgrounds artists.',
+    note: 'Website session required. No RSS, no API key.',
+  ),
+  FeedRecommendation(
+    name: 'Picarto Shop',
+    topic: FeedTopic.commissionsShop,
+    url: picartoShopFeedUrl,
+    category: FeedCategory.projects,
+    description: 'Newest Picarto shop products.',
+    note: 'Read in the app; purchases stay on Picarto.',
+  ),
+  FeedRecommendation(
+    name: 'Picarto Commissions',
+    topic: FeedTopic.commissionsShop,
+    url: picartoCommissionsFeedUrl,
+    category: FeedCategory.projects,
+    description: 'Newest Picarto commission listings.',
+    note: 'Read in the app; agreements stay on Picarto.',
+  ),
+  FeedRecommendation(
     name: 'Newgrounds Weekly Top 10',
     url: 'https://www.newgrounds.com/feeds/weeklytop10.rss',
     category: FeedCategory.general,
@@ -552,7 +575,7 @@ bool isItchFeedRecommendation(FeedRecommendation recommendation) =>
     Uri.tryParse(recommendation.url)?.host == 'itch.io';
 
 bool isNewgroundsFeedRecommendation(FeedRecommendation recommendation) =>
-    isNewgroundsSocialFeedUrl(recommendation.url) ||
+    isNewgroundsUserFeedUrl(recommendation.url) ||
     (Uri.tryParse(recommendation.url)?.host.endsWith('newgrounds.com') ??
         false);
 

@@ -925,6 +925,8 @@ class StreamingEntry {
     this.author = '',
     this.avatarUrl = '',
     this.needsSignIn = false,
+    this.creatorId = '',
+    this.originId = '',
   });
 
   final String title;
@@ -962,6 +964,8 @@ class StreamingEntry {
   /// directory has no real channels without a token)
   /// instead of handing a web page to the player.
   final bool needsSignIn;
+  final String creatorId;
+  final String originId;
 
   /// §495: the body for Share/Export. The entry itself
   /// carries no description or tags, so the document states
@@ -1534,7 +1538,7 @@ Future<List<StreamingEntry>> browseStreamingSource(
     case StreamingSourceKind.twitch:
       return _browseTwitch(source, dio: dio, follows: path == 'follows');
     case StreamingSourceKind.kick:
-      return _browseKick(source, dio: dio);
+      return _browseKick(source, dio: dio, follows: path == 'follows');
     case StreamingSourceKind.anivexa:
       return _browseAnivexa(source, dio: dio);
     case StreamingSourceKind.animeav1:
@@ -1552,7 +1556,7 @@ Future<List<StreamingEntry>> browseStreamingSource(
       return _browseHentaiLa(source, dio: dio);
     case StreamingSourceKind.hanime:
     case StreamingSourceKind.hentaiHaven:
-      return _browseAdultEpisodes(source, dio: dio);
+      return _browseAdultEpisodes(source, dio: dio, follows: path == 'follows');
     default:
       return [
         StreamingEntry(
@@ -1666,7 +1670,13 @@ List<StreamingEntry> parseAdultEpisodeCards(
         poster.contains('icon')) {
       poster = '';
     }
+    final String originId =
+        RegExp(
+          r'data-(?:id|video-id|post-id)="(\d+)"',
+        ).firstMatch(window)?.group(1) ??
+        '';
     byUrl[url] = StreamingEntry(
+      originId: originId,
       title: title,
       url: url,
       author: switch (source.kind) {
@@ -1778,7 +1788,11 @@ Future<List<StreamingEntry>> _browseHentaiLa(
 Future<List<StreamingEntry>> _browseAdultEpisodes(
   StreamingSource source, {
   Dio? dio,
+  bool follows = false,
 }) async {
+  if (follows && source.kind == StreamingSourceKind.hentaiHaven) {
+    return fetchHentaiHavenFavourites(source, dio: dio);
+  }
   final String home = source.baseUrl.trim().isEmpty
       ? switch (source.kind) {
           StreamingSourceKind.hanime => 'https://hanime.tv/videos/hentai',
@@ -2806,9 +2820,12 @@ enum StreamingBrowseMode { newStreams, follows, bookmarks, watchLater }
 
 List<StreamingBrowseMode> streamingModesFor(StreamingSource source) => [
   StreamingBrowseMode.newStreams,
-  if (source.kind == StreamingSourceKind.twitch &&
-      source.isSignedIn &&
-      source.username.trim().isNotEmpty)
+  if ((source.kind == StreamingSourceKind.twitch &&
+          source.isSignedIn &&
+          source.username.trim().isNotEmpty) ||
+      ((source.kind == StreamingSourceKind.kick ||
+              source.kind == StreamingSourceKind.hentaiHaven) &&
+          source.isSignedIn))
     StreamingBrowseMode.follows,
   StreamingBrowseMode.bookmarks,
   StreamingBrowseMode.watchLater,
@@ -2928,9 +2945,13 @@ bool streamingCreatorPodcastCategory(String category) => const {
 }.contains(category.trim().toLowerCase());
 
 bool streamingCanFollowCreator(StreamingSource source) =>
-    source.kind == StreamingSourceKind.youtube &&
-    source.authKind == 'oauth' &&
-    source.secret.isNotEmpty;
+    (source.kind == StreamingSourceKind.youtube &&
+        source.authKind == 'oauth' &&
+        source.secret.isNotEmpty) ||
+    ((source.kind == StreamingSourceKind.twitch ||
+            source.kind == StreamingSourceKind.kick ||
+            source.kind == StreamingSourceKind.hentaiHaven) &&
+        source.isSignedIn);
 
 bool streamingCanLikeAtOrigin(StreamingSource source) =>
     streamingCanFollowCreator(source);
@@ -3299,6 +3320,7 @@ List<StreamingEntry> parseTwitchStreams(Object? data, StreamingSource source) {
           nsfw: source.nsfw || _truthy(row['is_mature']),
           isLive: true,
           author: _pick(row, const ['user_name', 'user_login']),
+          creatorId: _pick(row, const ['user_id']),
           category: _pick(row, const ['game_name', 'category']),
         ),
   ];
@@ -3471,6 +3493,7 @@ List<StreamingEntry> parseKickLivestreams(
             'profile_picture',
           ]),
           author: _pick(row, const ['slug', 'channel_slug', 'username']),
+          creatorId: _pick(row, const ['slug', 'channel_slug', 'username']),
           avatarUrl: _pick(row, const ['profile_picture']),
           nsfw: source.nsfw || _truthy(row['is_mature']),
           isLive: true,
@@ -3508,7 +3531,16 @@ String kickEmbedUrl(String channel) =>
 Future<List<StreamingEntry>> _browseKick(
   StreamingSource source, {
   Dio? dio,
+  bool follows = false,
 }) async {
+  if (follows && source.secret.isNotEmpty) {
+    final Response<Object?> r = await (dio ?? Dio()).get<Object?>(
+      'https://kick.com/api/v2/channels/followed',
+      queryParameters: {'limit': 50},
+      options: Options(headers: {'Authorization': 'Bearer ${source.secret}'}),
+    );
+    return parseKickLivestreams(r.data, source);
+  }
   if (source.secret.isEmpty) {
     // §677: guest Kick — the public API needs a token,
     // so the directory cannot list real channels as
@@ -3689,7 +3721,18 @@ List<StreamingEntry> parseAnimeAv1Episodes(
     ).resolve(match.group(1) ?? '').toString();
     if (byUrl.containsKey(url)) continue;
     final String slug = Uri.parse(url).pathSegments.last;
+    final String originId =
+        RegExp(r'data-(?:id|video-id|post-id)="(\d+)"')
+            .firstMatch(
+              html.substring(
+                match.start,
+                (match.end + 600).clamp(0, html.length),
+              ),
+            )
+            ?.group(1) ??
+        '';
     byUrl[url] = StreamingEntry(
+      originId: originId,
       title: slug.replaceAll('-', ' '),
       url: url,
       author: 'AnimeAV1',
@@ -3851,7 +3894,13 @@ List<StreamingEntry> parseAnikotoCards(String html, StreamingSource source) {
         poster.contains('icon')) {
       poster = '';
     }
+    final String originId =
+        RegExp(
+          r'data-(?:id|video-id|post-id)="(\d+)"',
+        ).firstMatch(window)?.group(1) ??
+        '';
     byUrl[url] = StreamingEntry(
+      originId: originId,
       title: title,
       url: url,
       // Anime page opens its episode list; episode cards
@@ -3996,7 +4045,13 @@ List<StreamingEntry> parseAnimeOnsenCards(String html, StreamingSource source) {
         poster.contains('icon')) {
       poster = '';
     }
+    final String originId =
+        RegExp(
+          r'data-(?:id|video-id|post-id)="(\d+)"',
+        ).firstMatch(window)?.group(1) ??
+        '';
     byUrl[url] = StreamingEntry(
+      originId: originId,
       title: title,
       url: url,
       isFolder: !isEpisode,
@@ -4133,7 +4188,13 @@ List<StreamingEntry> parseAniPmCards(String html, StreamingSource source) {
         poster.contains('icon')) {
       poster = '';
     }
+    final String originId =
+        RegExp(
+          r'data-(?:id|video-id|post-id)="(\d+)"',
+        ).firstMatch(window)?.group(1) ??
+        '';
     byUrl[url] = StreamingEntry(
+      originId: originId,
       title: title,
       url: url,
       // Anime page opens its episode list; episode cards
@@ -4315,4 +4376,221 @@ List<StreamingEntry> parseYouTubeApiSearch(
     );
   }
   return entries;
+}
+
+/// §697 HAR follow/like writes. Auth is the saved
+/// account credential only; a refusal is honest, never
+/// a local mark dressed as origin sync.
+Future<void> streamingSetFollow(
+  StreamingSource source,
+  StreamingEntry entry, {
+  required bool follow,
+  Dio? dio,
+}) async {
+  final Dio client = dio ?? Dio();
+  if (source.secret.trim().isEmpty) {
+    throw StateError('Sign in on ${source.name} first to follow creators.');
+  }
+  switch (source.kind) {
+    case StreamingSourceKind.twitch:
+      String targetId = entry.creatorId.trim();
+      if (targetId.isEmpty) {
+        final String login =
+            twitchChannelFromUrl(entry.url) ?? entry.author.trim();
+        final Response<Object?> r = await client.get<Object?>(
+          'https://api.twitch.tv/helix/users',
+          queryParameters: {'login': login},
+          options: Options(
+            headers: {
+              'Authorization': 'Bearer ${source.secret}',
+              'Client-Id': twitchOAuthClientId,
+            },
+          ),
+        );
+        targetId = parseTwitchUser(r.data)?.id ?? '';
+      }
+      if (targetId.isEmpty)
+        throw StateError('Twitch creator ID could not be resolved.');
+      final Response<Object?> r = await client.post<Object?>(
+        'https://gql.twitch.tv/gql',
+        data: {
+          'operationName': follow
+              ? 'FollowButton_FollowUser'
+              : 'FollowButton_UnfollowUser',
+          'variables': {
+            'input': {
+              if (follow) 'disableNotifications': false,
+              'targetID': targetId,
+            },
+          },
+          'extensions': {
+            'persistedQuery': {
+              'version': 1,
+              'sha256Hash': follow
+                  ? '800e7346bdf7e5278a3c1d3f21b2b56e2639928f86815677a7126b093b2fdd08'
+                  : 'f7dae976ebf41c755ae2d758546bfd176b4eeb856656098bb40e0a672ca0d880',
+            },
+          },
+        },
+        options: Options(
+          headers: {
+            'Authorization': 'Bearer ${source.secret}',
+            'Client-Id': twitchOAuthClientId,
+            'Content-Type': 'application/json',
+          },
+          validateStatus: (_) => true,
+        ),
+      );
+      final Object? data = _jsonBody(r.data);
+      if ((r.statusCode ?? 500) >= 400 ||
+          (data is Map && data['errors'] != null)) {
+        throw StateError(
+          'Twitch refused the follow change; reconnect Twitch sign-in and try again.',
+        );
+      }
+    case StreamingSourceKind.kick:
+      final String slug = entry.creatorId.trim().isNotEmpty
+          ? entry.creatorId.trim()
+          : (kickChannelFromUrl(entry.url) ?? entry.author.trim());
+      if (slug.isEmpty) throw StateError('Kick creator could not be resolved.');
+      final String url =
+          'https://kick.com/api/v2/channels/${Uri.encodeComponent(slug)}/follow';
+      final Options options = Options(
+        headers: {'Authorization': 'Bearer ${source.secret}'},
+        validateStatus: (_) => true,
+      );
+      final Response<Object?> r = follow
+          ? await client.post<Object?>(url, options: options)
+          : await client.delete<Object?>(url, options: options);
+      if ((r.statusCode ?? 500) >= 400)
+        throw StateError(
+          'Kick refused the follow change; reconnect Kick sign-in and try again.',
+        );
+    case StreamingSourceKind.hentaiHaven:
+      await hentaiHavenSetAction(
+        source,
+        id: entry.originId,
+        term: true,
+        like: follow,
+        dio: client,
+      );
+    default:
+      throw StateError('Follow is not wired for ${source.name}.');
+  }
+}
+
+Future<void> hentaiHavenSetAction(
+  StreamingSource source, {
+  required String id,
+  required bool term,
+  required bool like,
+  Dio? dio,
+}) async {
+  if (id.trim().isEmpty)
+    throw StateError(
+      'Hentai Haven item ID is missing; open it from Follows/liked first.',
+    );
+  final String secret = source.secret.trim();
+  final Response<Object?> r = await (dio ?? Dio()).post<Object?>(
+    term
+        ? 'https://cms.hentaihaven.xxx/api/v1/rulevideo/term/action'
+        : 'https://cms.hentaihaven.xxx/api/v1/rulevideo/action',
+    data: {'i': id.trim(), 'action': like ? 1 : 0},
+    options: Options(
+      contentType: Headers.formUrlEncodedContentType,
+      validateStatus: (_) => true,
+      headers: {
+        if (secret.contains('='))
+          'Cookie': secret
+        else if (secret.isNotEmpty)
+          'Authorization': 'Bearer $secret',
+      },
+    ),
+  );
+  final Object? data = _jsonBody(r.data);
+  if ((r.statusCode ?? 500) >= 400 ||
+      (data is Map && data['success'] == false)) {
+    throw StateError(
+      'Hentai Haven refused the change; reconnect its website session and try again.',
+    );
+  }
+}
+
+List<StreamingEntry> parseHentaiHavenFavourites(
+  Object? data,
+  StreamingSource source,
+) {
+  final Object? rows = data is Map ? data['data'] : data;
+  return [
+    for (final row in _mapRows(rows, const ['data']))
+      if (_pick(row, const ['slug']).isNotEmpty)
+        StreamingEntry(
+          title: _pick(row, const ['name', 'title']).isEmpty
+              ? _pick(row, const ['slug'])
+              : _pick(row, const ['name', 'title']),
+          url:
+              'https://hentaihaven.xxx/watch/${Uri.encodeComponent(_pick(row, const ['slug']))}/',
+          author: 'Hentai Haven',
+          nsfw: true,
+          originId: _pick(row, const ['ID', 'id']),
+          thumbnailUrl: () {
+            final String t = _pick(row, const ['thumbnail', 'preview_url']);
+            return t.startsWith('http')
+                ? t
+                : (t.isEmpty
+                      ? ''
+                      : 'https://hentaihaven.xxx/${t.replaceFirst(RegExp(r'^/+'), '')}');
+          }(),
+        ),
+  ];
+}
+
+Future<List<StreamingEntry>> fetchHentaiHavenFavourites(
+  StreamingSource source, {
+  Dio? dio,
+}) async {
+  final String secret = source.secret.trim();
+  final Map<String, String> headers = {
+    if (secret.contains('='))
+      'Cookie': secret
+    else if (secret.isNotEmpty)
+      'Authorization': 'Bearer $secret',
+  };
+  final Dio client = dio ?? Dio();
+  final List<StreamingEntry> entries = [];
+  final String user = source.username.trim();
+  if (user.isNotEmpty) {
+    final Response<Object?> r = await client.get<Object?>(
+      'https://cms.hentaihaven.xxx/api/v1/channel/${Uri.encodeComponent(user)}/favorites',
+      options: Options(headers: headers, validateStatus: (_) => true),
+    );
+    if ((r.statusCode ?? 500) < 400)
+      entries.addAll(parseHentaiHavenFavourites(r.data, source));
+  }
+  final Response<Object?> liked = await client.get<Object?>(
+    'https://cms.hentaihaven.xxx/api/v1/user/liked-videos',
+    options: Options(headers: headers, validateStatus: (_) => true),
+  );
+  if ((liked.statusCode ?? 500) >= 400 && entries.isEmpty) {
+    throw StateError(
+      'Hentai Haven favourites need its website session; reconnect and try again.',
+    );
+  }
+  final Set<String> seen = {for (final e in entries) e.url};
+  entries.addAll(
+    parseHentaiHavenFavourites(
+      liked.data,
+      source,
+    ).where((e) => seen.add(e.url)),
+  );
+  return entries
+      .where(
+        (e) => !prohibitedSignals(
+          host: 'hentaihaven.xxx',
+          tags: [e.title],
+          description: e.title,
+          rating: Rating.e,
+        ),
+      )
+      .toList();
 }

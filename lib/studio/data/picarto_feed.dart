@@ -29,6 +29,7 @@ String _pick(Map<dynamic, dynamic> row, List<String> keys) {
   for (final String key in keys) {
     final Object? value = row[key];
     if (value is String && value.trim().isNotEmpty) return value.trim();
+    if (value is num) return '$value';
     if (value is Map) {
       final String nested = _pick(value, const [
         'web',
@@ -144,4 +145,207 @@ Future<FeedParseResult> fetchPicartoFeed({
     throw FeedParseException('Picarto answered with HTTP $status.');
   }
   return parsePicartoFeed(response.data, nsfw: nsfw);
+}
+
+/// §697 HARs: shop/commissions explore + following list.
+const String picartoShopFeedUrl = 'picarto://shop';
+const String picartoCommissionsFeedUrl = 'picarto://commissions';
+bool isPicartoShopFeedUrl(String url) => url.trim() == picartoShopFeedUrl;
+bool isPicartoCommissionsFeedUrl(String url) =>
+    url.trim() == picartoCommissionsFeedUrl;
+
+FeedParseResult parsePicartoShopFeed(Object? data, {bool nsfw = false}) {
+  final DateTime now = DateTime.now();
+  return FeedParseResult(
+    title: 'Picarto Shop',
+    items: [
+      for (final row in _rows(data))
+        if (_pick(row, const ['name', 'title']).isNotEmpty)
+          () {
+            final channel = row['channel'] is Map
+                ? row['channel'] as Map
+                : const {};
+            final String seller = _pick(channel, const ['name']);
+            final String slug = _pick(row, const ['slug']);
+            final bool adult =
+                _pick(row, const ['content_rating']).toUpperCase() == 'NSFW';
+            if (adult && !nsfw) return null;
+            final Object? price = row['price'];
+            return FeedItem(
+              title: _pick(row, const ['name', 'title']),
+              link: seller.isEmpty || slug.isEmpty
+                  ? 'https://picarto.tv/explore/shop'
+                  : 'https://picarto.tv/explore/shop/${Uri.encodeComponent(seller)}/${Uri.encodeComponent(slug)}',
+              summary: [
+                if (seller.isNotEmpty) 'by $seller',
+                if (price is num) '\$${(price / 100).toStringAsFixed(2)}',
+              ].join(' · '),
+              imageUrl:
+                  _pick(row, const ['thumbnail_image', 'thumbnail']).isEmpty
+                  ? null
+                  : _pick(row, const ['thumbnail_image', 'thumbnail']),
+              discoveredAt: now,
+              kind: FeedItemKind.article,
+              tags: const ['picarto', 'shop'],
+              nsfw: nsfw || adult,
+              feedTitle: 'Picarto Shop',
+              feedUrl: picartoShopFeedUrl,
+              authorName: seller.isEmpty ? null : seller,
+              authorAvatarUrl: _pick(channel, const ['avatar']).isEmpty
+                  ? null
+                  : _pick(channel, const ['avatar']),
+              authorUrl: seller.isEmpty
+                  ? null
+                  : 'https://picarto.tv/${Uri.encodeComponent(seller)}',
+            );
+          }(),
+    ].whereType<FeedItem>().toList(),
+  );
+}
+
+FeedParseResult parsePicartoCommissionsFeed(Object? data, {bool nsfw = false}) {
+  final DateTime now = DateTime.now();
+  return FeedParseResult(
+    title: 'Picarto Commissions',
+    items: [
+      for (final row in _rows(data))
+        if (_pick(row, const ['title', 'name']).isNotEmpty)
+          () {
+            final bool adult = _truthy(row['nsfw']) || _truthy(row['ecchi']);
+            if (adult && !nsfw) return null;
+            String image = '';
+            final Object? images =
+                row['commission_images'] ?? row['commissionImages'];
+            if (images is List && images.isNotEmpty && images.first is Map) {
+              image = _pick(images.first as Map, const [
+                'image',
+                'url',
+                'thumbnail',
+                'path',
+              ]);
+            }
+            final String id = _pick(row, const ['id']);
+            return FeedItem(
+              title: _pick(row, const ['title', 'name']),
+              link: id.isEmpty
+                  ? 'https://picarto.tv/explore/commissions'
+                  : 'https://picarto.tv/explore/commissions/$id',
+              summary: _pick(row, const ['description']).isEmpty
+                  ? 'Picarto commission listing'
+                  : _pick(row, const ['description']),
+              imageUrl: image.isEmpty ? null : image,
+              discoveredAt: now,
+              kind: FeedItemKind.article,
+              tags: const ['picarto', 'commissions'],
+              nsfw: nsfw || adult,
+              feedTitle: 'Picarto Commissions',
+              feedUrl: picartoCommissionsFeedUrl,
+            );
+          }(),
+    ].whereType<FeedItem>().toList(),
+  );
+}
+
+FeedParseResult parsePicartoFollowingFeed(Object? data, {bool nsfw = false}) {
+  final Object? rawRows = data is Map ? data['following'] : data;
+  final Object? rows = rawRows is List
+      ? [
+          for (final row in rawRows)
+            if (row is Map)
+              {
+                ...row,
+                'channel_name': row['channel_name'] ?? row['name'],
+                'thumbnail': row['thumbnail'] ?? row['image_thumbnail'],
+              },
+        ]
+      : rawRows;
+  final FeedParseResult parsed = parsePicartoFeed(rows, nsfw: nsfw);
+  return FeedParseResult(
+    title: 'Picarto Following',
+    items: [
+      for (final item in parsed.items)
+        FeedItem(
+          title: item.title,
+          link: item.link,
+          summary: item.summary,
+          content: item.content,
+          imageUrl: item.imageUrl,
+          published: item.published,
+          discoveredAt: item.discoveredAt,
+          kind: item.kind,
+          tags: const ['picarto', 'following'],
+          nsfw: item.nsfw,
+          feedTitle: 'Picarto Following',
+          feedUrl: picartoFeedUrl,
+          authorName: item.authorName,
+          authorAvatarUrl: item.authorAvatarUrl,
+          authorUrl: item.authorUrl,
+        ),
+    ],
+  );
+}
+
+Future<FeedParseResult> fetchPicartoCatalogFeed(
+  String url, {
+  Dio? dio,
+  String? token,
+  bool nsfw = false,
+}) async {
+  final bool shop = isPicartoShopFeedUrl(url);
+  final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
+    shop
+        ? 'https://ptvintern.picarto.tv/api/explore/shop/products'
+        : 'https://ptvintern.picarto.tv/api/explore/commissions',
+    queryParameters: shop
+        ? {
+            'first': 20,
+            'page': 1,
+            'orderBy[order]': 'DESC',
+            'orderBy[field]': 'created_at',
+          }
+        : {
+            'first': 20,
+            'page': 1,
+            'order_by[field]': 'newest',
+            'order_by[order]': 'DESC',
+          },
+    options: Options(
+      headers: {
+        'Accept': 'application/json',
+        if (token != null && token.trim().isNotEmpty)
+          'Authorization': 'Bearer ${token.trim()}',
+      },
+    ),
+  );
+  final int? status = response.statusCode;
+  if (status != null && (status < 200 || status >= 300)) {
+    throw FeedParseException('Picarto answered with HTTP $status.');
+  }
+  return shop
+      ? parsePicartoShopFeed(response.data, nsfw: nsfw)
+      : parsePicartoCommissionsFeed(response.data, nsfw: nsfw);
+}
+
+Future<FeedParseResult> fetchPicartoFollowingFeed({
+  required int userId,
+  Dio? dio,
+  String? token,
+  bool nsfw = false,
+}) async {
+  final Response<Object?> response = await (dio ?? Dio()).get<Object?>(
+    'https://ptvintern.picarto.tv/api/following/$userId',
+    options: Options(
+      headers: {
+        'Accept': 'application/json',
+        if (token != null && token.trim().isNotEmpty)
+          'Authorization': 'Bearer ${token.trim()}',
+      },
+    ),
+  );
+  if ((response.statusCode ?? 200) >= 400) {
+    throw FeedParseException(
+      'Picarto following answered with HTTP ${response.statusCode}. Sign in on Picarto and try again.',
+    );
+  }
+  return parsePicartoFollowingFeed(response.data, nsfw: nsfw);
 }

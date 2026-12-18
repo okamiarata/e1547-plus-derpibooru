@@ -404,6 +404,7 @@ bool sourceWebsiteSessionOnly(String host) =>
     isHanimeHost(host) ||
     isPawchiveHost(host) ||
     isToonkotsuHost(host) ||
+    isMangaDexHost(host) ||
     isSheezyHost(host) ||
     isTumblrHost(host) ||
     isNewgroundsHost(host) ||

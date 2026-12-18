@@ -33,6 +33,16 @@ bool isNewgroundsSocialFeedUrl(String url) =>
 
 const String newgroundsSocialFeedTitle = 'Newgrounds Social';
 
+/// §697 HAR: favourite-artists movies feed.
+const String newgroundsFavouritesFeedUrl = 'newgrounds://favourites';
+bool isNewgroundsFavouritesFeedUrl(String url) =>
+    url.trim() == newgroundsFavouritesFeedUrl;
+bool isNewgroundsUserFeedUrl(String url) =>
+    isNewgroundsSocialFeedUrl(url) || isNewgroundsFavouritesFeedUrl(url);
+const String newgroundsFavouritesFeedTitle = 'Newgrounds Favourites';
+const String newgroundsFavouritesPageUrl =
+    'https://www.newgrounds.com/social/feeds/show/favorite-artists-movies';
+
 const String newgroundsSocialPageUrl = 'https://www.newgrounds.com/social';
 
 /// The saved website-session cookie of a Newgrounds
@@ -261,7 +271,12 @@ DateTime? _cardDate(String segment) {
 /// deduped by canonical link, in served order. [nsfw] is
 /// the subscription's own mark; a card the page itself
 /// marks adult/mature is NSFW either way.
-List<FeedItem> parseNewgroundsSocialFeed(String html, {bool nsfw = false}) {
+List<FeedItem> parseNewgroundsSocialFeed(
+  String html, {
+  bool nsfw = false,
+  String feedTitle = newgroundsSocialFeedTitle,
+  String feedUrl = newgroundsSocialFeedUrl,
+}) {
   final List<_Anchor> anchors = [
     for (final RegExpMatch match in _anchorPattern.allMatches(html))
       if (_submissionAnchor(match) != null) _submissionAnchor(match)!,
@@ -339,8 +354,8 @@ List<FeedItem> parseNewgroundsSocialFeed(String html, {bool nsfw = false}) {
         kind: anchor.kind,
         tags: ['newgrounds', anchor.tag],
         nsfw: nsfw || adult,
-        feedTitle: newgroundsSocialFeedTitle,
-        feedUrl: newgroundsSocialFeedUrl,
+        feedTitle: feedTitle,
+        feedUrl: feedUrl,
         authorName: author.name,
         authorAvatarUrl: author.avatar,
         authorUrl: author.url,
@@ -369,6 +384,7 @@ Future<List<FeedItem>> fetchNewgroundsSocialFeed({
   required Map<String, String>? headers,
   Dio? dio,
   bool nsfw = false,
+  bool favourites = false,
 }) async {
   if (!hasNewgroundsSession(headers)) {
     throw const FeedParseException(
@@ -382,7 +398,7 @@ Future<List<FeedItem>> fetchNewgroundsSocialFeed({
   final Response<String> response;
   try {
     response = await client.get<String>(
-      newgroundsSocialPageUrl,
+      favourites ? newgroundsFavouritesPageUrl : newgroundsSocialPageUrl,
       options: Options(
         responseType: ResponseType.plain,
         headers: {
@@ -423,7 +439,14 @@ Future<List<FeedItem>> fetchNewgroundsSocialFeed({
       'checkmark) and try again.',
     );
   }
-  final List<FeedItem> items = parseNewgroundsSocialFeed(html, nsfw: nsfw);
+  final List<FeedItem> items = parseNewgroundsSocialFeed(
+    html,
+    nsfw: nsfw,
+    feedTitle: favourites
+        ? newgroundsFavouritesFeedTitle
+        : newgroundsSocialFeedTitle,
+    feedUrl: favourites ? newgroundsFavouritesFeedUrl : newgroundsSocialFeedUrl,
+  );
   if (items.isEmpty) {
     throw const FeedParseException(
       'Newgrounds social feed served no readable submission '

@@ -3576,9 +3576,11 @@ class PostClient {
       );
     }
     if (_isMangaDex) {
-      throw UnsupportedError(
-        'MangaDex guest reads have no favorites/likes in '
-        'the app. Use local bookmarks or Subscribe instead.',
+      return _searchMangaDex(
+        page: page,
+        limit: limit,
+        query: {'tags': 'follows:'},
+        cancelToken: cancelToken,
       );
     }
     if (_isToonkotsu) {
@@ -3997,7 +3999,7 @@ class PostClient {
       );
     }
     if (_isMangaDex) {
-      throw UnsupportedError('MangaDex guest reads have no like/favorite.');
+      return _mangaDexSetFollow(postId, follow: true);
     }
     _throwIfTwitter('Adding server-side favorites');
     _throwIfYerf('Adding server-side favorites');
@@ -4079,7 +4081,7 @@ class PostClient {
       throw UnsupportedError('Komga has no like/favorite to remove.');
     }
     if (_isMangaDex) {
-      throw UnsupportedError('MangaDex guest reads have no like/favorite.');
+      return _mangaDexSetFollow(postId, follow: false);
     }
     _throwIfTwitter('Removing server-side favorites');
     _throwIfYerf('Removing server-side favorites');
@@ -6745,6 +6747,26 @@ class PostClient {
   /// (`pool:<id>` in the chosen language) and single
   /// synthetic ids. Preferred language follows the app
   /// locale; `lang:<code>` overrides per search.
+  Future<void> _mangaDexSetFollow(int postId, {required bool follow}) async {
+    final MangaDexRef? ref = mangaDexRefForId(postId);
+    final String? mangaId =
+        ref?.mangaId ?? (ref?.kind == 'manga' ? ref?.id : null);
+    if (mangaId == null)
+      throw UnsupportedError(
+        'Open that manga from MangaDex search first to follow it.',
+      );
+    try {
+      await mangaDexSetFollow(
+        dio,
+        mangaId: mangaId,
+        follow: follow,
+        cookie: identity.headers?[HttpHeaders.cookieHeader],
+      );
+    } on MangaDexException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
   Future<List<Post>> _searchMangaDex({
     int? page,
     int? limit,
@@ -6757,7 +6779,16 @@ class PostClient {
     );
     try {
       final List<Post> posts;
-      if (translated.postId != null) {
+      if (translated.follows) {
+        posts = await mangaDexFollowsPage(
+          dio,
+          cookie: identity.headers?[HttpHeaders.cookieHeader],
+          preferredLanguage: mangaDexPreferred,
+          page: pageNumber,
+          limit: (limit ?? 30).clamp(1, 60),
+          cancelToken: cancelToken,
+        );
+      } else if (translated.postId != null) {
         posts = pageNumber > 1
             ? const []
             : [
