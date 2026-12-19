@@ -1233,8 +1233,11 @@ const List<HowToUseSection> devToolsRequirementSections = [
 DrawerMode? howToUseModeFor(HowToUseSection section) =>
     switch (section.titleEn) {
       'Gallery' => DrawerMode.viewer,
+      'Manga / Series' => DrawerMode.manga,
       'Creator' => DrawerMode.creator,
       'Fiction' => DrawerMode.characters,
       'Feeds' => DrawerMode.feeds,
+      'Multimedia' => DrawerMode.multimedia,
+      'Streaming' => DrawerMode.streaming,
       _ => null,
     };

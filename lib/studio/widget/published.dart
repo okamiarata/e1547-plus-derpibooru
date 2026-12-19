@@ -2929,11 +2929,13 @@ class AddManualDialog extends StatefulWidget {
     required this.repository,
     required this.resolvePost,
     this.multimedia = false,
+    this.streamingMode = false,
     this.initialContentType,
   });
 
   final PublishedWorkKind initialKind;
   final bool multimedia;
+  final bool streamingMode;
   final String? initialContentType;
 
   final StudioRepository repository;
@@ -3143,16 +3145,31 @@ class _AddManualDialogState extends State<AddManualDialog> {
               scrollDirection: Axis.horizontal,
               child: SegmentedButton<String>(
                 segments: widget.multimedia
-                    ? [
-                        ButtonSegment(value: 'music', label: Text('Audio')),
-                        ButtonSegment(value: 'video', label: Text('Video')),
-                        ButtonSegment(value: 'radio', label: Text('Radio')),
-                        ButtonSegment(value: 'podcast', label: Text('Podcast')),
-                        ButtonSegment(
-                          value: 'streaming',
-                          label: Text('Streaming'),
-                        ),
-                      ]
+                    ? widget.streamingMode
+                          ? [
+                              ButtonSegment(
+                                value: 'streaming',
+                                label: Text('Streaming'),
+                              ),
+                            ]
+                          : [
+                              ButtonSegment(
+                                value: 'music',
+                                label: Text('Audio'),
+                              ),
+                              ButtonSegment(
+                                value: 'video',
+                                label: Text('Video'),
+                              ),
+                              ButtonSegment(
+                                value: 'radio',
+                                label: Text('Radio'),
+                              ),
+                              ButtonSegment(
+                                value: 'podcast',
+                                label: Text('Podcast'),
+                              ),
+                            ]
                     : [
                         ButtonSegment(
                           value: 'image',

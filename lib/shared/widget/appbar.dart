@@ -175,8 +175,8 @@ class DefaultAppBar extends StatelessWidget implements PreferredSizeWidget {
     final bool showSwitcher =
         showIdentitySwitcher &&
         (DrawerModeScope.maybeOf(context)?.mode ??
-                context.watch<Settings>().drawerMode.value) ==
-            DrawerMode.viewer;
+                context.watch<Settings>().drawerMode.value)
+            .isGalleryVariant;
     // §371: rebuild when collapsed mode toggles so the app
     // bar hamburger appears/disappears with the rail.
     return ValueListenableBuilder<bool>(
@@ -370,8 +370,8 @@ class DefaultSliverAppBar extends StatelessWidget {
     final bool showSwitcher =
         showIdentitySwitcher &&
         (DrawerModeScope.maybeOf(context)?.mode ??
-                context.watch<Settings>().drawerMode.value) ==
-            DrawerMode.viewer;
+                context.watch<Settings>().drawerMode.value)
+            .isGalleryVariant;
     List<Widget>? effectiveActions = actions;
     if (actions != null || showSwitcher) {
       effectiveActions = [

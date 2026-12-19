@@ -103,9 +103,9 @@ void main() {
       // Viewer is the default mode: filled glyph, colored with the
       // theme primary on a tint of it — one active color for all
       // modes, not a color per mode.
-      expect(glyph(tester, 'Gallery'), Icons.image);
-      expect(foreground(tester, 'Gallery'), primary);
-      expect(background(tester, 'Gallery'), primary.withValues(alpha: 0.16));
+      expect(glyph(tester, 'Gallery / Manga / Series'), Icons.image);
+      expect(foreground(tester, 'Gallery / Manga / Series'), primary);
+      expect(background(tester, 'Gallery / Manga / Series'), primary.withValues(alpha: 0.16));
     });
 
     testWidgets('inactive modes are outlined in onSurfaceVariant', (
@@ -135,8 +135,8 @@ void main() {
       expect(settings.drawerMode.value, DrawerMode.feeds);
       expect(glyph(tester, 'Feeds'), Icons.rss_feed);
       expect(foreground(tester, 'Feeds'), primary);
-      expect(glyph(tester, 'Gallery'), Icons.image_outlined);
-      expect(foreground(tester, 'Gallery'), onSurfaceVariant);
+      expect(glyph(tester, 'Gallery / Manga / Series'), Icons.image_outlined);
+      expect(foreground(tester, 'Gallery / Manga / Series'), onSurfaceVariant);
     });
   });
 }

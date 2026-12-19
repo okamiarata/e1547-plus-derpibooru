@@ -36,6 +36,7 @@ class MultimediaSourcesButton extends StatelessWidget {
     this.replaceCurrent = false,
     this.personal = false,
     this.currentSource,
+    this.allowedCategories,
   });
 
   /// §628: Multimedia Home and the personal sections
@@ -61,6 +62,9 @@ class MultimediaSourcesButton extends StatelessWidget {
   /// Video, …); Multimedia Home passes null and shows
   /// every compatible source.
   final MultimediaSourceCategory? category;
+
+  /// §707: mode-level source separation on Home/marks.
+  final List<MultimediaSourceCategory>? allowedCategories;
 
   @override
   Widget build(BuildContext context) {
@@ -99,6 +103,7 @@ class MultimediaSourcesButton extends StatelessWidget {
         currentIdentity: identity,
         currentPersonal: personal,
         currentSource: currentSource,
+        allowedCategories: allowedCategories,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -170,6 +175,7 @@ Future<void> showMultimediaSourcesSheet(
   Identity? currentIdentity,
   bool currentPersonal = false,
   StreamingSource? currentSource,
+  List<MultimediaSourceCategory>? allowedCategories,
 }) async {
   final _SourcesPick? pick = await showModalBottomSheet<_SourcesPick>(
     context: context,
@@ -180,6 +186,7 @@ Future<void> showMultimediaSourcesSheet(
       currentIdentity: currentIdentity,
       currentPersonal: currentPersonal,
       currentSource: currentSource,
+      allowedCategories: allowedCategories,
     ),
   );
   if (pick == null || !context.mounted) return;
@@ -265,9 +272,14 @@ bool multimediaShowActivatedGallery({
 /// Tap opens that account in its section; pin/unpin from
 /// the sources sheet, persisted in Settings.
 class PinnedMultimediaSources extends StatelessWidget {
-  const PinnedMultimediaSources({super.key, this.category});
+  const PinnedMultimediaSources({
+    super.key,
+    this.category,
+    this.allowedCategories,
+  });
 
   final MultimediaSourceCategory? category;
+  final List<MultimediaSourceCategory>? allowedCategories;
 
   @override
   Widget build(BuildContext context) {
@@ -288,6 +300,10 @@ class PinnedMultimediaSources extends StatelessWidget {
                     in snapshot.data ?? const <StreamingSource>[])
                   if (source.id.toString() == id.split('|').first &&
                       (category == null || source.category == category) &&
+                      multimediaCategoryAllowed(
+                        source.category,
+                        allowedCategories,
+                      ) &&
                       (!hideNsfw || !source.nsfw))
                     source,
             ];
@@ -376,9 +392,11 @@ class _MultimediaSourcesSheet extends StatefulWidget {
     this.currentIdentity,
     this.currentPersonal = false,
     this.currentSource,
+    this.allowedCategories,
   });
 
   final MultimediaSourceCategory? category;
+  final List<MultimediaSourceCategory>? allowedCategories;
 
   /// §627: the Gallery source open in this section, for
   /// the check — never the Gallery-mode account.
@@ -443,6 +461,7 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
       context,
       _repository,
       category: widget.category,
+      allowedCategories: widget.allowedCategories,
     );
     if (added && mounted) _reload();
   }
@@ -452,6 +471,11 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
   /// the ones with video, never in Radio/Podcasts/
   /// Streaming. Home shows every compatible account.
   bool _galleryMatchesSection(Identity identity) {
+    if (widget.allowedCategories != null &&
+        !widget.allowedCategories!.contains(MultimediaSourceCategory.music) &&
+        !widget.allowedCategories!.contains(MultimediaSourceCategory.video)) {
+      return false;
+    }
     final ({bool music, bool video})? capabilities =
         sourceAudioVideoCapabilities(identity.host, headers: identity.headers);
     if (capabilities == null) return false;
@@ -478,7 +502,11 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
                   in snapshot.data?.$1 ?? const [])
                 if ((!hideNsfw || !source.nsfw) &&
                     (widget.category == null ||
-                        source.category == widget.category))
+                        source.category == widget.category) &&
+                    multimediaCategoryAllowed(
+                      source.category,
+                      widget.allowedCategories,
+                    ))
                   source,
             ]..sort((a, b) {
               // §674: pinned accounts first, like Gallery.
@@ -530,7 +558,11 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
         // its own sources: in Streaming no
         // Music/Video/Radio/Podcast, no Gallery accounts.
         final bool expandableAdd =
-            widget.category == null ||
+            (widget.category == null &&
+                (widget.allowedCategories == null ||
+                    widget.allowedCategories!.contains(
+                      MultimediaSourceCategory.music,
+                    ))) ||
             widget.category == MultimediaSourceCategory.music ||
             widget.category == MultimediaSourceCategory.video;
         return GallerySourcesSheet(
@@ -803,7 +835,11 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
                 ],
             ],
           ],
-          addLabel: widget.category?.addLabel ?? 'Add Sources',
+          addLabel:
+              widget.category?.addLabel ??
+              (widget.allowedCategories?.length == 1
+                  ? widget.allowedCategories!.first.addLabel
+                  : 'Add Sources'),
           addTrailing: expandableAdd
               ? Icon(
                   _adding ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
@@ -820,28 +856,6 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
                 subtitle: context.tr('Preset, server, channel or page'),
                 onTap: _addSource,
               ),
-              if (widget.category == MultimediaSourceCategory.video ||
-                  widget.category == MultimediaSourceCategory.music ||
-                  widget.category == MultimediaSourceCategory.podcast)
-                SourceMenuTile(
-                  leading: const Icon(Icons.live_tv, size: 32),
-                  title: context.tr('Add streaming sources'),
-                  subtitle: context.tr(
-                    'Video-compatible Streaming sources; lives stay in Streaming',
-                  ),
-                  onTap: () async {
-                    final bool added = await showAddMultimediaSourceSheet(
-                      context,
-                      _repository,
-                      category: MultimediaSourceCategory.streaming,
-                      streamingVideoOnly:
-                          widget.category == MultimediaSourceCategory.video,
-                      streamingMusicOnly:
-                          widget.category == MultimediaSourceCategory.music,
-                    );
-                    if (added && mounted) _reload();
-                  },
-                ),
               if (widget.category == null ||
                   widget.category == MultimediaSourceCategory.music ||
                   widget.category == MultimediaSourceCategory.video) ...[
@@ -917,14 +931,19 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
           // §674: exact per-section label (Manage
           // streaming sources in Streaming).
           manageLabel:
-              widget.category?.manageLabel ?? 'Manage multimedia accounts',
+              widget.category?.manageLabel ??
+              (widget.allowedCategories?.length == 1
+                  ? widget.allowedCategories!.first.manageLabel
+                  : 'Manage multimedia accounts'),
           onManage: () {
             final NavigatorState navigator = Navigator.of(context);
             navigator.pop();
             navigator.push(
               MaterialPageRoute(
-                builder: (context) =>
-                    MultimediaSourcesAdminPage(category: widget.category),
+                builder: (context) => MultimediaSourcesAdminPage(
+                  category: widget.category,
+                  allowedCategories: widget.allowedCategories,
+                ),
               ),
             );
           },
@@ -932,7 +951,11 @@ class _MultimediaSourcesSheetState extends State<_MultimediaSourcesSheet> {
             // §463/§674: Manage Gallery Accounts stays on
             // Multimedia Home; a section sheet ends with
             // only its Add/Manage tiles.
-            if (widget.category == null)
+            if (widget.category == null &&
+                (widget.allowedCategories == null ||
+                    widget.allowedCategories!.contains(
+                      MultimediaSourceCategory.music,
+                    )))
               SourceMenuTile(
                 leading: const Icon(Icons.manage_accounts, size: 32),
                 title: context.tr('Manage Gallery Accounts'),
@@ -1064,7 +1087,13 @@ Future<StreamingSource?> showEditStreamingSourceDialog(
 /// edit/remove, Add source, and the Gallery accounts with
 /// their Music/Video activation switches.
 class MultimediaSourcesAdminPage extends StatefulWidget {
-  const MultimediaSourcesAdminPage({super.key, this.category});
+  const MultimediaSourcesAdminPage({
+    super.key,
+    this.category,
+    this.allowedCategories,
+  });
+
+  final List<MultimediaSourceCategory>? allowedCategories;
 
   /// §674: opened from a section, manage only that
   /// section's sources (Manage streaming sources in
@@ -1122,6 +1151,7 @@ class _MultimediaSourcesAdminPageState
                 context,
                 _repository,
                 category: widget.category,
+                allowedCategories: widget.allowedCategories,
               ) &&
               mounted) {
             _reload();
@@ -1142,12 +1172,21 @@ class _MultimediaSourcesAdminPageState
           // §674: a section manages only its own sources.
           final List<StreamingSource> sources = [
             for (final StreamingSource source in allSources)
-              if (widget.category == null || source.category == widget.category)
+              if ((widget.category == null ||
+                      source.category == widget.category) &&
+                  multimediaCategoryAllowed(
+                    source.category,
+                    widget.allowedCategories,
+                  ))
                 source,
           ];
           final List<Identity> gallery = [
             for (final Identity identity in identities)
-              if ((widget.category == null ||
+              if ((widget.allowedCategories == null ||
+                      widget.allowedCategories!.contains(
+                        MultimediaSourceCategory.music,
+                      )) &&
+                  (widget.category == null ||
                       widget.category == MultimediaSourceCategory.music ||
                       widget.category == MultimediaSourceCategory.video) &&
                   sourceAudioVideoCapabilities(
@@ -1333,6 +1372,7 @@ Future<bool> showAddMultimediaSourceSheet(
   BuildContext context,
   StreamingSourcesRepository repository, {
   MultimediaSourceCategory? category,
+  List<MultimediaSourceCategory>? allowedCategories,
   bool streamingVideoOnly = false,
   bool streamingMusicOnly = false,
   bool streamingPodcastOnly = false,
@@ -1340,6 +1380,7 @@ Future<bool> showAddMultimediaSourceSheet(
   final bool hideNsfw = nsfwHiddenSwitch.value;
   bool visible(StreamingPreset preset) =>
       (category == null || preset.category == category) &&
+      multimediaCategoryAllowed(preset.category, allowedCategories) &&
       (!streamingVideoOnly || preset.videoCompatibleStreaming) &&
       (!streamingMusicOnly || preset.musicCompatibleStreaming) &&
       (!streamingPodcastOnly || preset.podcastCompatibleStreaming) &&
@@ -1359,6 +1400,7 @@ Future<bool> showAddMultimediaSourceSheet(
       if ((preset.kind == StreamingSourceKind.custom ||
               preset.kind == StreamingSourceKind.dev) &&
           (category == null || preset.category == category) &&
+          multimediaCategoryAllowed(preset.category, allowedCategories) &&
           (!preset.nsfw || !hideNsfw))
         preset,
   ];
@@ -1367,7 +1409,12 @@ Future<bool> showAddMultimediaSourceSheet(
     isScrollControlled: true,
     showDragHandle: true,
     builder: (sheetContext) => SourceMenuSheet(
-      title: context.tr(category?.addLabel ?? 'Add source'),
+      title: context.tr(
+        category?.addLabel ??
+            (allowedCategories?.length == 1
+                ? allowedCategories!.first.addLabel
+                : 'Add source'),
+      ),
       children: [
         // §674: same preset-list design as Gallery Add
         // source — grouped sections (My servers / External
@@ -2590,10 +2637,23 @@ class StreamingSourceBrowsePage extends StatefulWidget {
     this.path,
     this.hideLive = false,
     this.channel,
+    this.folderLevel = StreamingFolderLevel.series,
+    this.title,
   });
 
   final StreamingSource source;
   final String? path;
+
+  /// §705: anime/hentai nesting level of this page —
+  /// series cover folders, then season folders, then
+  /// episode cards (manga §703 pattern). Other kinds
+  /// ignore it.
+  final StreamingFolderLevel folderLevel;
+
+  /// Folder name (series/season/file folder) for the
+  /// app bar; the source name stays the subtitle row's
+  /// session label context.
+  final String? title;
 
   /// §698: channel profile (artist tap): this channel's
   /// live stream + VODs/clips in its own source, never a
@@ -2626,7 +2686,14 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   bool _sortByTitle = false;
   late Future<List<StreamingEntry>> _future = _load();
 
-  Future<List<StreamingEntry>> _load() {
+  /// §705: raw listing transformed to this page's
+  /// folder level for anime/hentai kinds.
+  Future<List<StreamingEntry>> _load() async {
+    final List<StreamingEntry> raw = await _loadRaw();
+    return _folderLevelEntries(raw);
+  }
+
+  Future<List<StreamingEntry>> _loadRaw() {
     if (widget.channel != null) {
       return browseStreamingChannel(_source, widget.channel!);
     }
@@ -2636,8 +2703,83 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
         watchLater: _mode == StreamingBrowseMode.watchLater,
       );
     }
+    // §706 universal anime/hentai sections, local and
+    // honest: Favourites = liked personal copies +
+    // liked home series; Status = personal copies
+    // tagged status:*; Playlists = personal copies
+    // (Hanime playlist:<id> search opens a real one).
+    if (_mode == StreamingBrowseMode.favourites ||
+        _mode == StreamingBrowseMode.status ||
+        _mode == StreamingBrowseMode.playlists ||
+        _mode == StreamingBrowseMode.subscriptions) {
+      return _universalSectionEntries();
+    }
+    // §708 menu sections. Verified/local only:
+    // Categories/My Categories group the real listing
+    // (or local copies) by their category; Clips keeps
+    // clip entries of the listing; Random shuffles the
+    // home listing; Recommended is the home feed;
+    // R34 searches Hentai Haven for r34; Profile is
+    // the signed-in account (or sign-in). Weekly,
+    // Watch2gether and Hot without a verified popular
+    // route stay honest pending-HAR states.
+    if (_mode == StreamingBrowseMode.weekly ||
+        _mode == StreamingBrowseMode.watch2gether ||
+        (_mode == StreamingBrowseMode.popular &&
+            !streamingKindHasPopularRoute(_source.kind))) {
+      final String section = switch (_mode) {
+        StreamingBrowseMode.weekly => 'Weekly',
+        StreamingBrowseMode.watch2gether => 'Watch2gether',
+        _ => 'Hot',
+      };
+      return Future.error(
+        StateError(
+          '$section on ${_source.name} needs a verified '
+          'route first (a sanitized HAR of that section). '
+          'Nothing is faked meanwhile.',
+        ),
+      );
+    }
+    if (_mode == StreamingBrowseMode.follows && !_source.isSignedIn) {
+      return Future.error(
+        StateError(
+          'Sign in on ${_source.name} to see Following. '
+          'Subscriptions keeps your local creators '
+          'without an account.',
+        ),
+      );
+    }
+    if (_mode == StreamingBrowseMode.profile) {
+      return Future.value([
+        StreamingEntry(
+          title: _source.username.trim().isEmpty
+              ? _source.name
+              : _source.username.trim(),
+          url: _source.baseUrl,
+          author: _source.name,
+          category: streamingSessionLabel(_source),
+          needsSignIn: !_source.isSignedIn,
+          nsfw: _source.nsfw,
+        ),
+      ]);
+    }
+    if (_mode == StreamingBrowseMode.categories ||
+        _mode == StreamingBrowseMode.myCategories ||
+        _mode == StreamingBrowseMode.clips ||
+        _mode == StreamingBrowseMode.random ||
+        _mode == StreamingBrowseMode.recommended ||
+        _mode == StreamingBrowseMode.r34) {
+      return _menuSectionEntries();
+    }
+    if (_usesSeriesFolders &&
+        widget.folderLevel != StreamingFolderLevel.series &&
+        _searchQuery.trim().isEmpty) {
+      return _seriesEpisodesRaw();
+    }
     if (_searchQuery.trim().isNotEmpty &&
-        _mode == StreamingBrowseMode.newStreams) {
+        (_mode == StreamingBrowseMode.newStreams ||
+            _mode == StreamingBrowseMode.genres ||
+            _mode == StreamingBrowseMode.popular)) {
       return searchStreamingSource(
         _source,
         _searchQuery,
@@ -2649,9 +2791,118 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
       path: switch (_mode) {
         StreamingBrowseMode.follows => 'follows',
         StreamingBrowseMode.library => 'library',
+        StreamingBrowseMode.popular => 'popular',
         _ => widget.path,
       },
     );
+  }
+
+  bool get _usesSeriesFolders =>
+      streamingKindUsesSeriesFolders(_source.kind) &&
+      widget.channel == null &&
+      _mode != StreamingBrowseMode.bookmarks &&
+      _mode != StreamingBrowseMode.watchLater;
+
+  String get _groupOrigin => _searchQuery.trim().isNotEmpty
+      ? 'search'
+      : _mode == StreamingBrowseMode.follows
+      ? 'follows'
+      : _mode == StreamingBrowseMode.popular
+      ? 'popular'
+      : 'home';
+
+  /// §705: series → seasons → episodes. Level 1 groups
+  /// flat episodes (hentai listings, anime latest
+  /// episodes) into series cover folders; a series page
+  /// groups its episodes into season folders; a season
+  /// page lists that season's episode cards. Anivexa is
+  /// one anime by AniList ID, so its home is seasons.
+  Future<List<StreamingEntry>> _folderLevelEntries(
+    List<StreamingEntry> raw,
+  ) async {
+    if (!_usesSeriesFolders) return raw;
+    final bool searching = _searchQuery.trim().isNotEmpty;
+    if (widget.folderLevel == StreamingFolderLevel.series || searching) {
+      if (_source.kind == StreamingSourceKind.anivexa && !searching) {
+        return streamingSeasonFolders(
+          raw,
+          pathFor: (label) => streamingGroupPath(
+            origin: 'anivexa',
+            key: _source.username.trim(),
+            season: label,
+          ),
+        );
+      }
+      return streamingSeriesFolders(
+        raw,
+        kind: _source.kind,
+        internalPathFor: (key) => streamingGroupPath(
+          origin: _groupOrigin,
+          key: key,
+          query: _searchQuery.trim(),
+        ),
+      );
+    }
+    // Seasons/episodes: raw is this series' episodes
+    // (fetched by _loadRaw from the series page or by
+    // regrouping the origin listing).
+    final String path = widget.path ?? '';
+    final String season = streamingIsGroupPath(path)
+        ? streamingGroupPathParams(path)['season'] ?? ''
+        : Uri.tryParse(path)?.fragment.startsWith('fluffy-season=') ?? false
+        ? Uri.decodeQueryComponent(
+            Uri.parse(path).fragment.substring('fluffy-season='.length),
+          )
+        : '';
+    if (widget.folderLevel == StreamingFolderLevel.episodes) {
+      return streamingEpisodesInSeason(raw, season);
+    }
+    return streamingSeasonFolders(
+      raw,
+      pathFor: (label) => streamingIsGroupPath(path)
+          ? streamingGroupPath(
+              origin: streamingGroupPathParams(path)['origin'] ?? 'home',
+              key: streamingGroupPathParams(path)['key'] ?? '',
+              query: streamingGroupPathParams(path)['query'] ?? '',
+              season: label,
+            )
+          : '$path#fluffy-season=${Uri.encodeQueryComponent(label)}',
+    );
+  }
+
+  /// §705: raw episodes behind a season/episode page —
+  /// the series page itself for anime, or the origin
+  /// listing regrouped by series key for hentai.
+  Future<List<StreamingEntry>> _seriesEpisodesRaw() async {
+    final String path = widget.path ?? '';
+    if (_source.kind == StreamingSourceKind.anivexa) {
+      return browseStreamingSource(_source);
+    }
+    if (streamingIsGroupPath(path)) {
+      final Map<String, String> params = streamingGroupPathParams(path);
+      final List<StreamingEntry> listing = switch (params['origin']) {
+        'search' => await searchStreamingSource(_source, params['query'] ?? ''),
+        'follows' => await browseStreamingSource(_source, path: 'follows'),
+        'popular' => await browseStreamingSource(_source, path: 'popular'),
+        _ => await browseStreamingSource(_source),
+      };
+      final String key = params['key'] ?? '';
+      final List<StreamingEntry> episodes = [
+        for (final StreamingEntry entry in listing)
+          if (!entry.isFolder && streamingSeriesKey(entry) == key) entry,
+      ];
+      if (episodes.isEmpty) {
+        throw StateError(
+          '${_source.name} answered without episodes for '
+          'this series in that listing. Search the series '
+          'name to regroup it.',
+        );
+      }
+      return episodes;
+    }
+    // Anime series page; strip the season fragment.
+    final String seriesPath = path.split('#').first;
+    return browseStreamingSource(_source, path: seriesPath);
   }
 
   /// §665: Bookmarks/Watch Later are the personal copies
@@ -2676,8 +2927,177 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
             mediaKind: item.mediaKind,
             thumbnailUrl: item.thumbnailUrl,
             nsfw: item.nsfw,
+            category:
+                item.tags
+                    .where((tag) => tag.startsWith('status:'))
+                    .map(
+                      (tag) =>
+                          StreamingWatchStatus.values
+                              .where((status) => status.tag == tag)
+                              .map((status) => status.label)
+                              .firstOrNull ??
+                          '',
+                    )
+                    .firstOrNull ??
+                '',
           ),
     ];
+  }
+
+  Future<List<StreamingEntry>> _universalSectionEntries() async {
+    final List<PlaylistItem> items = await PlaylistRepository(
+      database: context.read<AppStorage>().sqlite,
+    ).allItems();
+    final String host = Uri.tryParse(_source.baseUrl)?.host ?? '';
+    final Settings settings = context.read<Settings>();
+    final List<StreamingEntry> personal = [
+      for (final PlaylistItem item in items)
+        if (item.isStreaming &&
+            (host.isEmpty || item.sourceHost == host) &&
+            playlistItemMatches(item, _searchQuery))
+          StreamingEntry(
+            title: item.title,
+            url: item.url,
+            mediaKind: item.mediaKind,
+            thumbnailUrl: item.thumbnailUrl,
+            nsfw: item.nsfw,
+            category: switch (_mode) {
+              StreamingBrowseMode.status =>
+                item.tags
+                        .where((tag) => tag.startsWith('status:'))
+                        .map(
+                          (tag) =>
+                              StreamingWatchStatus.values
+                                  .where((status) => status.tag == tag)
+                                  .map((status) => status.label)
+                                  .firstOrNull ??
+                              '',
+                        )
+                        .firstOrNull ??
+                    '',
+              _ => '',
+            },
+          ),
+    ];
+    return switch (_mode) {
+      StreamingBrowseMode.playlists ||
+      StreamingBrowseMode.subscriptions => personal,
+      StreamingBrowseMode.status => [
+        for (final StreamingEntry entry in personal)
+          if (entry.category.isNotEmpty) entry,
+      ],
+      // Favourites: liked personal copies plus liked
+      // series from the current home listing.
+      _ => () async {
+        final Set<String> liked = settings.likedStreamingEntries.value.toSet();
+        final Map<String, StreamingEntry> byUrl = {
+          for (final StreamingEntry entry in personal)
+            if (liked.contains(_likeKey(entry))) entry.url: entry,
+        };
+        try {
+          for (final StreamingEntry entry in await browseStreamingSource(
+            _source,
+          )) {
+            if (liked.contains(_likeKey(entry))) {
+              byUrl.putIfAbsent(entry.url, () => entry);
+            }
+          }
+        } on Object {
+          // Local favourites still show offline.
+        }
+        return byUrl.values.toList();
+      }(),
+    };
+  }
+
+  /// §708: Categories / My Categories / Clips /
+  /// Random / Recommended / R34 from the real home
+  /// listing (My Categories from local copies).
+  Future<List<StreamingEntry>> _menuSectionEntries() async {
+    if (_mode == StreamingBrowseMode.r34) {
+      return searchStreamingSource(_source, 'r34');
+    }
+    if (_mode == StreamingBrowseMode.myCategories) {
+      final List<StreamingEntry> personal = await _universalSectionEntries();
+      return _categoryFolders(personal);
+    }
+    final List<StreamingEntry> home = await browseStreamingSource(_source);
+    return switch (_mode) {
+      StreamingBrowseMode.categories => _categoryFolders(home),
+      StreamingBrowseMode.clips => [
+        for (final StreamingEntry entry in home)
+          if (entry.url.toLowerCase().contains('/clip') ||
+              entry.category.toLowerCase().contains('clip'))
+            entry,
+      ],
+      StreamingBrowseMode.random => (List<StreamingEntry>.of(home)..shuffle()),
+      _ => home,
+    };
+  }
+
+  List<StreamingEntry> _categoryFolders(List<StreamingEntry> entries) {
+    final Map<String, StreamingEntry> byCategory = {};
+    for (final StreamingEntry entry in entries) {
+      final String category = entry.category.trim();
+      if (category.isEmpty) continue;
+      byCategory.putIfAbsent(
+        category.toLowerCase(),
+        () => StreamingEntry(
+          title: category,
+          url: 'fluffy-category://${Uri.encodeQueryComponent(category)}',
+          isFolder: true,
+          thumbnailUrl: entry.thumbnailUrl,
+          nsfw: entry.nsfw || _source.nsfw,
+        ),
+      );
+    }
+    final List<StreamingEntry> folders = byCategory.values.toList()
+      ..sort((a, b) => a.title.compareTo(b.title));
+    return folders;
+  }
+
+  /// §706: set local watch status from a series
+  /// folder; a personal copy keeps its metadata so
+  /// the Status section works offline. Never synced
+  /// to the source (no verified write route).
+  Future<void> _setStatus(
+    StreamingEntry entry,
+    StreamingWatchStatus status,
+  ) async {
+    if (entry.isGroupFolder) return;
+    final Settings settings = context.read<Settings>();
+    final String host = Uri.tryParse(_source.baseUrl)?.host ?? '';
+    settings.seriesWatchStatuses.value = streamingStatusRowsWith(
+      settings.seriesWatchStatuses.value,
+      status,
+      host: host,
+      url: entry.url,
+    );
+    final PlaylistItem? item = streamingPersonalItem(
+      StreamingEntry(
+        title: entry.title,
+        url: entry.url,
+        thumbnailUrl: entry.thumbnailUrl,
+        nsfw: entry.nsfw,
+        author: entry.author,
+      ),
+      source: _source,
+      extraTags: [status.tag],
+    );
+    if (item != null) {
+      await PlaylistRepository(
+        database: context.read<AppStorage>().sqlite,
+      ).addItem(item);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          context.tr('${status.label} (saved locally in FluffyHoofs)'),
+        ),
+      ),
+    );
+    if (_mode == StreamingBrowseMode.status) _retry();
   }
 
   void _retry() {
@@ -2759,11 +3179,36 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   }
 
   Future<void> _play(StreamingEntry entry) async {
+    // §708: a category folder searches that category
+    // in this same source.
+    if (entry.url.startsWith('fluffy-category://')) {
+      final String category = Uri.decodeQueryComponent(
+        entry.url.substring('fluffy-category://'.length),
+      );
+      _searchController.text = category;
+      setState(() {
+        _searchOpen = true;
+        _searchQuery = category;
+        _mode = StreamingBrowseMode.newStreams;
+        _future = _load();
+      });
+      return;
+    }
     if (entry.isFolder) {
       await Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) =>
-              StreamingSourceBrowsePage(source: _source, path: entry.url),
+          builder: (_) => StreamingSourceBrowsePage(
+            source: _source,
+            path: entry.url,
+            title: entry.title,
+            // §705: series folder → seasons, season
+            // folder → episode cards.
+            folderLevel: streamingNextFolderLevel(
+              _source.kind,
+              widget.folderLevel,
+              isGroupFolder: entry.isGroupFolder,
+            ),
+          ),
         ),
       );
       return;
@@ -2901,6 +3346,9 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
   }
 
   Future<void> _save(StreamingEntry entry, {required bool watchLater}) async {
+    // §705: a season/internal group folder is navigation
+    // only; its in-app group path is never saved.
+    if (entry.isGroupFolder) return;
     if (entry.secretUrl) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -3121,7 +3569,7 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(widget.channel ?? _source.name),
+            Text(widget.title ?? widget.channel ?? _source.name),
             Text(
               context.tr(streamingSessionLabel(_source)),
               style: Theme.of(context).textTheme.labelSmall,
@@ -3207,20 +3655,46 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                   streamingModesFor(
                     _source,
                   ).contains(StreamingBrowseMode.library)) &&
-              widget.channel == null)
+              widget.channel == null &&
+              widget.folderLevel == StreamingFolderLevel.series)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-              child: Row(
-                children: [
-                  for (final StreamingBrowseMode mode in streamingModesFor(
-                    _source,
-                  )) ...[
-                    Expanded(
-                      child: CenteredChoiceChip(
-                        expand: true,
-                        icon: switch (mode) {
-                          StreamingBrowseMode.newStreams => Icons.fiber_new,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final StreamingMenuItem item in streamingMenuFor(
+                      _source,
+                    )) ...[
+                      CenteredChoiceChip(
+                        icon: switch (item.mode) {
+                          null => Icons.search,
+                          StreamingBrowseMode.newStreams => Icons.home,
+                          StreamingBrowseMode.popular => Icons.whatshot,
+                          StreamingBrowseMode.recommended =>
+                            Icons.recommend_outlined,
+                          StreamingBrowseMode.random => Icons.shuffle,
+                          StreamingBrowseMode.categories =>
+                            Icons.category_outlined,
+                          StreamingBrowseMode.genres => Icons.theater_comedy,
+                          StreamingBrowseMode.r34 => Icons.tag,
+                          StreamingBrowseMode.subscriptions =>
+                            Icons.subscriptions_outlined,
                           StreamingBrowseMode.follows => Icons.people_outline,
+                          StreamingBrowseMode.myCategories =>
+                            Icons.folder_special_outlined,
+                          StreamingBrowseMode.clips =>
+                            Icons.content_cut_outlined,
+                          StreamingBrowseMode.favourites =>
+                            Icons.favorite_border,
+                          StreamingBrowseMode.status => Icons.playlist_play,
+                          StreamingBrowseMode.playlists =>
+                            Icons.queue_music_outlined,
+                          StreamingBrowseMode.weekly =>
+                            Icons.calendar_view_week_outlined,
+                          StreamingBrowseMode.watch2gether =>
+                            Icons.groups_outlined,
+                          StreamingBrowseMode.profile => Icons.person_outline,
                           StreamingBrowseMode.library =>
                             Icons.video_library_outlined,
                           StreamingBrowseMode.bookmarks =>
@@ -3228,20 +3702,29 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                           StreamingBrowseMode.watchLater =>
                             Icons.watch_later_outlined,
                         },
-                        label: context.tr(switch (mode) {
-                          StreamingBrowseMode.newStreams => 'New',
-                          StreamingBrowseMode.follows => 'Follows',
-                          StreamingBrowseMode.library => 'Library',
-                          StreamingBrowseMode.bookmarks => 'Bookmarks',
-                          StreamingBrowseMode.watchLater => 'Watch Later',
-                        }),
-                        selected: _mode == mode,
-                        onSelected: (_) => _setMode(mode),
+                        label: context.tr(item.label),
+                        selected: item.mode != null && _mode == item.mode,
+                        onSelected: (_) {
+                          final StreamingBrowseMode? mode = item.mode;
+                          if (mode == null) {
+                            setState(() => _searchOpen = true);
+                            return;
+                          }
+                          // §706 Genres opens the verified
+                          // genre/tag search prefilled.
+                          if (mode == StreamingBrowseMode.genres) {
+                            _searchController.text =
+                                streamingGenreSearchPrefix(_source.kind) ??
+                                'genre:';
+                            setState(() => _searchOpen = true);
+                          }
+                          _setMode(mode);
+                        },
                       ),
-                    ),
-                    const SizedBox(width: 8),
+                      const SizedBox(width: 8),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           if (_searchOpen) ...[
@@ -3369,6 +3852,131 @@ class _StreamingSourceBrowsePageState extends State<StreamingSourceBrowsePage> {
                             : 'No results for this search.',
                       ),
                     ),
+                  );
+                }
+                // §705: anime/hentai series and season
+                // folders are portrait cover tiles (the
+                // manga/Comics ElementTile), never Feed
+                // cards — cards are for episodes only.
+                if (streamingKindUsesSeriesFolders(_source.kind) &&
+                    entries.every((entry) => entry.isFolder)) {
+                  return LayoutBuilder(
+                    builder: (context, constraints) {
+                      final int columns = (constraints.maxWidth / 180)
+                          .floor()
+                          .clamp(2, 6);
+                      return GridView.builder(
+                        padding: const EdgeInsets.all(8),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: columns,
+                          crossAxisSpacing: 8,
+                          mainAxisSpacing: 8,
+                          childAspectRatio: 0.72,
+                        ),
+                        itemCount: entries.length,
+                        itemBuilder: (context, index) {
+                          final StreamingEntry entry = entries[index];
+                          return ValueListenableBuilder<List<String>>(
+                            valueListenable: context
+                                .read<Settings>()
+                                .likedStreamingEntries,
+                            builder: (context, liked, _) => ElementTile(
+                              cover:
+                                  entry.thumbnailUrl.isNotEmpty &&
+                                      !entry.secretUrl
+                                  ? Image.network(
+                                      entry.thumbnailUrl,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) => const Center(
+                                        child: Icon(
+                                          Icons.folder_outlined,
+                                          size: 40,
+                                        ),
+                                      ),
+                                    )
+                                  : const Center(
+                                      child: Icon(
+                                        Icons.folder_outlined,
+                                        size: 40,
+                                      ),
+                                    ),
+                              title: entry.title,
+                              subtitle: [
+                                if (entry.category.isNotEmpty) entry.category,
+                                if (entry.author.isNotEmpty) entry.author,
+                              ].join(' · '),
+                              sectionIcon: Icons.folder_outlined,
+                              // §700 buttons stay on a real
+                              // series folder; a season or
+                              // internal group folder is
+                              // navigation only.
+                              liked: liked.contains(_likeKey(entry)),
+                              onLike: entry.isGroupFolder
+                                  ? null
+                                  : () => _toggleLike(entry),
+                              onTap: () => _play(entry),
+                              menuWidget: PopupMenuButton<String>(
+                                icon: const Icon(
+                                  Icons.more_vert,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
+                                tooltip: context.tr('Options'),
+                                onSelected: (action) => switch (action) {
+                                  'playlist' => _save(entry, watchLater: false),
+                                  'watchLater' => _save(
+                                    entry,
+                                    watchLater: true,
+                                  ),
+                                  _ when action.startsWith('status:') =>
+                                    _setStatus(
+                                      entry,
+                                      StreamingWatchStatus.values.firstWhere(
+                                        (status) =>
+                                            status.name == action.substring(7),
+                                      ),
+                                    ),
+                                  'share' => Share.chooseDocument(
+                                    context,
+                                    title: entry.title,
+                                    subtitle: _source.name,
+                                    body: entry.exportBody(source: _source),
+                                    tags: [entry.playlistSourceKind.name],
+                                    url: entry.url,
+                                    imageUrls: entry.thumbnailUrl.isEmpty
+                                        ? const []
+                                        : [entry.thumbnailUrl],
+                                  ),
+                                  _ => _play(entry),
+                                },
+                                itemBuilder: (context) => [
+                                  PopupMenuItem(
+                                    value: 'open',
+                                    child: Text(context.tr('Open')),
+                                  ),
+                                  if (!entry.isGroupFolder) ...[
+                                    PopupMenuItem(
+                                      value: 'playlist',
+                                      child: Text(
+                                        context.tr('Send to personal folder'),
+                                      ),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'watchLater',
+                                      child: Text(context.tr('Watch Later')),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'share',
+                                      child: Text(context.tr('Share')),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      );
+                    },
                   );
                 }
                 // §677: rectangular 16:9 Feed cards,

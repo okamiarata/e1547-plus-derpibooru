@@ -1920,13 +1920,19 @@ class _OneMenu extends StatelessWidget {
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      for (final DrawerMode mode in settings.enabledDrawerModes)
+                      for (final DrawerMode mode in drawerModeSwitcherEntries(
+                        settings.enabledDrawerModes,
+                      ))
                         SizedBox(
                           width: leadingWidth,
                           height: rowHeight,
                           child: Center(
                             child: Tooltip(
-                              message: context.tr(mode.label),
+                              message: mode.isGalleryVariant
+                                  ? 'Gallery / Manga / Series'
+                                  : mode.isMultimediaVariant
+                                  ? 'Multimedia / Streaming'
+                                  : context.tr(mode.label),
                               // §605: rail mode icons are
                               // draggable out to split view
                               // on desktop, like the header
@@ -1936,24 +1942,65 @@ class _OneMenu extends StatelessWidget {
                                 mode: mode,
                                 child: IconButton(
                                   icon: Icon(
-                                    mode == current
-                                        ? mode.icon
+                                    (mode == current ||
+                                            mode.sharesModeButtonWith(current))
+                                        ? ((mode.isMultimediaVariant ||
+                                                  mode.isGalleryVariant)
+                                              ? current.icon
+                                              : mode.icon)
                                         : mode.outlinedIcon,
                                   ),
                                   iconSize: iconSize,
-                                  color: mode == current
+                                  color:
+                                      (mode == current ||
+                                          mode.sharesModeButtonWith(current))
                                       ? accent
                                       : Colors.white,
                                   style: IconButton.styleFrom(
-                                    backgroundColor: mode == current
+                                    backgroundColor:
+                                        (mode == current ||
+                                            mode.sharesModeButtonWith(current))
                                         ? accent.withValues(alpha: 0.18)
                                         : Colors.transparent,
                                   ),
-                                  onPressed: () {
+                                  onPressed: () async {
+                                    DrawerMode chosen = mode;
+                                    if ((mode.isMultimediaVariant ||
+                                            mode.isGalleryVariant) &&
+                                        drawerVariantChoices(
+                                              mode,
+                                              settings.enabledDrawerModes,
+                                            ).length >
+                                            1) {
+                                      final NavigatorState? sheetNavigator =
+                                          MenuNavigatorScope.maybeOf(context) ??
+                                          Navigator.maybeOf(
+                                            context,
+                                            rootNavigator: true,
+                                          );
+                                      final BuildContext sheetHost =
+                                          sheetNavigator?.overlay?.context ??
+                                          context;
+                                      final DrawerMode? picked =
+                                          await showDrawerVariantChooser(
+                                            sheetHost,
+                                            settings.enabledDrawerModes,
+                                            current:
+                                                mode.sharesModeButtonWith(
+                                                  current,
+                                                )
+                                                ? current
+                                                : mode,
+                                          );
+                                      if (picked == null || !context.mounted) {
+                                        return;
+                                      }
+                                      chosen = picked;
+                                    }
                                     if (scope != null) {
-                                      scope.onModeChanged(mode);
+                                      scope.onModeChanged(chosen);
                                     } else {
-                                      settings.drawerMode.value = mode;
+                                      settings.drawerMode.value = chosen;
                                     }
                                     controller.refresh();
                                     final NavigatorState? navigator =

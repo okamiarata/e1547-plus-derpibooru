@@ -755,3 +755,52 @@ String sourceMarksLabel(String host, {bool? nsfw, bool? ai}) {
 /// Add-source surfaces that show it before adding.
 String sourceDefaultClassLabel(String host, {bool? nsfw, bool? ai}) =>
     sourceMarksLabel(host, nsfw: nsfw, ai: ai);
+
+/// §707 (Okami 2026-12-18 22:27-22:32 CST): Gallery is
+/// the community variant; Manga/Series is the publishers
+/// variant. A source belongs to Manga/Series when it is a
+/// manga/comic series source: MangaDex, ToonKotsu, the
+/// user's own Komga server (manga and American comics),
+/// own Nextcloud/WebDAV series folders, the IWIFTP file
+/// archive, or an official publisher host. Publisher
+/// hosts are classified here so a saved/future identity
+/// lands in Manga/Series; no preset/adapter is invented
+/// for a publisher without a verified route/HAR.
+bool isMangaSeriesSource(String host, {Map<String, String>? headers}) {
+  if (isKomgaIdentity(headers)) return true;
+  if (isMangaDexHost(host) || isToonkotsuHost(host) || isIwiftpHost(host)) {
+    return true;
+  }
+  final String lower = host.trim().toLowerCase();
+  // Own Nextcloud/WebDAV series folder identity.
+  if (lower.contains('/remote.php/dav/') ||
+      lower.contains('/remote.php/webdav') ||
+      lower.contains('/dav/files/') ||
+      lower.endsWith('/dav') ||
+      lower.contains('/webdav/')) {
+    return true;
+  }
+  const Set<String> publishers = {
+    'webtoons.com',
+    'tapas.io',
+    'mangaplus.shueisha.co.jp',
+    'viz.com',
+    'marvel.com',
+    'dc.com',
+    'imagecomics.com',
+    'darkhorse.com',
+    'idwpublishing.com',
+    'boom-studios.com',
+    'kodansha.us',
+    'yenpress.com',
+    'sevenseasentertainment.com',
+  };
+  final String bare = _bareHost(host);
+  return publishers.any(
+    (String publisher) => bare == publisher || bare.endsWith('.$publisher'),
+  );
+}
+
+/// §707: community Gallery source = not Manga/Series.
+bool isCommunityGallerySource(String host, {Map<String, String>? headers}) =>
+    !isMangaSeriesSource(host, headers: headers);

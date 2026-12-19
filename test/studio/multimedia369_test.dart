@@ -22,7 +22,7 @@ import '../_support/posts.dart';
 void main() {
   test('§369 mode and drawer categories beside Feeds', () {
     expect(DrawerMode.multimedia.label, 'Multimedia');
-    expect(DrawerMode.values.last, DrawerMode.multimedia);
+    expect(DrawerMode.values.last, DrawerMode.streaming);
     final List<String> paths = [
       for (final destination in rootDestintations)
         if (destination.path.startsWith('/multimedia/')) destination.path,
@@ -31,6 +31,7 @@ void main() {
       '/multimedia/music',
       '/multimedia/video',
       '/multimedia/radio',
+      '/multimedia/podcasts',
       '/multimedia/streaming',
       '/multimedia/new-submissions',
       '/multimedia/timeline',

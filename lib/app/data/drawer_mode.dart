@@ -21,6 +21,12 @@ enum DrawerMode {
   /// forums.
   viewer,
 
+  /// §707: Manga/Series is a complete Gallery variant:
+  /// official publishers, manga/comic servers and own
+  /// Nextcloud/WebDAV series, separate from community
+  /// Gallery sources.
+  manga,
+
   /// The creator tools: commissions, artworks, requests, projects,
   /// references, finished work, submit and journal.
   creator,
@@ -33,26 +39,34 @@ enum DrawerMode {
   /// `FeedsSearchPage`).
   feeds,
 
-  /// §369: Music, Video, Radio and Streaming categories,
+  /// §369: Music, Video, Radio and Podcasts categories,
   /// with Favourites, playback History and Watch Later.
-  multimedia;
+  multimedia,
+
+  /// §707: Streaming is a complete Multimedia variant,
+  /// with its own Home, drawer sections and sources.
+  streaming;
 
   /// The filled icon shown when this mode is active.
   IconData get icon => switch (this) {
     DrawerMode.viewer => Icons.image,
+    DrawerMode.manga => Icons.menu_book,
     DrawerMode.creator => Icons.brush,
     DrawerMode.characters => Icons.pets,
     DrawerMode.feeds => Icons.rss_feed,
     DrawerMode.multimedia => Icons.library_music,
+    DrawerMode.streaming => Icons.live_tv,
   };
 
   /// The outlined icon shown when this mode is inactive.
   IconData get outlinedIcon => switch (this) {
     DrawerMode.viewer => Icons.image_outlined,
+    DrawerMode.manga => Icons.menu_book_outlined,
     DrawerMode.creator => Icons.brush_outlined,
     DrawerMode.characters => Icons.pets_outlined,
     DrawerMode.feeds => Icons.rss_feed_outlined,
     DrawerMode.multimedia => Icons.library_music_outlined,
+    DrawerMode.streaming => Icons.live_tv_outlined,
   };
 
   /// The tooltip / label for the mode switcher.
@@ -63,11 +77,110 @@ enum DrawerMode {
 
   String get label => switch (this) {
     DrawerMode.viewer => 'Gallery',
+    DrawerMode.manga => 'Manga / Series',
     DrawerMode.creator => 'Creator',
     DrawerMode.characters => 'Fiction',
     DrawerMode.feeds => 'Feeds',
     DrawerMode.multimedia => 'Multimedia',
+    DrawerMode.streaming => 'Streaming',
   };
+
+  /// §707: Multimedia and Streaming share one mode
+  /// button; tapping it lets the user choose the variant.
+  bool get isMultimediaVariant =>
+      this == DrawerMode.multimedia || this == DrawerMode.streaming;
+
+  /// §707: Gallery (community) and Manga/Series
+  /// (publishers/series) share one mode button.
+  bool get isGalleryVariant =>
+      this == DrawerMode.viewer || this == DrawerMode.manga;
+
+  bool sharesModeButtonWith(DrawerMode other) =>
+      (isGalleryVariant && other.isGalleryVariant) ||
+      (isMultimediaVariant && other.isMultimediaVariant);
+
+  String get variantSubtitle => switch (this) {
+    DrawerMode.viewer => 'Community galleries and artists',
+    DrawerMode.manga =>
+      'Official publishers, manga, comics and your series servers',
+    DrawerMode.streaming => 'Live, anime, hentai and streaming sources',
+    DrawerMode.multimedia => 'Music, video, radio and podcasts',
+    _ => label,
+  };
+}
+
+/// §707: enabled variants behind the shared
+/// Multimedia/Streaming mode button, in switcher order.
+List<DrawerMode> multimediaVariantChoices(List<DrawerMode> enabled) => [
+  for (final DrawerMode mode in enabled)
+    if (mode.isMultimediaVariant) mode,
+];
+
+List<DrawerMode> galleryVariantChoices(List<DrawerMode> enabled) => [
+  for (final DrawerMode mode in enabled)
+    if (mode.isGalleryVariant) mode,
+];
+
+List<DrawerMode> drawerVariantChoices(
+  DrawerMode mode,
+  List<DrawerMode> enabled,
+) => [
+  for (final DrawerMode candidate in enabled)
+    if (candidate.sharesModeButtonWith(mode)) candidate,
+];
+
+/// §707: switcher entries with Multimedia+Streaming
+/// collapsed into the first enabled variant's button.
+/// The other variant is chosen from that button, so the
+/// rail/header does not grow another mode icon.
+List<DrawerMode> drawerModeSwitcherEntries(List<DrawerMode> enabled) {
+  final List<DrawerMode> entries = [];
+  bool galleryShown = false;
+  bool multimediaShown = false;
+  for (final DrawerMode mode in enabled) {
+    if (mode.isGalleryVariant) {
+      if (galleryShown) continue;
+      galleryShown = true;
+    }
+    if (mode.isMultimediaVariant) {
+      if (multimediaShown) continue;
+      multimediaShown = true;
+    }
+    entries.add(mode);
+  }
+  return entries;
+}
+
+/// §707: choose Multimedia or Streaming from their
+/// shared mode button. Returns null when dismissed.
+Future<DrawerMode?> showDrawerVariantChooser(
+  BuildContext context,
+  List<DrawerMode> enabled, {
+  required DrawerMode current,
+}) {
+  final List<DrawerMode> choices = drawerVariantChoices(current, enabled);
+  if (choices.length < 2) {
+    return Future<DrawerMode?>.value(choices.firstOrNull);
+  }
+  return showModalBottomSheet<DrawerMode>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetContext) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final DrawerMode mode in choices)
+            ListTile(
+              leading: Icon(mode.icon),
+              title: Text(mode.label),
+              subtitle: Text(mode.variantSubtitle),
+              trailing: mode == current ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.of(sheetContext).pop(mode),
+            ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// §393: the mode of ONE split-view panel. The primary panel
@@ -134,3 +247,10 @@ class DetachedTabArgs {
     if (i + 3 < args.length) route = args[i + 3];
   }
 }
+
+/// Back-compatible §707 name.
+Future<DrawerMode?> showMultimediaVariantChooser(
+  BuildContext context,
+  List<DrawerMode> enabled, {
+  required DrawerMode current,
+}) => showDrawerVariantChooser(context, enabled, current: current);

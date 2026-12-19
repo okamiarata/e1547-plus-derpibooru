@@ -3330,6 +3330,7 @@ Map<PlaylistSection, List<PlaylistItem>> multimediaHomeSections(
   List<PlaylistItem> items, {
   required bool hideNsfw,
   int cap = 6,
+  bool streamingMode = false,
 }) {
   final List<PlaylistItem> visible = [
     for (final PlaylistItem item in items)
@@ -3348,8 +3349,9 @@ Map<PlaylistSection, List<PlaylistItem>> multimediaHomeSections(
     return list.take(cap).toList();
   }
 
+  bool inMode(PlaylistItem item) => item.isStreaming == streamingMode;
   final List<PlaylistItem> history =
-      visible.where((i) => i.lastPlayedAt != null).toList()
+      visible.where((i) => i.lastPlayedAt != null && inMode(i)).toList()
         ..sort((a, b) => b.lastPlayedAt!.compareTo(a.lastPlayedAt!));
   return {
     PlaylistSection.audio: recent(
@@ -3359,9 +3361,9 @@ Map<PlaylistSection, List<PlaylistItem>> multimediaHomeSections(
     PlaylistSection.radio: recent((i) => i.isRadio),
     PlaylistSection.podcast: recent((i) => i.isPodcast),
     PlaylistSection.streaming: recent((i) => i.isStreaming),
-    PlaylistSection.favourites: recent((i) => i.liked),
+    PlaylistSection.favourites: recent((i) => i.liked && inMode(i)),
     PlaylistSection.history: history.take(cap).toList(),
-    PlaylistSection.watchLater: recent((i) => i.watchLater),
+    PlaylistSection.watchLater: recent((i) => i.watchLater && inMode(i)),
   };
 }
 
@@ -3377,42 +3379,58 @@ Map<PlaylistSection, List<PlaylistItem>> multimediaHomeSections(
 /// §413 Multimedia Home "+" menu, same unified design as
 /// Fiction/Creator: choosing a section opens it with its
 /// add menu already open.
-Future<void> showAddMultimediaMenu(BuildContext context) async {
+Future<void> showAddMultimediaMenu(
+  BuildContext context, {
+  bool streamingMode = false,
+}) async {
   final String? choice = await showHomeAddMenu(
     context,
-    title: context.tr('Add to Multimedia'),
-    entries: [
-      HomeAddEntry(
-        value: 'audio',
-        icon: Icons.music_note,
-        title: context.tr('Music'),
-        subtitle: context.tr('Add a song manually, by file, link or post'),
-      ),
-      HomeAddEntry(
-        value: 'video',
-        icon: Icons.play_circle_outline,
-        title: 'Video',
-        subtitle: context.tr('Add a video manually, by file, link or post'),
-      ),
-      HomeAddEntry(
-        value: 'radio',
-        icon: Icons.radio,
-        title: 'Radio',
-        subtitle: context.tr('Add a radio station by stream or player URL'),
-      ),
-      HomeAddEntry(
-        value: 'podcast',
-        icon: Icons.podcasts_outlined,
-        title: 'Podcasts',
-        subtitle: context.tr('Add a podcast episode manually, by file or link'),
-      ),
-      HomeAddEntry(
-        value: 'streaming',
-        icon: Icons.live_tv,
-        title: 'Streaming',
-        subtitle: context.tr('Add a live stream with your own name and logo'),
-      ),
-    ],
+    title: context.tr(streamingMode ? 'Add to Streaming' : 'Add to Multimedia'),
+    entries: streamingMode
+        ? [
+            HomeAddEntry(
+              value: 'streaming',
+              icon: Icons.live_tv,
+              title: 'Streaming',
+              subtitle: context.tr(
+                'Add a live stream with your own name and logo',
+              ),
+            ),
+          ]
+        : [
+            HomeAddEntry(
+              value: 'audio',
+              icon: Icons.music_note,
+              title: context.tr('Music'),
+              subtitle: context.tr(
+                'Add a song manually, by file, link or post',
+              ),
+            ),
+            HomeAddEntry(
+              value: 'video',
+              icon: Icons.play_circle_outline,
+              title: 'Video',
+              subtitle: context.tr(
+                'Add a video manually, by file, link or post',
+              ),
+            ),
+            HomeAddEntry(
+              value: 'radio',
+              icon: Icons.radio,
+              title: 'Radio',
+              subtitle: context.tr(
+                'Add a radio station by stream or player URL',
+              ),
+            ),
+            HomeAddEntry(
+              value: 'podcast',
+              icon: Icons.podcasts_outlined,
+              title: 'Podcasts',
+              subtitle: context.tr(
+                'Add a podcast episode manually, by file or link',
+              ),
+            ),
+          ],
   );
   if (choice == null || !context.mounted) return;
   final PlaylistSection section = PlaylistSection.values.firstWhere(
@@ -3424,6 +3442,7 @@ Future<void> showAddMultimediaMenu(BuildContext context) async {
         title: section.label,
         initialSection: section,
         autoAdd: true,
+        streamingMode: streamingMode,
       ),
     ),
   );
@@ -3432,11 +3451,14 @@ Future<void> showAddMultimediaMenu(BuildContext context) async {
 class MultimediaHomePage extends StatefulWidget {
   const MultimediaHomePage({
     super.key,
+    this.streamingMode = false,
     this.onOpenNewSubmissions,
     this.onOpenTimeline,
     this.onOpenGalleryFavourites,
   });
 
+  /// §707: Streaming variant of the Multimedia Home.
+  final bool streamingMode;
   final VoidCallback? onOpenNewSubmissions;
   final VoidCallback? onOpenTimeline;
   final VoidCallback? onOpenGalleryFavourites;
@@ -3494,8 +3516,11 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
   void _openSection(PlaylistSection section) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) =>
-            PlaylistPage(title: section.label, initialSection: section),
+        builder: (_) => PlaylistPage(
+          title: section.label,
+          initialSection: section,
+          streamingMode: widget.streamingMode,
+        ),
       ),
     );
   }
@@ -3575,7 +3600,11 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text(context.tr('Multimedia Home')),
+          title: Text(
+            context.tr(
+              widget.streamingMode ? 'Streaming Home' : 'Multimedia Home',
+            ),
+          ),
           // §428: sources button at the top of Multimedia
           // Home too, same bottom sheet as the sections
           // (§427) — it was only inside the sections.
@@ -3584,7 +3613,12 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
               active: _searchQuery.trim().isNotEmpty,
               onPressed: () => setState(() => _searchOpen = !_searchOpen),
             ),
-            MultimediaSourcesButton(personal: true),
+            MultimediaSourcesButton(
+              personal: true,
+              allowedCategories: widget.streamingMode
+                  ? streamingModeCategories
+                  : multimediaModeCategories,
+            ),
           ],
         ),
       ),
@@ -3592,8 +3626,11 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
       // §413: Multimedia Home gets the same "+" as Fiction/
       // Creator Home, with the unified Home add menu.
       floatingActionButton: HomeAddFab(
-        tooltip: context.tr('Add to Multimedia'),
-        onPressed: () => showAddMultimediaMenu(context),
+        tooltip: context.tr(
+          widget.streamingMode ? 'Add to Streaming' : 'Add to Multimedia',
+        ),
+        onPressed: () =>
+            showAddMultimediaMenu(context, streamingMode: widget.streamingMode),
       ),
       // §669: silent refresh, same as Fiction/Creator Home.
       body: KeepLastDataFutureBuilder<List<PlaylistItem>>(
@@ -3606,14 +3643,19 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
                     if (playlistItemMatches(item, _searchQuery)) item,
                 ];
           final Map<PlaylistSection, List<PlaylistItem>> sections =
-              multimediaHomeSections(items, hideNsfw: hideNsfw);
-          const List<PlaylistSection> order = [
-            PlaylistSection.audio,
-            PlaylistSection.video,
-            PlaylistSection.radio,
-            PlaylistSection.podcast,
-            PlaylistSection.streaming,
-          ];
+              multimediaHomeSections(
+                items,
+                hideNsfw: hideNsfw,
+                streamingMode: widget.streamingMode,
+              );
+          final List<PlaylistSection> order = widget.streamingMode
+              ? const [PlaylistSection.streaming]
+              : const [
+                  PlaylistSection.audio,
+                  PlaylistSection.video,
+                  PlaylistSection.radio,
+                  PlaylistSection.podcast,
+                ];
           const List<PlaylistSection> marks = [
             PlaylistSection.favourites,
             PlaylistSection.history,
@@ -3681,7 +3723,10 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
             );
           }
 
-          final bool anyLocal = sections.values.any((l) => l.isNotEmpty);
+          final bool anyLocal = [
+            ...order,
+            ...marks,
+          ].any((section) => sections[section]!.isNotEmpty);
           return ListView(
             key: const PageStorageKey('multimedia-home'),
             padding: const EdgeInsets.all(12),
@@ -3689,7 +3734,9 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
               if (_searchOpen)
                 MultimediaSearchBar(
                   controller: _searchController,
-                  hint: 'Search your Multimedia',
+                  hint: widget.streamingMode
+                      ? 'Search your Streaming'
+                      : 'Search your Multimedia',
                   onSubmitted: (value) =>
                       setState(() => _searchQuery = value.trim()),
                   onClear: _clearSearch,
@@ -3746,7 +3793,11 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
                 ],
               ),
               // §674: pinned sources shortcut cards.
-              const PinnedMultimediaSources(),
+              PinnedMultimediaSources(
+                allowedCategories: widget.streamingMode
+                    ? streamingModeCategories
+                    : multimediaModeCategories,
+              ),
               if (!anyLocal)
                 PlaylistEmptyState(
                   icon: Icons.library_music_outlined,
@@ -3754,36 +3805,41 @@ class _MultimediaHomePageState extends State<MultimediaHomePage> {
                   body:
                       'Add a song or video from a file, a URL or a Gallery source post.',
                   buttonLabel: 'Add music',
-                  onAdd: () => showAddMultimediaMenu(context),
+                  onAdd: () => showAddMultimediaMenu(
+                    context,
+                    streamingMode: widget.streamingMode,
+                  ),
                 ),
               const SizedBox(height: 24),
               for (final PlaylistSection section in order)
                 sectionBlock(section),
-              _header(context, Icons.fiber_new, 'New Submissions', null),
-              const SizedBox(height: 8),
-              _remoteEntry(
-                context,
-                Icons.fiber_new,
-                'Recent music & video',
-                'Newest from your Gallery subscriptions',
-                widget.onOpenNewSubmissions,
-              ),
-              const SizedBox(height: 12),
-              _remoteEntry(
-                context,
-                Icons.feed,
-                'Timeline',
-                'Music & video from followed artists and tags',
-                widget.onOpenTimeline,
-              ),
-              const SizedBox(height: 12),
-              _remoteEntry(
-                context,
-                Icons.favorite_border,
-                'Gallery Favourites & Bookmarks',
-                'Liked music & video from your Gallery sources',
-                widget.onOpenGalleryFavourites,
-              ),
+              if (!widget.streamingMode) ...[
+                _header(context, Icons.fiber_new, 'New Submissions', null),
+                const SizedBox(height: 8),
+                _remoteEntry(
+                  context,
+                  Icons.fiber_new,
+                  'Recent music & video',
+                  'Newest from your Gallery subscriptions',
+                  widget.onOpenNewSubmissions,
+                ),
+                const SizedBox(height: 12),
+                _remoteEntry(
+                  context,
+                  Icons.feed,
+                  'Timeline',
+                  'Music & video from followed artists and tags',
+                  widget.onOpenTimeline,
+                ),
+                const SizedBox(height: 12),
+                _remoteEntry(
+                  context,
+                  Icons.favorite_border,
+                  'Gallery Favourites & Bookmarks',
+                  'Liked music & video from your Gallery sources',
+                  widget.onOpenGalleryFavourites,
+                ),
+              ],
               const SizedBox(height: 24),
               for (final PlaylistSection section in marks)
                 sectionBlock(section),
@@ -4028,6 +4084,7 @@ class PlaylistPage extends StatefulWidget {
     this.folderKind = 'mixed',
     this.initialSection,
     this.autoAdd = false,
+    this.streamingMode = false,
   });
 
   /// §413: open this section's add menu on arrival
@@ -4038,6 +4095,10 @@ class PlaylistPage extends StatefulWidget {
   final String title;
   final String folderKind;
   final PlaylistSection? initialSection;
+
+  /// §707: marks/sources belong to Streaming mode only;
+  /// false is the Multimedia variant.
+  final bool streamingMode;
 
   @override
   State<PlaylistPage> createState() => _PlaylistPageState();
@@ -4234,7 +4295,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
             PlaylistSection.radio => 'radio',
             PlaylistSection.podcast => 'podcast',
             PlaylistSection.streaming => 'streaming',
-            _ => null,
+            _ => widget.streamingMode ? 'streaming' : null,
           };
     // §252/§311/§368: folders belong to Audio, Video or Radio.
     final String? kind =
@@ -4265,11 +4326,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
                   title: Text(context.tr('Podcast folder')),
                   onTap: () => Navigator.of(context).pop('podcast'),
                 ),
-                ListTile(
-                  leading: const Icon(Icons.live_tv),
-                  title: Text(context.tr('Streaming folder')),
-                  onTap: () => Navigator.of(context).pop('streaming'),
-                ),
+                if (widget.streamingMode)
+                  ListTile(
+                    leading: const Icon(Icons.live_tv),
+                    title: Text(context.tr('Streaming folder')),
+                    onTap: () => Navigator.of(context).pop('streaming'),
+                  ),
               ],
             ),
           ),
@@ -4310,12 +4372,13 @@ class _PlaylistPageState extends State<PlaylistPage> {
             repository: studio,
             resolvePost: (host, postId) async => null,
             multimedia: true,
+            streamingMode: widget.streamingMode,
             initialContentType: switch (_section) {
               PlaylistSection.video => 'video',
               PlaylistSection.radio => 'radio',
               PlaylistSection.podcast => 'podcast',
               PlaylistSection.streaming => 'streaming',
-              _ => 'music',
+              _ => widget.streamingMode ? 'streaming' : 'music',
             },
           ),
         );
@@ -5644,6 +5707,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 PlaylistSection.streaming => MultimediaSourceCategory.streaming,
                 _ => null,
               },
+              allowedCategories: widget.streamingMode
+                  ? streamingModeCategories
+                  : multimediaModeCategories,
             ),
             IconButton(
               icon: const Icon(Icons.create_new_folder_outlined),
@@ -5738,6 +5804,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 PlaylistSection.streaming => MultimediaSourceCategory.streaming,
                 _ => null,
               },
+              allowedCategories: widget.streamingMode
+                  ? streamingModeCategories
+                  : multimediaModeCategories,
             ),
           ),
           Expanded(
@@ -5771,6 +5840,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         ? everyFolder
                               .where(
                                 (folder) =>
+                                    (widget.folderId != null ||
+                                        folder.isStreaming ==
+                                            widget.streamingMode) &&
                                     !_favoritesOnly &&
                                     folder.name.toLowerCase().contains(
                                       _query.trim().toLowerCase(),
@@ -5813,6 +5885,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                             folderId: folder.id,
                             title: folder.name,
                             folderKind: folder.kind,
+                            streamingMode: widget.streamingMode,
                           ),
                         ),
                       ),
@@ -5924,6 +5997,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                       final List<PlaylistItem> markedItems = everyItem
                           .where(
                             (item) =>
+                                item.isStreaming == widget.streamingMode &&
                                 (!hideNsfw || !item.nsfw) &&
                                 playlistItemMatches(
                                   item,

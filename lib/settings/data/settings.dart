@@ -443,6 +443,16 @@ class Settings extends NotifiedSettings {
         initialValue: const [],
       );
 
+  /// §706: local anime/hentai watch status rows
+  /// (`statusName|host|sanitizedUrl`). Local only —
+  /// no source sync is faked; Anikoto Library and
+  /// Hentai Haven favourites sync where verified.
+  late final ValueNotifier<List<String>> seriesWatchStatuses =
+      createSetting<List<String>>(
+        key: 'seriesWatchStatuses',
+        initialValue: const [],
+      );
+
   void toggleIdentityPinned(int id) {
     final List<String> pins = List.of(pinnedIdentities.value);
     final String key = id.toString();

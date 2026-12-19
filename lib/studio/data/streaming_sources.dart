@@ -132,6 +132,11 @@ enum MultimediaSourceCategory {
     MultimediaSourceCategory.streaming => 'Add streaming sources',
   };
 
+  /// §707: Multimedia and Streaming are separate
+  /// modes with separate source lists.
+  bool get isStreamingModeCategory =>
+      this == MultimediaSourceCategory.streaming;
+
   String get addOneLabel => switch (this) {
     MultimediaSourceCategory.music => 'Add music source',
     MultimediaSourceCategory.radio => 'Add radio source',
@@ -140,6 +145,22 @@ enum MultimediaSourceCategory {
     MultimediaSourceCategory.streaming => 'Add streaming source',
   };
 }
+
+/// §707: categories offered by each Multimedia variant.
+const List<MultimediaSourceCategory> multimediaModeCategories = [
+  MultimediaSourceCategory.music,
+  MultimediaSourceCategory.radio,
+  MultimediaSourceCategory.podcast,
+  MultimediaSourceCategory.video,
+];
+const List<MultimediaSourceCategory> streamingModeCategories = [
+  MultimediaSourceCategory.streaming,
+];
+
+bool multimediaCategoryAllowed(
+  MultimediaSourceCategory category,
+  List<MultimediaSourceCategory>? allowed,
+) => allowed == null || allowed.contains(category);
 
 class StreamingPreset {
   const StreamingPreset({
@@ -946,6 +967,7 @@ class StreamingEntry {
     this.needsSignIn = false,
     this.creatorId = '',
     this.originId = '',
+    this.isGroupFolder = false,
   });
 
   final String title;
@@ -986,6 +1008,12 @@ class StreamingEntry {
   final String creatorId;
   final String originId;
 
+  /// §705: a season folder (or an internal series
+  /// folder grouped from a hentai listing) — navigation
+  /// only, its URL is an in-app group path, never saved,
+  /// shared or exported as if it were a source page.
+  final bool isGroupFolder;
+
   /// §495: the body for Share/Export. The entry itself
   /// carries no description or tags, so the document states
   /// what the browse page knows — the source it came from
@@ -1002,6 +1030,301 @@ class StreamingEntry {
       if (host.isNotEmpty) '- Host: $host',
     ].join('\n');
   }
+}
+
+/// §705 (Okami 2026-12-18 22:03 CST): anime/hentai
+/// sources nest like manga (§703 Comics folders) —
+/// the anime is a cover folder (portrait tile, not a
+/// Feed card), opening it shows its seasons, and a
+/// season lists its episodes as cards. Anime kinds
+/// already carry a real series page; hentai listings
+/// carry flat episodes, grouped here by series title.
+/// Adult video kinds without a series catalogue
+/// (Hentaiser/Murrtube/JableTV/MissAV/SupJav/Huangguo/
+/// Iwara/Lustpress page/embed) stay flat — no invented
+/// series route.
+enum StreamingFolderLevel { series, seasons, episodes }
+
+bool streamingKindIsAnime(StreamingSourceKind kind) => switch (kind) {
+  StreamingSourceKind.anikoto ||
+  StreamingSourceKind.animeonsen ||
+  StreamingSourceKind.anipm ||
+  StreamingSourceKind.animeav1 ||
+  StreamingSourceKind.anivexa => true,
+  _ => false,
+};
+
+bool streamingKindIsHentaiSeries(StreamingSourceKind kind) => switch (kind) {
+  StreamingSourceKind.hanime ||
+  StreamingSourceKind.hentaila ||
+  StreamingSourceKind.hentaiHaven => true,
+  _ => false,
+};
+
+bool streamingKindUsesSeriesFolders(StreamingSourceKind kind) =>
+    streamingKindIsAnime(kind) || streamingKindIsHentaiSeries(kind);
+
+/// Season named by a title/URL (`Season 2`, `2nd
+/// Season`, `S02E03`, `Part 2`), else the default first
+/// season — a single-season anime still opens through
+/// its season folder, like a one-volume manga.
+String streamingSeasonLabel(String text) {
+  final String t = text.toLowerCase();
+  final RegExpMatch? sxe = RegExp(r'\bs(\d{1,2})e\d{1,4}\b').firstMatch(t);
+  if (sxe != null) return 'Season ${int.parse(sxe.group(1)!)}';
+  final RegExpMatch? season = RegExp(r'\bseason\s*(\d{1,2})\b').firstMatch(t);
+  if (season != null) return 'Season ${int.parse(season.group(1)!)}';
+  final RegExpMatch? ordinal = RegExp(
+    r'\b(\d{1,2})(?:st|nd|rd|th)\s+season\b',
+  ).firstMatch(t);
+  if (ordinal != null) return 'Season ${int.parse(ordinal.group(1)!)}';
+  final RegExpMatch? part = RegExp(r'\bpart\s*(\d{1,2})\b').firstMatch(t);
+  if (part != null) return 'Part ${int.parse(part.group(1)!)}';
+  return 'Season 1';
+}
+
+int? streamingEpisodeNumber(StreamingEntry entry) {
+  final String text = '${entry.title} ${entry.url}'.toLowerCase();
+  for (final RegExp pattern in [
+    RegExp(r'\bs\d{1,2}e(\d{1,4})\b'),
+    RegExp(r'\bepisode\s*(\d{1,4})\b'),
+    RegExp(r'\bep\.?\s*(\d{1,4})\b'),
+    RegExp(r'/ep-(\d{1,4})\b'),
+    RegExp(r'/episode-(\d{1,4})\b'),
+    RegExp(r'/media/[^/]+/(\d{1,4})\b'),
+  ]) {
+    final RegExpMatch? match = pattern.firstMatch(text);
+    if (match != null) return int.tryParse(match.group(1)!);
+  }
+  return null;
+}
+
+/// Series title of one episode entry: episode/season
+/// suffixes stripped, so `X Season 2 — Episode 3` and
+/// `X — Episode 1` group under the one series `X` and
+/// the season split happens one level down.
+String streamingSeriesTitle(StreamingEntry entry) {
+  String title = entry.title.trim();
+  // Anivexa rows are `provider — Episode N`; the anime
+  // itself is the source, handled as seasons directly.
+  title = title
+      .replaceAll(
+        RegExp(r'\s*[—–-]\s*episode\s*\d+.*$', caseSensitive: false),
+        '',
+      )
+      .replaceAll(RegExp(r'\s*\bepisode\s*\d+.*$', caseSensitive: false), '')
+      .replaceAll(RegExp(r'\s*\bep\.?\s*\d+\b.*$', caseSensitive: false), '')
+      .replaceAll(
+        RegExp(r'\s*\bs\d{1,2}e\d{1,4}\b.*$', caseSensitive: false),
+        '',
+      )
+      .replaceAll(
+        RegExp(
+          r'\s*[—–-]?\s*(?:season\s*\d+|\d+(?:st|nd|rd|th)\s+season|part\s*\d+)\s*$',
+          caseSensitive: false,
+        ),
+        '',
+      )
+      .replaceAll(RegExp(r'\s+#\d+\s*$'), '')
+      .trim();
+  return title.isEmpty ? entry.title.trim() : title;
+}
+
+String streamingSeriesKey(StreamingEntry entry) => streamingSeriesTitle(
+  entry,
+).toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+
+/// Real series page of an anime episode URL, when the
+/// source's URL shape carries it; null for hentai
+/// listings (grouped by title through an internal
+/// group path instead — no series route invented).
+String? streamingSeriesUrlForEpisode(StreamingSourceKind kind, String url) {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null) return null;
+  final List<String> seg = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  return switch (kind) {
+    StreamingSourceKind.anikoto =>
+      seg.length >= 2 && seg[0] == 'watch'
+          ? 'https://anikototv.bz/watch/${seg[1]}'
+          : null,
+    StreamingSourceKind.anipm =>
+      seg.length >= 2 && seg[0] == 'anime'
+          ? 'https://anipm.pk/anime/${seg[1]}'
+          : null,
+    StreamingSourceKind.animeonsen =>
+      seg.isNotEmpty && (seg[0] == 'watch' || seg[0] == 'details')
+          ? 'https://www.animeonsen.xyz/details/${seg[1]}'
+          : null,
+    StreamingSourceKind.animeav1 =>
+      seg.length >= 2 && seg[0] == 'ver'
+          ? 'https://animeav1.com/media/'
+                '${seg[1].replaceAll(RegExp(r'-\d+$'), '')}'
+          : null,
+    _ => null,
+  };
+}
+
+/// Next page level when a folder tile is tapped:
+/// series → seasons → episodes (Anivexa season folders
+/// sit on its home, so a group folder there goes
+/// straight to episodes).
+StreamingFolderLevel streamingNextFolderLevel(
+  StreamingSourceKind kind,
+  StreamingFolderLevel current, {
+  required bool isGroupFolder,
+}) {
+  if (!streamingKindUsesSeriesFolders(kind)) {
+    return StreamingFolderLevel.series;
+  }
+  if (isGroupFolder &&
+      (current == StreamingFolderLevel.seasons ||
+          kind == StreamingSourceKind.anivexa)) {
+    return StreamingFolderLevel.episodes;
+  }
+  return StreamingFolderLevel.seasons;
+}
+
+/// Internal group path for a series/season grouped
+/// from a listing: which listing it came from (home,
+/// follows, or this exact search) so reopening refetches
+/// that listing and regroups — never a persisted or
+/// shared URL.
+String streamingGroupPath({
+  required String origin,
+  required String key,
+  String query = '',
+  String season = '',
+}) => Uri(
+  scheme: 'fluffy-series',
+  host: 'open',
+  queryParameters: {
+    'origin': origin,
+    'key': key,
+    if (query.isNotEmpty) 'query': query,
+    if (season.isNotEmpty) 'season': season,
+  },
+).toString();
+
+bool streamingIsGroupPath(String path) => path.startsWith('fluffy-series://');
+
+Map<String, String> streamingGroupPathParams(String path) =>
+    Uri.tryParse(path)?.queryParameters ?? const {};
+
+/// Level 1: series cover folders. Real anime folders
+/// pass through (an episode of the same series in the
+/// same listing does not duplicate it); flat episodes
+/// group by series. [internalPathFor] builds the group
+/// path for a title-grouped series key.
+List<StreamingEntry> streamingSeriesFolders(
+  List<StreamingEntry> entries, {
+  required StreamingSourceKind kind,
+  required String Function(String key) internalPathFor,
+}) {
+  final List<StreamingEntry> folders = [];
+  final Set<String> folderUrls = {};
+  final Map<String, List<StreamingEntry>> grouped = {};
+  final Map<String, String> groupUrl = {};
+  for (final StreamingEntry entry in entries) {
+    if (entry.isFolder) {
+      if (folderUrls.add(entry.url)) folders.add(entry);
+      continue;
+    }
+    final String? seriesUrl = streamingSeriesUrlForEpisode(kind, entry.url);
+    final String key = seriesUrl ?? streamingSeriesKey(entry);
+    if (key.isEmpty) continue;
+    grouped.putIfAbsent(key, () => []).add(entry);
+    groupUrl[key] = seriesUrl ?? internalPathFor(key);
+  }
+  for (final MapEntry<String, List<StreamingEntry>> group in grouped.entries) {
+    final String url = groupUrl[group.key]!;
+    if (folderUrls.contains(url)) continue;
+    final StreamingEntry first = group.value.first;
+    final String thumb = group.value
+        .map((entry) => entry.thumbnailUrl)
+        .firstWhere((t) => t.isNotEmpty, orElse: () => '');
+    final bool internal = streamingIsGroupPath(url);
+    folders.add(
+      StreamingEntry(
+        title: streamingSeriesTitle(first),
+        url: url,
+        isFolder: true,
+        isGroupFolder: internal,
+        author: first.author,
+        category:
+            '${group.value.length} '
+            '${group.value.length == 1 ? 'episode' : 'episodes'}',
+        thumbnailUrl: thumb,
+        nsfw: group.value.any((entry) => entry.nsfw),
+        originId: first.originId,
+      ),
+    );
+  }
+  return folders;
+}
+
+/// Level 2: season folders of one series, numeric
+/// order, each with its episode count and cover.
+List<StreamingEntry> streamingSeasonFolders(
+  List<StreamingEntry> episodes, {
+  required String Function(String label) pathFor,
+}) {
+  final Map<String, List<StreamingEntry>> bySeason = {};
+  for (final StreamingEntry episode in episodes) {
+    bySeason
+        .putIfAbsent(
+          streamingSeasonLabel('${episode.title} ${episode.url}'),
+          () => [],
+        )
+        .add(episode);
+  }
+  int rank(String label) {
+    final int n = int.tryParse(label.split(' ').last) ?? 0;
+    return (label.startsWith('Part') ? 1000 : 0) + n;
+  }
+
+  final List<String> labels = bySeason.keys.toList()
+    ..sort((a, b) => rank(a).compareTo(rank(b)));
+  return [
+    for (final String label in labels)
+      StreamingEntry(
+        title: label,
+        url: pathFor(label),
+        isFolder: true,
+        isGroupFolder: true,
+        author: bySeason[label]!.first.author,
+        category:
+            '${bySeason[label]!.length} '
+            '${bySeason[label]!.length == 1 ? 'episode' : 'episodes'}',
+        thumbnailUrl: bySeason[label]!
+            .map((entry) => entry.thumbnailUrl)
+            .firstWhere((t) => t.isNotEmpty, orElse: () => ''),
+        nsfw: bySeason[label]!.any((entry) => entry.nsfw),
+      ),
+  ];
+}
+
+/// Level 3: one season's episodes in episode order
+/// (provider duplicates keep listing order).
+List<StreamingEntry> streamingEpisodesInSeason(
+  List<StreamingEntry> episodes,
+  String label,
+) {
+  final List<(int, StreamingEntry)> rows = [
+    for (int i = 0; i < episodes.length; i++)
+      if (label.isEmpty ||
+          streamingSeasonLabel('${episodes[i].title} ${episodes[i].url}') ==
+              label)
+        (i, episodes[i]),
+  ];
+  rows.sort((a, b) {
+    final int byNumber = (streamingEpisodeNumber(a.$2) ?? 1 << 30).compareTo(
+      streamingEpisodeNumber(b.$2) ?? 1 << 30,
+    );
+    return byNumber != 0 ? byNumber : a.$1.compareTo(b.$1);
+  });
+  return [for (final row in rows) row.$2];
 }
 
 class StreamingSourcesRepository {
@@ -1590,6 +1913,8 @@ Future<List<StreamingEntry>> browseStreamingSource(
     case StreamingSourceKind.animeonsen:
       return _browseAnimeOnsen(source, dio: dio, path: path);
     case StreamingSourceKind.anipm:
+      // §706: AniPM home catalog is sort=trending
+      // (HAR), so Popular is that same verified route.
       return _browseAniPm(source, dio: dio, path: path);
     case StreamingSourceKind.lustpress:
       return _browseLustpress(source, dio: dio);
@@ -1597,7 +1922,14 @@ Future<List<StreamingEntry>> browseStreamingSource(
       return _browseHentaiLa(source, dio: dio);
     case StreamingSourceKind.hanime:
     case StreamingSourceKind.hentaiHaven:
-      return _browseAdultEpisodes(source, dio: dio, follows: path == 'follows');
+      // §706: Hanime Popular = HAR /browse/trending.
+      return _browseAdultEpisodes(
+        path == 'popular' && source.kind == StreamingSourceKind.hanime
+            ? source.copyWith(baseUrl: 'https://hanime.tv/browse/trending')
+            : source,
+        dio: dio,
+        follows: path == 'follows',
+      );
     default:
       return [
         StreamingEntry(
@@ -1912,6 +2244,24 @@ bool streamingEntryMatchesQuery(StreamingEntry entry, String query) {
   return tokens.every(title.contains);
 }
 
+/// §688/§706 Hanime HAR routes as search terms:
+/// random/trending/browse, tag:<tag> genre search,
+/// playlist:<id> (§688 /playlists/<id>), else title.
+String hanimeSearchUrl(String q) => switch (q) {
+  'random' => 'https://hanime.tv/browse/random',
+  'trending' => 'https://hanime.tv/browse/trending',
+  'browse' => 'https://hanime.tv/browse',
+  _ when q.startsWith('trending:') =>
+    'https://hanime.tv/browse/trending?timespan=${Uri.encodeQueryComponent(q.substring(9))}',
+  _ when q.startsWith('seasons:') =>
+    'https://hanime.tv/browse/seasons?year=${Uri.encodeQueryComponent(q.substring(8))}',
+  _ when q.startsWith('tag:') =>
+    'https://hanime.tv/browse/tags/${Uri.encodeComponent(q.substring(4))}',
+  _ when q.startsWith('playlist:') =>
+    'https://hanime.tv/playlists/${Uri.encodeComponent(q.substring(9).trim())}',
+  _ => 'https://hanime.tv/search?q=${Uri.encodeQueryComponent(q)}',
+};
+
 /// §671: search inside one Multimedia source account.
 /// Kinds with a real search route ask their corpus
 /// (YouTube API key, podcast search, Anikoto, Lustpress,
@@ -1973,18 +2323,7 @@ Future<List<StreamingEntry>> searchStreamingSource(
           // §688 HARs: /browse/random, /browse/trending
           // (?timespan=&page=), /browse/seasons?year=,
           // /browse/tags/<tag>, /playlists/<id> as URL.
-          baseUrl: switch (q) {
-            'random' => 'https://hanime.tv/browse/random',
-            'trending' => 'https://hanime.tv/browse/trending',
-            'browse' => 'https://hanime.tv/browse',
-            _ when q.startsWith('trending:') =>
-              'https://hanime.tv/browse/trending?timespan=${Uri.encodeQueryComponent(q.substring(9))}',
-            _ when q.startsWith('seasons:') =>
-              'https://hanime.tv/browse/seasons?year=${Uri.encodeQueryComponent(q.substring(8))}',
-            _ when q.startsWith('tag:') =>
-              'https://hanime.tv/browse/tags/${Uri.encodeComponent(q.substring(4))}',
-            _ => 'https://hanime.tv/search?q=${Uri.encodeQueryComponent(q)}',
-          },
+          baseUrl: hanimeSearchUrl(q),
         ),
         dio: dio,
       );
@@ -2962,10 +3301,226 @@ bool streamingGuestAllowed(StreamingSource source) =>
 /// token + user ID); Bookmarks/Watch Later are the local
 /// personal copies sent from this source. Nothing is
 /// faked for sources without the route.
-enum StreamingBrowseMode { newStreams, follows, library, bookmarks, watchLater }
+enum StreamingBrowseMode {
+  newStreams,
+  popular,
+  favourites,
+  status,
+  playlists,
+  genres,
+  follows,
+  library,
+  bookmarks,
+  watchLater,
+  // §708 menu sections (Okami 2026-12-18 22:49-23:20
+  // CST). Each loads only through a verified route or
+  // a local section; unverified ones (Weekly,
+  // Watch2gether, Hot without a popular route) answer
+  // with an honest pending state, never faked data.
+  categories,
+  subscriptions,
+  myCategories,
+  clips,
+  profile,
+  recommended,
+  random,
+  weekly,
+  watch2gether,
+  r34,
+}
+
+/// §708: which menu a Streaming source shows. Live
+/// (Twitch/Kick/Picarto), anime/hentai series, and
+/// plain video (YouTube/TikTok/Pornhub/...) each get
+/// Okami's own section list; own servers and other
+/// kinds keep the §665 modes.
+enum StreamingMenuFamily { live, series, video, other }
+
+StreamingMenuFamily streamingMenuFamily(StreamingSourceKind kind) =>
+    switch (kind) {
+      StreamingSourceKind.twitch ||
+      StreamingSourceKind.kick ||
+      StreamingSourceKind.picarto => StreamingMenuFamily.live,
+      _ when streamingKindUsesSeriesFolders(kind) => StreamingMenuFamily.series,
+      StreamingSourceKind.youtube ||
+      StreamingSourceKind.tiktok ||
+      StreamingSourceKind.pornhub ||
+      StreamingSourceKind.bilibili ||
+      StreamingSourceKind.vimeo ||
+      StreamingSourceKind.dailymotion ||
+      StreamingSourceKind.okru ||
+      StreamingSourceKind.odysee ||
+      StreamingSourceKind.iwara ||
+      StreamingSourceKind.hentaiser ||
+      StreamingSourceKind.murrtube ||
+      StreamingSourceKind.jable ||
+      StreamingSourceKind.missav ||
+      StreamingSourceKind.supjav ||
+      StreamingSourceKind.huangguo ||
+      StreamingSourceKind.lustpress => StreamingMenuFamily.video,
+      _ => StreamingMenuFamily.other,
+    };
+
+/// §708: one menu button. [mode] null = the Search
+/// button, which opens the source search bar instead
+/// of switching the listing mode.
+typedef StreamingMenuItem = ({String label, StreamingBrowseMode? mode});
+
+/// §708 menus, in Okami's exact order per family.
+/// Gallery names are reused (Home, Search,
+/// Favourites, Bookmarks, Following, Profile); the
+/// new buttons are Categories, Subscriptions (local),
+/// My Categories, Clips, Hot, Recommended, Random,
+/// Genres, Playlist, Weekly, Watch2gether, Status.
+/// Hentai Haven adds its extra R34 category.
+List<StreamingMenuItem> streamingMenuFor(StreamingSource source) =>
+    switch (streamingMenuFamily(source.kind)) {
+      StreamingMenuFamily.live => const [
+        (label: 'Home', mode: StreamingBrowseMode.newStreams),
+        (label: 'Categories', mode: StreamingBrowseMode.categories),
+        (label: 'Search', mode: null),
+        (label: 'Subscriptions', mode: StreamingBrowseMode.subscriptions),
+        (label: 'Following', mode: StreamingBrowseMode.follows),
+        (label: 'My Categories', mode: StreamingBrowseMode.myCategories),
+        (label: 'Clips', mode: StreamingBrowseMode.clips),
+        (label: 'Profile', mode: StreamingBrowseMode.profile),
+      ],
+      StreamingMenuFamily.series => [
+        (label: 'Home', mode: StreamingBrowseMode.newStreams),
+        (label: 'Hot', mode: StreamingBrowseMode.popular),
+        (label: 'Recommended', mode: StreamingBrowseMode.recommended),
+        (label: 'Random', mode: StreamingBrowseMode.random),
+        (label: 'Categories', mode: StreamingBrowseMode.categories),
+        (label: 'Genres', mode: StreamingBrowseMode.genres),
+        if (source.kind == StreamingSourceKind.hentaiHaven)
+          (label: 'R34', mode: StreamingBrowseMode.r34),
+        (label: 'Search', mode: null),
+        (label: 'Playlist', mode: StreamingBrowseMode.playlists),
+        (label: 'Favourites', mode: StreamingBrowseMode.favourites),
+        (label: 'Following', mode: StreamingBrowseMode.follows),
+        (label: 'Weekly', mode: StreamingBrowseMode.weekly),
+        (label: 'Watch2gether', mode: StreamingBrowseMode.watch2gether),
+        (label: 'Status', mode: StreamingBrowseMode.status),
+        (label: 'Profile', mode: StreamingBrowseMode.profile),
+      ],
+      StreamingMenuFamily.video => const [
+        (label: 'Home', mode: StreamingBrowseMode.newStreams),
+        (label: 'Search', mode: null),
+        (label: 'Subscriptions', mode: StreamingBrowseMode.subscriptions),
+        (label: 'Following', mode: StreamingBrowseMode.follows),
+        (label: 'Favourites', mode: StreamingBrowseMode.favourites),
+        (label: 'Profile', mode: StreamingBrowseMode.profile),
+        (label: 'Playlists', mode: StreamingBrowseMode.playlists),
+      ],
+      StreamingMenuFamily.other => [
+        for (final StreamingBrowseMode mode in streamingModesFor(source))
+          (
+            label: switch (mode) {
+              StreamingBrowseMode.newStreams => 'New',
+              StreamingBrowseMode.popular => 'Popular',
+              StreamingBrowseMode.favourites => 'Favourites',
+              StreamingBrowseMode.status => 'Status',
+              StreamingBrowseMode.playlists => 'Playlists',
+              StreamingBrowseMode.genres => 'Genres',
+              StreamingBrowseMode.follows => 'Follows',
+              StreamingBrowseMode.library => 'Library',
+              StreamingBrowseMode.bookmarks => 'Bookmarks',
+              StreamingBrowseMode.watchLater => 'Watch Later',
+              _ => mode.name,
+            },
+            mode: mode,
+          ),
+      ],
+    };
+
+/// §706 (Okami 2026-12-18 22:14 CST): universal
+/// anime/hentai sections. Recent is the home listing;
+/// Popular only where a verified route exists (AniPM
+/// catalog sort=trending, Hanime /browse/trending HAR);
+/// genre/tag search only where verified (HentaiLa
+/// genre:<slug>, Hanime tag:<tag> HAR); Favourites,
+/// Status and Playlists are local in-app sections
+/// (liked hearts, watch status, personal copies) —
+/// never faked as source sync. Account sync stays
+/// where verified: Anikoto Library, Hentai Haven
+/// Follows/favourites. Watch2gether has no verified
+/// route on any of these sources, so it is not
+/// offered; it needs a HAR of a real room flow.
+bool streamingKindHasPopularRoute(StreamingSourceKind kind) =>
+    kind == StreamingSourceKind.anipm || kind == StreamingSourceKind.hanime;
+
+String? streamingGenreSearchPrefix(StreamingSourceKind kind) => switch (kind) {
+  StreamingSourceKind.hentaila => 'genre:',
+  StreamingSourceKind.hanime => 'tag:',
+  _ => null,
+};
+
+enum StreamingWatchStatus { watching, planToWatch, rewatching, dropped }
+
+extension StreamingWatchStatusLabel on StreamingWatchStatus {
+  String get label => switch (this) {
+    StreamingWatchStatus.watching => 'Watching',
+    StreamingWatchStatus.planToWatch => 'Plan to watch',
+    StreamingWatchStatus.rewatching => 'Rewatching',
+    StreamingWatchStatus.dropped => 'Dropped',
+  };
+  String get tag => 'status:$name';
+}
+
+/// Local status rows persist as `statusName|host|url`
+/// (sanitized URL, no credential ever travels).
+String streamingStatusRow(
+  StreamingWatchStatus status, {
+  required String host,
+  required String url,
+}) => '${status.name}|$host|${streamingSanitizedUrl(url)}';
+
+StreamingWatchStatus? streamingStatusFor(
+  List<String> rows, {
+  required String host,
+  required String url,
+}) {
+  final String clean = streamingSanitizedUrl(url);
+  for (final String row in rows) {
+    final List<String> parts = row.split('|');
+    if (parts.length >= 3 &&
+        parts[1] == host &&
+        parts.sublist(2).join('|') == clean) {
+      for (final StreamingWatchStatus status in StreamingWatchStatus.values) {
+        if (status.name == parts[0]) return status;
+      }
+    }
+  }
+  return null;
+}
+
+List<String> streamingStatusRowsWith(
+  List<String> rows,
+  StreamingWatchStatus status, {
+  required String host,
+  required String url,
+}) {
+  final String clean = streamingSanitizedUrl(url);
+  return [
+    for (final String row in rows)
+      if (!(row.split('|').length >= 3 &&
+          row.split('|')[1] == host &&
+          row.split('|').sublist(2).join('|') == clean))
+        row,
+    streamingStatusRow(status, host: host, url: url),
+  ];
+}
 
 List<StreamingBrowseMode> streamingModesFor(StreamingSource source) => [
   StreamingBrowseMode.newStreams,
+  if (streamingKindHasPopularRoute(source.kind)) StreamingBrowseMode.popular,
+  if (streamingKindUsesSeriesFolders(source.kind)) ...[
+    StreamingBrowseMode.favourites,
+    StreamingBrowseMode.status,
+    StreamingBrowseMode.playlists,
+    if (streamingGenreSearchPrefix(source.kind) != null)
+      StreamingBrowseMode.genres,
+  ],
   if ((source.kind == StreamingSourceKind.twitch &&
           source.isSignedIn &&
           source.username.trim().isNotEmpty) ||
@@ -3026,6 +3581,7 @@ PlaylistItem? streamingPersonalItem(
   StreamingEntry entry, {
   required StreamingSource source,
   bool watchLater = false,
+  List<String> extraTags = const [],
 }) {
   if (entry.isFolder || entry.secretUrl || entry.isLive) return null;
   return PlaylistItem(
@@ -3045,6 +3601,7 @@ PlaylistItem? streamingPersonalItem(
         _ => 'streaming',
       },
       if (source.name.trim().isNotEmpty) source.name.trim(),
+      ...extraTags,
     ],
   );
 }

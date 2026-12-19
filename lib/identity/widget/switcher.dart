@@ -516,9 +516,15 @@ Future<void> showAddSourceSheet(BuildContext context) {
   final String customHostSubtitle = context.tr(
     'Add a compatible site by its host URL',
   );
+  final DrawerMode addMode =
+      DrawerModeScope.maybeOf(context)?.mode ?? settings.drawerMode.value;
+  final bool mangaMode = addMode == DrawerMode.manga;
   final List<SourcePreset> presets = sourcePresets
       .where(
         (preset) =>
+            // §707: Gallery = community sources only;
+            // Manga/Series = publishers/series only.
+            isMangaSeriesSource(preset.host) == mangaMode &&
             (settings.aiEnabled.value || !sourceAiChecked(preset.host)) &&
             // Sources with the NSFW checkbox on (default or
             // by hand) only appear while NSFW is on
@@ -580,22 +586,24 @@ Future<void> showAddSourceSheet(BuildContext context) {
           ],
         // §674: Komga Gallery preset — own server URL +
         // API key, series/books reader, no guest/Submit.
-        const Divider(),
-        const SourceMenuSection('My servers'),
-        SourceMenuTile(
-          leading: const Icon(Icons.menu_book_outlined, size: 32),
-          title: 'Komga',
-          subtitle: 'Your own server · URL + API key',
-          onTap: () {
-            Navigator.of(sheetContext).pop();
-            (navigator ?? Navigator.of(sheetContext)).push(
-              MaterialPageRoute(
-                builder: (context) => const IdentityPage(initialKomga: true),
-              ),
-            );
-          },
-        ),
-        if (settings.customHostsEnabled.value) ...[
+        if (mangaMode) ...[
+          const Divider(),
+          const SourceMenuSection('My servers'),
+          SourceMenuTile(
+            leading: const Icon(Icons.menu_book_outlined, size: 32),
+            title: 'Komga',
+            subtitle: 'Your own server · URL + API key',
+            onTap: () {
+              Navigator.of(sheetContext).pop();
+              (navigator ?? Navigator.of(sheetContext)).push(
+                MaterialPageRoute(
+                  builder: (context) => const IdentityPage(initialKomga: true),
+                ),
+              );
+            },
+          ),
+        ],
+        if (!mangaMode && settings.customHostsEnabled.value) ...[
           const Divider(),
           // §252 (Okami 2026-12-13): recommended links of
           // compatible Custom Hosts may appear here.
@@ -803,9 +811,19 @@ class IdentitySwitcherSheet extends StatelessWidget {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (context.mounted) IdentityAvatarRefresh.ensure(context, identities);
     });
+    final DrawerMode listMode =
+        DrawerModeScope.maybeOf(context)?.mode ?? settings.drawerMode.value;
     final List<Identity> visible = identities
         .where(
           (identity) =>
+              // §707: switcher lists only this variant's
+              // sources (community vs Manga/Series).
+              (!listMode.isGalleryVariant ||
+                  isMangaSeriesSource(
+                        identity.host,
+                        headers: identity.headers,
+                      ) ==
+                      (listMode == DrawerMode.manga)) &&
               (settings.aiEnabled.value || !sourceAiChecked(identity.host)) &&
               (!sourceHiddenWhenNsfwOff(identity.host) ||
                   !settings.hideNsfwPublished.value),
